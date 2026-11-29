@@ -31,10 +31,12 @@ type Snapshotter interface {
 	Dump(ctx context.Context, w io.Writer) error
 
 	// Restore replays a stream previously produced by Dump (same
-	// dialect) into the target store, overwriting existing state. It
-	// is the inverse of Dump and must be idempotent against a store
-	// that already holds the snapshot's objects (dev restore runs
-	// against both freshly-wiped and partially-populated stores).
+	// dialect) into the target store, REPLACING its state: afterwards the
+	// store holds what the snapshot holds and nothing else. It is the
+	// inverse of Dump and runs against freshly-wiped stores, stores that
+	// hold the snapshot's objects, and stores that hold objects the
+	// snapshot never had (another branch's newer schema). Where the store
+	// offers it, a restore that fails leaves the store as it was.
 	Restore(ctx context.Context, r io.Reader) error
 }
 
@@ -101,6 +103,34 @@ const (
 	ObjectCountSQLMySQL = "SELECT CONCAT(table_schema, '.', table_name) FROM information_schema.tables " +
 		"WHERE table_schema = DATABASE() ORDER BY 1"
 )
+
+// RestorePreambleSQLPostgres empties a Postgres database before a snapshot is
+// replayed into it, in the same transaction (psql --single-transaction): every
+// schema outside the system ones is dropped with what it holds, extensions
+// included, and public is created again, empty.
+//
+// A snapshot is a pg_dump --clean --if-exists script, and its DROPs name only
+// the objects the SNAPSHOT holds. Replayed over a store built from another
+// branch, they met objects the snapshot never had: a foreign key under another
+// name kept the unique constraint it depends on from being dropped, and the
+// restore stopped half-way ("cannot drop constraint … because other objects
+// depend on it", reported by an adopter on 2026-11-29). Emptying first makes the
+// result the snapshot whatever the store held, and the single transaction makes
+// a failed restore change nothing. The dump's own DROP … IF EXISTS then find
+// nothing, and its CREATE EXTENSION / CREATE SCHEMA recreate what it carries.
+//
+// In the public package for the same reason as the object counts: the host's
+// psql and w17ctl's in-container route replay the same words.
+const RestorePreambleSQLPostgres = `SET client_min_messages = warning;
+DO $w17_restore$ DECLARE s name; BEGIN
+  FOR s IN SELECT nspname FROM pg_namespace
+    WHERE nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')
+      AND nspname NOT LIKE 'pg\_temp\_%' AND nspname NOT LIKE 'pg\_toast\_temp\_%'
+  LOOP EXECUTE format('DROP SCHEMA %I CASCADE', s); END LOOP;
+END $w17_restore$;
+CREATE SCHEMA public;
+RESET client_min_messages;
+`
 
 // SnapshotterFor produces a Snapshotter for a connection name — the
 // snapshot-tier analogue of ApplierFor. The branch-switch reconcile
