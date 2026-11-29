@@ -50,7 +50,16 @@ func (c Credential) empty() bool {
 // Destination is the base URL a call goes to, for a client declaring
 // per_call_destination: `https://hooks.example.com/w17` — scheme, host,
 // optional port and path prefix, nothing else. Make one with [To].
-type Destination struct{ base *url.URL }
+//
+// An operation whose path is `/` goes to the destination EXACTLY as it was
+// given, trailing slash or none: that is a webhook to the URL a customer
+// registered. Every other operation's path is appended to the destination
+// (its trailing slash dropped), so `/events` on `https://h.example/w17` is
+// `https://h.example/w17/events`.
+type Destination struct {
+	base  *url.URL // the path without a trailing slash: the prefix operations append to
+	exact *url.URL // as given: where an operation at `/` goes
+}
 
 // To checks a destination chosen at run time (a customer's webhook URL).
 // It refuses a URL that is not https or http, names no host, carries a
@@ -70,10 +79,11 @@ func To(raw string) (Destination, error) {
 	if u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
 		return Destination{}, fmt.Errorf("egress destination: a credential, query or fragment in the URL — it is a base URL; the call brings the rest")
 	}
+	exact := *u
 	b := *u
 	b.Path = strings.TrimSuffix(b.Path, "/")
 	b.RawPath = ""
-	return Destination{base: &b}, nil
+	return Destination{base: &b, exact: &exact}, nil
 }
 
 // String is the destination's URL (it carries no credential).
