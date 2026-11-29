@@ -74,7 +74,11 @@ type caller struct {
 // callEnv is what one call goes to and sends: the DSN's, or what came with
 // the call (calltime.go).
 type callEnv struct {
-	base                       *url.URL
+	base *url.URL
+	// exact is a per-call destination as it was given: an operation at `/`
+	// goes there and appends nothing (a webhook to the URL a customer
+	// registered). Nil for a DSN's base.
+	exact                      *url.URL
 	token, user, password, key string
 }
 
@@ -120,7 +124,7 @@ func (c *caller) resolve(ctx context.Context) (callEnv, error) {
 			return cv, callError(codes.FailedPrecondition, c.client, ReasonNoDestination,
 				"the client's destination comes with the call, and this call brought none (call it through the project's egress getter)", nil)
 		}
-		cv.base = v.dest.base
+		cv.base, cv.exact = v.dest.base, v.dest.exact
 	}
 	if c.dsn.PerCall {
 		cr := v.cred
@@ -418,6 +422,13 @@ func (c *caller) target(call *w17pb.EgressCall, req *wire.Request, cv callEnv) (
 	u := *cv.base
 	u.Path = cv.base.Path + path
 	u.RawPath = cv.base.EscapedPath() + escapedPath(call.GetPath(), req.Path)
+	// An operation at `/` of a per-call destination is the destination
+	// itself. Appended, it turned a registered `…/hooks/shop` into
+	// `…/hooks/shop/`, which many servers answer with 404 or a redirect the
+	// client does not follow (an adopter's webhooks, 2026-11-29).
+	if cv.exact != nil && call.GetPath() == "/" {
+		u = *cv.exact
+	}
 	q := req.Query
 	if c.dsn.Auth == AuthAPIKey && c.dsn.KeyInQuery {
 		q = cloneValues(q)
