@@ -24,10 +24,10 @@ import (
 // production apply path.
 //
 // Dump uses `--clean --if-exists`, so the emitted script first DROPs
-// each object (guarded by IF EXISTS) and then recreates it. That makes
-// Restore idempotent against both a freshly-wiped DB and one that
-// still holds a previous snapshot's objects — the branch-switch
-// reconcile needs both.
+// each object (guarded by IF EXISTS) and then recreates it. Those DROPs
+// name only the snapshot's own objects, so Restore empties the database
+// first (migrate.RestorePreambleSQLPostgres) in the same transaction: the
+// branch-switch reconcile restores over stores built from another branch.
 type Snapshotter struct {
 	dsn string
 
@@ -103,22 +103,24 @@ func (s *Snapshotter) Dump(ctx context.Context, w io.Writer) error {
 	return nil
 }
 
-// Restore replays a Dump stream into the target DB via psql.
-// `ON_ERROR_STOP=1` makes psql exit non-zero on the first failing
-// statement (default psql plows on, masking a botched restore);
-// `--no-psqlrc` keeps a developer's ~/.psqlrc from perturbing the
-// session. The `--clean --if-exists` header the dump carries means the
-// replay overwrites whatever the target currently holds.
+// Restore replaces the target DB's contents with a Dump stream via psql:
+// migrate.RestorePreambleSQLPostgres empties it, then the dump is replayed,
+// all in ONE transaction (`--single-transaction`), so a restore that fails
+// changes nothing. `ON_ERROR_STOP=1` makes psql exit non-zero on the first
+// failing statement (default psql plows on, masking a botched restore) and,
+// with the single transaction, roll the whole restore back; `--no-psqlrc`
+// keeps a developer's ~/.psqlrc from perturbing the session.
 func (s *Snapshotter) Restore(ctx context.Context, r io.Reader) error {
 	dbname, env := s.conn()
 	var stderr bytes.Buffer
 	cmd := exec.CommandContext(ctx, s.restoreBin,
 		"--quiet", "--no-psqlrc",
 		"-v", "ON_ERROR_STOP=1",
+		"--single-transaction",
 		"--dbname="+dbname,
 	)
 	cmd.Env = env
-	cmd.Stdin = r
+	cmd.Stdin = io.MultiReader(strings.NewReader(migrate.RestorePreambleSQLPostgres), r)
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("postgres Restore (%s): %w: %s", s.restoreBin, err, stderr.String())

@@ -112,6 +112,103 @@ func TestSnapshotter_RoundTrip(t *testing.T) {
 	}
 }
 
+// TestSnapshotter_RestoreOverAnotherBranchSchema restores a snapshot over a
+// store built from another branch: the live database has a foreign key the
+// snapshot does not (another name) and a schema the snapshot never had. The
+// dump's own DROPs name only the snapshot's objects, so replayed as they are
+// they stopped on the unique constraint that foreign key depends on (an
+// adopter, 2026-11-29). The store must come back as exactly the snapshot, and
+// a restore that fails must leave the store as it was.
+func TestSnapshotter_RestoreOverAnotherBranchSchema(t *testing.T) {
+	for _, bin := range []string{"pg_dump", "psql"} {
+		if _, err := exec.LookPath(bin); err != nil {
+			t.Skipf("%s not on PATH — skipping snapshot restore", bin)
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	dsn := startThrowawayPG(ctx, t)
+	conn, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	defer conn.Close(context.Background())
+	exec1 := func(qs ...string) {
+		t.Helper()
+		for _, q := range qs {
+			if _, err := conn.Exec(ctx, q); err != nil {
+				t.Fatalf("%q: %v", q, err)
+			}
+		}
+	}
+
+	// The snapshot's branch.
+	exec1(
+		`CREATE EXTENSION IF NOT EXISTS pgcrypto`,
+		`CREATE TABLE expenses (org_id INT, id INT, note TEXT, CONSTRAINT expenses_org_id_id_key UNIQUE (org_id, id))`,
+		`CREATE TABLE cash_movements (id INT PRIMARY KEY, org_id INT, expense_id INT, CONSTRAINT cm_expense_fk FOREIGN KEY (org_id, expense_id) REFERENCES expenses (org_id, id))`,
+		`INSERT INTO expenses VALUES (1, 1, 'snapshot')`,
+	)
+	before, err := fingerprint.ExtractPostgres(ctx, conn)
+	if err != nil {
+		t.Fatalf("fingerprint before: %v", err)
+	}
+	snap, err := postgres.NewSnapshotter(dsn)
+	if err != nil {
+		t.Fatalf("NewSnapshotter: %v", err)
+	}
+	var dump bytes.Buffer
+	if err := snap.Dump(ctx, &dump); err != nil {
+		t.Fatalf("Dump: %v", err)
+	}
+
+	// The other branch: the foreign key under another name, a schema of its own.
+	exec1(
+		`ALTER TABLE cash_movements DROP CONSTRAINT cm_expense_fk`,
+		`ALTER TABLE cash_movements ADD CONSTRAINT cash_movements_org_id_expense_id_fkey FOREIGN KEY (org_id, expense_id) REFERENCES expenses (org_id, id)`,
+		`CREATE SCHEMA audit`, `CREATE TABLE audit.log (x INT)`,
+		`INSERT INTO expenses VALUES (1, 2, 'branch')`,
+	)
+
+	if err := snap.Restore(ctx, bytes.NewReader(dump.Bytes())); err != nil {
+		t.Fatalf("Restore over another branch's schema: %v", err)
+	}
+	after, err := fingerprint.ExtractPostgres(ctx, conn)
+	if err != nil {
+		t.Fatalf("fingerprint after: %v", err)
+	}
+	if after.FingerprintHex() != before.FingerprintHex() {
+		t.Fatalf("the store is not the snapshot:\n before=%s\n  after=%s", before.FingerprintHex(), after.FingerprintHex())
+	}
+	var notes string
+	if err := conn.QueryRow(ctx, `SELECT string_agg(note, ',' ORDER BY id) FROM expenses`).Scan(&notes); err != nil {
+		t.Fatalf("read rows: %v", err)
+	}
+	if notes != "snapshot" {
+		t.Errorf("rows = %q, want the snapshot's alone", notes)
+	}
+	var audit bool
+	if err := conn.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'audit')`).Scan(&audit); err != nil {
+		t.Fatalf("read schemas: %v", err)
+	}
+	if audit {
+		t.Error("the other branch's schema survived the restore")
+	}
+
+	// A restore that fails changes nothing.
+	exec1(`INSERT INTO expenses VALUES (1, 3, 'live')`)
+	broken := append(append([]byte{}, dump.Bytes()...), []byte("\nSELECT 1/0;\n")...)
+	if err := snap.Restore(ctx, bytes.NewReader(broken)); err == nil {
+		t.Fatal("a failing restore reported success")
+	}
+	if err := conn.QueryRow(ctx, `SELECT string_agg(note, ',' ORDER BY id) FROM expenses`).Scan(&notes); err != nil {
+		t.Fatalf("read rows after the failed restore: %v", err)
+	}
+	if notes != "snapshot,live" {
+		t.Errorf("after a failed restore rows = %q, want the store as it was (snapshot,live)", notes)
+	}
+}
+
 // startThrowawayPG runs a disposable postgres container, waits for it
 // to accept connections, and returns a DSN pointing at it. The
 // container is removed on test cleanup (--rm + explicit stop).
