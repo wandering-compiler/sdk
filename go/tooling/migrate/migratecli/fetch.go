@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"strings"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/wandering-compiler/sdk/go/lib/dpop/dpopclient"
 	applyfetchpb "github.com/wandering-compiler/sdk/go/pb/applyfetch"
+	"github.com/wandering-compiler/sdk/go/tooling/devhost"
 	"github.com/wandering-compiler/sdk/go/tooling/migrate"
 )
 
@@ -349,8 +351,8 @@ func transportFor(addr string, getenv func(string) string) (string, grpc.DialOpt
 	if rest, ok := strings.CutPrefix(addr, "grpc://"); ok {
 		return rest, grpc.WithTransportCredentials(insecure.NewCredentials())
 	}
-	return strings.TrimPrefix(addr, "grpcs://"),
-		grpc.WithTransportCredentials(credentials.NewTLS(consoleTLSConfig(getenv)))
+	target := strings.TrimPrefix(addr, "grpcs://")
+	return target, grpc.WithTransportCredentials(credentials.NewTLS(consoleTLSConfig(getenv, target, os.Stderr)))
 }
 
 // consoleTLSConfig is the VERIFICATION policy, kept apart from the transport
@@ -359,8 +361,11 @@ func transportFor(addr string, getenv func(string) string) (string, grpc.DialOpt
 // System roots by default. W17_CONSOLE_CA adds a private CA — additive, since
 // a console behind one is usually one of several endpoints a deployment
 // talks to. W17_CONSOLE_TLS_SKIP_VERIFY is the last-resort dev hatch, and it
-// is the same variable w17ctl reads: one endpoint, one spelling.
-func consoleTLSConfig(getenv func(string) string) *tls.Config {
+// is the same variable w17ctl reads: one endpoint, one spelling. It applies to
+// a development host only (devhost.IsLocal), and says so on warn each time:
+// set in a shell profile or a pipeline, it must not quietly turn off the
+// verification of a production console.
+func consoleTLSConfig(getenv func(string) string, target string, warn io.Writer) *tls.Config {
 	cfg := &tls.Config{MinVersion: tls.VersionTLS12}
 	if path := getenv(envConsoleCA); path != "" {
 		if pool, err := caPool(path); err == nil {
@@ -372,7 +377,12 @@ func consoleTLSConfig(getenv func(string) string) *tls.Config {
 		// because the system roots do not vouch for a private CA.
 	}
 	if strings.EqualFold(getenv(envSkipVerify), "true") {
-		cfg.InsecureSkipVerify = true //nolint:gosec // G402: explicit DEV escape hatch behind a named env knob; the default verifies against system roots.
+		if devhost.IsLocal(target) {
+			cfg.InsecureSkipVerify = true //nolint:gosec // G402: explicit DEV escape hatch behind a named env knob, development hosts only; the default verifies against system roots.
+			_, _ = fmt.Fprintf(warn, "warning: %s=true: the certificate of %s is not verified\n", envSkipVerify, target)
+		} else {
+			_, _ = fmt.Fprintf(warn, "warning: %s=true is ignored for %s: it applies to a development host only (localhost, a private address, a compose service name); the certificate is verified\n", envSkipVerify, target)
+		}
 	}
 	return cfg
 }
