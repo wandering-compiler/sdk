@@ -290,6 +290,22 @@ func TestCall_PathParameters(t *testing.T) {
 	}
 }
 
+// An operation that declares no response body (google.protobuf.Empty)
+// succeeds on its status, whatever body the upstream sends: a webhook
+// receiver answering "OK" or an echo of the request has taken the call, and
+// failing it would deliver it again on the retry.
+func TestCall_EmptyResultIgnoresTheBody(t *testing.T) {
+	for _, body := range []string{`OK`, `{"body":{"orderId":"o1"},"path":"/"}`, `<html>ok</html>`, strings.Repeat("x", MaxResponseBytes+1)} {
+		conn, up := serve(t, "", reply{status: 200, body: body})
+		if err := conn.Invoke(context.Background(), svcPath+"DeleteOrder", msg(t, "DeleteOrderRequest", `{"orderId":"o1"}`), out("DeleteOrder")); err != nil {
+			t.Errorf("body %.20q: %v", body, err)
+		}
+		if len(up.reqs) != 1 {
+			t.Errorf("body %.20q: %d requests, want one", body, len(up.reqs))
+		}
+	}
+}
+
 func TestCall_APIKeyInQuery(t *testing.T) {
 	conn, up := serve(t, "auth=api_key&key=k2&in=query&key_name=apikey", reply{status: 200, body: `{"id":"o1","status":"paid","customer":"c"}`})
 	if err := conn.Invoke(context.Background(), svcPath+"GetOrdersByOrderId", msg(t, "GetOrdersByOrderIdRequest", `{"orderId":"o1"}`), out("GetOrdersByOrderId")); err != nil {

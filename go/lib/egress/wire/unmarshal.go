@@ -79,7 +79,9 @@ func (o UnmarshalOptions) message(msg protoreflect.Message, v any, path string) 
 		if err != nil {
 			return pathError(path, "%v", err)
 		}
-		if err := protojson.Unmarshal(raw, msg.Interface()); err != nil {
+		// DiscardUnknown: the rule above holds for these too — an upstream
+		// adding a key to an Empty or a Struct-shaped value must not fail.
+		if err := (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(raw, msg.Interface()); err != nil {
 			return pathError(path, "%s: %v", md.FullName(), err)
 		}
 		return nil

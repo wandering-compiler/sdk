@@ -1296,7 +1296,7 @@ the client proto. It is a codec only: the HTTP client, the call policy and the D
 
 | ID | Guarantee | Test |
 |---|---|---|
-| E34.1 | Unknown upstream keys MUST be ignored, `null` MUST leave a field unset, and wrong JSON types MUST be errors naming the path | `TestUnmarshal_Lenience`, `TestUnmarshal_Refusals` |
+| E34.1 | Unknown upstream keys MUST be ignored — in a well-known type (`google.protobuf.Empty`, …) too —, `null` MUST leave a field unset, and wrong JSON types MUST be errors naming the path | `TestUnmarshal_Lenience`, `TestUnmarshal_Refusals`, `TestWellKnownTypeIgnoresUnknownKeys`, `TestEmptyArm` |
 | E34.2 | Numbers MUST be decoded exactly (no float64 round trip), quoted numbers accepted, and huge exponents or lengths rejected without big-number work | `TestNumbers`, `TestNumbers_HugeExponentsAreCheap`, `TestNumbers_TinyAndZero` |
 | E34.3 | Decode MUST replace, never merge | `TestUnmarshal_Replaces` |
 | E34.4 | Unknown enum strings and union tags MUST be reported as issues, not errors | `TestUnmarshal_Lenience` |
@@ -1878,10 +1878,11 @@ in-process connection it is registered on (no gRPC retry policy there).
 | E44.3 | A redirect MUST NOT be followed: the 3xx is the call's outcome after exactly one request, so the credential never reaches the host a redirect names | `TestCall_RedirectIsNotFollowed` |
 | E44.4 | An upstream status MUST map to the caller's code (400/422 → `INVALID_ARGUMENT`, 404 → `NOT_FOUND`, 409 → `ABORTED`, 401/403 → `INTERNAL` — the credential is ours —, 429/5xx → `UNAVAILABLE`) with an `ErrorInfo` carrying the upstream status, the attempt count and the error body truncated; a transport failure → `UNAVAILABLE` `UPSTREAM_TRANSPORT` | `TestCall_ErrorMapping`, `TestCall_NotFoundFailsFast`, `TestCall_TransportErrorIsRetriedThenUnavailable` |
 | E44.5 | The DSN and its credential MUST NOT appear in an error, a span or a retry event — an `api_key` in the query included | `TestCall_TransportErrorDoesNotCarryTheQueryKey`, `TestCall_ErrorMapping`, `TestRegisterFromEnv`, `TestParseDSN` |
-| E44.6 | A response over the cap MUST end the call `UPSTREAM_BODY_TOO_LARGE`; a success body that does not decode `UPSTREAM_UNDECODABLE`; neither is retried | `TestCall_BodyCapAndUndecodable` |
+| E44.6 | A response over the cap MUST end the call `UPSTREAM_BODY_TOO_LARGE`; a success body that does not decode `UPSTREAM_UNDECODABLE`; neither is retried. A method that declares no response body is E44.10 | `TestCall_BodyCapAndUndecodable` |
 | E44.7 | A call whose deadline ends during a back-off MUST end `DEADLINE_EXCEEDED` with the failure it was waiting on, not the last attempt's code | `TestCall_DeadlineDuringBackoff` |
 | E44.8 | A path value MUST be one segment: `.` and `..` are refused before any request | `TestCall_DotSegmentIsRefused`, `TestCall_PathParameters` |
 | E44.9 | Request hooks MUST run on every attempt, for their own method only | `TestCall_HooksRunPerAttempt` |
+| E44.10 | A method returning `google.protobuf.Empty` (the operation declares no response body) MUST succeed on a 2xx whatever the body — text, HTML, JSON or over the cap — without decoding it, and MUST NOT retry it | `TestCall_EmptyResultIgnoresTheBody` |
 
 **Deliberate limits.**
 - A call is not part of a storage transaction: a rollback does not undo what an upstream did.

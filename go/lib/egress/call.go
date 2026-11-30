@@ -356,6 +356,16 @@ func (c *caller) attempt(ctx context.Context, m *method, target *url.URL, header
 			return 0, nil, 0, stop(callError(codes.Internal, c.client, "HOOK_REFUSED", "after-response hook: "+err.Error(), nil))
 		}
 	}
+	// An operation that declares no response body returns google.protobuf.Empty:
+	// its success is the status alone. A webhook receiver answers "OK", an
+	// HTML page or an echo of the request; decoding that would turn a
+	// delivered call into INTERNAL, and the retry would deliver it again.
+	// The body is drained up to the cap, so the connection can be reused,
+	// and dropped.
+	if resp.StatusCode/100 == 2 && declaresNoBody(out) && !wire.IsSOAP(m.call) {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, MaxResponseBytes))
+		return resp.StatusCode, nil, 0, nil
+	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, MaxResponseBytes+1))
 	if err != nil {
 		return 0, nil, 0, err
@@ -372,6 +382,9 @@ func (c *caller) attempt(ctx context.Context, m *method, target *url.URL, header
 		// Some services answer a fault with 200.
 		if f, ok := wire.ParseFault(raw); ok {
 			return 0, nil, 0, stop(faultError(c.client, resp.StatusCode, 1, f))
+		}
+		if declaresNoBody(out) {
+			return resp.StatusCode, nil, 0, nil
 		}
 		if err := wire.UnmarshalSOAP(raw, out); err != nil {
 			return 0, nil, 0, stop(callError(codes.Internal, c.client, ReasonUndecodable,
@@ -578,4 +591,10 @@ func cloneValues(v url.Values) url.Values {
 		out[k] = append([]string(nil), vs...)
 	}
 	return out
+}
+
+// declaresNoBody reports a method whose response is google.protobuf.Empty:
+// the operation declares no response body, so none is decoded.
+func declaresNoBody(out proto.Message) bool {
+	return out.ProtoReflect().Descriptor().FullName() == "google.protobuf.Empty"
 }
