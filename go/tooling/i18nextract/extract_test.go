@@ -57,11 +57,11 @@ var _ = grpcerr.OnPresent(nil, "S.M", 0, "op", "CODE", "field", "Already there."
 
 func TestHarvest(t *testing.T) {
 	got := Harvest([]File{
-		{Path: "srcgo/domains/billing/modules/ledger/business/server.go", Contents: []byte(handler)},
-		{Path: "srcgo/domains/billing/modules/ledger/business/server_test.go", Contents: []byte(handler)},
-		{Path: "srcgo/domains/billing/gen/x.go", Contents: []byte(generated)},
-		{Path: "srcgo/shared/helpers.go", Contents: []byte(shared)},
-		{Path: "srcgo/domains/billing/broken.go", Contents: []byte("package x\nfunc (")},
+		{Path: "app/domains/billing/modules/ledger/business/server.go", Contents: []byte(handler)},
+		{Path: "app/domains/billing/modules/ledger/business/server_test.go", Contents: []byte(handler)},
+		{Path: "app/domains/billing/gen/x.go", Contents: []byte(generated)},
+		{Path: "app/shared/helpers.go", Contents: []byte(shared)},
+		{Path: "app/domains/billing/broken.go", Contents: []byte("package x\nfunc (")},
 	})
 
 	want := map[string][]string{
@@ -92,7 +92,7 @@ const (
 
 const notASentence = "INTERNAL_KEY"
 `
-	got := Harvest([]File{{Path: "srcgo/domains/d/x.go", Contents: []byte(src)}})
+	got := Harvest([]File{{Path: "app/domains/d/x.go", Contents: []byte(src)}})
 	if want := []string{"The period is closed.", "This document no longer exists."}; !reflect.DeepEqual(got.ByDomain["d"], want) {
 		t.Errorf("ByDomain[d] = %q, want %q", got.ByDomain["d"], want)
 	}
@@ -105,7 +105,7 @@ import "example.com/mine/grpcerr"
 
 var _ = grpcerr.ForUser(nil, 0, "a", "b", "c", "Not ours.")
 `
-	got := Harvest([]File{{Path: "srcgo/domains/d/x.go", Contents: []byte(src)}})
+	got := Harvest([]File{{Path: "app/domains/d/x.go", Contents: []byte(src)}})
 	if len(got.ByDomain) != 0 || len(got.Warnings) != 0 {
 		t.Errorf("a same-named package from another import path was harvested: %+v", got)
 	}
@@ -116,15 +116,15 @@ var _ = grpcerr.ForUser(nil, 0, "a", "b", "c", "Not ours.")
 // extractors of the other languages write too.
 func TestHarvest_MessagesAndCatalog(t *testing.T) {
 	got := Harvest([]File{
-		{Path: "srcgo/domains/billing/modules/ledger/business/server.go", Contents: []byte(handler)},
-		{Path: "srcgo/shared/helpers.go", Contents: []byte(shared)},
+		{Path: "app/domains/billing/modules/ledger/business/server.go", Contents: []byte(handler)},
+		{Path: "app/shared/helpers.go", Contents: []byte(shared)},
 	})
 	want := []Message{
-		{Msgid: "Already there.", Locations: []string{"srcgo/shared/helpers.go:5"}},
-		{Msgid: "Name the period.", Locations: []string{"srcgo/domains/billing/modules/ledger/business/server.go:18"}},
-		{Msgid: "Period {period} is closed.", Locations: []string{"srcgo/domains/billing/modules/ledger/business/server.go:30"}},
-		{Msgid: "Saved.", Locations: []string{"srcgo/domains/billing/modules/ledger/business/server.go:15"}},
-		{Msgid: "We are busy, try again.", Locations: []string{"srcgo/domains/billing/modules/ledger/business/server.go:21"}},
+		{Msgid: "Already there.", Locations: []string{"app/shared/helpers.go:5"}},
+		{Msgid: "Name the period.", Locations: []string{"app/domains/billing/modules/ledger/business/server.go:18"}},
+		{Msgid: "Period {period} is closed.", Locations: []string{"app/domains/billing/modules/ledger/business/server.go:30"}},
+		{Msgid: "Saved.", Locations: []string{"app/domains/billing/modules/ledger/business/server.go:15"}},
+		{Msgid: "We are busy, try again.", Locations: []string{"app/domains/billing/modules/ledger/business/server.go:21"}},
 	}
 	if !reflect.DeepEqual(got.Messages, want) {
 		t.Fatalf("Messages =\n%#v\nwant\n%#v", got.Messages, want)
@@ -139,7 +139,7 @@ func TestHarvest_MessagesAndCatalog(t *testing.T) {
     {
       "msgid": "Already there.",
       "locations": [
-        "srcgo/shared/helpers.go:5"
+        "app/shared/helpers.go:5"
       ]
     }
   ]
