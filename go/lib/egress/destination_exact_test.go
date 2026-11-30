@@ -10,9 +10,8 @@ import (
 
 // TestTarget_AnOperationAtTheRootIsTheDestinationItself — a webhook goes to
 // the URL the customer registered, not to it with a slash appended (which many
-// servers answer with 404 or a redirect the client does not follow; an adopter,
-// 2026-11-29). Every other operation still appends its path, and a DSN's base
-// is unchanged.
+// servers answer with 404 or a redirect the client does not follow). Every
+// other operation still appends its path, and a DSN's base is unchanged.
 func TestTarget_AnOperationAtTheRootIsTheDestinationItself(t *testing.T) {
 	dest := func(raw string) callEnv {
 		t.Helper()
