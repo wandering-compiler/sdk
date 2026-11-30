@@ -9,6 +9,7 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/dynamicpb"
+	"google.golang.org/protobuf/types/known/emptypb"
 )
 
 // One test per defect found in the hand-written probe.proto.
@@ -85,7 +86,7 @@ func TestDiscriminatedNonObjectArm(t *testing.T) {
 
 // Empty (and Any) arms: no panic, an object takes them.
 func TestEmptyArm(t *testing.T) {
-	for js, want := range map[string]string{`{"e":{}}`: "empty", `{"e":"x"}`: "s"} {
+	for js, want := range map[string]string{`{"e":{}}`: "empty", `{"e":{"body":"x"}}`: "empty", `{"e":"x"}`: "s"} {
 		m, err := decodeProbe(t, "Holder", js)
 		if err != nil {
 			t.Errorf("%s: %v", js, err)
@@ -94,6 +95,14 @@ func TestEmptyArm(t *testing.T) {
 		if got := armOf(m, "e"); got != want {
 			t.Errorf("%s: arm %q, want %q", js, got, want)
 		}
+	}
+}
+
+// A well-known type ignores an unknown key like every other message: an
+// upstream answering an Empty with an object must not fail the decode.
+func TestWellKnownTypeIgnoresUnknownKeys(t *testing.T) {
+	if err := Unmarshal([]byte(`{"body":{"a":1},"path":"/"}`), &emptypb.Empty{}); err != nil {
+		t.Errorf("Empty with unknown keys: %v", err)
 	}
 }
 
