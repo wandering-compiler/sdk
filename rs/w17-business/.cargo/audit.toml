@@ -1,0 +1,13 @@
+# cargo audit's configuration for this workspace (read by `cargo audit` run
+# here: make test-rs-business, the ci workflow, the platform's audit-rust).
+[advisories]
+ignore = [
+  # curve25519-dalek 4.1.3 (through async-nats -> nkeys -> ed25519-dalek and
+  # age -> x25519-dalek): the AVX-512 backend miscomputes a scalar
+  # multiplication. In 4.0.0–4.1.3 that backend exists only in a NIGHTLY
+  # build; the crate is built with stable Rust (rust:1 images), which selects
+  # the serial / AVX2 backends the advisory names unaffected. The fix is
+  # 5.1.0, a major version neither async-nats nor age has moved to. Drop this
+  # when they do.
+  "RUSTSEC-2026-0620",
+]
