@@ -119,6 +119,16 @@ message EgressClient {
   // no OpenAPI document and no per-call credential or destination.
   // `w17ctl client generate --mail`.
   bool mail = 9;
+
+  // The per-call credential travels in the URL PATH, as this path
+  // parameter: an upstream that takes a customer's token only there (Fio:
+  // `/v1/rest/last/{token}/transactions.json`). The requests carry no field
+  // for it — the runtime fills `{<name>}` from the call's credential
+  // (`egress.APIKey(tok)`), and spans, errors and logs never show it. The
+  // DSN says the same: `auth=api_key&key=per_call&in=path&key_name=<name>`;
+  // one that does not is refused at boot. Implies per_call_credential.
+  // `w17ctl client generate --per-call-credential-in-path <name>`.
+  string credential_path_param = 10;
 }
 
 // EgressCall — one HTTP operation.

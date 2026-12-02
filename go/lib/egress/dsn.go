@@ -38,10 +38,13 @@ type DSN struct {
 	// User and Password are basic auth — from the parameters or the URL's
 	// userinfo.
 	User, Password string
-	// Key is the API key, sent in the header (default) or the query
-	// parameter KeyName.
+	// Key is the API key, sent in the header (default), the query parameter
+	// or the path parameter KeyName — in the path only for a key that comes
+	// with the call (the client's proto names the parameter,
+	// credential_path_param).
 	Key, KeyName string
 	KeyInQuery   bool
+	KeyInPath    bool
 
 	// Timeout bounds one attempt; zero = the default.
 	Timeout time.Duration
@@ -142,10 +145,20 @@ func ParseDSN(s string) (*DSN, error) {
 		case "", "header":
 		case "query":
 			d.KeyInQuery = true
+		case "path":
+			d.KeyInPath = true
 		default:
-			return nil, fmt.Errorf("egress DSN: in=%q, want header or query", in)
+			return nil, fmt.Errorf("egress DSN: in=%q, want header, query or path", in)
 		}
-		if d.KeyName = q.Get("key_name"); d.KeyName == "" {
+		d.KeyName = q.Get("key_name")
+		switch {
+		case d.KeyInPath && d.KeyName == "":
+			return nil, fmt.Errorf("egress DSN: in=path needs key_name= (the path parameter the key fills, as the client's proto names it)")
+		case d.KeyInPath && !d.PerCall:
+			// A fixed key in the path is a path, not a credential: write the
+			// base URL with it, or take it with the call.
+			return nil, fmt.Errorf("egress DSN: in=path is for a key that comes with the call (key=per_call)")
+		case d.KeyName == "":
 			d.KeyName = "X-API-Key"
 		}
 	case AuthOAuth2CC:
