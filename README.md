@@ -98,6 +98,11 @@ minor line works together: an SDK `0.1.x` with a w17ctl and plugins `0.1.y`. A
 fix is a patch release; a new feature or an incompatible change goes out as
 release candidates of the next minor (`0.2.0-rc.N`).
 
+`scripts/tag-release.sh <version> [commit]` tags a release in all four
+languages and pushes the tags one at a time: GitHub starts no workflow for a
+push of more than three tags, so pushing them together leaves the SDK images
+unbuilt.
+
 The Go module declares the Go release line it needs as its first release
 (`go 1.27.0`, from `go.version`): any patch of the line builds it.
 `scripts/go-bump.sh <line>` moves the repository to another line, and
