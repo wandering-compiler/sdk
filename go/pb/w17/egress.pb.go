@@ -251,9 +251,18 @@ type EgressClient struct {
 	// SMTP server or a transactional-mail API instead of a base URL. It has
 	// no OpenAPI document and no per-call credential or destination.
 	// `w17ctl client generate --mail`.
-	Mail          bool `protobuf:"varint,9,opt,name=mail,proto3" json:"mail,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Mail bool `protobuf:"varint,9,opt,name=mail,proto3" json:"mail,omitempty"`
+	// The per-call credential travels in the URL PATH, as this path
+	// parameter: an upstream that takes a customer's token only there (Fio:
+	// `/v1/rest/last/{token}/transactions.json`). The requests carry no field
+	// for it — the runtime fills `{<name>}` from the call's credential
+	// (`egress.APIKey(tok)`), and spans, errors and logs never show it. The
+	// DSN says the same: `auth=api_key&key=per_call&in=path&key_name=<name>`;
+	// one that does not is refused at boot. Implies per_call_credential.
+	// `w17ctl client generate --per-call-credential-in-path <name>`.
+	CredentialPathParam string `protobuf:"bytes,10,opt,name=credential_path_param,json=credentialPathParam,proto3" json:"credential_path_param,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *EgressClient) Reset() {
@@ -347,6 +356,13 @@ func (x *EgressClient) GetMail() bool {
 		return x.Mail
 	}
 	return false
+}
+
+func (x *EgressClient) GetCredentialPathParam() string {
+	if x != nil {
+		return x.CredentialPathParam
+	}
+	return ""
 }
 
 // EgressCall — one HTTP operation.
@@ -771,7 +787,7 @@ var File_w17_egress_proto protoreflect.FileDescriptor
 
 const file_w17_egress_proto_rawDesc = "" +
 	"\n" +
-	"\x10w17/egress.proto\x12\x03w17\x1a google/protobuf/descriptor.proto\"\xba\x02\n" +
+	"\x10w17/egress.proto\x12\x03w17\x1a google/protobuf/descriptor.proto\"\xee\x02\n" +
 	"\fEgressClient\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12\x1f\n" +
@@ -783,7 +799,9 @@ const file_w17_egress_proto_rawDesc = "" +
 	"\fsoap_version\x18\x06 \x01(\tR\vsoapVersion\x12.\n" +
 	"\x13per_call_credential\x18\a \x01(\bR\x11perCallCredential\x120\n" +
 	"\x14per_call_destination\x18\b \x01(\bR\x12perCallDestination\x12\x12\n" +
-	"\x04mail\x18\t \x01(\bR\x04mail\"\xab\x03\n" +
+	"\x04mail\x18\t \x01(\bR\x04mail\x122\n" +
+	"\x15credential_path_param\x18\n" +
+	" \x01(\tR\x13credentialPathParam\"\xab\x03\n" +
 	"\n" +
 	"EgressCall\x12\x16\n" +
 	"\x06method\x18\x01 \x01(\tR\x06method\x12\x12\n" +

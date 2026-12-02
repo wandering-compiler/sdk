@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -428,13 +429,30 @@ func transportText(err error) string {
 // target is the request URL: the DSN's base, the path template filled in,
 // the query.
 func (c *caller) target(call *w17pb.EgressCall, req *wire.Request, cv callEnv) (*url.URL, error) {
-	path, err := fillPath(call.GetPath(), req.Path)
+	params := req.Path
+	if c.dsn.KeyInPath {
+		// The credential fills its path parameter; the request has no field
+		// for it. One that names it anyway would put the key in a field —
+		// and an operation whose path lacks it would go without the key.
+		if _, ok := params[c.dsn.KeyName]; ok {
+			return nil, errors.New("path parameter " + strconv.Quote(c.dsn.KeyName) + " is the credential's; the request must not set it")
+		}
+		if !strings.Contains(call.GetPath(), "{"+c.dsn.KeyName+"}") {
+			return nil, errors.New("the operation's path has no {" + c.dsn.KeyName + "} for the credential")
+		}
+		params = maps.Clone(params)
+		if params == nil {
+			params = map[string]string{}
+		}
+		params[c.dsn.KeyName] = cv.key
+	}
+	path, err := fillPath(call.GetPath(), params)
 	if err != nil {
 		return nil, err
 	}
 	u := *cv.base
 	u.Path = cv.base.Path + path
-	u.RawPath = cv.base.EscapedPath() + escapedPath(call.GetPath(), req.Path)
+	u.RawPath = cv.base.EscapedPath() + escapedPath(call.GetPath(), params)
 	// An operation at `/` of a per-call destination is the destination
 	// itself. Appended, it turned a registered `…/hooks/shop` into
 	// `…/hooks/shop/`, which many servers answer with 404 or a redirect the

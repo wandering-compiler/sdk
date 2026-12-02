@@ -5418,9 +5418,15 @@ type GenerateEgressClientRequest struct {
 	// A mail client ((w17.egress_client).mail, w17/mail.proto): `client
 	// generate --mail`. It has no document — source, document, imports and
 	// the selectors stay empty — and its one method is Send.
-	Mail          bool `protobuf:"varint,11,opt,name=mail,proto3" json:"mail,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Mail bool `protobuf:"varint,11,opt,name=mail,proto3" json:"mail,omitempty"`
+	// The per-call credential travels in this path parameter
+	// ((w17.egress_client).credential_path_param): `client generate
+	// --per-call-credential-in-path <name>`, recorded in client.yaml. The
+	// operations' requests leave the parameter out. Implies
+	// per_call_credential.
+	CredentialPathParam string `protobuf:"bytes,12,opt,name=credential_path_param,json=credentialPathParam,proto3" json:"credential_path_param,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *GenerateEgressClientRequest) Reset() {
@@ -5528,6 +5534,13 @@ func (x *GenerateEgressClientRequest) GetMail() bool {
 		return x.Mail
 	}
 	return false
+}
+
+func (x *GenerateEgressClientRequest) GetCredentialPathParam() string {
+	if x != nil {
+		return x.CredentialPathParam
+	}
+	return ""
 }
 
 // GenerateEgressClientResponse — the signed client.
@@ -13274,7 +13287,7 @@ const file_w17compiler_codegen_proto_rawDesc = "" +
 	"\x05prior\x18\x03 \x01(\fR\x05prior\x12\x1a\n" +
 	"\bunsigned\x18\x04 \x01(\fR\bunsigned\"-\n" +
 	"\x13SignAclLockResponse\x12\x16\n" +
-	"\x06signed\x18\x01 \x01(\fR\x06signed\"\xe2\x03\n" +
+	"\x06signed\x18\x01 \x01(\fR\x06signed\"\x96\x04\n" +
 	"\x1bGenerateEgressClientRequest\x12\x12\n" +
 	"\x04lock\x18\x01 \x01(\fR\x04lock\x12\x16\n" +
 	"\x06source\x18\x02 \x01(\tR\x06source\x12\x12\n" +
@@ -13291,7 +13304,8 @@ const file_w17compiler_codegen_proto_rawDesc = "" +
 	"\x13per_call_credential\x18\t \x01(\bR\x11perCallCredential\x120\n" +
 	"\x14per_call_destination\x18\n" +
 	" \x01(\bR\x12perCallDestination\x12\x12\n" +
-	"\x04mail\x18\v \x01(\bR\x04mail\x1a:\n" +
+	"\x04mail\x18\v \x01(\bR\x04mail\x122\n" +
+	"\x15credential_path_param\x18\f \x01(\tR\x13credentialPathParam\x1a:\n" +
 	"\fImportsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\fR\x05value:\x028\x01\"\xd1\x02\n" +

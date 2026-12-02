@@ -221,6 +221,12 @@ func matchesClient(svc protoreflect.ServiceDescriptor, dsn *DSN) error {
 	case !perCall && dsn.PerCall:
 		return fmt.Errorf("the DSN says the credential comes with the call (per_call), but the client does not take one — regenerate it with --per-call-credential, or put the credential in the DSN")
 	}
+	switch inPath := c.GetCredentialPathParam(); {
+	case inPath != "" && !(dsn.Auth == AuthAPIKey && dsn.KeyInPath && dsn.KeyName == inPath):
+		return fmt.Errorf("the client takes its credential in the path parameter {%s}; its DSN must say auth=api_key&key=per_call&in=path&key_name=%s", inPath, inPath)
+	case inPath == "" && dsn.KeyInPath:
+		return fmt.Errorf("the DSN puts the key in the path (in=path), but the client does not take it there — regenerate it with --per-call-credential-in-path %s", dsn.KeyName)
+	}
 	switch dyn := c.GetPerCallDestination(); {
 	case dyn && !dsn.Dynamic:
 		return fmt.Errorf("the client takes its destination with each call; its DSN must be a policy, `dynamic?…`, not an address")
