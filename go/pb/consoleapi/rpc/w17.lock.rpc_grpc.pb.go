@@ -3576,6 +3576,7 @@ const (
 	EnvironmentSecrets_ListSecretKeys_FullMethodName          = "/w17lock.console.rpc.EnvironmentSecrets/ListSecretKeys"
 	EnvironmentSecrets_SetSealedSecrets_FullMethodName        = "/w17lock.console.rpc.EnvironmentSecrets/SetSealedSecrets"
 	EnvironmentSecrets_UnsetSecret_FullMethodName             = "/w17lock.console.rpc.EnvironmentSecrets/UnsetSecret"
+	EnvironmentSecrets_SetPlainValues_FullMethodName          = "/w17lock.console.rpc.EnvironmentSecrets/SetPlainValues"
 	EnvironmentSecrets_ListSecretFetchGrants_FullMethodName   = "/w17lock.console.rpc.EnvironmentSecrets/ListSecretFetchGrants"
 	EnvironmentSecrets_FetchEnvironmentSecrets_FullMethodName = "/w17lock.console.rpc.EnvironmentSecrets/FetchEnvironmentSecrets"
 	EnvironmentSecrets_OpenSecretWriteGrant_FullMethodName    = "/w17lock.console.rpc.EnvironmentSecrets/OpenSecretWriteGrant"
@@ -3592,6 +3593,11 @@ type EnvironmentSecretsClient interface {
 	// UnsetSecret — remove one value; it is no longer listed or fetched.
 	// Unsetting a key that is not set is no error.
 	UnsetSecret(ctx context.Context, in *secrets.UnsetSecretReq, opts ...grpc.CallOption) (*secrets.UnsetSecretResp, error)
+	// SetPlainValues — environment variables (a domain, a port, a flag; listed
+	// back with their values), set under the caller's project access as
+	// UnsetSecret is: no write code, no step-up. A key that holds a SECRET is
+	// refused — a secret changes only with a write code. Recorded with who.
+	SetPlainValues(ctx context.Context, in *secrets.SetPlainValuesReq, opts ...grpc.CallOption) (*secrets.SetPlainValuesResp, error)
 	// ListSecretFetchGrants — which machine accounts may fetch which
 	// environment of the project (BrowserSecretsService gives and takes them).
 	ListSecretFetchGrants(ctx context.Context, in *secrets.ListSecretFetchGrantsReq, opts ...grpc.CallOption) (*secrets.ListSecretFetchGrantsResp, error)
@@ -3648,6 +3654,16 @@ func (c *environmentSecretsClient) UnsetSecret(ctx context.Context, in *secrets.
 	return out, nil
 }
 
+func (c *environmentSecretsClient) SetPlainValues(ctx context.Context, in *secrets.SetPlainValuesReq, opts ...grpc.CallOption) (*secrets.SetPlainValuesResp, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(secrets.SetPlainValuesResp)
+	err := c.cc.Invoke(ctx, EnvironmentSecrets_SetPlainValues_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *environmentSecretsClient) ListSecretFetchGrants(ctx context.Context, in *secrets.ListSecretFetchGrantsReq, opts ...grpc.CallOption) (*secrets.ListSecretFetchGrantsResp, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(secrets.ListSecretFetchGrantsResp)
@@ -3698,6 +3714,11 @@ type EnvironmentSecretsServer interface {
 	// UnsetSecret — remove one value; it is no longer listed or fetched.
 	// Unsetting a key that is not set is no error.
 	UnsetSecret(context.Context, *secrets.UnsetSecretReq) (*secrets.UnsetSecretResp, error)
+	// SetPlainValues — environment variables (a domain, a port, a flag; listed
+	// back with their values), set under the caller's project access as
+	// UnsetSecret is: no write code, no step-up. A key that holds a SECRET is
+	// refused — a secret changes only with a write code. Recorded with who.
+	SetPlainValues(context.Context, *secrets.SetPlainValuesReq) (*secrets.SetPlainValuesResp, error)
 	// ListSecretFetchGrants — which machine accounts may fetch which
 	// environment of the project (BrowserSecretsService gives and takes them).
 	ListSecretFetchGrants(context.Context, *secrets.ListSecretFetchGrantsReq) (*secrets.ListSecretFetchGrantsResp, error)
@@ -3732,6 +3753,9 @@ func (UnimplementedEnvironmentSecretsServer) SetSealedSecrets(context.Context, *
 }
 func (UnimplementedEnvironmentSecretsServer) UnsetSecret(context.Context, *secrets.UnsetSecretReq) (*secrets.UnsetSecretResp, error) {
 	return nil, status.Error(codes.Unimplemented, "method UnsetSecret not implemented")
+}
+func (UnimplementedEnvironmentSecretsServer) SetPlainValues(context.Context, *secrets.SetPlainValuesReq) (*secrets.SetPlainValuesResp, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetPlainValues not implemented")
 }
 func (UnimplementedEnvironmentSecretsServer) ListSecretFetchGrants(context.Context, *secrets.ListSecretFetchGrantsReq) (*secrets.ListSecretFetchGrantsResp, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListSecretFetchGrants not implemented")
@@ -3816,6 +3840,24 @@ func _EnvironmentSecrets_UnsetSecret_Handler(srv interface{}, ctx context.Contex
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(EnvironmentSecretsServer).UnsetSecret(ctx, req.(*secrets.UnsetSecretReq))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _EnvironmentSecrets_SetPlainValues_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(secrets.SetPlainValuesReq)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(EnvironmentSecretsServer).SetPlainValues(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: EnvironmentSecrets_SetPlainValues_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(EnvironmentSecretsServer).SetPlainValues(ctx, req.(*secrets.SetPlainValuesReq))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -3910,6 +3952,10 @@ var EnvironmentSecrets_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "UnsetSecret",
 			Handler:    _EnvironmentSecrets_UnsetSecret_Handler,
+		},
+		{
+			MethodName: "SetPlainValues",
+			Handler:    _EnvironmentSecrets_SetPlainValues_Handler,
 		},
 		{
 			MethodName: "ListSecretFetchGrants",
