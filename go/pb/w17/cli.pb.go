@@ -58,7 +58,8 @@ type Cli struct {
 	// next tick is due is not started again. With the auth plugin's
 	// organizations, the command runs once per live organization, with that
 	// organization's whole range; without them, once. A positional argument
-	// has no value on a schedule, so a scheduled command binds none.
+	// has no value on a schedule, so a scheduled command binds none; its
+	// flags come from schedule.args.
 	Schedule      *CliSchedule `protobuf:"bytes,2,opt,name=schedule,proto3" json:"schedule,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -120,7 +121,11 @@ type CliSchedule struct {
 	Timezone string `protobuf:"bytes,2,opt,name=timezone,proto3" json:"timezone,omitempty"`
 	// timeout — how long one run may take, a Go duration ("10m", "6h");
 	// then it is stopped. Empty = 24h.
-	Timeout       string `protobuf:"bytes,3,opt,name=timeout,proto3" json:"timeout,omitempty"`
+	Timeout string `protobuf:"bytes,3,opt,name=timeout,proto3" json:"timeout,omitempty"`
+	// args — the flags each run passes, after the command
+	// (["--limit", "100"], or ["--limit=100"]); a flag left out keeps
+	// its zero value. Every --name must be one of the command's flags.
+	Args          []string `protobuf:"bytes,4,rep,name=args,proto3" json:"args,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -174,6 +179,13 @@ func (x *CliSchedule) GetTimeout() string {
 		return x.Timeout
 	}
 	return ""
+}
+
+func (x *CliSchedule) GetArgs() []string {
+	if x != nil {
+		return x.Args
+	}
+	return nil
 }
 
 // CliApi declares the CLI surface — the binary-level metadata for
@@ -301,11 +313,12 @@ const file_w17_cli_proto_rawDesc = "" +
 	"\rw17/cli.proto\x12\x03w17\x1a google/protobuf/descriptor.proto\"M\n" +
 	"\x03Cli\x12\x18\n" +
 	"\acommand\x18\x01 \x01(\tR\acommand\x12,\n" +
-	"\bschedule\x18\x02 \x01(\v2\x10.w17.CliScheduleR\bschedule\"W\n" +
+	"\bschedule\x18\x02 \x01(\v2\x10.w17.CliScheduleR\bschedule\"k\n" +
 	"\vCliSchedule\x12\x12\n" +
 	"\x04cron\x18\x01 \x01(\tR\x04cron\x12\x1a\n" +
 	"\btimezone\x18\x02 \x01(\tR\btimezone\x12\x18\n" +
-	"\atimeout\x18\x03 \x01(\tR\atimeout\"X\n" +
+	"\atimeout\x18\x03 \x01(\tR\atimeout\x12\x12\n" +
+	"\x04args\x18\x04 \x03(\tR\x04args\"X\n" +
 	"\x06CliApi\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\tR\aversion\x12 \n" +

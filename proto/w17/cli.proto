@@ -107,7 +107,8 @@ message Cli {
   // next tick is due is not started again. With the auth plugin's
   // organizations, the command runs once per live organization, with that
   // organization's whole range; without them, once. A positional argument
-  // has no value on a schedule, so a scheduled command binds none.
+  // has no value on a schedule, so a scheduled command binds none; its
+  // flags come from schedule.args.
   CliSchedule schedule = 2;
 }
 
@@ -123,6 +124,10 @@ message CliSchedule {
   // timeout — how long one run may take, a Go duration ("10m", "6h");
   // then it is stopped. Empty = 24h.
   string timeout = 3;
+  // args — the flags each run passes, after the command
+  // (["--limit", "100"], or ["--limit=100"]); a flag left out keeps
+  // its zero value. Every --name must be one of the command's flags.
+  repeated string args = 4;
 }
 
 // CliApi declares the CLI surface — the binary-level metadata for
