@@ -51,8 +51,9 @@ type Cli struct {
 	Command string `protobuf:"bytes,1,opt,name=command,proto3" json:"command,omitempty"`
 	// schedule — run this command on a schedule in every deployed
 	// environment (a nightly import, a reminder sweep, offers that expire).
-	// The generated deployment runs `<domain>-cli <command>` as a job of the
-	// gateway / server bundle's image, once per tick for the whole
+	// The generated deployment runs it as a job of the image of the bundle
+	// that carries the CLI (`<binary> cli --each-organization <command>`),
+	// once per tick for the whole
 	// environment (never once per replica), and a run still going when the
 	// next tick is due is not started again. With the auth plugin's
 	// organizations, the command runs once per live organization, with that
