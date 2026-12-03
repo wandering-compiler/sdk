@@ -143,6 +143,173 @@ func (*UnsetSecretResp) Descriptor() ([]byte, []int) {
 	return file_domains_console_secrets_secrets_proto_rawDescGZIP(), []int{1}
 }
 
+// SetPlainValues: environment variables (listed back with their values) set
+// under the caller's project access, without a write code. A key holding a
+// secret is refused.
+type SetPlainValuesReq struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ProjectId     string                 `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	Environment   string                 `protobuf:"bytes,2,opt,name=environment,proto3" json:"environment,omitempty"`
+	Values        []*PlainValue          `protobuf:"bytes,3,rep,name=values,proto3" json:"values,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetPlainValuesReq) Reset() {
+	*x = SetPlainValuesReq{}
+	mi := &file_domains_console_secrets_secrets_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetPlainValuesReq) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetPlainValuesReq) ProtoMessage() {}
+
+func (x *SetPlainValuesReq) ProtoReflect() protoreflect.Message {
+	mi := &file_domains_console_secrets_secrets_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetPlainValuesReq.ProtoReflect.Descriptor instead.
+func (*SetPlainValuesReq) Descriptor() ([]byte, []int) {
+	return file_domains_console_secrets_secrets_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *SetPlainValuesReq) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+func (x *SetPlainValuesReq) GetEnvironment() string {
+	if x != nil {
+		return x.Environment
+	}
+	return ""
+}
+
+func (x *SetPlainValuesReq) GetValues() []*PlainValue {
+	if x != nil {
+		return x.Values
+	}
+	return nil
+}
+
+type PlainValue struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Service       string                 `protobuf:"bytes,1,opt,name=service,proto3" json:"service,omitempty"`
+	Key           string                 `protobuf:"bytes,2,opt,name=key,proto3" json:"key,omitempty"`
+	Value         string                 `protobuf:"bytes,3,opt,name=value,proto3" json:"value,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PlainValue) Reset() {
+	*x = PlainValue{}
+	mi := &file_domains_console_secrets_secrets_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PlainValue) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PlainValue) ProtoMessage() {}
+
+func (x *PlainValue) ProtoReflect() protoreflect.Message {
+	mi := &file_domains_console_secrets_secrets_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PlainValue.ProtoReflect.Descriptor instead.
+func (*PlainValue) Descriptor() ([]byte, []int) {
+	return file_domains_console_secrets_secrets_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *PlainValue) GetService() string {
+	if x != nil {
+		return x.Service
+	}
+	return ""
+}
+
+func (x *PlainValue) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *PlainValue) GetValue() string {
+	if x != nil {
+		return x.Value
+	}
+	return ""
+}
+
+type SetPlainValuesResp struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Count         int32                  `protobuf:"varint,1,opt,name=count,proto3" json:"count,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetPlainValuesResp) Reset() {
+	*x = SetPlainValuesResp{}
+	mi := &file_domains_console_secrets_secrets_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetPlainValuesResp) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetPlainValuesResp) ProtoMessage() {}
+
+func (x *SetPlainValuesResp) ProtoReflect() protoreflect.Message {
+	mi := &file_domains_console_secrets_secrets_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetPlainValuesResp.ProtoReflect.Descriptor instead.
+func (*SetPlainValuesResp) Descriptor() ([]byte, []int) {
+	return file_domains_console_secrets_secrets_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *SetPlainValuesResp) GetCount() int32 {
+	if x != nil {
+		return x.Count
+	}
+	return 0
+}
+
 type ListSecretKeysReq struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	ProjectId     string                 `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
@@ -153,7 +320,7 @@ type ListSecretKeysReq struct {
 
 func (x *ListSecretKeysReq) Reset() {
 	*x = ListSecretKeysReq{}
-	mi := &file_domains_console_secrets_secrets_proto_msgTypes[2]
+	mi := &file_domains_console_secrets_secrets_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -165,7 +332,7 @@ func (x *ListSecretKeysReq) String() string {
 func (*ListSecretKeysReq) ProtoMessage() {}
 
 func (x *ListSecretKeysReq) ProtoReflect() protoreflect.Message {
-	mi := &file_domains_console_secrets_secrets_proto_msgTypes[2]
+	mi := &file_domains_console_secrets_secrets_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -178,7 +345,7 @@ func (x *ListSecretKeysReq) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListSecretKeysReq.ProtoReflect.Descriptor instead.
 func (*ListSecretKeysReq) Descriptor() ([]byte, []int) {
-	return file_domains_console_secrets_secrets_proto_rawDescGZIP(), []int{2}
+	return file_domains_console_secrets_secrets_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *ListSecretKeysReq) GetProjectId() string {
@@ -204,7 +371,7 @@ type ListSecretKeysResp struct {
 
 func (x *ListSecretKeysResp) Reset() {
 	*x = ListSecretKeysResp{}
-	mi := &file_domains_console_secrets_secrets_proto_msgTypes[3]
+	mi := &file_domains_console_secrets_secrets_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -216,7 +383,7 @@ func (x *ListSecretKeysResp) String() string {
 func (*ListSecretKeysResp) ProtoMessage() {}
 
 func (x *ListSecretKeysResp) ProtoReflect() protoreflect.Message {
-	mi := &file_domains_console_secrets_secrets_proto_msgTypes[3]
+	mi := &file_domains_console_secrets_secrets_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -229,7 +396,7 @@ func (x *ListSecretKeysResp) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListSecretKeysResp.ProtoReflect.Descriptor instead.
 func (*ListSecretKeysResp) Descriptor() ([]byte, []int) {
-	return file_domains_console_secrets_secrets_proto_rawDescGZIP(), []int{3}
+	return file_domains_console_secrets_secrets_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *ListSecretKeysResp) GetKeys() []*SecretKey {
@@ -262,7 +429,7 @@ type SecretKey struct {
 
 func (x *SecretKey) Reset() {
 	*x = SecretKey{}
-	mi := &file_domains_console_secrets_secrets_proto_msgTypes[4]
+	mi := &file_domains_console_secrets_secrets_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -274,7 +441,7 @@ func (x *SecretKey) String() string {
 func (*SecretKey) ProtoMessage() {}
 
 func (x *SecretKey) ProtoReflect() protoreflect.Message {
-	mi := &file_domains_console_secrets_secrets_proto_msgTypes[4]
+	mi := &file_domains_console_secrets_secrets_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -287,7 +454,7 @@ func (x *SecretKey) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SecretKey.ProtoReflect.Descriptor instead.
 func (*SecretKey) Descriptor() ([]byte, []int) {
-	return file_domains_console_secrets_secrets_proto_rawDescGZIP(), []int{4}
+	return file_domains_console_secrets_secrets_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *SecretKey) GetService() string {
@@ -351,7 +518,7 @@ type FetchEnvironmentSecretsReq struct {
 
 func (x *FetchEnvironmentSecretsReq) Reset() {
 	*x = FetchEnvironmentSecretsReq{}
-	mi := &file_domains_console_secrets_secrets_proto_msgTypes[5]
+	mi := &file_domains_console_secrets_secrets_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -363,7 +530,7 @@ func (x *FetchEnvironmentSecretsReq) String() string {
 func (*FetchEnvironmentSecretsReq) ProtoMessage() {}
 
 func (x *FetchEnvironmentSecretsReq) ProtoReflect() protoreflect.Message {
-	mi := &file_domains_console_secrets_secrets_proto_msgTypes[5]
+	mi := &file_domains_console_secrets_secrets_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -376,7 +543,7 @@ func (x *FetchEnvironmentSecretsReq) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FetchEnvironmentSecretsReq.ProtoReflect.Descriptor instead.
 func (*FetchEnvironmentSecretsReq) Descriptor() ([]byte, []int) {
-	return file_domains_console_secrets_secrets_proto_rawDescGZIP(), []int{5}
+	return file_domains_console_secrets_secrets_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *FetchEnvironmentSecretsReq) GetProjectId() string {
@@ -409,7 +576,7 @@ type FetchEnvironmentSecretsResp struct {
 
 func (x *FetchEnvironmentSecretsResp) Reset() {
 	*x = FetchEnvironmentSecretsResp{}
-	mi := &file_domains_console_secrets_secrets_proto_msgTypes[6]
+	mi := &file_domains_console_secrets_secrets_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -421,7 +588,7 @@ func (x *FetchEnvironmentSecretsResp) String() string {
 func (*FetchEnvironmentSecretsResp) ProtoMessage() {}
 
 func (x *FetchEnvironmentSecretsResp) ProtoReflect() protoreflect.Message {
-	mi := &file_domains_console_secrets_secrets_proto_msgTypes[6]
+	mi := &file_domains_console_secrets_secrets_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -434,7 +601,7 @@ func (x *FetchEnvironmentSecretsResp) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FetchEnvironmentSecretsResp.ProtoReflect.Descriptor instead.
 func (*FetchEnvironmentSecretsResp) Descriptor() ([]byte, []int) {
-	return file_domains_console_secrets_secrets_proto_rawDescGZIP(), []int{6}
+	return file_domains_console_secrets_secrets_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *FetchEnvironmentSecretsResp) GetServices() []*ServiceSecrets {
@@ -455,7 +622,7 @@ type ServiceSecrets struct {
 
 func (x *ServiceSecrets) Reset() {
 	*x = ServiceSecrets{}
-	mi := &file_domains_console_secrets_secrets_proto_msgTypes[7]
+	mi := &file_domains_console_secrets_secrets_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -467,7 +634,7 @@ func (x *ServiceSecrets) String() string {
 func (*ServiceSecrets) ProtoMessage() {}
 
 func (x *ServiceSecrets) ProtoReflect() protoreflect.Message {
-	mi := &file_domains_console_secrets_secrets_proto_msgTypes[7]
+	mi := &file_domains_console_secrets_secrets_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -480,7 +647,7 @@ func (x *ServiceSecrets) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ServiceSecrets.ProtoReflect.Descriptor instead.
 func (*ServiceSecrets) Descriptor() ([]byte, []int) {
-	return file_domains_console_secrets_secrets_proto_rawDescGZIP(), []int{7}
+	return file_domains_console_secrets_secrets_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *ServiceSecrets) GetService() string {
@@ -507,7 +674,7 @@ type SecretValue struct {
 
 func (x *SecretValue) Reset() {
 	*x = SecretValue{}
-	mi := &file_domains_console_secrets_secrets_proto_msgTypes[8]
+	mi := &file_domains_console_secrets_secrets_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -519,7 +686,7 @@ func (x *SecretValue) String() string {
 func (*SecretValue) ProtoMessage() {}
 
 func (x *SecretValue) ProtoReflect() protoreflect.Message {
-	mi := &file_domains_console_secrets_secrets_proto_msgTypes[8]
+	mi := &file_domains_console_secrets_secrets_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -532,7 +699,7 @@ func (x *SecretValue) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SecretValue.ProtoReflect.Descriptor instead.
 func (*SecretValue) Descriptor() ([]byte, []int) {
-	return file_domains_console_secrets_secrets_proto_rawDescGZIP(), []int{8}
+	return file_domains_console_secrets_secrets_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *SecretValue) GetKey() string {
@@ -564,7 +731,7 @@ type OpenSecretWriteGrantReq struct {
 
 func (x *OpenSecretWriteGrantReq) Reset() {
 	*x = OpenSecretWriteGrantReq{}
-	mi := &file_domains_console_secrets_secrets_proto_msgTypes[9]
+	mi := &file_domains_console_secrets_secrets_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -576,7 +743,7 @@ func (x *OpenSecretWriteGrantReq) String() string {
 func (*OpenSecretWriteGrantReq) ProtoMessage() {}
 
 func (x *OpenSecretWriteGrantReq) ProtoReflect() protoreflect.Message {
-	mi := &file_domains_console_secrets_secrets_proto_msgTypes[9]
+	mi := &file_domains_console_secrets_secrets_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -589,7 +756,7 @@ func (x *OpenSecretWriteGrantReq) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OpenSecretWriteGrantReq.ProtoReflect.Descriptor instead.
 func (*OpenSecretWriteGrantReq) Descriptor() ([]byte, []int) {
-	return file_domains_console_secrets_secrets_proto_rawDescGZIP(), []int{9}
+	return file_domains_console_secrets_secrets_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *OpenSecretWriteGrantReq) GetProjectId() string {
@@ -625,7 +792,7 @@ type OpenSecretWriteGrantResp struct {
 
 func (x *OpenSecretWriteGrantResp) Reset() {
 	*x = OpenSecretWriteGrantResp{}
-	mi := &file_domains_console_secrets_secrets_proto_msgTypes[10]
+	mi := &file_domains_console_secrets_secrets_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -637,7 +804,7 @@ func (x *OpenSecretWriteGrantResp) String() string {
 func (*OpenSecretWriteGrantResp) ProtoMessage() {}
 
 func (x *OpenSecretWriteGrantResp) ProtoReflect() protoreflect.Message {
-	mi := &file_domains_console_secrets_secrets_proto_msgTypes[10]
+	mi := &file_domains_console_secrets_secrets_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -650,7 +817,7 @@ func (x *OpenSecretWriteGrantResp) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OpenSecretWriteGrantResp.ProtoReflect.Descriptor instead.
 func (*OpenSecretWriteGrantResp) Descriptor() ([]byte, []int) {
-	return file_domains_console_secrets_secrets_proto_rawDescGZIP(), []int{10}
+	return file_domains_console_secrets_secrets_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *OpenSecretWriteGrantResp) GetGrantId() string {
@@ -687,7 +854,7 @@ type SetSealedSecretsReq struct {
 
 func (x *SetSealedSecretsReq) Reset() {
 	*x = SetSealedSecretsReq{}
-	mi := &file_domains_console_secrets_secrets_proto_msgTypes[11]
+	mi := &file_domains_console_secrets_secrets_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -699,7 +866,7 @@ func (x *SetSealedSecretsReq) String() string {
 func (*SetSealedSecretsReq) ProtoMessage() {}
 
 func (x *SetSealedSecretsReq) ProtoReflect() protoreflect.Message {
-	mi := &file_domains_console_secrets_secrets_proto_msgTypes[11]
+	mi := &file_domains_console_secrets_secrets_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -712,7 +879,7 @@ func (x *SetSealedSecretsReq) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetSealedSecretsReq.ProtoReflect.Descriptor instead.
 func (*SetSealedSecretsReq) Descriptor() ([]byte, []int) {
-	return file_domains_console_secrets_secrets_proto_rawDescGZIP(), []int{11}
+	return file_domains_console_secrets_secrets_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *SetSealedSecretsReq) GetProjectId() string {
@@ -764,7 +931,7 @@ type SealedSecret struct {
 
 func (x *SealedSecret) Reset() {
 	*x = SealedSecret{}
-	mi := &file_domains_console_secrets_secrets_proto_msgTypes[12]
+	mi := &file_domains_console_secrets_secrets_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -776,7 +943,7 @@ func (x *SealedSecret) String() string {
 func (*SealedSecret) ProtoMessage() {}
 
 func (x *SealedSecret) ProtoReflect() protoreflect.Message {
-	mi := &file_domains_console_secrets_secrets_proto_msgTypes[12]
+	mi := &file_domains_console_secrets_secrets_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -789,7 +956,7 @@ func (x *SealedSecret) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SealedSecret.ProtoReflect.Descriptor instead.
 func (*SealedSecret) Descriptor() ([]byte, []int) {
-	return file_domains_console_secrets_secrets_proto_rawDescGZIP(), []int{12}
+	return file_domains_console_secrets_secrets_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *SealedSecret) GetService() string {
@@ -829,7 +996,7 @@ type SetSealedSecretsResp struct {
 
 func (x *SetSealedSecretsResp) Reset() {
 	*x = SetSealedSecretsResp{}
-	mi := &file_domains_console_secrets_secrets_proto_msgTypes[13]
+	mi := &file_domains_console_secrets_secrets_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -841,7 +1008,7 @@ func (x *SetSealedSecretsResp) String() string {
 func (*SetSealedSecretsResp) ProtoMessage() {}
 
 func (x *SetSealedSecretsResp) ProtoReflect() protoreflect.Message {
-	mi := &file_domains_console_secrets_secrets_proto_msgTypes[13]
+	mi := &file_domains_console_secrets_secrets_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -854,7 +1021,7 @@ func (x *SetSealedSecretsResp) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetSealedSecretsResp.ProtoReflect.Descriptor instead.
 func (*SetSealedSecretsResp) Descriptor() ([]byte, []int) {
-	return file_domains_console_secrets_secrets_proto_rawDescGZIP(), []int{13}
+	return file_domains_console_secrets_secrets_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *SetSealedSecretsResp) GetCount() int32 {
@@ -887,7 +1054,7 @@ type ReadSealedSecretsReq struct {
 
 func (x *ReadSealedSecretsReq) Reset() {
 	*x = ReadSealedSecretsReq{}
-	mi := &file_domains_console_secrets_secrets_proto_msgTypes[14]
+	mi := &file_domains_console_secrets_secrets_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -899,7 +1066,7 @@ func (x *ReadSealedSecretsReq) String() string {
 func (*ReadSealedSecretsReq) ProtoMessage() {}
 
 func (x *ReadSealedSecretsReq) ProtoReflect() protoreflect.Message {
-	mi := &file_domains_console_secrets_secrets_proto_msgTypes[14]
+	mi := &file_domains_console_secrets_secrets_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -912,7 +1079,7 @@ func (x *ReadSealedSecretsReq) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadSealedSecretsReq.ProtoReflect.Descriptor instead.
 func (*ReadSealedSecretsReq) Descriptor() ([]byte, []int) {
-	return file_domains_console_secrets_secrets_proto_rawDescGZIP(), []int{14}
+	return file_domains_console_secrets_secrets_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *ReadSealedSecretsReq) GetProjectId() string {
@@ -967,7 +1134,7 @@ type ReadSealedSecretsResp struct {
 
 func (x *ReadSealedSecretsResp) Reset() {
 	*x = ReadSealedSecretsResp{}
-	mi := &file_domains_console_secrets_secrets_proto_msgTypes[15]
+	mi := &file_domains_console_secrets_secrets_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -979,7 +1146,7 @@ func (x *ReadSealedSecretsResp) String() string {
 func (*ReadSealedSecretsResp) ProtoMessage() {}
 
 func (x *ReadSealedSecretsResp) ProtoReflect() protoreflect.Message {
-	mi := &file_domains_console_secrets_secrets_proto_msgTypes[15]
+	mi := &file_domains_console_secrets_secrets_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -992,7 +1159,7 @@ func (x *ReadSealedSecretsResp) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadSealedSecretsResp.ProtoReflect.Descriptor instead.
 func (*ReadSealedSecretsResp) Descriptor() ([]byte, []int) {
-	return file_domains_console_secrets_secrets_proto_rawDescGZIP(), []int{15}
+	return file_domains_console_secrets_secrets_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *ReadSealedSecretsResp) GetGrantId() string {
@@ -1020,7 +1187,7 @@ type ListSecretFetchGrantsReq struct {
 
 func (x *ListSecretFetchGrantsReq) Reset() {
 	*x = ListSecretFetchGrantsReq{}
-	mi := &file_domains_console_secrets_secrets_proto_msgTypes[16]
+	mi := &file_domains_console_secrets_secrets_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1032,7 +1199,7 @@ func (x *ListSecretFetchGrantsReq) String() string {
 func (*ListSecretFetchGrantsReq) ProtoMessage() {}
 
 func (x *ListSecretFetchGrantsReq) ProtoReflect() protoreflect.Message {
-	mi := &file_domains_console_secrets_secrets_proto_msgTypes[16]
+	mi := &file_domains_console_secrets_secrets_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1045,7 +1212,7 @@ func (x *ListSecretFetchGrantsReq) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListSecretFetchGrantsReq.ProtoReflect.Descriptor instead.
 func (*ListSecretFetchGrantsReq) Descriptor() ([]byte, []int) {
-	return file_domains_console_secrets_secrets_proto_rawDescGZIP(), []int{16}
+	return file_domains_console_secrets_secrets_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *ListSecretFetchGrantsReq) GetProjectId() string {
@@ -1064,7 +1231,7 @@ type ListSecretFetchGrantsResp struct {
 
 func (x *ListSecretFetchGrantsResp) Reset() {
 	*x = ListSecretFetchGrantsResp{}
-	mi := &file_domains_console_secrets_secrets_proto_msgTypes[17]
+	mi := &file_domains_console_secrets_secrets_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1076,7 +1243,7 @@ func (x *ListSecretFetchGrantsResp) String() string {
 func (*ListSecretFetchGrantsResp) ProtoMessage() {}
 
 func (x *ListSecretFetchGrantsResp) ProtoReflect() protoreflect.Message {
-	mi := &file_domains_console_secrets_secrets_proto_msgTypes[17]
+	mi := &file_domains_console_secrets_secrets_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1089,7 +1256,7 @@ func (x *ListSecretFetchGrantsResp) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListSecretFetchGrantsResp.ProtoReflect.Descriptor instead.
 func (*ListSecretFetchGrantsResp) Descriptor() ([]byte, []int) {
-	return file_domains_console_secrets_secrets_proto_rawDescGZIP(), []int{17}
+	return file_domains_console_secrets_secrets_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *ListSecretFetchGrantsResp) GetGrants() []*SecretFetchGrantRow {
@@ -1113,7 +1280,7 @@ type SecretFetchGrantRow struct {
 
 func (x *SecretFetchGrantRow) Reset() {
 	*x = SecretFetchGrantRow{}
-	mi := &file_domains_console_secrets_secrets_proto_msgTypes[18]
+	mi := &file_domains_console_secrets_secrets_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1125,7 +1292,7 @@ func (x *SecretFetchGrantRow) String() string {
 func (*SecretFetchGrantRow) ProtoMessage() {}
 
 func (x *SecretFetchGrantRow) ProtoReflect() protoreflect.Message {
-	mi := &file_domains_console_secrets_secrets_proto_msgTypes[18]
+	mi := &file_domains_console_secrets_secrets_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1138,7 +1305,7 @@ func (x *SecretFetchGrantRow) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SecretFetchGrantRow.ProtoReflect.Descriptor instead.
 func (*SecretFetchGrantRow) Descriptor() ([]byte, []int) {
-	return file_domains_console_secrets_secrets_proto_rawDescGZIP(), []int{18}
+	return file_domains_console_secrets_secrets_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *SecretFetchGrantRow) GetEnvironment() string {
@@ -1180,7 +1347,19 @@ const file_domains_console_secrets_secrets_proto_rawDesc = "" +
 	"\venvironment\x18\x02 \x01(\tR\venvironment\x12\x18\n" +
 	"\aservice\x18\x03 \x01(\tR\aservice\x12\x10\n" +
 	"\x03key\x18\x04 \x01(\tR\x03key\"\x11\n" +
-	"\x0fUnsetSecretResp\"T\n" +
+	"\x0fUnsetSecretResp\"\x89\x01\n" +
+	"\x11SetPlainValuesReq\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x01 \x01(\tR\tprojectId\x12 \n" +
+	"\venvironment\x18\x02 \x01(\tR\venvironment\x123\n" +
+	"\x06values\x18\x03 \x03(\v2\x1b.console.secrets.PlainValueR\x06values\"N\n" +
+	"\n" +
+	"PlainValue\x12\x18\n" +
+	"\aservice\x18\x01 \x01(\tR\aservice\x12\x10\n" +
+	"\x03key\x18\x02 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x03 \x01(\tR\x05value\"*\n" +
+	"\x12SetPlainValuesResp\x12\x14\n" +
+	"\x05count\x18\x01 \x01(\x05R\x05count\"T\n" +
 	"\x11ListSecretKeysReq\x12\x1d\n" +
 	"\n" +
 	"project_id\x18\x01 \x01(\tR\tprojectId\x12 \n" +
@@ -1273,44 +1452,48 @@ func file_domains_console_secrets_secrets_proto_rawDescGZIP() []byte {
 	return file_domains_console_secrets_secrets_proto_rawDescData
 }
 
-var file_domains_console_secrets_secrets_proto_msgTypes = make([]protoimpl.MessageInfo, 19)
+var file_domains_console_secrets_secrets_proto_msgTypes = make([]protoimpl.MessageInfo, 22)
 var file_domains_console_secrets_secrets_proto_goTypes = []any{
 	(*UnsetSecretReq)(nil),              // 0: console.secrets.UnsetSecretReq
 	(*UnsetSecretResp)(nil),             // 1: console.secrets.UnsetSecretResp
-	(*ListSecretKeysReq)(nil),           // 2: console.secrets.ListSecretKeysReq
-	(*ListSecretKeysResp)(nil),          // 3: console.secrets.ListSecretKeysResp
-	(*SecretKey)(nil),                   // 4: console.secrets.SecretKey
-	(*FetchEnvironmentSecretsReq)(nil),  // 5: console.secrets.FetchEnvironmentSecretsReq
-	(*FetchEnvironmentSecretsResp)(nil), // 6: console.secrets.FetchEnvironmentSecretsResp
-	(*ServiceSecrets)(nil),              // 7: console.secrets.ServiceSecrets
-	(*SecretValue)(nil),                 // 8: console.secrets.SecretValue
-	(*OpenSecretWriteGrantReq)(nil),     // 9: console.secrets.OpenSecretWriteGrantReq
-	(*OpenSecretWriteGrantResp)(nil),    // 10: console.secrets.OpenSecretWriteGrantResp
-	(*SetSealedSecretsReq)(nil),         // 11: console.secrets.SetSealedSecretsReq
-	(*SealedSecret)(nil),                // 12: console.secrets.SealedSecret
-	(*SetSealedSecretsResp)(nil),        // 13: console.secrets.SetSealedSecretsResp
-	(*ReadSealedSecretsReq)(nil),        // 14: console.secrets.ReadSealedSecretsReq
-	(*ReadSealedSecretsResp)(nil),       // 15: console.secrets.ReadSealedSecretsResp
-	(*ListSecretFetchGrantsReq)(nil),    // 16: console.secrets.ListSecretFetchGrantsReq
-	(*ListSecretFetchGrantsResp)(nil),   // 17: console.secrets.ListSecretFetchGrantsResp
-	(*SecretFetchGrantRow)(nil),         // 18: console.secrets.SecretFetchGrantRow
-	(*timestamppb.Timestamp)(nil),       // 19: google.protobuf.Timestamp
+	(*SetPlainValuesReq)(nil),           // 2: console.secrets.SetPlainValuesReq
+	(*PlainValue)(nil),                  // 3: console.secrets.PlainValue
+	(*SetPlainValuesResp)(nil),          // 4: console.secrets.SetPlainValuesResp
+	(*ListSecretKeysReq)(nil),           // 5: console.secrets.ListSecretKeysReq
+	(*ListSecretKeysResp)(nil),          // 6: console.secrets.ListSecretKeysResp
+	(*SecretKey)(nil),                   // 7: console.secrets.SecretKey
+	(*FetchEnvironmentSecretsReq)(nil),  // 8: console.secrets.FetchEnvironmentSecretsReq
+	(*FetchEnvironmentSecretsResp)(nil), // 9: console.secrets.FetchEnvironmentSecretsResp
+	(*ServiceSecrets)(nil),              // 10: console.secrets.ServiceSecrets
+	(*SecretValue)(nil),                 // 11: console.secrets.SecretValue
+	(*OpenSecretWriteGrantReq)(nil),     // 12: console.secrets.OpenSecretWriteGrantReq
+	(*OpenSecretWriteGrantResp)(nil),    // 13: console.secrets.OpenSecretWriteGrantResp
+	(*SetSealedSecretsReq)(nil),         // 14: console.secrets.SetSealedSecretsReq
+	(*SealedSecret)(nil),                // 15: console.secrets.SealedSecret
+	(*SetSealedSecretsResp)(nil),        // 16: console.secrets.SetSealedSecretsResp
+	(*ReadSealedSecretsReq)(nil),        // 17: console.secrets.ReadSealedSecretsReq
+	(*ReadSealedSecretsResp)(nil),       // 18: console.secrets.ReadSealedSecretsResp
+	(*ListSecretFetchGrantsReq)(nil),    // 19: console.secrets.ListSecretFetchGrantsReq
+	(*ListSecretFetchGrantsResp)(nil),   // 20: console.secrets.ListSecretFetchGrantsResp
+	(*SecretFetchGrantRow)(nil),         // 21: console.secrets.SecretFetchGrantRow
+	(*timestamppb.Timestamp)(nil),       // 22: google.protobuf.Timestamp
 }
 var file_domains_console_secrets_secrets_proto_depIdxs = []int32{
-	4,  // 0: console.secrets.ListSecretKeysResp.keys:type_name -> console.secrets.SecretKey
-	19, // 1: console.secrets.SecretKey.updated_at:type_name -> google.protobuf.Timestamp
-	7,  // 2: console.secrets.FetchEnvironmentSecretsResp.services:type_name -> console.secrets.ServiceSecrets
-	8,  // 3: console.secrets.ServiceSecrets.values:type_name -> console.secrets.SecretValue
-	19, // 4: console.secrets.OpenSecretWriteGrantResp.expires_at:type_name -> google.protobuf.Timestamp
-	12, // 5: console.secrets.SetSealedSecretsReq.values:type_name -> console.secrets.SealedSecret
-	12, // 6: console.secrets.ReadSealedSecretsResp.values:type_name -> console.secrets.SealedSecret
-	18, // 7: console.secrets.ListSecretFetchGrantsResp.grants:type_name -> console.secrets.SecretFetchGrantRow
-	19, // 8: console.secrets.SecretFetchGrantRow.granted_at:type_name -> google.protobuf.Timestamp
-	9,  // [9:9] is the sub-list for method output_type
-	9,  // [9:9] is the sub-list for method input_type
-	9,  // [9:9] is the sub-list for extension type_name
-	9,  // [9:9] is the sub-list for extension extendee
-	0,  // [0:9] is the sub-list for field type_name
+	3,  // 0: console.secrets.SetPlainValuesReq.values:type_name -> console.secrets.PlainValue
+	7,  // 1: console.secrets.ListSecretKeysResp.keys:type_name -> console.secrets.SecretKey
+	22, // 2: console.secrets.SecretKey.updated_at:type_name -> google.protobuf.Timestamp
+	10, // 3: console.secrets.FetchEnvironmentSecretsResp.services:type_name -> console.secrets.ServiceSecrets
+	11, // 4: console.secrets.ServiceSecrets.values:type_name -> console.secrets.SecretValue
+	22, // 5: console.secrets.OpenSecretWriteGrantResp.expires_at:type_name -> google.protobuf.Timestamp
+	15, // 6: console.secrets.SetSealedSecretsReq.values:type_name -> console.secrets.SealedSecret
+	15, // 7: console.secrets.ReadSealedSecretsResp.values:type_name -> console.secrets.SealedSecret
+	21, // 8: console.secrets.ListSecretFetchGrantsResp.grants:type_name -> console.secrets.SecretFetchGrantRow
+	22, // 9: console.secrets.SecretFetchGrantRow.granted_at:type_name -> google.protobuf.Timestamp
+	10, // [10:10] is the sub-list for method output_type
+	10, // [10:10] is the sub-list for method input_type
+	10, // [10:10] is the sub-list for extension type_name
+	10, // [10:10] is the sub-list for extension extendee
+	0,  // [0:10] is the sub-list for field type_name
 }
 
 func init() { file_domains_console_secrets_secrets_proto_init() }
@@ -1324,7 +1507,7 @@ func file_domains_console_secrets_secrets_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_domains_console_secrets_secrets_proto_rawDesc), len(file_domains_console_secrets_secrets_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   19,
+			NumMessages:   22,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
