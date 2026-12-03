@@ -72,6 +72,9 @@ func refusal(ctx context.Context, c codes.Code, operator error) error {
 // request and goes to the non-exception channel.
 func report(ctx context.Context, c codes.Code, err error) {
 	if restgw.IsServerFault(c) {
+		if observx.AlreadyReported(err) {
+			return // reported by the tier that failed, with its cause
+		}
 		observx.ReportError(ctx, err)
 		return
 	}
