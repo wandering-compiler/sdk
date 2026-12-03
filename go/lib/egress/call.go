@@ -244,7 +244,7 @@ func (c *caller) attempts(ctx context.Context, span trace.Span, m *method, in, o
 		default:
 			span.SetAttributes(attribute.Int("http.response.status_code", status))
 			cause = "HTTP " + strconv.Itoa(status)
-			final = httpError(c.client, status, attempt, respBody)
+			final = httpError(c.client, status, attempt, respBody, c.dsn.PerCall)
 			if soap {
 				if f, ok := wire.ParseFault(respBody); ok {
 					// A fault is the service's answer, not a wire failure:
