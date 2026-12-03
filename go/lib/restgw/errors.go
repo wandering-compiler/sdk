@@ -215,6 +215,12 @@ func ClientError(ctx context.Context, err error) (codes.Code, string, []FieldErr
 // describes.
 func reportByCode(ctx context.Context, c codes.Code, err error) {
 	if IsServerFault(c) {
+		// A tier behind the gateway already reported this one, with its
+		// cause (observx.MarkReported): a second exception would be the
+		// same incident again without it.
+		if observx.AlreadyReported(err) {
+			return
+		}
 		observx.ReportError(ctx, err)
 		return
 	}

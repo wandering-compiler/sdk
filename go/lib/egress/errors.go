@@ -36,8 +36,16 @@ const maxErrorBody = 4 << 10
 // codeFor is the gRPC code of an upstream status the call ended on. A code
 // describes the CALLER's situation: a business handler passing the error on
 // hands it to the gateway, which turns PERMISSION_DENIED into a 403 for the
-// end user — and an upstream 401 means our credential is wrong, never theirs.
-func codeFor(httpStatus int) codes.Code {
+// end user.
+//
+// An upstream 401 or 403 is about the credential the call carried, and whose
+// it is decides the code. A client with a credential of its own (in the DSN)
+// is ours: the upstream refusing it is our failure, INTERNAL. A per-call
+// credential is the caller's (a customer's own token), so the refusal is
+// theirs to act on: 401 is INVALID_ARGUMENT (the token they gave is wrong or
+// revoked) and 403 PERMISSION_DENIED (it may not do this). Never
+// UNAUTHENTICATED: to a client that means its own session with us ended.
+func codeFor(httpStatus int, perCall bool) codes.Code {
 	switch {
 	case httpStatus == 400, httpStatus == 422:
 		return codes.InvalidArgument
@@ -45,12 +53,38 @@ func codeFor(httpStatus int) codes.Code {
 		return codes.NotFound
 	case httpStatus == 409:
 		return codes.Aborted
+	case httpStatus == 401 && perCall:
+		return codes.InvalidArgument
+	case httpStatus == 403 && perCall:
+		return codes.PermissionDenied
 	case httpStatus == 401, httpStatus == 403:
 		return codes.Internal
 	case httpStatus == 429, httpStatus >= 500:
 		return codes.Unavailable
 	}
 	return codes.Internal
+}
+
+// UpstreamStatus is the HTTP status the upstream answered when err is an
+// egress call that ended on one, for a handler that decides by it (a 401 from
+// a customer's own token, say) without reading the ErrorInfo itself.
+func UpstreamStatus(err error) (int, bool) {
+	st, ok := status.FromError(err)
+	if !ok || err == nil {
+		return 0, false
+	}
+	for _, d := range st.Details() {
+		info, ok := d.(*errdetails.ErrorInfo)
+		if !ok {
+			continue
+		}
+		if n, found := strings.CutPrefix(info.GetReason(), "UPSTREAM_HTTP_"); found {
+			if code, err := strconv.Atoi(n); err == nil {
+				return code, true
+			}
+		}
+	}
+	return 0, false
 }
 
 // callError is an egress error: a status with a google.rpc.ErrorInfo whose
@@ -66,7 +100,7 @@ func callError(code codes.Code, client, reason, msg string, meta map[string]stri
 	return st.Err()
 }
 
-func httpError(client string, httpStatus, attempts int, body []byte) error {
+func httpError(client string, httpStatus, attempts int, body []byte, perCall bool) error {
 	meta := map[string]string{
 		"http_status": strconv.Itoa(httpStatus),
 		"attempts":    strconv.Itoa(attempts),
@@ -74,7 +108,7 @@ func httpError(client string, httpStatus, attempts int, body []byte) error {
 	if len(body) > 0 {
 		meta["body"] = truncate(body, maxErrorBody)
 	}
-	return callError(codeFor(httpStatus), client, "UPSTREAM_HTTP_"+strconv.Itoa(httpStatus),
+	return callError(codeFor(httpStatus, perCall), client, "UPSTREAM_HTTP_"+strconv.Itoa(httpStatus),
 		"upstream answered HTTP "+strconv.Itoa(httpStatus), meta)
 }
 

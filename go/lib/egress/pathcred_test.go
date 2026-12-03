@@ -159,3 +159,46 @@ func TestPerCallCredential_InThePathMustMatchTheDSN(t *testing.T) {
 		}
 	}
 }
+
+// A per-call credential is the caller's: the upstream refusing it is theirs to
+// act on, not our failure. 401 answers INVALID_ARGUMENT and 403
+// PERMISSION_DENIED, never UNAUTHENTICATED (to a client, its own session with
+// us). The reason keeps the upstream's status, which UpstreamStatus reads. A
+// client with its own credential still codes them INTERNAL
+// (TestCall_ErrorMapping).
+func TestPerCallCredential_RefusedIsTheCallers(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		want   codes.Code
+	}{
+		{401, codes.InvalidArgument},
+		{403, codes.PermissionDenied},
+	} {
+		up := &upstream{t: t, replies: []reply{{status: tc.status, body: `{"error":"bad token"}`}}}
+		srv := httptest.NewServer(up)
+		s := bankService()
+		conn, err := register(t, s, srv.URL+"/v1?auth=api_key&key=per_call&in=path&key_name=token")
+		if err != nil {
+			t.Fatal(err)
+		}
+		cred := APIKey("revoked")
+		in, out := bankMsg(t, s, "Last", `{}`)
+		err = Bind(conn, nil, &cred).Invoke(context.Background(), bankPath+"Last", in, out)
+		srv.Close()
+		if status.Code(err) != tc.want {
+			t.Errorf("HTTP %d: %v, want %v", tc.status, status.Code(err), tc.want)
+		}
+		if got, ok := UpstreamStatus(err); !ok || got != tc.status {
+			t.Errorf("HTTP %d: UpstreamStatus = %d, %v", tc.status, got, ok)
+		}
+		if strings.Contains(err.Error(), "revoked") {
+			t.Errorf("the credential leaked into the error: %v", err)
+		}
+	}
+	if _, ok := UpstreamStatus(status.Error(codes.Internal, "not an egress error")); ok {
+		t.Error("UpstreamStatus read a status from an error without one")
+	}
+	if _, ok := UpstreamStatus(nil); ok {
+		t.Error("UpstreamStatus read a status from nil")
+	}
+}

@@ -553,7 +553,9 @@ func Wrap(ctx context.Context, method string, err error, registry *ConstraintReg
 		// tagged with service metadata + trace_id; stderr
 		// fallback when neither exporter is configured).
 		observx.ReportError(ctx, fmt.Errorf("%s: %w", method, err))
-		return forCaller(ctx, codes.Internal, method, "internal error", CodeInternal, UserMsgid(codes.Internal), nil)
+		// Marked, so the gateway that writes this INTERNAL does not report it
+		// a second time, without the cause (observx.MarkReported).
+		return observx.MarkReported(forCaller(ctx, codes.Internal, method, "internal error", CodeInternal, UserMsgid(codes.Internal), nil))
 	}
 	info, found := lookupRegistry(registry, ce)
 	if !found {
