@@ -16,9 +16,10 @@ const (
 	AuthBearer Auth = "bearer"
 	AuthBasic  Auth = "basic"
 	AuthAPIKey Auth = "api_key"
-	// AuthOAuth2CC is the client-credentials grant. It is parsed, so a DSN
-	// written for it is recognised, and refused until the token cache that
-	// runs it ships.
+	// AuthOAuth2CC is the OAuth 2.0 client-credentials grant (RFC 6749,
+	// section 4.4): the client trades its id and secret at token_url for a
+	// bearer token, which oauth2.go caches, renews ahead of expiry and
+	// replaces once on a 401.
 	AuthOAuth2CC Auth = "oauth2_cc"
 )
 
@@ -45,6 +46,18 @@ type DSN struct {
 	Key, KeyName string
 	KeyInQuery   bool
 	KeyInPath    bool
+
+	// The client-credentials grant (auth=oauth2_cc): where the token comes
+	// from, the client's id and secret (per_call: they come with the call),
+	// scope / audience when the token endpoint wants them, and further form
+	// fields of the token request (token_param.<name>=<value>, e.g. an
+	// application_id). ClientAuthInBody sends the id and secret as form
+	// fields instead of HTTP Basic (client_auth=body).
+	TokenURL               *url.URL
+	ClientID, ClientSecret string
+	Scope, Audience        string
+	TokenParams            url.Values
+	ClientAuthInBody       bool
 
 	// Timeout bounds one attempt; zero = the default.
 	Timeout time.Duration
@@ -162,9 +175,14 @@ func ParseDSN(s string) (*DSN, error) {
 			d.KeyName = "X-API-Key"
 		}
 	case AuthOAuth2CC:
-		return nil, fmt.Errorf("egress DSN: auth=oauth2_cc is not supported yet — the client-credentials grant ships in its own release")
+		for _, k := range []string{"token_url", "client_id", "client_secret", "scope", "audience", "client_auth"} {
+			allowed[k] = true
+		}
+		if err := d.parseOAuth2CC(q, allowed); err != nil {
+			return nil, err
+		}
 	default:
-		return nil, fmt.Errorf("egress DSN: auth=%q, want none, bearer, basic or api_key", d.Auth)
+		return nil, fmt.Errorf("egress DSN: auth=%q, want none, bearer, basic, api_key or oauth2_cc", d.Auth)
 	}
 	if u.User != nil && d.Auth != AuthBasic {
 		return nil, fmt.Errorf("egress DSN: userinfo in the URL is basic auth — set auth=basic")
@@ -222,6 +240,65 @@ func ParseDSN(s string) (*DSN, error) {
 	base.RawPath = ""
 	d.Base = &base
 	return d, nil
+}
+
+// tokenParamPrefix marks a DSN parameter that is a form field of the token
+// request: token_param.application_id=… sends application_id=….
+const tokenParamPrefix = "token_param." //nolint:gosec // G101: a DSN parameter prefix, not a credential
+
+// parseOAuth2CC reads auth=oauth2_cc's parameters and marks every
+// token_param.<name> allowed.
+func (d *DSN) parseOAuth2CC(q url.Values, allowed map[string]bool) error {
+	raw := q.Get("token_url")
+	if raw == "" {
+		return fmt.Errorf("egress DSN: auth=oauth2_cc needs token_url= (the token endpoint, URL-encoded)")
+	}
+	tu, err := url.Parse(raw)
+	if err != nil || (tu.Scheme != "https" && tu.Scheme != "http") || tu.Host == "" {
+		return fmt.Errorf("egress DSN: token_url is not an https (or http) URL")
+	}
+	if tu.User != nil || tu.Fragment != "" {
+		return fmt.Errorf("egress DSN: token_url carries a credential or a fragment — the client's id and secret go in client_id= / client_secret=")
+	}
+	d.TokenURL = tu
+	d.ClientID, d.ClientSecret = q.Get("client_id"), q.Get("client_secret")
+	switch {
+	case d.ClientID == "":
+		return fmt.Errorf("egress DSN: auth=oauth2_cc needs client_id= (client_id=per_call when the client's id and secret come with the call)")
+	case d.ClientID == PerCallValue:
+		if d.ClientSecret != "" && d.ClientSecret != PerCallValue {
+			return fmt.Errorf("egress DSN: client_id=per_call with a client_secret — both come with the call")
+		}
+		d.ClientID, d.ClientSecret, d.PerCall = "", "", true
+	case d.ClientSecret == PerCallValue:
+		return fmt.Errorf("egress DSN: client_secret=per_call with a fixed client_id — write client_id=per_call, and the call brings both")
+	case d.ClientSecret == "":
+		return fmt.Errorf("egress DSN: auth=oauth2_cc needs client_secret= (the client-credentials grant is for a confidential client)")
+	}
+	d.Scope, d.Audience = q.Get("scope"), q.Get("audience")
+	switch ca := q.Get("client_auth"); ca {
+	case "", "basic":
+	case "body":
+		d.ClientAuthInBody = true
+	default:
+		return fmt.Errorf("egress DSN: client_auth=%q, want basic (HTTP Basic, the default) or body", ca)
+	}
+	for k, vs := range q {
+		name, ok := strings.CutPrefix(k, tokenParamPrefix)
+		if !ok {
+			continue
+		}
+		switch name {
+		case "", "grant_type", "client_id", "client_secret", "scope", "audience":
+			return fmt.Errorf("egress DSN: %s is not a token_param — set it with its own parameter", k)
+		}
+		if d.TokenParams == nil {
+			d.TokenParams = url.Values{}
+		}
+		d.TokenParams[name] = append([]string(nil), vs...)
+		allowed[k] = true
+	}
+	return nil
 }
 
 // String is the DSN with its credentials masked: the base URL and the auth

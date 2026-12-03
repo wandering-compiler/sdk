@@ -16,6 +16,10 @@ import (
 type Credential struct {
 	auth                       Auth
 	token, user, password, key string
+	// The client-credentials grant: the customer's client id and secret,
+	// and form fields of their token request (With).
+	clientID, clientSecret string
+	tokenParams            url.Values
 }
 
 // Bearer is a per-call bearer token.
@@ -28,6 +32,27 @@ func Basic(user, password string) Credential {
 
 // APIKey is a per-call API key, sent where the DSN's in= / key_name= say.
 func APIKey(key string) Credential { return Credential{auth: AuthAPIKey, key: key} }
+
+// ClientCredentials is a per-call OAuth 2.0 client id and secret, for a DSN
+// with auth=oauth2_cc&client_id=per_call: the runtime trades them at the
+// DSN's token_url for a token, cached per credential (keyed by a hash, never
+// the secret) and renewed ahead of expiry.
+func ClientCredentials(clientID, clientSecret string) Credential {
+	return Credential{auth: AuthOAuth2CC, clientID: clientID, clientSecret: clientSecret}
+}
+
+// With adds a form field to this credential's token request, for a token
+// endpoint that wants one per customer (an application_id). A field the DSN
+// also sets (token_param.<name>) is replaced by the call's.
+func (c Credential) With(name, value string) Credential {
+	p := url.Values{}
+	for k, v := range c.tokenParams {
+		p[k] = append([]string(nil), v...)
+	}
+	p.Set(name, value)
+	c.tokenParams = p
+	return c
+}
 
 // String masks the credential: a format verb never prints it.
 func (c Credential) String() string { return "egress.Credential(" + string(c.auth) + ", masked)" }
@@ -43,6 +68,8 @@ func (c Credential) empty() bool {
 		return c.user == ""
 	case AuthAPIKey:
 		return c.key == ""
+	case AuthOAuth2CC:
+		return c.clientID == ""
 	}
 	return true
 }

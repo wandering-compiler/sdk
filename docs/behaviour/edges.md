@@ -1848,7 +1848,7 @@ is which refusal goes where, the request-shape refusals, the per-address limits 
 
 ## E44. Egress client runtime
 
-**Code.** `go/lib/egress/server.go` — `Register`, `RegisterFromEnv`, `RegisterUnconfigured`, `WithTransport`; `call.go` — the call policy; `dsn.go` — `ParseDSN`, `DSN`; `hooks.go` — `BeforeRequest`, `AfterResponse`; `errors.go` — the `Reason*` codes. The wire codec is E34.
+**Code.** `go/lib/egress/server.go` — `Register`, `RegisterFromEnv`, `RegisterUnconfigured`, `WithTransport`; `call.go` — the call policy; `dsn.go` — `ParseDSN`, `DSN`; `oauth2.go` — the client-credentials token cache; `calltime.go` — `ClientCredentials` and the other per-call credentials; `hooks.go` — `BeforeRequest`, `AfterResponse`; `errors.go` — the `Reason*` codes. The wire codec is E34.
 
 **Purpose.** Serves a generated egress client's gRPC service in-process: each call is an HTTP
 request to a third-party API built from the client proto's options, sent with one call policy
@@ -1858,13 +1858,14 @@ request to a third-party API built from the client proto's options, sent with on
 
 | Setting | Default | Invalid or edge values |
 |---|---|---|
-| DSN (`RegisterFromEnv`: the named variable) | — | Base URL plus `auth=` (`none`, `bearer`, `basic`, `api_key` in a header or the query) and its parameters, `timeout`, `max_attempts`, `proxy`. An unknown parameter, one foreign to the auth scheme, a missing credential, `max_attempts=0` or a timeout that cannot fit the total → error naming the variable, never the value. Unset → every call `FAILED_PRECONDITION` naming the variable |
+| DSN (`RegisterFromEnv`: the named variable) | — | Base URL plus `auth=` (`none`, `bearer`, `basic`, `api_key` in a header or the query, `oauth2_cc` with `token_url`, `client_id`, `client_secret`, optional `scope`, `audience`, `client_auth=basic|body` and `token_param.<name>`) and its parameters, `timeout`, `max_attempts`, `proxy`. An unknown parameter, one foreign to the auth scheme, a missing credential, `max_attempts=0` or a timeout that cannot fit the total → error naming the variable, never the value. Unset → every call `FAILED_PRECONDITION` naming the variable |
 | Attempt timeout | 10 s (`DefaultTimeout`) | DSN `timeout` |
 | Attempts | 3 (`DefaultMaxAttempts`) | DSN `max_attempts` |
 | Total per call | 30 s (`TotalTimeout`) | Fixed: every attempt and back-off included |
 | Back-off | 200 ms doubling, capped at 5 s; `Retry-After` honoured within the cap | Fixed |
 | Response body | 10 MiB (`MaxResponseBytes`) | Fixed; enforced while reading |
 | Proxy | the DSN's, else none | The environment's `HTTP_PROXY` is not read |
+| `oauth2_cc` token | renewed 1 min before expiry (at most half its lifetime); `expires_in` absent → 10 min | Up to 4096 credentials cached per client (expired, then least recently used, evicted) |
 
 **Shares.** E34 (the codec); `observx` (one client span per call, a span event per retry); the
 in-process connection it is registered on (no gRPC retry policy there).
@@ -1883,6 +1884,8 @@ in-process connection it is registered on (no gRPC retry policy there).
 | E44.8 | A path value MUST be one segment: `.` and `..` are refused before any request | `TestCall_DotSegmentIsRefused`, `TestCall_PathParameters` |
 | E44.9 | Request hooks MUST run on every attempt, for their own method only | `TestCall_HooksRunPerAttempt` |
 | E44.10 | A method returning `google.protobuf.Empty` (the operation declares no response body) MUST succeed on a 2xx whatever the body — text, HTML, JSON or over the cap — without decoding it, and MUST NOT retry it | `TestCall_EmptyResultIgnoresTheBody` |
+| E44.11 | With `auth=oauth2_cc`, one token MUST be held per credential (the DSN's, or each per-call `ClientCredentials`, keyed by a hash, never the secret), fetched once for concurrent calls, renewed ahead of expiry; a 401 from the upstream MUST drop it and repeat the call once with a new token (any method: the request was refused before it was processed) | `TestOAuth2CC_TheTokenIsFetchedOnceAndRenewedAheadOfExpiry`, `TestOAuth2CC_PerCallTokensAreKeptPerCredentialAndFetchedOnce`, `TestOAuth2CC_A401RenewsTheTokenOnce` |
+| E44.12 | The token endpoint refusing the credentials MUST end the call `TOKEN_REFUSED` (`INVALID_ARGUMENT` for a per-call credential, `INTERNAL` for the DSN's) with its `error`, never the secret; an endpoint failing (5xx, 429, transport) MUST be retried like a transport failure, for any method; a 2xx without a bearer `access_token` MUST end `TOKEN_UNDECODABLE` | `TestOAuth2CC_TokenEndpointFailures`, `TestParseDSN_OAuth2CC` |
 
 **Deliberate limits.**
 - A call is not part of a storage transaction: a rollback does not undo what an upstream did.

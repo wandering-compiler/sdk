@@ -70,6 +70,9 @@ type caller struct {
 	// budget suspends a dynamic client's failing destinations; nil for a
 	// fixed one.
 	budget *budgets
+	// tokens holds the client-credentials grant's tokens; nil for every
+	// other auth scheme.
+	tokens *tokenCache
 }
 
 // callEnv is what one call goes to and sends: the DSN's, or what came with
@@ -81,6 +84,10 @@ type callEnv struct {
 	// registered). Nil for a DSN's base.
 	exact                      *url.URL
 	token, user, password, key string
+	// The client-credentials grant's id, secret and extra token-request
+	// fields; token above is then the bearer token they were traded for.
+	clientID, clientSecret string
+	tokenParams            url.Values
 }
 
 func newCaller(client string, dsn *DSN, rt http.RoundTripper) *caller {
@@ -110,6 +117,9 @@ func newCaller(client string, dsn *DSN, rt http.RoundTripper) *caller {
 	if dsn.Dynamic {
 		c.budget = newBudgets(dsn.Budget, dsn.Cooldown)
 	}
+	if dsn.Auth == AuthOAuth2CC {
+		c.tokens = newTokenCache()
+	}
 	return c
 }
 
@@ -118,7 +128,8 @@ func newCaller(client string, dsn *DSN, rt http.RoundTripper) *caller {
 // client called without them — through a connection of the project's own,
 // say — is refused, never sent without.
 func (c *caller) resolve(ctx context.Context) (callEnv, error) {
-	cv := callEnv{base: c.dsn.Base, token: c.dsn.Token, user: c.dsn.User, password: c.dsn.Password, key: c.dsn.Key}
+	cv := callEnv{base: c.dsn.Base, token: c.dsn.Token, user: c.dsn.User, password: c.dsn.Password, key: c.dsn.Key,
+		clientID: c.dsn.ClientID, clientSecret: c.dsn.ClientSecret, tokenParams: c.dsn.TokenParams}
 	v := callValuesOf(ctx)
 	if c.dsn.Dynamic {
 		if v.dest == nil || v.dest.base == nil {
@@ -138,6 +149,10 @@ func (c *caller) resolve(ctx context.Context) (callEnv, error) {
 				"the call brought a "+string(cr.auth)+" credential; the client's DSN says auth="+string(c.dsn.Auth), nil)
 		}
 		cv.token, cv.user, cv.password, cv.key = cr.token, cr.user, cr.password, cr.key
+		if cr.auth == AuthOAuth2CC {
+			cv.clientID, cv.clientSecret = cr.clientID, cr.clientSecret
+			cv.tokenParams = mergeParams(c.dsn.TokenParams, cr.tokenParams)
+		}
 	}
 	return cv, nil
 }
@@ -221,12 +236,37 @@ func (c *caller) attempts(ctx context.Context, span trace.Span, m *method, in, o
 		max = c.maxAttempts()
 	}
 
+	renewed := false
 	for attempt := 1; ; attempt++ {
-		status, respBody, wait, err := c.attempt(ctx, m, target, req.Header, body, contentType, out, cv)
+		var status int
+		var respBody []byte
+		var wait time.Duration
+		var err error
+		if c.tokens != nil {
+			// The grant's token, cached or fetched now; a failure to get one
+			// is this attempt's failure.
+			if cv.token, err = c.tokens.token(ctx, c, cv); err == nil {
+				status, respBody, wait, err = c.attempt(ctx, m, target, req.Header, body, contentType, out, cv)
+			}
+		} else {
+			status, respBody, wait, err = c.attempt(ctx, m, target, req.Header, body, contentType, out, cv)
+		}
 		span.SetAttributes(attribute.Int("w17.egress.attempts", attempt))
 		if err == nil && status/100 == 2 {
 			span.SetAttributes(attribute.Int("http.response.status_code", status))
 			return nil
+		}
+		if err == nil && status == http.StatusUnauthorized && c.tokens != nil && !renewed {
+			// The upstream refused a token the cache still held (revoked,
+			// or its clock disagrees about expiry): drop it, fetch a new one
+			// and try once more. The request was refused before it was
+			// processed, so repeating it is safe even when it is not
+			// idempotent; the second 401 is the answer.
+			renewed = true
+			c.tokens.drop(cv, cv.token)
+			span.AddEvent("egress.token_renewed", trace.WithAttributes(attribute.String("cause", "HTTP 401")))
+			attempt--
+			continue
 		}
 		var final error
 		var cause string
@@ -260,7 +300,14 @@ func (c *caller) attempts(ctx context.Context, span trace.Span, m *method, in, o
 				return final
 			}
 		}
-		if attempt >= max {
+		limit := max
+		var te tokenTransportError
+		if errors.As(err, &te) {
+			// The token request failed: nothing reached the upstream, so
+			// repeating is safe for any call.
+			limit = c.maxAttempts()
+		}
+		if attempt >= limit {
 			return final
 		}
 		d := backoff(attempt)
@@ -547,7 +594,7 @@ func encodeBody(call *w17pb.EgressCall, req *wire.Request) ([]byte, string, erro
 
 func (c *caller) authorize(r *http.Request, cv callEnv) {
 	switch c.dsn.Auth {
-	case AuthBearer:
+	case AuthBearer, AuthOAuth2CC:
 		r.Header.Set("Authorization", "Bearer "+cv.token)
 	case AuthBasic:
 		r.SetBasicAuth(cv.user, cv.password)
