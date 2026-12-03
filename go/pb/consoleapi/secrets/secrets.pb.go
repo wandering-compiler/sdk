@@ -877,7 +877,10 @@ type ReadSealedSecretsReq struct {
 	// The reader's HPKE public key, base64.
 	PublicKey string `protobuf:"bytes,4,opt,name=public_key,json=publicKey,proto3" json:"public_key,omitempty"`
 	// Only this service's values; empty = every service's.
-	Service       string `protobuf:"bytes,5,opt,name=service,proto3" json:"service,omitempty"`
+	Service string `protobuf:"bytes,5,opt,name=service,proto3" json:"service,omitempty"`
+	// Only these keys of that service (service is then required); empty = all
+	// of its values.
+	Keys          []string `protobuf:"bytes,6,rep,name=keys,proto3" json:"keys,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -945,6 +948,13 @@ func (x *ReadSealedSecretsReq) GetService() string {
 		return x.Service
 	}
 	return ""
+}
+
+func (x *ReadSealedSecretsReq) GetKeys() []string {
+	if x != nil {
+		return x.Keys
+	}
+	return nil
 }
 
 type ReadSealedSecretsResp struct {
@@ -1225,7 +1235,7 @@ const file_domains_console_secrets_secrets_proto_rawDesc = "" +
 	"\x06sealed\x18\x03 \x01(\tR\x06sealed\x12\x14\n" +
 	"\x05plain\x18\x04 \x01(\bR\x05plain\",\n" +
 	"\x14SetSealedSecretsResp\x12\x14\n" +
-	"\x05count\x18\x01 \x01(\x05R\x05count\"\xa4\x01\n" +
+	"\x05count\x18\x01 \x01(\x05R\x05count\"\xb8\x01\n" +
 	"\x14ReadSealedSecretsReq\x12\x1d\n" +
 	"\n" +
 	"project_id\x18\x01 \x01(\tR\tprojectId\x12 \n" +
@@ -1233,7 +1243,8 @@ const file_domains_console_secrets_secrets_proto_rawDesc = "" +
 	"\x04code\x18\x03 \x01(\tR\x04code\x12\x1d\n" +
 	"\n" +
 	"public_key\x18\x04 \x01(\tR\tpublicKey\x12\x18\n" +
-	"\aservice\x18\x05 \x01(\tR\aservice\"i\n" +
+	"\aservice\x18\x05 \x01(\tR\aservice\x12\x12\n" +
+	"\x04keys\x18\x06 \x03(\tR\x04keys\"i\n" +
 	"\x15ReadSealedSecretsResp\x12\x19\n" +
 	"\bgrant_id\x18\x01 \x01(\tR\agrantId\x125\n" +
 	"\x06values\x18\x02 \x03(\v2\x1d.console.secrets.SealedSecretR\x06values\"9\n" +
