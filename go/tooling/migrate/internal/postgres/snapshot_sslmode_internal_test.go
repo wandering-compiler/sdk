@@ -34,7 +34,9 @@ func childSSLMode(dbname string, env []string) string {
 // dev-stack snapshot of a remote database travel in plaintext.
 func TestSnapshotter_ConnCarriesTheSSLModeDefault(t *testing.T) {
 	t.Setenv("PGSSLMODE", "")
-	os.Unsetenv("PGSSLMODE")
+	if err := os.Unsetenv("PGSSLMODE"); err != nil {
+		t.Fatal(err)
+	}
 	for _, dsn := range []string{
 		"postgres://u:pw@db.example:5432/app",
 		"postgres://u@db.example:5432/app",
@@ -54,7 +56,9 @@ func TestSnapshotter_ConnCarriesTheSSLModeDefault(t *testing.T) {
 // The operator's choice wins: a DSN naming sslmode, or PGSSLMODE set.
 func TestSnapshotter_ConnKeepsTheOperatorsSSLMode(t *testing.T) {
 	t.Setenv("PGSSLMODE", "")
-	os.Unsetenv("PGSSLMODE")
+	if err := os.Unsetenv("PGSSLMODE"); err != nil {
+		t.Fatal(err)
+	}
 	for dsn, want := range map[string]string{
 		"postgres://u:pw@localhost:5432/app?sslmode=disable": "disable",
 		"host=localhost user=u dbname=app sslmode=disable":   "disable",
