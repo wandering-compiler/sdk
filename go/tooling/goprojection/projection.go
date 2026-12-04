@@ -39,8 +39,12 @@ type File = i18nextract.File
 
 // Result is the projections and what the extraction warned about.
 type Result struct {
-	// Files are the projections, in the order of the input; a file that does
-	// not parse, a test and a generated file have none.
+	// Files are the projections, in the order of the input; a test and a
+	// file whose package clause or imports do not parse have none. A file
+	// whose body does not parse keeps its package and imports; a generated
+	// file under the hand-written tree (the developer's own generator) is
+	// projected like any other, without sentences (i18nextract leaves a
+	// generator's sentences to the generator).
 	Files []File
 	// Warnings are i18nextract's: a sentence that is not a constant, as
 	// `path:line: …`. The console cannot see the code to say so.
@@ -78,8 +82,14 @@ func Project(files []File) Result {
 func project(f File, msgids []string) ([]byte, bool) {
 	fset := token.NewFileSet()
 	af, err := parser.ParseFile(fset, f.Path, f.Contents, parser.ParseComments|parser.SkipObjectResolution)
-	if err != nil || ast.IsGenerated(af) {
-		return nil, false
+	if err != nil {
+		// A body that does not parse (mid-edit, or a file a build tag keeps
+		// out) still has its package clause and imports, which is what the
+		// cross-domain gate reads — and read from the source, imports-only.
+		fset = token.NewFileSet()
+		if af, err = parser.ParseFile(fset, f.Path, f.Contents, parser.ImportsOnly|parser.SkipObjectResolution); err != nil {
+			return nil, false
+		}
 	}
 	// The lines of the projection, by source line: the package clause and
 	// each import where it stands in the source.
