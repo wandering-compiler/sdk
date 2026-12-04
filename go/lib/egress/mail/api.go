@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
 	"google.golang.org/grpc/codes"
 )
 
@@ -24,9 +25,11 @@ type apiSender struct {
 	client string
 	dsn    *DSN
 	http   *http.Client
+	// creds sign an ses:// request; nil for every other provider.
+	creds aws.CredentialsProvider
 }
 
-func (a *apiSender) wantsMIME() bool { return a.dsn.Provider == Mailgun }
+func (a *apiSender) wantsMIME() bool { return a.dsn.Provider == Mailgun || a.dsn.Provider == SES }
 
 func (d *DSN) baseURL() string {
 	if d.Endpoint != "" {
@@ -44,12 +47,20 @@ func (d *DSN) baseURL() string {
 		return "https://api.mailgun.net"
 	case Resend:
 		return "https://api.resend.com"
+	case Brevo:
+		return "https://api.brevo.com"
+	case SES:
+		return "https://email." + d.Region + ".amazonaws.com"
 	}
 	return ""
 }
 
 func (a *apiSender) send(ctx context.Context, m *message, raw []byte) (string, outcome) {
 	req, err := a.request(ctx, m, raw)
+	if errors.Is(err, errNoCredentials) {
+		// Nothing was sent; a role's credentials may come back.
+		return "", notSent(callError(codes.Unavailable, a.client, ReasonTransport, err.Error(), nil))
+	}
 	if err != nil {
 		return "", final(callError(codes.InvalidArgument, a.client, ReasonInvalid, err.Error(), nil))
 	}
@@ -132,6 +143,15 @@ func (a *apiSender) request(ctx context.Context, m *message, raw []byte) (*http.
 	case Mailgun:
 		target = base + "/v3/" + a.dsn.Host + "/messages.mime"
 		body, ctype, err = mailgunBody(m, raw)
+	case Brevo:
+		target, ctype = base+"/v3/smtp/email", "application/json"
+		var b map[string]any
+		if b, err = brevoBody(m); err == nil {
+			body, err = json.Marshal(b)
+		}
+	case SES:
+		target, ctype = base+"/v2/email/outbound-emails", "application/json"
+		body, err = json.Marshal(sesBody(m, raw))
 	}
 	if err != nil {
 		return nil, err
@@ -149,6 +169,12 @@ func (a *apiSender) request(ctx context.Context, m *message, raw []byte) (*http.
 		req.Header.Set("Authorization", "Bearer "+a.dsn.Password)
 	case Mailgun:
 		req.SetBasicAuth("api", a.dsn.Password)
+	case Brevo:
+		req.Header.Set("api-key", a.dsn.Password)
+	case SES:
+		if err := a.signSES(ctx, req, body); err != nil {
+			return nil, err
+		}
 	}
 	if a.idempotent() {
 		// One key per message: every attempt of the call repeats it.
@@ -161,12 +187,15 @@ func (a *apiSender) providerID(resp *http.Response, body []byte) string {
 	if a.dsn.Provider == SendGrid {
 		return resp.Header.Get("X-Message-Id")
 	}
+	// Postmark's MessageID, Brevo's messageId and SES's MessageId: one
+	// field, as encoding/json matches a key without regard to case.
 	var r struct {
 		MessageID string `json:"MessageID"`
 		ID        string `json:"id"`
 	}
 	_ = json.Unmarshal(body, &r)
-	if a.dsn.Provider == Postmark {
+	switch a.dsn.Provider {
+	case Postmark, Brevo, SES:
 		return r.MessageID
 	}
 	return r.ID
@@ -329,4 +358,80 @@ func mailgunBody(m *message, raw []byte) ([]byte, string, error) {
 		return nil, "", err
 	}
 	return b.Bytes(), w.FormDataContentType(), nil
+}
+
+type brevoAddr struct {
+	Email string `json:"email"`
+	Name  string `json:"name,omitempty"`
+}
+
+func brevoAddrs(l []*mail.Address) []brevoAddr {
+	out := make([]brevoAddr, len(l))
+	for i, a := range l {
+		out[i] = brevoAddr{a.Address, a.Name}
+	}
+	return out
+}
+
+// brevoBody is Brevo's transactional email (POST /v3/smtp/email). Brevo
+// takes one reply-to address and no inline (Content-ID) part, so a message
+// that needs either is refused rather than sent other than written.
+func brevoBody(m *message) (map[string]any, error) {
+	b := map[string]any{
+		"sender":  brevoAddr{m.from.Address, m.from.Name},
+		"subject": m.in.GetSubject(),
+	}
+	for k, l := range map[string][]*mail.Address{"to": m.to, "cc": m.cc, "bcc": m.bcc} {
+		if len(l) > 0 {
+			b[k] = brevoAddrs(l)
+		}
+	}
+	switch len(m.replyTo) {
+	case 0:
+	case 1:
+		b["replyTo"] = brevoAddr{m.replyTo[0].Address, m.replyTo[0].Name}
+	default:
+		return nil, errors.New("brevo:// takes one reply-to address; the message names " + strconv.Itoa(len(m.replyTo)))
+	}
+	if t := m.in.GetText(); t != "" {
+		b["textContent"] = t
+	}
+	if h := m.in.GetHtml(); h != "" {
+		b["htmlContent"] = h
+	}
+	if len(m.in.GetHeaders()) > 0 {
+		b["headers"] = m.in.GetHeaders()
+	}
+	var at []map[string]string
+	for _, x := range m.in.GetAttachments() {
+		if x.GetContentId() != "" {
+			return nil, errors.New("brevo:// sends no inline attachment (content_id " + x.GetContentId() + "); link the image, or use another provider")
+		}
+		at = append(at, map[string]string{"name": x.GetFilename(), "content": base64.StdEncoding.EncodeToString(x.GetContent())})
+	}
+	if at != nil {
+		b["attachment"] = at
+	}
+	return b, nil
+}
+
+// sesBody is SES v2 SendEmail with the composed message: its Message-ID is
+// ours, as over SMTP. The envelope names every recipient, Bcc included,
+// which the message itself never does.
+func sesBody(m *message, raw []byte) map[string]any {
+	dest := map[string]any{}
+	for k, l := range map[string][]*mail.Address{"ToAddresses": m.to, "CcAddresses": m.cc, "BccAddresses": m.bcc} {
+		if len(l) > 0 {
+			out := make([]string, len(l))
+			for i, a := range l {
+				out[i] = a.Address
+			}
+			dest[k] = out
+		}
+	}
+	return map[string]any{
+		"FromEmailAddress": m.from.Address,
+		"Destination":      dest,
+		"Content":          map[string]any{"Raw": map[string]string{"Data": base64.StdEncoding.EncodeToString(raw)}},
+	}
 }
