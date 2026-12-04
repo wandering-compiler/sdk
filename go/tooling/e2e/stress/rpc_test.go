@@ -19,6 +19,7 @@ import (
 	"google.golang.org/protobuf/types/descriptorpb"
 	"google.golang.org/protobuf/types/dynamicpb"
 
+	"github.com/wandering-compiler/sdk/go/tooling/e2e/dpope2e"
 	"github.com/wandering-compiler/sdk/go/tooling/e2e/runner"
 )
 
@@ -82,8 +83,36 @@ func TestLoadCaller_RPC(t *testing.T) {
 	if authorized.Load() != 7 {
 		t.Fatalf("authorized %d", authorized.Load())
 	}
+	// The session token goes out with every op, as the REST load sends it:
+	// which caller hits a public method does not depend on the wire.
+	public := ep
+	public.AuthRequired = false
+	if st, err := lc.FireAs(nil, public, map[string]any{"id": "j"}, "tok", nil); err != nil || st != 200 {
+		t.Fatalf("public: %d %v", st, err)
+	}
+	if authorized.Load() != 8 {
+		t.Fatalf("a public op went out without the run's token (authorized %d), where the REST load sends it", authorized.Load())
+	}
+	// A static Authorization header never stands in for the token.
+	before := authorized.Load()
+	if st, err := lc.FireAs(nil, public, map[string]any{"id": "j"}, "", map[string]string{"Authorization": "Bearer stale"}); err != nil || st != 200 {
+		t.Fatalf("header: %d %v", st, err)
+	}
+	if authorized.Load() != before {
+		t.Fatal("an op's Authorization header was sent as metadata, where the REST load drops it")
+	}
 	if _, err := NewLoadCaller("http://unused", 1, time.Second).FireAs(nil, ep, nil, "", nil); err == nil {
 		t.Fatal("an RPC endpoint fired without RPC connections")
+	}
+	// A device-signing load cannot fire over RPC (no proof on that wire);
+	// the refusal names the binding and the way past, as the bake does.
+	signed, err := NewLoadCaller("http://unused", 1, time.Second).WithRPC(ln.Addr().String(), desc, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signed.WithSigner(dpope2e.New())
+	if _, err := signed.FireAs(nil, ep, nil, "tok", nil); err == nil || !strings.Contains(err.Error(), "device keys") || !strings.Contains(err.Error(), "transport: rest") {
+		t.Fatalf("a signed RPC load: %v", err)
 	}
 	for code, want := range map[codes.Code]int{codes.OK: 200, codes.InvalidArgument: 400, codes.Unauthenticated: 401,
 		codes.PermissionDenied: 403, codes.ResourceExhausted: 429, codes.Unavailable: 503, codes.Internal: 500} {

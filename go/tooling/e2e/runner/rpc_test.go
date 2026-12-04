@@ -114,6 +114,11 @@ func TestRPCCaller(t *testing.T) {
 	if got, _ = c.Call(ctx, open, map[string]any{"id": "o-1"}, "tok", nil, "", nil); got["customer_name"] != "|" {
 		t.Fatalf("%v", got)
 	}
+	// A step's Authorization header is never sent: REST drops it too — a
+	// step that means to replace the credential says so with credential:.
+	if got, _ = c.Call(ctx, open, map[string]any{"id": "o-1"}, "", map[string]string{"Authorization": "Bearer stale"}, "", nil); got["customer_name"] != "|" {
+		t.Fatalf("a step's Authorization header reached the server: %v", got)
+	}
 
 	// A refusal: the code in the shared spelling, the details kept.
 	_, err = c.Call(ctx, getOrder, map[string]any{"id": "missing"}, "tok", nil, "", nil)
