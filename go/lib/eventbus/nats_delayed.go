@@ -62,7 +62,18 @@ func (b *NatsBus) DispatchAt(ctx context.Context, channel, topic string, envelop
 		jetstream.WithScheduleAt(at),
 		jetstream.WithScheduleTarget(natsSchedFirePrefix(channel) + topic),
 	}
-	if _, err := b.js.PublishMsg(pubCtx, msg, opts...); err != nil {
+	_, err = b.js.PublishMsg(pubCtx, msg, opts...)
+	if err != nil && natsStreamMissing(err) {
+		// The broker lost the schedule stream (recreated without persistent
+		// storage, or the stream deleted) while the cache still holds it: as
+		// Dispatch does, forget it, re-create it and publish once more —
+		// otherwise every later delayed emit of the process failed.
+		b.forgetStream(natsSchedStream(channel))
+		if err = b.ensureSchedStream(pubCtx, channel); err == nil {
+			_, err = b.js.PublishMsg(pubCtx, msg, opts...)
+		}
+	}
+	if err != nil {
 		b.opts.Observer.OnEmitFailure(channel, topic, err)
 		return err
 	}
@@ -144,18 +155,9 @@ func (b *NatsBus) startSchedForward(ctx context.Context, channel string) error {
 		}
 		return err
 	}
-	cons, err := b.js.CreateOrUpdateConsumer(ctx, natsSchedStream(channel), jetstream.ConsumerConfig{
-		Durable:       natsSchedForwarder,
-		FilterSubject: natsSchedFirePrefix(channel) + ">",
-		AckPolicy:     jetstream.AckExplicitPolicy,
-		AckWait:       30 * time.Second,
-	})
+	cc, err := b.consumeFired(ctx, channel)
 	if err != nil {
-		return fmt.Errorf("delayed events of %q: forward consumer: %w", channel, err)
-	}
-	cc, err := cons.Consume(func(m jetstream.Msg) { b.forwardFired(channel, m) })
-	if err != nil {
-		return fmt.Errorf("delayed events of %q: forward: %w", channel, err)
+		return err
 	}
 	b.mu.Lock()
 	if _, ok := b.forwarding[channel]; ok || b.closed {
@@ -166,6 +168,104 @@ func (b *NatsBus) startSchedForward(ctx context.Context, channel string) error {
 	b.forwarding[channel] = cc
 	b.mu.Unlock()
 	return nil
+}
+
+// consumeFired creates the channel's forward consumer and starts pulling
+// from it. Its consume loop reports what it hits and, when the consumer may
+// be gone with its stream (the broker recreated without persistent storage,
+// or the stream deleted), recovers it — as a channel's own consumer is —
+// instead of forwarding nothing for the rest of the process's life.
+func (b *NatsBus) consumeFired(ctx context.Context, channel string) (jetstream.ConsumeContext, error) {
+	cons, err := b.js.CreateOrUpdateConsumer(ctx, natsSchedStream(channel), jetstream.ConsumerConfig{
+		Durable:       natsSchedForwarder,
+		FilterSubject: natsSchedFirePrefix(channel) + ">",
+		AckPolicy:     jetstream.AckExplicitPolicy,
+		AckWait:       30 * time.Second,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("delayed events of %q: forward consumer: %w", channel, err)
+	}
+	errHandler := jetstream.ConsumeErrHandler(func(_ jetstream.ConsumeContext, cerr error) {
+		reportBusFailure("delayed forward", channel, natsSchedForwarder, cerr)
+		if natsConsumerMaybeLost(cerr) {
+			b.recoverSchedForward(channel, errors.Is(cerr, jetstream.ErrConsumerDeleted))
+		}
+	})
+	cc, err := cons.Consume(func(m jetstream.Msg) { b.forwardFired(channel, m) }, errHandler)
+	if err != nil {
+		return nil, fmt.Errorf("delayed events of %q: forward: %w", channel, err)
+	}
+	return cc, nil
+}
+
+// recoverSchedForward re-creates the channel's schedule stream and forward
+// consumer after the broker lost them, and swaps the new pull loop in. One
+// recovery per channel at a time; retried until it succeeds or the bus
+// closes. Unless the loop already said the consumer was deleted, the
+// consumer is looked up first: if it still exists the error was transient.
+func (b *NatsBus) recoverSchedForward(channel string, deleted bool) {
+	b.mu.Lock()
+	if b.closed || b.schedRecovering[channel] {
+		b.mu.Unlock()
+		return
+	}
+	if b.schedRecovering == nil {
+		b.schedRecovering = map[string]bool{}
+	}
+	b.schedRecovering[channel] = true
+	b.mu.Unlock()
+	go func() {
+		defer func() {
+			b.mu.Lock()
+			delete(b.schedRecovering, channel)
+			b.mu.Unlock()
+		}()
+		for attempt := 0; ; attempt++ {
+			if b.isClosed() {
+				return
+			}
+			if attempt > 0 {
+				time.Sleep(natsRecoverBackoff)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			if !deleted {
+				_, err := b.js.Consumer(ctx, natsSchedStream(channel), natsSchedForwarder)
+				if err == nil {
+					cancel()
+					return
+				}
+				if !errors.Is(err, jetstream.ErrConsumerNotFound) && !errors.Is(err, jetstream.ErrStreamNotFound) {
+					// Cannot tell (broker unreachable): the loop reports
+					// again, and a later error retries the check.
+					cancel()
+					return
+				}
+			}
+			b.forgetStream(natsSchedStream(channel))
+			err := b.ensureSchedStream(ctx, channel)
+			var cc jetstream.ConsumeContext
+			if err == nil {
+				cc, err = b.consumeFired(ctx, channel)
+			}
+			cancel()
+			if err != nil {
+				reportBusFailure("delayed forward recreate", channel, natsSchedForwarder, err)
+				continue
+			}
+			b.mu.Lock()
+			old, ok := b.forwarding[channel]
+			if b.closed || !ok {
+				b.mu.Unlock()
+				cc.Stop()
+				return
+			}
+			b.forwarding[channel] = cc
+			b.mu.Unlock()
+			old.Stop()
+			log.Printf("eventbus nats: forward of the delayed events of %q re-created after the broker lost it", channel)
+			return
+		}
+	}()
 }
 
 // forwardFired writes one fired delayed event to the channel's stream and

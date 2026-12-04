@@ -183,6 +183,9 @@ type NatsBus struct {
 	// forwarding holds, per channel, the forward of its fired delayed
 	// events (nats_delayed.go); guarded by mu.
 	forwarding map[string]jetstream.ConsumeContext
+	// schedRecovering marks the channels whose forward is being re-created
+	// after the broker lost it (recoverSchedForward); guarded by mu.
+	schedRecovering map[string]bool
 }
 
 // natsInFlightKey identifies one delivery within the consumer identity that
