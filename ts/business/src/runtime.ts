@@ -314,9 +314,13 @@ export class App {
     let redis: events.Dispatcher | undefined;
     try {
       const dsn = ev.natsDsnEnv ? res.get(ev.natsDsnEnv) : "";
-      if (dsn) nats = await events.NatsPublisher.connect(dsn, { domain: this.manifest.domain });
+      // A deploy target without NATS gives a Service Bus connection string in
+      // the NATS DSN's place (Go's eventbus.OpenDurable): the same channels,
+      // another durable broker.
+      if (dsn && events.isServiceBusDsn(dsn)) nats = await events.ServiceBusPublisher.connect(dsn, { domain: this.manifest.domain });
+      else if (dsn) nats = await events.NatsPublisher.connect(dsn, { domain: this.manifest.domain });
     } catch (e) {
-      throw new BootError(`eventbus nats: ${ev.natsDsnEnv}: ${msgOf(e)}`);
+      throw new BootError(`eventbus nats: ${ev.natsDsnEnv}: ${events.redactServiceBus(msgOf(e))}`);
     }
     try {
       const dsn = ev.redisDsnEnv ? res.get(ev.redisDsnEnv) : "";

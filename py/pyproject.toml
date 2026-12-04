@@ -30,6 +30,9 @@ dependencies = [
     "opentelemetry-exporter-otlp-proto-http>=1.30,<2",
     "nats-py>=2.9,<3",
     "redis>=5.2,<9",
+    # A deploy target without NATS (Azure) gives a Service Bus connection
+    # string in the NATS DSN's place (events.ServiceBusPublisher).
+    "azure-servicebus>=7.14,<8",
     # .secrets.age: the same age format filippo.io/age decrypts on the Go side.
     "pyrage>=1.2,<2",
 ]

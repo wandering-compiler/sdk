@@ -23,6 +23,9 @@ func sbFixture(t *testing.T) (string, *azservicebus.Client) {
 	t.Helper()
 	dsn := os.Getenv("W17_TEST_SERVICEBUS_DSN")
 	if dsn == "" {
+		if os.Getenv("W17_REQUIRE_LIVE_SERVICEBUS") != "" {
+			t.Fatal("W17_REQUIRE_LIVE_SERVICEBUS is set but W17_TEST_SERVICEBUS_DSN is not")
+		}
 		t.Skip("W17_TEST_SERVICEBUS_DSN is not set (the Service Bus emulator)")
 	}
 	c, _, err := dialServiceBus(dsn)

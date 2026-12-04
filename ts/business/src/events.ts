@@ -17,6 +17,10 @@
  *   `W17-Domain: <domain>` (the manifest's domain);
  * - Redis Streams: `XADD <channel> MINID ~ <now-7d>-0 * topic <topic> payload
  *   <envelope bytes> domain <domain>`.
+ * - Azure Service Bus (a connection string `Endpoint=sb://…` in the NATS DSN's
+ *   place, Go's `eventbus.OpenDurable`): topic `<channel>`, one message with
+ *   the envelope bytes as its body, subject `<topic>`, application
+ *   properties `w17-topic: <topic>` and `W17-Domain: <domain>`.
  *
  * The domain stamp is Go's `NatsBusOptions.Domain` / `RedisBusOptions.Domain`:
  * two domains that declare the same channel name share its stream on one
@@ -40,6 +44,8 @@
  *   `Nats-Schedule: @at <due, whole seconds rounded up>`,
  *   `Nats-Schedule-Target: _w17sched.<channel>.fire.<topic>`,
  *   `W17-Delayed-Id: <id>` and the domain stamp;
+ * - Service Bus: a scheduled message (the message above, enqueued by the
+ *   broker at the due time; no forwarder involved);
  * - Redis: `ZADD _w17:delayed:<channel> <due unix ms>
  *   "w17d1\n<id>\n<topic>\n<domain>\n<envelope bytes>"`.
  */
@@ -834,6 +840,222 @@ export class RedisPublisher implements Dispatcher {
 
   async close(): Promise<void> {
     await this.client.quit();
+  }
+}
+
+// --- Azure Service Bus (eventbus/servicebus.go) ------------------------------
+
+/** eventbus.sbPropTopic: the application property carrying the topic. */
+export const SB_PROP_TOPIC = "w17-topic";
+
+/**
+ * eventbus.IsServiceBusDSN: an Azure Service Bus connection string
+ * (`Endpoint=sb://…;SharedAccessKeyName=…;SharedAccessKey=…`), given in the
+ * NATS DSN's place by a deploy target without NATS.
+ */
+export function isServiceBusDsn(dsn: string): boolean {
+  return dsn.trim().toLowerCase().startsWith("endpoint=sb://");
+}
+
+/** The Service Bus emulator's connection string: its entities come from its config file. */
+export function isServiceBusEmulator(dsn: string): boolean {
+  return dsn.toLowerCase().includes("usedevelopmentemulator=true");
+}
+
+/** A connection string's key kept out of a message (eventbus.sbRedact). */
+export function redactServiceBus(s: string): string {
+  return s.replace(/(sharedaccesskey=)[^; "]*/gi, "$1REDACTED");
+}
+
+/** One message as eventbus.ServiceBusBus.message builds it. */
+export interface ServiceBusMessageLike {
+  body: Buffer;
+  subject: string;
+  applicationProperties: Record<string, string>;
+}
+
+/** The sender calls the publisher makes (`@azure/service-bus`'s ServiceBusSender, or a test fake). */
+export interface ServiceBusSenderLike {
+  sendMessages(message: ServiceBusMessageLike): Promise<unknown>;
+  scheduleMessages(message: ServiceBusMessageLike, scheduledEnqueueTimeUtc: Date): Promise<unknown>;
+  close(): Promise<unknown>;
+}
+
+/** The client calls the publisher makes (`ServiceBusClient`, or a test fake). */
+export interface ServiceBusClientLike {
+  createSender(topic: string): ServiceBusSenderLike;
+  close(): Promise<unknown>;
+}
+
+/** The topic a channel is created as (`ServiceBusAdministrationClient.createTopic`'s options). */
+export interface ServiceBusTopicSpec {
+  requiresDuplicateDetection: boolean;
+  /** xsd:duration. */
+  duplicateDetectionHistoryTimeWindow: string;
+  /** xsd:duration. */
+  defaultMessageTimeToLive: string;
+}
+
+/** The administration calls the publisher makes (`ServiceBusAdministrationClient`, or a test fake). */
+export interface ServiceBusAdminLike {
+  topicExists(name: string): Promise<boolean>;
+  createTopic(name: string, spec: ServiceBusTopicSpec): Promise<unknown>;
+}
+
+/** eventbus.isoSeconds: milliseconds as an xsd:duration of whole seconds (at least one). */
+export function isoSeconds(ms: number): string {
+  return `PT${Math.max(1, Math.trunc(ms / 1000))}S`;
+}
+
+/** A 409 from the administration API: someone created the entity first. */
+function isConflict(e: unknown): boolean {
+  const o = e as { statusCode?: unknown; code?: unknown } | null;
+  return o?.statusCode === 409 || o?.code === "MessageEntityAlreadyExistsError" || o?.code === "MessagingEntityAlreadyExists";
+}
+
+/**
+ * Publishes to Azure Service Bus as eventbus.ServiceBusBus.Dispatch does —
+ * the durable broker of the channels with the NATS transport on a deploy
+ * target without NATS: the channel is a topic of the same name, the event
+ * one message (the envelope bytes as its body, the topic as its subject and
+ * its `w17-topic` property, the domain as `W17-Domain`), a delayed event a
+ * scheduled message the broker holds until its time.
+ *
+ * The topic is created on first use (duplicate detection on, 10 minute
+ * window, messages kept 7 days) when it does not exist — not against the
+ * emulator, whose entities come from its configuration.
+ */
+export class ServiceBusPublisher implements Dispatcher {
+  readonly publishTimeoutMs: number;
+  readonly maxAgeMs: number;
+  readonly client: ServiceBusClientLike;
+  /** undefined: topics are not ours to create (the emulator). */
+  readonly admin: ServiceBusAdminLike | undefined;
+  /** The emitting domain, stamped as the `W17-Domain` property; "" stamps nothing. */
+  readonly domain: string;
+  readonly #topics = new Set<string>();
+  readonly #senders = new Map<string, ServiceBusSenderLike>();
+  #closed = false;
+
+  constructor(
+    client: ServiceBusClientLike,
+    admin: ServiceBusAdminLike | undefined,
+    opts: { publishTimeoutMs?: number; maxAgeMs?: number; domain?: string } = {},
+  ) {
+    this.client = client;
+    this.admin = admin;
+    this.domain = opts.domain ?? "";
+    this.publishTimeoutMs = opts.publishTimeoutMs ?? DEFAULT_PUBLISH_TIMEOUT_MS;
+    this.maxAgeMs = opts.maxAgeMs ?? DEFAULT_STREAM_MAX_AGE_MS;
+  }
+
+  /** Opens the clients for a connection string; nothing is dialled until the first send. */
+  static async connect(dsn: string, opts: { publishTimeoutMs?: number; domain?: string } = {}): Promise<ServiceBusPublisher> {
+    if (!isServiceBusDsn(dsn)) throw new RangeError("Service Bus DSN must be a connection string (Endpoint=sb://…)");
+    const cs = dsn.trim();
+    const sb = await import("@azure/service-bus");
+    let client: ServiceBusClientLike;
+    let admin: ServiceBusAdminLike | undefined;
+    try {
+      const c = new sb.ServiceBusClient(cs);
+      client = {
+        createSender: (topic) => {
+          const s = c.createSender(topic);
+          return {
+            sendMessages: (m) => s.sendMessages(m),
+            scheduleMessages: (m, at) => s.scheduleMessages(m, at),
+            close: () => s.close(),
+          };
+        },
+        close: () => c.close(),
+      };
+      if (!isServiceBusEmulator(cs)) {
+        const a = new sb.ServiceBusAdministrationClient(cs);
+        admin = {
+          topicExists: (name) => a.topicExists(name),
+          createTopic: (name, spec) => a.createTopic(name, spec),
+        };
+      }
+    } catch (e) {
+      throw new Error(`servicebus: ${redactServiceBus(errorText(e))}`, { cause: e });
+    }
+    return new ServiceBusPublisher(client, admin, opts);
+  }
+
+  /** eventbus.ServiceBusBus.message. */
+  message(topic: string, payload: Uint8Array): ServiceBusMessageLike {
+    const applicationProperties: Record<string, string> = { [SB_PROP_TOPIC]: topic };
+    if (this.domain) applicationProperties[DOMAIN_HEADER] = this.domain;
+    return { body: Buffer.from(payload), subject: topic, applicationProperties };
+  }
+
+  /** eventbus.ServiceBusBus.ensureTopic: once per channel per process; an existing topic is kept as it is. */
+  async #ensureTopic(channel: string): Promise<void> {
+    if (this.admin === undefined || this.#topics.has(channel)) return;
+    if (!(await this.admin.topicExists(channel))) {
+      try {
+        await this.admin.createTopic(channel, {
+          requiresDuplicateDetection: true,
+          duplicateDetectionHistoryTimeWindow: isoSeconds(10 * 60 * 1000),
+          defaultMessageTimeToLive: isoSeconds(this.maxAgeMs > 0 ? this.maxAgeMs : DEFAULT_STREAM_MAX_AGE_MS),
+        });
+      } catch (e) {
+        if (!isConflict(e)) throw e;
+      }
+    }
+    this.#topics.add(channel);
+  }
+
+  #sender(channel: string): ServiceBusSenderLike {
+    if (this.#closed) throw new Error("eventbus servicebus: the publisher is closed");
+    let s = this.#senders.get(channel);
+    if (s === undefined) {
+      s = this.client.createSender(channel);
+      this.#senders.set(channel, s);
+    }
+    return s;
+  }
+
+  async #send(channel: string, topic: string, payload: Uint8Array, at: Date | undefined): Promise<void> {
+    validateChannel(channel);
+    validateTopic(topic);
+    const msg = this.message(topic, payload);
+    const go = async () => {
+      await this.#ensureTopic(channel);
+      const s = this.#sender(channel);
+      if (at === undefined) await s.sendMessages(msg);
+      else await s.scheduleMessages(msg, at);
+    };
+    try {
+      await withTimeout(go(), this.publishTimeoutMs, `eventbus servicebus: ${at === undefined ? "send" : "schedule"} ${channel}/${topic}`);
+    } catch (e) {
+      throw e instanceof Error ? Object.assign(e, { message: redactServiceBus(e.message) }) : e;
+    }
+  }
+
+  async dispatch(_ctx: Context, channel: string, topic: string, payload: Uint8Array): Promise<void> {
+    await this.#send(channel, topic, payload, undefined);
+  }
+
+  /** eventbus.ServiceBusBus.DispatchAt: a scheduled message, enqueued by the broker at `dueMs`. */
+  async dispatchAt(ctx: Context, channel: string, topic: string, payload: Uint8Array, dueMs: number): Promise<void> {
+    if (dueMs <= Date.now()) return this.dispatch(ctx, channel, topic, payload);
+    await this.#send(channel, topic, payload, new Date(dueMs));
+  }
+
+  async close(): Promise<void> {
+    if (this.#closed) return;
+    this.#closed = true;
+    const senders = [...this.#senders.values()];
+    this.#senders.clear();
+    for (const s of senders) {
+      try {
+        await s.close();
+      } catch {
+        // closing anyway
+      }
+    }
+    await this.client.close();
   }
 }
 
