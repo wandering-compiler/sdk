@@ -40,9 +40,18 @@ func TestScanDuration_EveryStoredForm(t *testing.T) {
 		{"+1-2 +3 +4:05:06.5", dur(31557600+60*day+3*day+4*3600+5*60+6, 500_000_000)},
 		{"1 2:00:00", dur(day+7200, 0)},
 		{"-0:00:01.5", dur(-1, -500_000_000)},
+		{"-1 2:00:00", dur(-day-7200, 0)},     // one leading sign covers the clock
+		{"-3 4:00:00", dur(-3*day-4*3600, 0)}, // ditto
+		{"-1 2:00:00.5", dur(-day-7200, -500_000_000)},
+		{"-1 +2:00:00", dur(-day+7200, 0)}, // mixed signs: each field signed
+		{"+1 -2:00:00", dur(day-7200, 0)},
+		{"-1-2", dur(-31557600-60*day, 0)},
+		{"0", dur(0, 0)},
 		// postgres_verbose
 		{"@ 1 year 2 mons 3 days 4 hours 5 mins 6.5 secs", dur(31557600+60*day+3*day+4*3600+5*60+6, 500_000_000)},
 		{"@ 1.5 secs ago", dur(-1, -500_000_000)},
+		{"@ 0", dur(0, 0)}, // the zero interval
+		{"@ 1 day -2 hours", dur(day-7200, 0)},
 		// the canonical form, and bytes (SQLite / MySQL drivers)
 		{[]byte("PT5400.5S"), dur(5400, 500_000_000)},
 		{"PT0.000000001S", dur(0, 1)},

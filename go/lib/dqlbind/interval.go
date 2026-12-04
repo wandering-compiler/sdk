@@ -325,10 +325,14 @@ func parseVerbose(s string) (int64, int64, error) {
 	if n := len(words); n > 0 && strings.EqualFold(words[n-1], "ago") {
 		neg, words = true, words[:n-1]
 	}
+	var a intervalAcc
+	if len(words) == 1 && !neg {
+		// A zero interval is `@ 0`: a bare number, seconds.
+		return a.secondsOnly(words[0])
+	}
 	if len(words) == 0 || len(words)%2 != 0 {
 		return 0, 0, errors.New("expected <number> <unit> pairs")
 	}
-	var a intervalAcc
 	for i := 0; i < len(words); i += 2 {
 		if err := a.addUnit(words[i+1], words[i]); err != nil {
 			return 0, 0, err
@@ -396,15 +400,24 @@ func parseISO(s string) (int64, int64, error) {
 // and the sql_standard style (`+1-2 +3 +4:05:06.5`): `<number> <unit>` pairs,
 // a `years-months` pair, a bare day count before a clock, and at most one
 // `[+-]H:MM:SS[.f]` clock, last. A bare number alone is seconds.
+//
+// sql_standard writes one leading sign for a value whose fields all share it
+// (`-1 2:00:00` is minus one day and two hours) and a sign on every field
+// otherwise (`-1 +2:00:00`): a clock without a sign of its own after a
+// negative day count is negative too.
 func parseFields(s string) (int64, int64, error) {
 	words := strings.Fields(s)
 	var a intervalAcc
+	negDays := false
 	for i := 0; i < len(words); i++ {
 		w := words[i]
 		switch {
 		case strings.Contains(w, ":"):
 			if i != len(words)-1 {
 				return 0, 0, errors.New("the clock must come last")
+			}
+			if negDays && w[0] != '-' && w[0] != '+' {
+				w = "-" + w
 			}
 			if err := a.addClock(w); err != nil {
 				return 0, 0, err
@@ -436,6 +449,8 @@ func parseFields(s string) (int64, int64, error) {
 			if err := a.addUnit("days", w); err != nil {
 				return 0, 0, err
 			}
+			negDays = w[0] == '-'
+
 		default:
 			return 0, 0, fmt.Errorf("%q is neither a number with a unit nor a clock", w)
 		}
