@@ -24,6 +24,10 @@ dependencies = [
     "opentelemetry-api>=1.30,<2",
     "opentelemetry-sdk>=1.30,<2",
     "opentelemetry-exporter-otlp-proto-grpc>=1.30,<2",
+    # OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf (the standard's default), what
+    # a cloud's agent injects. Same release train as the gRPC exporter: both
+    # pin opentelemetry-exporter-otlp-proto-common to their own version.
+    "opentelemetry-exporter-otlp-proto-http>=1.30,<2",
     "nats-py>=2.9,<3",
     "redis>=5.2,<9",
     # .secrets.age: the same age format filippo.io/age decrypts on the Go side.

@@ -3,12 +3,36 @@
  *
  * - `W17_SENTRY_DSN` turns Sentry on (traces sampled at 0.2, server name =
  *   the service, release = `W17_SERVICE_VERSION`, environment = `W17_ENV`).
- * - `W17_OTEL_ENDPOINT` (fallback `OTEL_EXPORTER_OTLP_ENDPOINT`) turns
- *   OTLP/gRPC trace export on; `OTEL_SERVICE_NAME` overrides the service name.
- * - `W17_OTEL_TLS` — on|true|1|yes / off|false|0|no; empty follows the
- *   internal mesh (`W17_INTERNAL_TLS`), with its CA and client pair.
+ * - Where telemetry goes is one of two shapes ({@link resolveOTLP}):
+ *   - w17's own: `W17_OTEL_ENDPOINT` (or an `OTEL_EXPORTER_OTLP_ENDPOINT`
+ *     with no scheme), `host:port` of an OTLP/gRPC collector. `W17_OTEL_TLS`
+ *     — on|true|1|yes / off|false|0|no; empty follows the internal mesh
+ *     (`W17_INTERNAL_TLS`), with its CA and client pair.
+ *   - the standard one: an `OTEL_EXPORTER_OTLP_ENDPOINT` that is a URL, or a
+ *     per-signal `OTEL_EXPORTER_OTLP_{TRACES,METRICS,LOGS}_ENDPOINT`. This is
+ *     what a cloud's agent injects (a managed OpenTelemetry agent) and what a
+ *     collector sidecar is given, so the runtime takes it as it is instead of
+ *     asking for a w17 name. The protocol is `OTEL_EXPORTER_OTLP_PROTOCOL`:
+ *     `http/protobuf` (the specification's default) or `grpc`; anything else
+ *     (`http/json`) refuses the boot. The exporters are built without an
+ *     endpoint or credentials, so the OpenTelemetry library reads the rest
+ *     itself: the endpoints (with the `/v1/<signal>` path rules),
+ *     `OTEL_EXPORTER_OTLP_HEADERS` (where a cloud's key travels), the
+ *     certificates, and plaintext from an `http://` scheme. `W17_OTEL_TLS`
+ *     does not apply to it. The library reads these from `process.env`, not
+ *     from the `environ` given to {@link init}, which only picks the shape.
+ * - Either way traces and metrics both go there. Metrics are pushed (a
+ *   MeterProvider with a periodic reader, installed as the global meter
+ *   provider) because a cloud's backend has no `/metrics` to scrape. The
+ *   interval is `OTEL_METRIC_EXPORT_INTERVAL` (ms, default 60 s) and the
+ *   export timeout `OTEL_METRIC_EXPORT_TIMEOUT` (ms, default 30 s), read
+ *   here because the JS metrics SDK does not read them itself.
+ *   `OTEL_TRACES_EXPORTER=none` or `OTEL_METRICS_EXPORTER=none` switches one
+ *   signal off.
+ * - `OTEL_SERVICE_NAME` overrides the service name; traces and metrics carry
+ *   the same resource.
  * - W3C trace context (`traceparent`/`tracestate`) and baggage are the
- *   propagators, installed only when OTel export is on — as in Go, where the
+ *   propagators, installed only when trace export is on — as in Go, where the
  *   global propagator stays the no-op one otherwise.
  *
  * The trace context travels on the SDK's explicit Context, never through an
@@ -31,9 +55,19 @@ interface State {
   otel: OtelApi | undefined;
   tracer: import("@opentelemetry/api").Tracer | undefined;
   provider: { shutdown(): Promise<void>; forceFlush(): Promise<void> } | undefined;
+  meterProvider: { shutdown(): Promise<void>; forceFlush(): Promise<void> } | undefined;
+  /** What init installed as the OTel globals, reset on shutdown. */
+  globals: (() => void) | undefined;
 }
 
-const state: State = { sentry: undefined, otel: undefined, tracer: undefined, provider: undefined };
+const state: State = {
+  sentry: undefined,
+  otel: undefined,
+  tracer: undefined,
+  provider: undefined,
+  meterProvider: undefined,
+  globals: undefined,
+};
 
 const OTEL_CONTEXT = Symbol("w17.otel.context");
 
@@ -131,7 +165,21 @@ export class Observability {
         logger.warn(`otel shutdown: ${errorText(e)}`);
       }
     }
-    state.sentry = state.otel = state.tracer = state.provider = undefined;
+    // The meter provider's shutdown runs a last collection and export, so
+    // what was counted since the previous interval is not lost.
+    const m = state.meterProvider;
+    if (m !== undefined) {
+      try {
+        await m.shutdown();
+      } catch (e) {
+        logger.warn(`otel meter shutdown: ${errorText(e)}`);
+      }
+    }
+    // The globals must not keep pointing at providers that are shut down
+    // (instruments taken from them would drop silently), and a later init
+    // must be able to install its own.
+    state.globals?.();
+    state.sentry = state.otel = state.tracer = state.provider = state.meterProvider = state.globals = undefined;
   }
 }
 
@@ -212,10 +260,72 @@ export function scrubEvent<T extends Record<string, any>>(event: T, scrubFields:
   return event;
 }
 
+/** Values of `OTEL_EXPORTER_OTLP_PROTOCOL` the runtime speaks. */
+const PROTOCOL_GRPC = "grpc";
+const PROTOCOL_HTTP = "http/protobuf";
+
+/**
+ * @internal The resolved telemetry destination: `endpoint` for w17's own
+ * shape (`host:port`, OTLP/gRPC, TLS from `W17_OTEL_TLS` or the mesh),
+ * `protocol` for the standard one (the library reads the rest from the
+ * environment); both empty = no export.
+ */
+export interface OtlpSink {
+  endpoint: string;
+  protocol: "" | "grpc" | "http/protobuf";
+}
+
+/**
+ * @internal Pick the sink from the environment, as Go's resolveOTLP does:
+ * `W17_OTEL_ENDPOINT` first; then the standard variables, where a
+ * scheme-less `OTEL_EXPORTER_OTLP_ENDPOINT` reads as the branded shape (as it
+ * always did) and a URL or any per-signal endpoint is the standard shape.
+ * An `OTEL_EXPORTER_OTLP_PROTOCOL` the runtime cannot speak throws.
+ */
+export function resolveOTLP(env: Env): OtlpSink {
+  const branded = (env.W17_OTEL_ENDPOINT ?? "").trim();
+  if (branded) return { endpoint: branded, protocol: "" };
+  let std = false;
+  for (const k of [
+    "OTEL_EXPORTER_OTLP_ENDPOINT",
+    "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
+    "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT",
+    "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT",
+  ]) {
+    const v = (env[k] ?? "").trim();
+    if (!v) continue;
+    std = true;
+    if (k === "OTEL_EXPORTER_OTLP_ENDPOINT" && !v.includes("://")) return { endpoint: v, protocol: "" };
+  }
+  if (!std) return { endpoint: "", protocol: "" };
+  const p = (env.OTEL_EXPORTER_OTLP_PROTOCOL ?? "").trim();
+  if (p === "" || p === PROTOCOL_HTTP) return { endpoint: "", protocol: PROTOCOL_HTTP };
+  if (p === PROTOCOL_GRPC) return { endpoint: "", protocol: PROTOCOL_GRPC };
+  throw new RangeError(
+    `OTEL_EXPORTER_OTLP_PROTOCOL=${JSON.stringify(p)} is not supported (${PROTOCOL_GRPC}, ${PROTOCOL_HTTP})`,
+  );
+}
+
+/** @internal Whether `OTEL_<SIGNAL>_EXPORTER=none` switches a signal off. */
+export function signalOff(env: Env, signal: "TRACES" | "METRICS"): boolean {
+  return (env[`OTEL_${signal}_EXPORTER`] ?? "").trim().toLowerCase() === "none";
+}
+
+/** A positive integer of milliseconds from env, else undefined (the default). */
+function millis(env: Env, key: string): number | undefined {
+  const v = (env[key] ?? "").trim();
+  if (!v) return undefined;
+  const n = Number(v);
+  if (Number.isInteger(n) && n > 0) return n;
+  logger.warn(`observability: ${key}=${JSON.stringify(v)} is not a positive number of milliseconds; using the default`);
+  return undefined;
+}
+
 /**
  * Turn Sentry and OpenTelemetry on per the environment.
  *
- * A bad value (an unknown `W17_OTEL_TLS`) throws: as in Go, the only valid
+ * A bad value (an unknown `W17_OTEL_TLS`, an `OTEL_EXPORTER_OTLP_PROTOCOL`
+ * other than grpc or http/protobuf) throws: as in Go, the only valid
  * recovery from a bad telemetry config is to fix it and restart.
  */
 export async function init(
@@ -229,7 +339,11 @@ export async function init(
   let sentryOn = false;
   let otelOn = false;
 
-  const endpoint = env.W17_OTEL_ENDPOINT || env.OTEL_EXPORTER_OTLP_ENDPOINT || "";
+  const sink = resolveOTLP(env);
+  const endpoint = sink.endpoint;
+  const sinkOn = endpoint !== "" || sink.protocol !== "";
+  const traces = sinkOn && !signalOff(env, "TRACES");
+  const metrics = sinkOn && !signalOff(env, "METRICS");
   let secure = false;
   if (endpoint) {
     const otelTLS = env.W17_OTEL_TLS ?? "";
@@ -269,34 +383,82 @@ export async function init(
     sentryOn = true;
   }
 
-  if (endpoint) {
+  if (traces || metrics) {
     const api = await import("@opentelemetry/api");
-    const core = await import("@opentelemetry/core");
     const { resourceFromAttributes } = await import("@opentelemetry/resources");
-    const sdk = await import("@opentelemetry/sdk-trace");
-    const { OTLPTraceExporter } = await import("@opentelemetry/exporter-trace-otlp-grpc");
-    const exporter = new OTLPTraceExporter({
+    const resource = resourceFromAttributes({
+      "service.name": service,
+      "service.version": version,
+      "deployment.environment.name": environment,
+    });
+    // w17's own shape: the collector's host:port over gRPC, with the
+    // transport security decided above.
+    const grpcOptions = async () => ({
       url: /^[a-z]+:\/\//.test(endpoint) ? endpoint : `${secure ? "https" : "http"}://${endpoint}`,
       credentials: secure ? tlsconfig.otlpCredentials(env) : (await import("@grpc/grpc-js")).credentials.createInsecure(),
     });
-    const provider = new sdk.TracerProvider({
-      resource: resourceFromAttributes({
-        "service.name": service,
-        "service.version": version,
-        "deployment.environment.name": environment,
-      }),
-      sampler: new sdk.ParentBasedSampler({ root: new sdk.TraceIdRatioBasedSampler(1.0) }),
-      spanProcessors: [new sdk.BatchSpanProcessor({ exporter })],
-    });
-    api.trace.setGlobalTracerProvider(provider);
-    api.propagation.setGlobalPropagator(
-      new core.CompositePropagator({
-        propagators: [new core.W3CTraceContextPropagator(), new core.W3CBaggagePropagator()],
-      }),
-    );
-    state.provider = provider;
-    state.otel = api;
-    state.tracer = api.trace.getTracer("w17_business");
+    const resets: (() => void)[] = [];
+
+    if (traces) {
+      const core = await import("@opentelemetry/core");
+      const sdk = await import("@opentelemetry/sdk-trace");
+      let exporter: import("@opentelemetry/sdk-trace").SpanExporter;
+      if (sink.protocol === PROTOCOL_HTTP) {
+        const { OTLPTraceExporter } = await import("@opentelemetry/exporter-trace-otlp-proto");
+        exporter = new OTLPTraceExporter();
+      } else {
+        const { OTLPTraceExporter } = await import("@opentelemetry/exporter-trace-otlp-grpc");
+        exporter = new OTLPTraceExporter(sink.protocol === PROTOCOL_GRPC ? {} : await grpcOptions());
+      }
+      const provider = new sdk.TracerProvider({
+        resource,
+        sampler: new sdk.ParentBasedSampler({ root: new sdk.TraceIdRatioBasedSampler(1.0) }),
+        spanProcessors: [new sdk.BatchSpanProcessor({ exporter })],
+      });
+      if (api.trace.setGlobalTracerProvider(provider)) resets.push(() => api.trace.disable());
+      if (
+        api.propagation.setGlobalPropagator(
+          new core.CompositePropagator({
+            propagators: [new core.W3CTraceContextPropagator(), new core.W3CBaggagePropagator()],
+          }),
+        )
+      ) {
+        resets.push(() => api.propagation.disable());
+      }
+      state.provider = provider;
+      state.otel = api;
+      state.tracer = api.trace.getTracer("w17_business");
+    }
+
+    // Pushed metrics, wherever traces go: a cloud's backend has no
+    // /metrics to scrape.
+    if (metrics) {
+      const sdkm = await import("@opentelemetry/sdk-metrics");
+      let exporter: import("@opentelemetry/sdk-metrics").PushMetricExporter;
+      if (sink.protocol === PROTOCOL_HTTP) {
+        const { OTLPMetricExporter } = await import("@opentelemetry/exporter-metrics-otlp-proto");
+        exporter = new OTLPMetricExporter();
+      } else {
+        const { OTLPMetricExporter } = await import("@opentelemetry/exporter-metrics-otlp-grpc");
+        exporter = new OTLPMetricExporter(sink.protocol === PROTOCOL_GRPC ? {} : await grpcOptions());
+      }
+      const interval = millis(env, "OTEL_METRIC_EXPORT_INTERVAL") ?? 60_000;
+      const timeout = millis(env, "OTEL_METRIC_EXPORT_TIMEOUT");
+      const meterProvider = new sdkm.MeterProvider({
+        resource,
+        readers: [
+          new sdkm.PeriodicExportingMetricReader({
+            exporter,
+            exportIntervalMillis: interval,
+            // The reader refuses a timeout longer than the interval.
+            ...(timeout !== undefined && { exportTimeoutMillis: Math.min(timeout, interval) }),
+          }),
+        ],
+      });
+      if (api.metrics.setGlobalMeterProvider(meterProvider)) resets.push(() => api.metrics.disable());
+      state.meterProvider = meterProvider;
+    }
+    state.globals = () => resets.forEach((r) => r());
     otelOn = true;
   }
   return new Observability(sentryOn, otelOn);

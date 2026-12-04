@@ -231,9 +231,26 @@ functions: a client that needs one stays on a Go tier.
 | `Config`, `Secret` | configuration |
 
 Health (`grpc.health.v1`), reflection (`<PREFIX>_GRPC_REFLECTION=1`), internal
-TLS (`W17_INTERNAL_TLS*`), Sentry (`W17_SENTRY_DSN`) and OpenTelemetry
-(`W17_OTEL_*`) are the runtime's, read from the same variables as the Go
-tier. On SIGTERM the tier drains under ONE budget, `max(30 s,
+TLS (`W17_INTERNAL_TLS*`), Sentry (`W17_SENTRY_DSN`) and OpenTelemetry are the
+runtime's, read from the same variables as the Go tier.
+
+OpenTelemetry exports traces and pushes metrics (every
+`OTEL_METRIC_EXPORT_INTERVAL`, default 60 s — a cloud's backend has no
+`/metrics` to scrape) to one of two destinations:
+
+- `W17_OTEL_ENDPOINT` (or an `OTEL_EXPORTER_OTLP_ENDPOINT` with no scheme):
+  `host:port` of an OTLP/gRPC collector, TLS from `W17_OTEL_TLS` or the
+  internal mesh;
+- the standard variables a cloud's agent or a collector sidecar injects: an
+  `OTEL_EXPORTER_OTLP_ENDPOINT` that is a URL, or a per-signal
+  `OTEL_EXPORTER_OTLP_{TRACES,METRICS}_ENDPOINT`, over
+  `OTEL_EXPORTER_OTLP_PROTOCOL` (`http/protobuf`, the default, or `grpc`; any
+  other value fails the boot), with `OTEL_EXPORTER_OTLP_HEADERS` (a backend's
+  key), `OTEL_EXPORTER_OTLP_TIMEOUT` / `_COMPRESSION` and
+  `OTEL_EXPORTER_OTLP_CERTIFICATE` / `_CLIENT_CERTIFICATE` / `_CLIENT_KEY`.
+
+`OTEL_TRACES_EXPORTER=none` / `OTEL_METRICS_EXPORTER=none` switches one signal
+off; `OTEL_SERVICE_NAME` overrides the service name. On SIGTERM the tier drains under ONE budget, `max(30 s,
 shutdown_timeout_seconds)`: NOT_SERVING, the in-flight calls finish, the ones
 still running are cancelled, the work committed transactions owe, the
 shutdown hooks and the bus close, each bounded by what is left.

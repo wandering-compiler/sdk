@@ -3,11 +3,31 @@
 //!
 //! - `W17_SENTRY_DSN` turns Sentry on (traces sampled at 0.2, server name =
 //!   the service, release = `W17_SERVICE_VERSION`, environment = `W17_ENV`).
-//! - `W17_OTEL_ENDPOINT` (fallback `OTEL_EXPORTER_OTLP_ENDPOINT`) turns
-//!   OTLP/gRPC trace export on; `OTEL_SERVICE_NAME` overrides the service
-//!   name.
-//! - `W17_OTEL_TLS` — on|true|1|yes / off|false|0|no; empty follows the
-//!   internal mesh (`W17_INTERNAL_TLS`), with its CA and client pair.
+//! - Where telemetry goes is one of two shapes (Go's `observx/otlp.go`):
+//!   - w17's own: `W17_OTEL_ENDPOINT` (or an `OTEL_EXPORTER_OTLP_ENDPOINT`
+//!     with no scheme), `host:port` of an OTLP/gRPC collector, its transport
+//!     security from `W17_OTEL_TLS` — on|true|1|yes / off|false|0|no; empty
+//!     follows the internal mesh (`W17_INTERNAL_TLS`), with its CA and client
+//!     pair;
+//!   - the standard one: an `OTEL_EXPORTER_OTLP_ENDPOINT` that is a URL, or a
+//!     per-signal `OTEL_EXPORTER_OTLP_{TRACES,METRICS,LOGS}_ENDPOINT`. This is
+//!     what a cloud's agent injects (Azure Container Apps' managed
+//!     OpenTelemetry agent) and what a collector sidecar is given. The
+//!     protocol is `OTEL_EXPORTER_OTLP_PROTOCOL` (`http/protobuf`, the
+//!     specification's default, or `grpc`; anything else fails the boot), and
+//!     the exporters read the rest themselves: the endpoints (the `/v1/<signal>`
+//!     path appended to the general one over HTTP), `OTEL_EXPORTER_OTLP_HEADERS`
+//!     (a cloud's key travels there), timeouts, compression, plaintext from an
+//!     `http://` scheme. What the Rust exporter does not read — the trust roots
+//!     of an `https://` gRPC endpoint and `OTEL_EXPORTER_OTLP_CERTIFICATE` /
+//!     `CLIENT_CERTIFICATE` / `CLIENT_KEY` — the runtime reads and hands it.
+//!     `W17_OTEL_TLS` does not apply to this shape.
+//!
+//!   Either way both traces and metrics go there: metrics are pushed every
+//!   `OTEL_METRIC_EXPORT_INTERVAL` (default 60 s), because a cloud's backend
+//!   has no `/metrics` to scrape. `OTEL_TRACES_EXPORTER=none` or
+//!   `OTEL_METRICS_EXPORTER=none` switches one signal off.
+//!   `OTEL_SERVICE_NAME` overrides the service name.
 //! - W3C trace context (`traceparent`/`tracestate`) and baggage are the
 //!   propagators, installed only when OTel export is on — as in Go.
 //!
@@ -39,6 +59,256 @@ use opentelemetry_sdk::{
 };
 
 use crate::{ctx::Ctx, events::is_credential_key, secrets::Env, tlsconfig};
+use opentelemetry_otlp::{
+    Protocol as OtlpProtocol, WithExportConfig, WithHttpConfig, WithTonicConfig,
+    tonic_types::transport::{Certificate, ClientTlsConfig, Identity},
+};
+use opentelemetry_sdk::metrics::SdkMeterProvider;
+
+/// A value of `OTEL_EXPORTER_OTLP_PROTOCOL` the runtime exports with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Protocol {
+    Grpc,
+    HttpProtobuf,
+}
+
+/// The resolved telemetry destination: `endpoint` for w17's own shape,
+/// `protocol` for the standard one (the exporters read the endpoints from
+/// the environment); both empty = no export.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct OtlpSink {
+    /// `host:port`, OTLP/gRPC (w17's own).
+    pub(crate) endpoint: String,
+    /// The standard shape's protocol.
+    pub(crate) protocol: Option<Protocol>,
+}
+
+impl OtlpSink {
+    pub(crate) fn on(&self) -> bool {
+        !self.endpoint.is_empty() || self.protocol.is_some()
+    }
+}
+
+/// Pick the sink from the environment, as Go's `resolveOTLP`.
+pub(crate) fn resolve_otlp(get: &dyn Fn(&str) -> String) -> Result<OtlpSink, String> {
+    let branded = get("W17_OTEL_ENDPOINT");
+    if !branded.is_empty() {
+        return Ok(OtlpSink {
+            endpoint: branded,
+            protocol: None,
+        });
+    }
+    let mut standard = false;
+    for k in [
+        "OTEL_EXPORTER_OTLP_ENDPOINT",
+        "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
+        "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT",
+        "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT",
+    ] {
+        let v = get(k);
+        let v = v.trim();
+        if v.is_empty() {
+            continue;
+        }
+        standard = true;
+        if k == "OTEL_EXPORTER_OTLP_ENDPOINT" && !v.contains("://") {
+            // host:port — the shape W17_OTEL_ENDPOINT has, read as it always
+            // was.
+            return Ok(OtlpSink {
+                endpoint: v.to_string(),
+                protocol: None,
+            });
+        }
+    }
+    if !standard {
+        return Ok(OtlpSink::default());
+    }
+    let p = get("OTEL_EXPORTER_OTLP_PROTOCOL");
+    let protocol = match p.trim() {
+        "" | "http/protobuf" => Protocol::HttpProtobuf,
+        "grpc" => Protocol::Grpc,
+        other => {
+            return Err(format!(
+                "OTEL_EXPORTER_OTLP_PROTOCOL={other:?} is not supported (grpc, http/protobuf)"
+            ));
+        }
+    };
+    Ok(OtlpSink {
+        endpoint: String::new(),
+        protocol: Some(protocol),
+    })
+}
+
+/// Whether `OTEL_<SIGNAL>_EXPORTER=none` switches a signal off.
+pub(crate) fn signal_off(get: &dyn Fn(&str) -> String, signal: &str) -> bool {
+    get(&format!("OTEL_{signal}_EXPORTER"))
+        .trim()
+        .eq_ignore_ascii_case("none")
+}
+
+/// `OTEL_EXPORTER_OTLP_<SIGNAL>_<name>`, else `OTEL_EXPORTER_OTLP_<name>`:
+/// the precedence the specification gives every per-signal variable.
+fn standard_var(env: &Env, signal: &str, name: &str) -> String {
+    [
+        format!("OTEL_EXPORTER_OTLP_{signal}_{name}"),
+        format!("OTEL_EXPORTER_OTLP_{name}"),
+    ]
+    .iter()
+    .filter_map(|k| env.get(k))
+    .map(|v| v.trim())
+    .find(|v| !v.is_empty())
+    .unwrap_or_default()
+    .to_string()
+}
+
+/// The PEM file a standard certificate variable names, if it is set.
+fn standard_pem(env: &Env, signal: &str, name: &str) -> Result<Option<Vec<u8>>, String> {
+    let path = standard_var(env, signal, name);
+    if path.is_empty() {
+        return Ok(None);
+    }
+    std::fs::read(&path)
+        .map(Some)
+        .map_err(|e| format!("OTEL_EXPORTER_OTLP_{name}: {path}: {e}"))
+}
+
+/// The CA and client pair of the standard variables: (CA, (cert, key)).
+type StandardCerts = (Option<Vec<u8>>, Option<(Vec<u8>, Vec<u8>)>);
+
+fn standard_certs(env: &Env, signal: &str) -> Result<StandardCerts, String> {
+    let ca = standard_pem(env, signal, "CERTIFICATE")?;
+    let pair = match (
+        standard_pem(env, signal, "CLIENT_CERTIFICATE")?,
+        standard_pem(env, signal, "CLIENT_KEY")?,
+    ) {
+        (Some(c), Some(k)) => Some((c, k)),
+        (None, None) => None,
+        _ => {
+            return Err(
+                "OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE and OTEL_EXPORTER_OTLP_CLIENT_KEY go together"
+                    .to_string(),
+            );
+        }
+    };
+    Ok((ca, pair))
+}
+
+/// w17's own shape: OTLP/gRPC to `host:port` (or the URL given), TLS per
+/// `W17_OTEL_TLS` / the mesh.
+fn branded_tonic<B: WithExportConfig + WithTonicConfig>(
+    builder: B,
+    endpoint: &str,
+    secure: bool,
+    env: &Env,
+) -> Result<B, String> {
+    let url = if endpoint.contains("://") {
+        endpoint.to_string()
+    } else {
+        format!("{}://{endpoint}", if secure { "https" } else { "http" })
+    };
+    let mut builder = builder.with_endpoint(url);
+    if secure {
+        builder = builder.with_tls_config(tlsconfig::otlp_tls(env)?);
+    }
+    Ok(builder)
+}
+
+/// The standard shape over gRPC. The exporter reads the endpoint, headers,
+/// timeout and compression; for an `https://` endpoint it turns TLS on but
+/// with no trust roots at all, so it is handed the system's roots (or
+/// `OTEL_EXPORTER_OTLP_CERTIFICATE`) and the client pair.
+fn standard_tonic<B: WithTonicConfig>(builder: B, env: &Env, signal: &str) -> Result<B, String> {
+    // The exporter's own precedence: the per-signal variable when set, else
+    // the general one.
+    let endpoint = env
+        .get(&format!("OTEL_EXPORTER_OTLP_{signal}_ENDPOINT"))
+        .or_else(|| env.get("OTEL_EXPORTER_OTLP_ENDPOINT"))
+        .map(|v| v.trim().to_ascii_lowercase())
+        .unwrap_or_default();
+    if !endpoint.starts_with("https://") {
+        return Ok(builder);
+    }
+    let (ca, pair) = standard_certs(env, signal)?;
+    let mut cfg = ClientTlsConfig::new();
+    cfg = match ca {
+        Some(pem) => cfg.ca_certificate(Certificate::from_pem(pem)),
+        None => cfg.with_native_roots(),
+    };
+    if let Some((cert, key)) = pair {
+        cfg = cfg.identity(Identity::from_pem(cert, key));
+    }
+    Ok(builder.with_tls_config(cfg))
+}
+
+/// The standard shape over HTTP/protobuf. The exporter reads the endpoint
+/// (with the `/v1/<signal>` path rules), headers, timeout and compression,
+/// and its client trusts the system's roots; only the certificate variables
+/// it does not read need a client built on them.
+fn standard_http<B: WithExportConfig + WithHttpConfig>(
+    builder: B,
+    env: &Env,
+    signal: &str,
+) -> Result<B, String> {
+    let builder = builder.with_protocol(OtlpProtocol::HttpBinary);
+    let (ca, pair) = standard_certs(env, signal)?;
+    if ca.is_none() && pair.is_none() {
+        return Ok(builder);
+    }
+    // The exporter's own default and variables: milliseconds, 10 s.
+    let timeout = standard_var(env, signal, "TIMEOUT")
+        .parse::<u64>()
+        .map(Duration::from_millis)
+        .unwrap_or(Duration::from_secs(10));
+    let mut client = reqwest::blocking::Client::builder().timeout(timeout);
+    if let Some(pem) = ca {
+        let certs = reqwest::Certificate::from_pem_bundle(&pem)
+            .map_err(|e| format!("OTEL_EXPORTER_OTLP_CERTIFICATE: {e}"))?;
+        client = client.tls_certs_only(certs);
+    }
+    if let Some((cert, key)) = pair {
+        let mut pem = key;
+        pem.push(b'\n');
+        pem.extend_from_slice(&cert);
+        let id = reqwest::Identity::from_pem(&pem)
+            .map_err(|e| format!("OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE / CLIENT_KEY: {e}"))?;
+        client = client.identity(id);
+    }
+    // A blocking client is built (and dropped) off the async runtime, as the
+    // exporter builds its own.
+    let client = std::thread::spawn(move || client.build())
+        .join()
+        .map_err(|_| "otel http client: build panicked".to_string())?
+        .map_err(|e| format!("otel http client: {e}"))?;
+    Ok(builder.with_http_client(client))
+}
+
+fn span_exporter(
+    sink: &OtlpSink,
+    secure: bool,
+    env: &Env,
+) -> Result<opentelemetry_otlp::SpanExporter, String> {
+    let b = opentelemetry_otlp::SpanExporter::builder();
+    match sink.protocol {
+        Some(Protocol::Grpc) => standard_tonic(b.with_tonic(), env, "TRACES")?.build(),
+        Some(Protocol::HttpProtobuf) => standard_http(b.with_http(), env, "TRACES")?.build(),
+        None => branded_tonic(b.with_tonic(), &sink.endpoint, secure, env)?.build(),
+    }
+    .map_err(|e| format!("otel exporter: {e}"))
+}
+
+fn metric_exporter(
+    sink: &OtlpSink,
+    secure: bool,
+    env: &Env,
+) -> Result<opentelemetry_otlp::MetricExporter, String> {
+    let b = opentelemetry_otlp::MetricExporter::builder();
+    match sink.protocol {
+        Some(Protocol::Grpc) => standard_tonic(b.with_tonic(), env, "METRICS")?.build(),
+        Some(Protocol::HttpProtobuf) => standard_http(b.with_http(), env, "METRICS")?.build(),
+        None => branded_tonic(b.with_tonic(), &sink.endpoint, secure, env)?.build(),
+    }
+    .map_err(|e| format!("otel metric exporter: {e}"))
+}
 
 fn log(level: &str, text: &str) {
     let line = format!(
@@ -88,13 +358,17 @@ static STATE: Mutex<Option<State>> = Mutex::new(None);
 struct State {
     sentry: Option<sentry::ClientInitGuard>,
     provider: Option<SdkTracerProvider>,
+    meter: Option<SdkMeterProvider>,
 }
 
 /// What [`init`] turned on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Observability {
     pub sentry: bool,
+    /// Traces exported over OTLP.
     pub otel: bool,
+    /// Metrics pushed over OTLP.
+    pub metrics: bool,
 }
 
 const SCRUB: &str = "[scrubbed]";
@@ -176,8 +450,9 @@ fn scrub_event(
 }
 
 /// Turn Sentry and OpenTelemetry on per the environment. A bad value (an
-/// unknown `W17_OTEL_TLS`) is an error: as in Go, the only valid recovery
-/// from a bad telemetry config is to fix it and restart.
+/// unknown `W17_OTEL_TLS`, an `OTEL_EXPORTER_OTLP_PROTOCOL` other than grpc
+/// or http/protobuf) is an error: as in Go, the only valid recovery from a
+/// bad telemetry config is to fix it and restart.
 pub fn init(service: &str, scrub_fields: Vec<String>, env: &Env) -> Result<Observability, String> {
     let get = |k: &str| env.get(k).cloned().unwrap_or_default();
     let service = Some(get("OTEL_SERVICE_NAME"))
@@ -185,11 +460,15 @@ pub fn init(service: &str, scrub_fields: Vec<String>, env: &Env) -> Result<Obser
         .unwrap_or_else(|| service.to_string());
     let version = get("W17_SERVICE_VERSION");
     let environment = get("W17_ENV");
-    let endpoint = Some(get("W17_OTEL_ENDPOINT"))
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| get("OTEL_EXPORTER_OTLP_ENDPOINT"));
+    // The branded W17_OTEL_ENDPOINT, else the standard OTEL_EXPORTER_OTLP_*
+    // a cloud's agent or an operator injects; a host:port
+    // OTEL_EXPORTER_OTLP_ENDPOINT reads as the branded one, as it always did.
+    let sink = resolve_otlp(&get)?;
+    let traces = sink.on() && !signal_off(&get, "TRACES");
+    let metrics = sink.on() && !signal_off(&get, "METRICS");
     let mut secure = false;
-    if !endpoint.is_empty() {
+    // W17_OTEL_TLS and the mesh decide the branded shape's transport only.
+    if !sink.endpoint.is_empty() {
         let otel_tls = get("W17_OTEL_TLS");
         if !otel_tls.is_empty() && !(truthy(&otel_tls) || falsy(&otel_tls)) {
             return Err(format!(
@@ -214,6 +493,7 @@ pub fn init(service: &str, scrub_fields: Vec<String>, env: &Env) -> Result<Obser
     let mut state = State {
         sentry: None,
         provider: None,
+        meter: None,
     };
     let dsn = get("W17_SENTRY_DSN");
     if !dsn.is_empty() {
@@ -237,30 +517,18 @@ pub fn init(service: &str, scrub_fields: Vec<String>, env: &Env) -> Result<Obser
         SENTRY_ON.store(true, Ordering::Relaxed);
     }
 
-    if !endpoint.is_empty() {
-        use opentelemetry_otlp::{WithExportConfig as _, WithTonicConfig as _};
-        let url = if endpoint.contains("://") {
-            endpoint.clone()
-        } else {
-            format!("{}://{endpoint}", if secure { "https" } else { "http" })
-        };
-        let mut builder = opentelemetry_otlp::SpanExporter::builder()
-            .with_tonic()
-            .with_endpoint(url);
-        if secure {
-            builder = builder.with_tls_config(tlsconfig::otlp_tls(env)?);
-        }
-        let exporter = builder.build().map_err(|e| format!("otel exporter: {e}"))?;
-        let resource = opentelemetry_sdk::Resource::builder()
-            .with_attributes([
-                KeyValue::new("service.name", service.clone()),
-                KeyValue::new("service.version", version.clone()),
-                KeyValue::new("deployment.environment.name", environment.clone()),
-            ])
-            .build();
+    let resource = opentelemetry_sdk::Resource::builder()
+        .with_attributes([
+            KeyValue::new("service.name", service.clone()),
+            KeyValue::new("service.version", version.clone()),
+            KeyValue::new("deployment.environment.name", environment.clone()),
+        ])
+        .build();
+    if traces {
+        let exporter = span_exporter(&sink, secure, env)?;
         let provider = SdkTracerProvider::builder()
             .with_batch_exporter(exporter)
-            .with_resource(resource)
+            .with_resource(resource.clone())
             .with_sampler(Sampler::ParentBased(Box::new(Sampler::TraceIdRatioBased(
                 1.0,
             ))))
@@ -273,9 +541,23 @@ pub fn init(service: &str, scrub_fields: Vec<String>, env: &Env) -> Result<Obser
         state.provider = Some(provider);
         OTEL_ON.store(true, Ordering::Relaxed);
     }
+    // Pushed metrics, wherever traces go: a cloud's backend has no /metrics
+    // to scrape. The periodic reader exports every
+    // OTEL_METRIC_EXPORT_INTERVAL (the SDK reads it; 60 s) from its own
+    // thread, and once more at shutdown.
+    if metrics {
+        let exporter = metric_exporter(&sink, secure, env)?;
+        let meter = SdkMeterProvider::builder()
+            .with_periodic_exporter(exporter)
+            .with_resource(resource)
+            .build();
+        opentelemetry::global::set_meter_provider(meter.clone());
+        state.meter = Some(meter);
+    }
     let out = Observability {
         sentry: state.sentry.is_some(),
         otel: state.provider.is_some(),
+        metrics: state.meter.is_some(),
     };
     *STATE.lock().unwrap_or_else(|e| e.into_inner()) = Some(state);
     Ok(out)
@@ -295,6 +577,11 @@ pub fn shutdown(timeout: Duration) {
         && let Err(e) = p.shutdown_with_timeout(timeout)
     {
         warn(&format!("otel shutdown: {e}"));
+    }
+    if let Some(m) = state.meter
+        && let Err(e) = m.shutdown_with_timeout(timeout)
+    {
+        warn(&format!("otel metrics shutdown: {e}"));
     }
     SENTRY_ON.store(false, Ordering::Relaxed);
     OTEL_ON.store(false, Ordering::Relaxed);
