@@ -40,6 +40,7 @@ import * as distx from "./distx.js";
 import * as events from "./events.js";
 import { FileStore } from "./files.js";
 import { HealthService } from "./health.js";
+import * as i18n from "./i18n.js";
 import { type Manifest, emitsOf, invalidatesOf, load, manifestPath } from "./manifest.js";
 import * as observability from "./observability.js";
 import * as principal from "./principal.js";
@@ -272,6 +273,7 @@ export class App {
     } catch (e) {
       throw new BootError(`observability: ${msgOf(e)}`);
     }
+    this.#catalogs();
     this.dispatcher = await this.#bus();
     this.clients = new Clients(this.pool, m, this.env);
     this.registry = new Registry(this.pool, {
@@ -283,6 +285,27 @@ export class App {
     });
     this.#checkEvents();
     await this.#register();
+  }
+
+  /**
+   * The project's translation catalogs: every `*.po` under the directory
+   * `<env_prefix>_I18N_DIR` names (relative to the project root), each under
+   * its file name's language. No variable, no catalogs: every sentence
+   * renders as its msgid. A catalog problem is logged, never fatal: the rest
+   * keeps serving.
+   */
+  #catalogs(): void {
+    const name = `${this.manifest.envPrefix}_I18N_DIR`;
+    if (!this.env[name]) return;
+    // A relative directory is the project root's, as register.path is.
+    const dir = resolve(this.projectRoot, this.env[name]);
+    try {
+      const { languages, problems } = i18n.registerDir(dir);
+      for (const p of problems) observability.logger.warn(`i18n: ${p}`);
+      if (languages.length) observability.logger.info(`i18n: catalogs ${languages.join(", ")} from ${dir}`);
+    } catch (e) {
+      observability.logger.warn(`i18n: ${name}=${dir}: ${msgOf(e)}; messages render untranslated`);
+    }
   }
 
   /** The project's AuthResp, for principal.userId's envelope fallback: the one message of that name. */

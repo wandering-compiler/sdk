@@ -521,6 +521,28 @@ async def test_channel_without_sdk_codec_still_reads_the_status(stack, msg):
         ch.close()
 
 
+
+async def test_the_detail_is_translated_for_the_callers_language(stack, msg):
+    # w17-language as the gateway stamps it; a regional tag finds the base catalog.
+    from grpclib.client import UnaryUnaryMethod
+
+    from w17_business import i18n
+
+    i18n.reset()
+    i18n.register("cs", 'msgid "This note is locked."\nmsgstr "Poznámka je zamčená."\n')
+    ch = Channel("127.0.0.1", stack.client._conn.channel._port, status_details_codec=StatusDetailsCodec())
+    try:
+        m = stack.client.method_info("Refuse")
+        call = UnaryUnaryMethod(ch, m.path, m.request, m.response)
+        with pytest.raises(GRPCError) as ei:
+            await call(msg("RefuseRequest")(), metadata={"w17-language": "cs-CZ"})
+        d = error_detail(ei.value)
+        assert (d.code, d.message, d.msgid) == ("NOTE_LOCKED", "Poznámka je zamčená.", "This note is locked.")
+        assert ei.value.message == "NoteService.Refuse: locked by export"
+    finally:
+        ch.close()
+        i18n.reset()
+
 # --- registry.self is Go's direct call: the callee gets the caller's ctx -------
 
 

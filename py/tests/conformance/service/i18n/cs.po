@@ -1,0 +1,9 @@
+# The suite's Czech catalog: the gateway context sends w17-language cs, so
+# Refuse's sentence comes back translated (TestErrorDetail).
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: cs\n"
+
+msgid "This note is locked."
+msgstr "Tato poznámka je zamčená."

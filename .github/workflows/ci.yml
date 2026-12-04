@@ -252,6 +252,18 @@ jobs:
       - run: make test-ts-business
       - run: make conformance-ts
 
+  # The Rust business SDK (rs/w17-business/: the runtime, the build helper,
+  # the translation extractor): the same three gates — test-rs-business is
+  # rustfmt, clippy, the tests (the shared i18n vectors and extractor
+  # fixtures included) and cargo audit.
+  rs-business:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: make check-rs-descriptors check-conformance-rs-descriptors
+      - run: make test-rs-business
+      - run: make conformance-rs
+
   # The storage proxy (rs/storage-proxy): the gates its published image is
   # built behind — formatting, clippy with every warning an error, the unit and
   # integration tests, and the RustSec advisory scan of Cargo.lock.

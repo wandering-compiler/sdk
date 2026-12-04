@@ -66,7 +66,8 @@ import { ConfigError } from "./config.js";
 import { Context, cancelCall } from "./context.js";
 import type { AnyMessage, MethodInfo, Pool } from "./descriptors.js";
 import { DistxError, RemoteOutcome, TX_ID_HEADER, type TxOutcomeClient, deferRemote, markBidi } from "./distx.js";
-import { STATUS_DETAILS_KEY, Status, StatusError, UserError, encodeRpcStatus, pack } from "./errors.js";
+import { ErrorDetail, STATUS_DETAILS_KEY, Status, StatusError, UserError, encodeRpcStatus, pack } from "./errors.js";
+import * as i18n from "./i18n.js";
 import * as events from "./events.js";
 import type { Emit, Invalidate } from "./manifest.js";
 import * as observability from "./observability.js";
@@ -499,12 +500,30 @@ export function toServiceError(e: unknown, path: string, ctx: Context | undefine
     // Go's forCaller: the status message is "<method>: <dev>".
     const prefix = `${shortMethod(path)}: `;
     const msg = e.message.startsWith(prefix) ? e.message : prefix + e.message;
-    return withDetails(e.code, msg, encodeRpcStatus({ code: e.code, message: msg, details: [pack(e.detail)] }));
+    return withDetails(e.code, msg, encodeRpcStatus({ code: e.code, message: msg, details: [pack(translated(e.detail, ctx))] }));
   }
   if (e instanceof StatusError) return withDetails(e.code, e.message, e.statusDetails);
   if (isReturned(e)) return { code: Status.UNKNOWN, details: e.message };
   observability.reportError(ctx, new Error(`PANIC ${path}: ${observability.errorText(e, "stack")}`, { cause: e }));
   return { code: Status.INTERNAL, details: `${path}: internal error` };
+}
+
+/**
+ * The detail with its `message` translated for the caller (Go's forCaller
+ * translates where the error is built; here the request is known only at the
+ * boundary). A detail with no msgid keeps its message.
+ */
+function translated(d: AnyMessage, ctx: Context | undefined): AnyMessage {
+  const msgid = (d.msgid as string | undefined) ?? "";
+  if (msgid === "") return d;
+  const params = (d.params as Record<string, string> | undefined) ?? {};
+  return ErrorDetail({
+    code: d.code as string,
+    field: d.field as string,
+    msgid,
+    params: { ...params },
+    message: i18n.t(ctx, msgid, params),
+  });
 }
 
 function startSpan(ctx: Context, path: string): [Context, { end(err?: unknown): void } | undefined] {

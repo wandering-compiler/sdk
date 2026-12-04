@@ -5,6 +5,7 @@ mod context;
 mod delayed;
 mod distx;
 mod events;
+mod i18n;
 mod manifest;
 mod misc;
 mod otlp;

@@ -7,8 +7,13 @@ which the gateway renders. Encoded as Go encodes it: a ``google.rpc.Status`` in
 ``grpc-status-details-bin`` with the detail packed as
 ``type.googleapis.com/w17.ErrorDetail``.
 
-The message is the author's own text: translation catalogs are not part of the
-first version of the non-Go SDKs.
+The sentence is a msgid (``i18n``): the English source text, with
+``{placeholder}`` tokens ``for_user_with`` fills. The detail carries the msgid
+and its params, so a client holding the catalogs can re-translate it, and its
+``message`` is the sentence in the CALLER's language: the runtime translates it
+when the error leaves the handler (``localize``), from the request's
+``w17-language`` and the project's catalogs, as Go's ``ForUser`` does with its
+``ctx``. The status message, the operator's copy, is never translated.
 
 How the runtime answers an exception a handler raises:
 
@@ -23,6 +28,7 @@ How the runtime answers an exception a handler raises:
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 from grpclib.const import Status
@@ -30,9 +36,10 @@ from grpclib.encoding.base import StatusDetailsCodecBase
 from grpclib.exceptions import GRPCError
 from google.protobuf import any_pb2
 
+from . import i18n
 from .descriptors import default_pool
 
-__all__ = ["UserError", "for_user", "error_detail", "Status", "ErrorInfo", "error_info", "error_infos", "ERROR_INFO_TYPE"]
+__all__ = ["UserError", "for_user", "for_user_with", "localize", "error_detail", "Status", "ErrorInfo", "error_info", "error_infos", "ERROR_INFO_TYPE"]
 
 
 def _status(code: Status | int | str) -> Status:
@@ -44,7 +51,7 @@ def _status(code: Status | int | str) -> Status:
 
 
 def ErrorDetail(**kw):  # noqa: N802 — a message constructor
-    """``w17.ErrorDetail(code=, message=, field=)``."""
+    """``w17.ErrorDetail(code=, message=, field=, msgid=, params=)``."""
     return default_pool().message("w17.ErrorDetail")(**kw)
 
 
@@ -59,6 +66,12 @@ class UserError(GRPCError):
         super().__init__(status, dev, [detail])
         self.dev = dev
         self.detail = detail
+
+    def localize(self, ctx) -> list:
+        """The details with the ``w17.ErrorDetail``'s message translated for
+        ``ctx``'s caller (``i18n.t`` of its msgid and params). A detail with no
+        msgid keeps its message."""
+        return [localize(d, ctx) if d is self.detail else d for d in self.details or ()]
 
 
 def for_user(
@@ -75,11 +88,52 @@ def for_user(
                        "This subscription is not active.")
 
     ``detail_code`` is what a client dispatches on, ``message`` the sentence it
-    shows, ``field`` the request field it is about ("" for none). ``dev`` is the
-    operator's copy for logs and Sentry; it defaults to ``message``."""
+    shows — a msgid, translated into the caller's language when the error
+    leaves the handler — and ``field`` the request field it is about ("" for
+    none). ``dev`` is the operator's copy for logs and Sentry; it defaults to
+    ``message``.
+
+    Pass the sentence as a literal or a module-level constant, so the
+    extractor (``python -m w17_business extract``) finds it; a value goes in a
+    ``{placeholder}`` through ``for_user_with``."""
+    return for_user_with(code, detail_code, message, None, field, dev=dev)
+
+
+def for_user_with(
+    code: Status | int | str,
+    detail_code: str,
+    msgid: str,
+    params: Mapping[str, str] | None,
+    field: str = "",
+    *,
+    dev: str | None = None,
+) -> UserError:
+    """``for_user`` with values for the sentence's ``{placeholder}`` tokens:
+
+        raise for_user_with(Status.FAILED_PRECONDITION, "PERIOD_LOCKED",
+                            "Period {period} is already locked.", {"period": p})
+
+    The msgid stays one catalog entry whatever the value; a translator moves
+    the placeholder, the runtime fills it after translating. ``dev`` defaults
+    to the msgid with the params filled in."""
     st = _status(code)
-    detail = ErrorDetail(code=detail_code, message=message, field=field)
-    return UserError(st, message if dev is None else dev, detail)
+    params = {str(k): str(v) for k, v in (params or {}).items()}
+    detail = ErrorDetail(code=detail_code, message=i18n._substitute(msgid, params), field=field,
+                         msgid=msgid, params=params)
+    if dev is None:
+        dev = i18n._substitute(msgid, params)
+    return UserError(st, dev, detail)
+
+
+def localize(detail, ctx):
+    """A copy of a ``w17.ErrorDetail`` whose message is its msgid translated
+    for ``ctx``'s caller; the detail itself when it carries no msgid."""
+    if not getattr(detail, "msgid", ""):
+        return detail
+    out = type(detail)()
+    out.CopyFrom(detail)
+    out.message = i18n.t(ctx, detail.msgid, dict(detail.params))
+    return out
 
 
 def error_detail(err: GRPCError):

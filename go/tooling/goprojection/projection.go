@@ -168,3 +168,31 @@ func sorted(set map[string]bool) []string {
 	sort.Strings(out)
 	return out
 }
+
+// Msgids is a projection with nothing in it but sentences: a Go file at path,
+// in package pkg, holding msgids as a `//w17:msgid` const block. It carries
+// the sentences of handlers written in another language (Python, TypeScript,
+// Rust), which their SDK's extractor read on the developer's machine, to the
+// same reader a Go handler's projection reaches. With no import, selector or
+// listen address, it gives the console's other readers nothing to act on.
+//
+// The sentences are written sorted and once each, so the same extraction is
+// the same bytes. No sentences, no file: ok is false.
+func Msgids(path, pkg string, msgids []string) (File, bool) {
+	set := map[string]bool{}
+	for _, m := range msgids {
+		if strings.TrimSpace(m) != "" {
+			set[m] = true
+		}
+	}
+	if len(set) == 0 {
+		return File{}, false
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "package %s\n\n//w17:msgid\nconst (\n", pkg)
+	for _, m := range sorted(set) {
+		fmt.Fprintf(&b, "\t_ = %s\n", strconv.Quote(m))
+	}
+	b.WriteString(")\n")
+	return File{Path: path, Contents: []byte(b.String())}, true
+}

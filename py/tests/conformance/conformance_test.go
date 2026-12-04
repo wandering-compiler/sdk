@@ -254,7 +254,10 @@ func TestErrorDetail(t *testing.T) {
 	if detail == nil {
 		t.Fatalf("no w17.ErrorDetail in %v", st.Details())
 	}
-	if detail.GetCode() != "NOTE_LOCKED" || detail.GetMessage() != "This note is locked." || detail.GetField() != "text" {
+	// The sentence in the caller's language (gatewayCtx sends w17-language cs;
+	// service/i18n/cs.po translates it), its msgid beside it.
+	if detail.GetCode() != "NOTE_LOCKED" || detail.GetMessage() != "Tato poznámka je zamčená." || detail.GetField() != "text" ||
+		detail.GetMsgid() != "This note is locked." {
 		t.Errorf("detail = %v", detail)
 	}
 }

@@ -2,7 +2,7 @@
 // reflection, the drain, internal TLS, telemetry, the CLI.
 
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { Client, Metadata as GrpcMetadata, credentials } from "@grpc/grpc-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { main, parseDuration, probe, probeTarget } from "../src/cli.ts";
@@ -12,6 +12,7 @@ import { getDefaultPool } from "../src/descriptors.ts";
 import * as distx from "../src/distx.ts";
 import { Status } from "../src/errors.ts";
 import * as health from "../src/health.ts";
+import * as i18n from "../src/i18n.ts";
 import { type Manifest, load } from "../src/manifest.ts";
 import * as observability from "../src/observability.ts";
 import { App, BootError, Clients } from "../src/runtime.ts";
@@ -70,6 +71,26 @@ describe("boot", () => {
       const none = new Clients(app.pool, { ...m, storage: { ...m.storage!, distributedTransactions: "" } }, env());
       expect(none.txOutcome()).toBeUndefined();
       none.close();
+    }));
+
+  it("loads the catalogs <env_prefix>_I18N_DIR names; a missing directory is logged, not fatal", () =>
+    inTmpDir(async () => {
+      quiet();
+      const catalogs = join(process.env.W17_SDK_TESTDATA || resolve(import.meta.dirname, "../../../testdata"), "i18n/catalogs");
+      try {
+        const app = new App(load(MANIFEST), { projectRoot: PROJECT, environ: env({ NOTES_I18N_DIR: catalogs }) });
+        await app.boot();
+        app.clients?.close();
+        expect(i18n.lookup("pt-BR", "This subscription is not active.")).toBe("Esta assinatura não está ativa.");
+        i18n.reset();
+        const warn = vi.spyOn(observability.logger, "warn");
+        const none = new App(load(MANIFEST), { projectRoot: PROJECT, environ: env({ NOTES_I18N_DIR: "/nonexistent" }) });
+        await none.boot();
+        none.clients?.close();
+        expect(warn.mock.calls.some(([m]) => String(m).includes("NOTES_I18N_DIR"))).toBe(true);
+      } finally {
+        i18n.reset();
+      }
     }));
 
   it("a bad internal TLS value stops the start", () =>

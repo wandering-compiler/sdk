@@ -43,6 +43,22 @@ async def test_bad_internal_tls_stops_the_boot(chdir_tmp):
         await app.start()
 
 
+
+async def test_the_boot_loads_the_catalogs_of_i18n_dir(chdir_tmp):
+    from pathlib import Path
+
+    from w17_business import Context, i18n, t
+
+    catalogs = Path(__file__).resolve().parents[2] / "testdata" / "i18n" / "catalogs"
+    i18n.reset()
+    try:
+        await App(load(MANIFEST), project_root=PROJECT, environ=env()).boot()
+        assert t(Context(incoming={"w17-language": "cs"}), "Quoted") == "Quoted"
+        await App(load(MANIFEST), project_root=PROJECT, environ=env(NOTES_I18N_DIR=str(catalogs))).boot()
+        assert t(Context(incoming={"w17-language": "cs"}), "Split msgid") == "Rozdělené msgid"
+    finally:
+        i18n.reset()
+
 async def test_serves_health_and_drains(chdir_tmp):
     app = App(load(MANIFEST), project_root=PROJECT, environ=env(NOTES_GRPC_REFLECTION="1"))
     await app.boot()

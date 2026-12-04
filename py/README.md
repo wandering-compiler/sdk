@@ -118,6 +118,41 @@ class ExportService:
   the principal, trace context, labels and deadline relayed as on a storage
   call, and never `w17-tx-id`, `w17-conn-id` or `x-w17-paging-*`.
 
+## Translated sentences
+
+A refusal's sentence is a **msgid**: the English source text, with
+`{placeholder}` tokens for values. It is translated into the caller's language
+the way a Go handler's is:
+
+```python
+from w17_business import Status, for_user, for_user_with, t
+
+raise for_user(Status.FAILED_PRECONDITION, "SUBSCRIPTION_INACTIVE",
+               "This subscription is not active.")
+raise for_user_with(Status.FAILED_PRECONDITION, "PERIOD_LOCKED",
+                    "Period {period} is already locked.", {"period": plan.period})
+label = t(ctx, "Monthly plan")
+```
+
+- The language is the request's `w17-language` metadata (its last non-empty
+  value), which the gateway fills from `Accept-Language`: an exact tag, else
+  the list in q order, each tag matched exactly and then by its base language
+  (`cs-CZ` → `cs`). A message the catalog lacks falls back to the default
+  language's (`en`), then to the msgid itself.
+- The `w17.ErrorDetail` carries `msgid` and `params` besides `message`; the
+  runtime sets `message` to the translation when the error leaves the handler.
+  The status message (`dev`, the operator's copy) is never translated.
+- Catalogs are gettext `.po` files, one per language (`cs.po`; `pt_BR.po`
+  serves `pt-BR`): the runtime loads every `*.po` under `<PREFIX>_I18N_DIR` at
+  boot. Without it every sentence renders as its msgid. Fuzzy, obsolete and
+  empty entries are not served; a catalog's problems are logged, not fatal.
+- `python -m w17_business extract --root . handlers/` prints the sentences the
+  code raises as a `w17-i18n-extract/1` catalog (the shape every w17 SDK's
+  extractor writes, locations relative to `--root`) and warns on stderr about
+  each `for_user` / `for_user_with` whose sentence is not a constant: a string
+  literal, a concatenation of them, or a module-level string constant of the
+  same directory. It runs locally and reads the code with `ast` only.
+
 ## API
 
 | | |
@@ -129,7 +164,8 @@ class ExportService:
 | `distx.run(ctx, client, req, fn)`, `distx.begin(ctx, client, req)` → `TxHandle.commit/rollback` | transactions; nested ones join |
 | `distx.RollbackOnlyError`, `NestedMismatchError`, `HandleFinishedError`, `CommitOutcomeUnknownError` | Go's four transaction errors |
 | `on_commit(ctx, fn)` | run after the root commit, never on rollback, at once outside a transaction |
-| `for_user(code, detail_code, message, field="", dev=None)` | a status with a `w17.ErrorDetail` |
+| `for_user(code, detail_code, message, field="", dev=None)`, `for_user_with(code, detail_code, msgid, params, field="", dev=None)` | a status with a `w17.ErrorDetail`, its sentence translated for the caller (below) |
+| `t(ctx, msgid, params=None)` | a sentence in the caller's language |
 | `Config.str / int / bool / secret` | the manifest's keys; `Secret` prints `***` |
 | `Clients.service(name)`, `Clients.distributed_transaction()` | storage clients (retry on UNAVAILABLE, keepalive, internal TLS) |
 | `Clients.egress(name)`, `Clients.store(connection)` → `FileStore.put / open / read / stat / delete` | the companion's egress clients and file stores (above) |

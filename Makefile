@@ -130,8 +130,10 @@ conformance-py:
 NODE_IMAGE ?= node:24
 TS_CONF_IMAGE ?= w17-sdk-ts-conformance:dev
 TS_CONF_PREFIX ?= w17-sdk-ts-conformance
+# testdata/ (the shared i18n fixtures) is mounted read-only beside it.
 NODE_RUN = docker run --rm -u "$$(id -u):$$(id -g)" -e HOME=/tmp -e npm_config_update_notifier=false \
-	-v "$(CURDIR)/ts/business:/w" -w /w $(NODE_IMAGE)
+	-v "$(CURDIR)/ts/business:/w" -v "$(CURDIR)/testdata:/sdk-testdata:ro" -e W17_SDK_TESTDATA=/sdk-testdata \
+	-w /w $(NODE_IMAGE)
 
 .PHONY: test-ts-business ts-descriptors check-ts-descriptors conformance-ts-descriptors check-conformance-ts-descriptors conformance-ts
 test-ts-business:
@@ -172,6 +174,7 @@ conformance-ts:
 # (rs/w17-business/tests/conformance/), all in Docker with no published port.
 #
 #   make test-rs-business      rustfmt, clippy, the tests and cargo audit, for the workspace
+#                              (every feature: `extract` is the translation extractor)
 #   make rs-descriptors        regenerate rs/w17-business/src/sdk_descriptors.binpb
 #   make check-rs-descriptors  fail when the committed set is not what that writes
 #   make conformance-rs        the Go harness against the Rust tier
@@ -179,20 +182,22 @@ conformance-ts:
 #                              the same for rs/w17-business/tests/conformance/testdata
 #
 # RS_DOCKER_FLAGS lets a caller mount a cargo home into the test container
-# (e.g. `-v $$HOME/.cargo-docker:/tmp/cargo`).
+# (e.g. `-v $$HOME/.cargo-docker:/tmp/cargo`). The repository's testdata/
+# (translation vectors, extractor fixtures) is mounted read-only where the
+# crate's tests find it, two levels above the crate.
 RS_TEST_IMAGE ?= w17-sdk-rs-test:dev
 RS_CONF_IMAGE ?= w17-sdk-rs-conformance:dev
 RS_CONF_PREFIX ?= w17-sdk-rs-conformance
 RS_DOCKER_FLAGS ?=
 RS_RUN = docker run --rm -u "$$(id -u):$$(id -g)" -e HOME=/tmp -e CARGO_HOME=/tmp/cargo $(RS_DOCKER_FLAGS) \
-	-v "$(CURDIR)/rs/w17-business:/w" -w /w $(RS_TEST_IMAGE)
+	-v "$(CURDIR)/rs/w17-business:/w" -v "$(CURDIR)/testdata:/testdata:ro" -w /w $(RS_TEST_IMAGE)
 
 .PHONY: test-rs-business rs-descriptors check-rs-descriptors conformance-rs-descriptors check-conformance-rs-descriptors conformance-rs
 test-rs-business:
 	docker build -q -t $(RS_TEST_IMAGE) -f rs/w17-business/Dockerfile.test rs/w17-business >/dev/null
 	$(RS_RUN) cargo fmt --all --check
-	$(RS_RUN) cargo clippy --locked --workspace --all-targets -- -D warnings
-	$(RS_RUN) cargo test --locked --workspace
+	$(RS_RUN) cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+	$(RS_RUN) cargo test --locked --workspace --all-features
 	$(RS_RUN) cargo audit
 
 # The w17 vocabulary the Rust runtime speaks and maps an author's crate onto:
