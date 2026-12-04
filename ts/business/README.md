@@ -231,6 +231,20 @@ Environment read by the runtime itself, as the Go runtime reads it:
 `W17_SECRETS_MODE`, `W17_SECRETS_AGE_KEY(_FILE)`, and
 `W17_BUSINESS_MANIFEST` / `W17_BUSINESS_PROJECT_ROOT` for the flags' defaults.
 
+Telemetry goes where Go's `observx` sends it. `W17_OTEL_ENDPOINT` (or an
+`OTEL_EXPORTER_OTLP_ENDPOINT` without a scheme) is the `host:port` of an
+OTLP/gRPC collector, its TLS from `W17_OTEL_TLS` or the internal mesh. The
+standard variables a cloud's OpenTelemetry agent injects work as they are: an
+`OTEL_EXPORTER_OTLP_ENDPOINT` URL or a per-signal
+`OTEL_EXPORTER_OTLP_{TRACES,METRICS}_ENDPOINT`, `OTEL_EXPORTER_OTLP_PROTOCOL`
+(`http/protobuf`, the default, or `grpc`; anything else refuses the boot), and
+`OTEL_EXPORTER_OTLP_HEADERS` and the certificate variables, which the
+OpenTelemetry exporters read from `process.env` themselves. Traces and
+metrics both go there; metrics are pushed (every
+`OTEL_METRIC_EXPORT_INTERVAL` ms, default 60 s) because a cloud's backend has
+no `/metrics` to scrape. `OTEL_TRACES_EXPORTER=none` / `OTEL_METRICS_EXPORTER=none`
+switches one signal off; `OTEL_SERVICE_NAME` overrides the service name.
+
 Where JavaScript differs from Go and Python: a running promise cannot be
 cancelled. A cancelled context cancels the calls made with it and reads as
 done, but your handler runs on until it returns. The drain waits for it — the

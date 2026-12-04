@@ -141,6 +141,21 @@ Environment read by the runtime itself, as the Go runtime reads it:
 `W17_OTEL_ENDPOINT`, `W17_OTEL_TLS`, `W17_ENV`, `W17_SERVICE_VERSION`,
 `W17_SECRETS_MODE`, `W17_SECRETS_AGE_KEY(_FILE)`.
 
+Telemetry goes to one of two shapes of destination. w17's own is
+`W17_OTEL_ENDPOINT` (or an `OTEL_EXPORTER_OTLP_ENDPOINT` without a scheme):
+`host:port` of an OTLP/gRPC collector, TLS from `W17_OTEL_TLS` or the internal
+mesh. The standard one is what a cloud's agent injects: an
+`OTEL_EXPORTER_OTLP_ENDPOINT` URL or a per-signal
+`OTEL_EXPORTER_OTLP_{TRACES,METRICS,LOGS}_ENDPOINT`, over
+`OTEL_EXPORTER_OTLP_PROTOCOL` `http/protobuf` (the default) or `grpc` (any
+other value refuses the boot); OpenTelemetry itself reads the endpoints,
+`OTEL_EXPORTER_OTLP_HEADERS`, certificates and plaintext for `http://` from
+the process environment. Either way traces and metrics are pushed — metrics
+every `OTEL_METRIC_EXPORT_INTERVAL` ms (60 s) through the global meter
+provider, since a cloud's backend has no `/metrics` to scrape.
+`OTEL_TRACES_EXPORTER=none` / `OTEL_METRICS_EXPORTER=none` switch one signal
+off; `OTEL_SERVICE_NAME` overrides the service name.
+
 ## Tests
 
 - `make test-py` — unit tests (pytest, in Docker).

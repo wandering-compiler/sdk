@@ -7,5 +7,6 @@ mod distx;
 mod events;
 mod manifest;
 mod misc;
+mod otlp;
 mod remote_emit;
 mod wire;

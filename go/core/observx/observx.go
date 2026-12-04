@@ -79,7 +79,6 @@ import (
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
-	"go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc"
 	"go.opentelemetry.io/otel/exporters/prometheus"
@@ -343,18 +342,21 @@ func initLocked(c Config) error {
 		return errors.New("observx: ServiceName required")
 	}
 
-	// Fall back to the SDK-
-	// canonical OTEL_EXPORTER_OTLP_ENDPOINT when the
-	// branded W17_OTEL_ENDPOINT (which storage/gateway
-	// templates pass into Config.OTelEndpoint) is empty.
-	// Lets k8s OTel-operator-injected envs Just Work
-	// without the operator setting both.
-	if c.OTelEndpoint == "" {
-		c.OTelEndpoint = os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT")
-	}
 	if c.OTelTLS == "" {
 		c.OTelTLS = os.Getenv(EnvOTelTLS)
 	}
+	// Where telemetry goes (otlp.go): the branded W17_OTEL_ENDPOINT
+	// (which storage/gateway templates pass into Config.OTelEndpoint), else
+	// the standard OTEL_EXPORTER_OTLP_* a cloud's agent or an operator
+	// injects. A host:port OTEL_EXPORTER_OTLP_ENDPOINT reads as the branded
+	// one, as it always did.
+	sink, err := resolveOTLP(c, os.Getenv)
+	if err != nil {
+		return err
+	}
+	c.OTelEndpoint = sink.Endpoint
+	traces := sink.on() && !signalOff(os.Getenv, "TRACES")
+	pushMetrics := sink.on() && !signalOff(os.Getenv, "METRICS")
 	if math.IsNaN(c.SampleRate) || c.SampleRate < 0 || c.SampleRate > 1 {
 		return fmt.Errorf("observx: SampleRate %v is outside 0..1 (0 means sample every trace)", c.SampleRate)
 	}
@@ -410,7 +412,7 @@ func initLocked(c Config) error {
 	// one OTel exporter is wired so the noop case stays
 	// cheap.
 	var res *resource.Resource
-	needOTelResource := c.OTelEndpoint != "" || c.EnableMetrics
+	needOTelResource := sink.on() || c.EnableMetrics
 	if needOTelResource {
 		attrs := []attribute.KeyValue{
 			semconv.ServiceName(c.ServiceName),
@@ -440,17 +442,10 @@ func initLocked(c Config) error {
 	// global TracerProvider stays at SDK noop default —
 	// `tracer.Start(ctx, ...)` calls in generated handlers
 	// cost almost nothing.
-	if c.OTelEndpoint != "" {
-		transport, err := otlpTransport(c.OTelTLS, os.Getenv)
-		if err != nil {
-			return err
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	if traces {
+		ctx, cancel := context.WithTimeout(context.Background(), exporterTimeout)
 		defer cancel()
-		exp, err := otlptracegrpc.New(ctx,
-			otlptracegrpc.WithEndpoint(c.OTelEndpoint),
-			transport,
-		)
+		exp, err := sink.traceExporter(ctx, os.Getenv)
 		if err != nil {
 			return fmt.Errorf("observx: otlp exporter: %w", err)
 		}
@@ -477,18 +472,10 @@ func initLocked(c Config) error {
 	// request's record goes to the backend as a log record carrying its
 	// trace and span ids, so the backend joins it to the span. Same endpoint
 	// and transport as the traces.
-	if c.OTelEndpoint != "" && mode == RequestDataAll && sample > 0 {
-		tlsCfg, err := otlpTLS(c.OTelTLS, os.Getenv)
-		if err != nil {
-			return err
-		}
-		security := otlploggrpc.WithInsecure()
-		if tlsCfg != nil {
-			security = otlploggrpc.WithTLSCredentials(credentials.NewTLS(tlsCfg))
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	if sink.on() && mode == RequestDataAll && sample > 0 {
+		ctx, cancel := context.WithTimeout(context.Background(), exporterTimeout)
 		defer cancel()
-		lexp, err := otlploggrpc.New(ctx, otlploggrpc.WithEndpoint(c.OTelEndpoint), security)
+		lexp, err := sink.logExporter(ctx, os.Getenv)
 		if err != nil {
 			return fmt.Errorf("observx: otlp log exporter: %w", err)
 		}
@@ -505,15 +492,30 @@ func initLocked(c Config) error {
 	// endpoint). promhttp.Handler() consumed by
 	// restgw.MountMetricsListener picks up everything
 	// otelhttp / sentry / custom otel.Meter() emit.
+	//
+	// Pushed metrics — every service, wherever traces go: a cloud's
+	// backend has no /metrics to scrape, and a metric that is only on a
+	// gateway's Prometheus listener is lost there. The periodic reader
+	// exports every OTEL_METRIC_EXPORT_INTERVAL (the SDK reads it; 60 s).
+	var readers []sdkmetric.Option
 	if c.EnableMetrics {
 		promExporter, err := newPrometheusExporter()
 		if err != nil {
 			return fmt.Errorf("observx: prometheus exporter: %w", err)
 		}
-		meterProvider = sdkmetric.NewMeterProvider(
-			sdkmetric.WithReader(promExporter),
-			sdkmetric.WithResource(res),
-		)
+		readers = append(readers, sdkmetric.WithReader(promExporter))
+	}
+	if pushMetrics {
+		ctx, cancel := context.WithTimeout(context.Background(), exporterTimeout)
+		defer cancel()
+		mexp, err := sink.metricExporter(ctx, os.Getenv)
+		if err != nil {
+			return fmt.Errorf("observx: otlp metric exporter: %w", err)
+		}
+		readers = append(readers, sdkmetric.WithReader(sdkmetric.NewPeriodicReader(mexp)))
+	}
+	if len(readers) > 0 {
+		meterProvider = sdkmetric.NewMeterProvider(append(readers, sdkmetric.WithResource(res))...)
 		otel.SetMeterProvider(meterProvider)
 	}
 	cfg = c
