@@ -687,14 +687,14 @@ func runFetch(ctx context.Context, args []string, opts Options, out io.Writer) e
 	if err != nil {
 		return err
 	}
-	for _, m := range migs {
-		if err := migrate.WriteMigration(f.migrations, m); err != nil {
-			return fmt.Errorf("migrate fetch: write %s/%s: %w", m.GetConnection(), m.GetId(), err)
-		}
-	}
 	// The console's replaced list travels with the artefacts, so `apply
 	// --migrations` refuses a replaced head exactly as `apply --fetch` does.
 	// Recorded for every connection that was fetched, replaced or not.
+	//
+	// Written BEFORE the artefacts: a fetch interrupted between the two left
+	// artefacts without the list that guards them, while a list naming a
+	// migration not written yet is harmless — nothing applies what is not
+	// there.
 	var fetched []string
 	for _, t := range targets {
 		if t.TargetMigrationID != "" {
@@ -704,6 +704,11 @@ func runFetch(ctx context.Context, args []string, opts Options, out io.Writer) e
 	if len(fetched) > 0 {
 		if err := migrate.WriteReplaced(f.migrations, fetched, replaced); err != nil {
 			return fmt.Errorf("migrate fetch: write the replaced list: %w", err)
+		}
+	}
+	for _, m := range migs {
+		if err := migrate.WriteMigration(f.migrations, m); err != nil {
+			return fmt.Errorf("migrate fetch: write %s/%s: %w", m.GetConnection(), m.GetId(), err)
 		}
 	}
 	fmt.Fprintf(out, "migrate fetch: %d migration(s) written to %s\n", len(migs), f.migrations)
