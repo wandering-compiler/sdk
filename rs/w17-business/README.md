@@ -181,6 +181,11 @@ transaction another process runs too: a method called with the caller's
 coordinator's `W17TransactionOutcome` how that transaction ends, and
 publishes on its commit. Streaming methods carry no emit, as in Go.
 
+A channel on the NATS transport publishes to Azure Service Bus instead when
+the NATS DSN is a Service Bus connection string (`Endpoint=sb://…`): the
+channel's topic, the same message Go's `ServiceBusBus` sends (REST API,
+Shared Access Signature; see `src/servicebus.rs`).
+
 ### Paging
 
 `paging::forward(&ctx)` onto the one storage call that serves the page; the

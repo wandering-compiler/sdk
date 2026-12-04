@@ -13,7 +13,13 @@ Brokers, as the Go adapters address them:
   on first use, as Go's ``ensureStream``), subject ``<channel>.<topic>``,
   payload the marshalled envelope, header ``W17-Domain: <domain>``;
 - Redis Streams: ``XADD <channel> MINID ~ <now-7d>-0 * topic <topic> payload
-  <envelope bytes> domain <domain>``.
+  <envelope bytes> domain <domain>``;
+- Azure Service Bus (a deploy target without NATS puts its connection string,
+  ``Endpoint=sb://…``, in the NATS DSN's place — eventbus.ServiceBusBus):
+  topic ``<channel>`` (duplicate detection on, a 10 minute window, messages
+  kept 7 days — created on first use, except against the emulator), one
+  message per event: body the marshalled envelope, subject ``<topic>``,
+  application properties ``w17-topic: <topic>`` and ``W17-Domain: <domain>``.
 
 A delayed emit (the manifest's ``delivery``) is held by the broker until its
 due time, as Go's ``DispatchAt`` holds it (eventbus/delayed.go):
@@ -25,7 +31,9 @@ due time, as Go's ``DispatchAt`` holds it (eventbus/delayed.go):
   <due, whole seconds rounded up>`` and ``Nats-Schedule-Target:
   _w17sched.<channel>.fire.<topic>``;
 - Redis: ``ZADD _w17:delayed:<channel> <due unix ms> "w17d1\n<id>\n<topic>\n
-  <domain>\n<envelope bytes>"``.
+  <domain>\n<envelope bytes>"``;
+- Service Bus: the same message, scheduled for the due time (the broker
+  holds it; no forwarder).
 
 This module only writes them. When one fires, a Go subscriber of the channel
 forwards it to the channel's stream — a channel nobody subscribes to has
@@ -64,6 +72,8 @@ __all__ = [
     "Dispatcher",
     "NatsPublisher",
     "RedisPublisher",
+    "ServiceBusPublisher",
+    "is_service_bus_dsn",
     "MemoryPublisher",
     "metadata_from_context",
     "labels_from_context",
@@ -715,6 +725,178 @@ class RedisPublisher:
 
     async def close(self) -> None:
         await self._client.aclose()
+
+
+def is_service_bus_dsn(dsn: str) -> bool:
+    """eventbus.IsServiceBusDSN: whether dsn is an Azure Service Bus
+    connection string (``Endpoint=sb://…;SharedAccessKeyName=…;SharedAccessKey=…``)."""
+    return dsn.strip().lower().startswith("endpoint=sb://")
+
+
+def _sb_emulator(dsn: str) -> bool:
+    return "usedevelopmentemulator=true" in dsn.lower()
+
+
+def _sb_redact(s: str) -> str:
+    """Keeps a connection string's key out of an error (eventbus.sbRedact)."""
+    i = s.lower().find("sharedaccesskey=")
+    if i < 0:
+        return s
+    end = len(s)
+    for c in '; "':
+        j = s.find(c, i)
+        if j >= 0:
+            end = min(end, j)
+    return s[:i] + "SharedAccessKey=REDACTED" + s[end:]
+
+
+#: eventbus.sbPropTopic: the application property carrying the topic (a
+#: subscriber filters on it).
+SB_PROP_TOPIC = "w17-topic"
+#: eventbus.sbPropDomain: the one carrying the emitting domain.
+SB_PROP_DOMAIN = DOMAIN_HEADER
+#: The topic's duplicate detection window (Go's ensureTopic).
+SB_DUPLICATE_WINDOW = 10 * 60.0
+
+
+class ServiceBusPublisher:
+    """Publishes to Azure Service Bus as eventbus.ServiceBusBus.Dispatch does:
+    the channel is a topic, an event one message (the envelope as the body,
+    the topic as the subject and the ``w17-topic`` property, the domain as
+    ``W17-Domain``). A delayed event is a scheduled message.
+
+    ``client`` is an ``azure.servicebus.aio.ServiceBusClient`` (or anything
+    with its ``get_topic_sender``); ``admin`` a synchronous
+    ``ServiceBusAdministrationClient`` — None when the entities are not ours
+    to create (the emulator). Its calls are few (one per channel per process)
+    and run in a thread: the async one would pull in aiohttp."""
+
+    def __init__(self, client, admin=None, *, publish_timeout: float = DEFAULT_PUBLISH_TIMEOUT,
+                 max_age: float = DEFAULT_STREAM_MAX_AGE, domain: str = "") -> None:
+        self._client, self._admin = client, admin
+        self._timeout = self.publish_timeout = publish_timeout
+        self._max_age = max_age
+        self._domain = domain
+        self._senders: dict[str, Any] = {}
+        self._topics: set[str] = set()
+        self._closed = False
+
+    @classmethod
+    async def connect(cls, dsn: str, **kw: Any) -> ServiceBusPublisher:
+        """Open the clients; neither connects before the first emit."""
+        from azure.servicebus.aio import ServiceBusClient
+        from azure.servicebus.management import ServiceBusAdministrationClient
+
+        if not is_service_bus_dsn(dsn):
+            raise ValueError("DSN is not a Service Bus connection string (Endpoint=sb://…)")
+        dsn = dsn.strip()
+        try:
+            client = ServiceBusClient.from_connection_string(dsn)
+            admin = None if _sb_emulator(dsn) else ServiceBusAdministrationClient.from_connection_string(dsn)
+        except Exception as e:  # noqa: BLE001
+            raise ValueError(f"service bus: {_sb_redact(str(e))}") from None
+        return cls(client, admin, **kw)
+
+    def _message(self, topic: str, raw: bytes):
+        from azure.servicebus import ServiceBusMessage
+
+        props: dict[str | bytes, Any] = {SB_PROP_TOPIC: topic}
+        if self._domain:
+            props[SB_PROP_DOMAIN] = self._domain
+        msg = ServiceBusMessage(raw, subject=topic, application_properties=props)
+        # No message id, as Go sends none: the constructor gives every message
+        # a random one (its scheduled-time setter does). A scheduled message
+        # gets one again from schedule_messages — the schedule request needs
+        # it, and Go's client sets one there too.
+        msg.message_id = None
+        return msg
+
+    async def _ensure_topic(self, channel: str) -> None:
+        """Create the channel's topic once per process (one that exists is
+        kept as it is), as Go's ensureTopic."""
+        if self._admin is None or channel in self._topics:
+            return
+        from datetime import timedelta
+
+        from azure.core.exceptions import ResourceExistsError, ResourceNotFoundError
+
+        admin = self._admin
+        max_age = self._max_age if self._max_age > 0 else DEFAULT_STREAM_MAX_AGE
+
+        def ensure() -> None:
+            try:
+                admin.get_topic(channel)
+                return
+            except ResourceNotFoundError:
+                pass
+            try:
+                admin.create_topic(
+                    channel,
+                    requires_duplicate_detection=True,
+                    duplicate_detection_history_time_window=timedelta(seconds=SB_DUPLICATE_WINDOW),
+                    default_message_time_to_live=timedelta(seconds=max_age),
+                )
+            except ResourceExistsError:
+                pass
+
+        try:
+            await asyncio.to_thread(ensure)
+        except Exception as e:  # noqa: BLE001
+            raise RuntimeError(f"service bus topic {channel}: {e}") from e
+        self._topics.add(channel)
+
+    def _sender(self, channel: str):
+        s = self._senders.get(channel)
+        if s is None:
+            s = self._senders[channel] = self._client.get_topic_sender(topic_name=channel)
+        return s
+
+    async def _send(self, channel: str, topic: str, envelope: Message, at_ns: int | None) -> None:
+        validate_channel(channel)
+        validate_topic(topic)
+        if self._closed:
+            raise ConnectionError("eventbus servicebus: publisher is closed")
+        msg = self._message(topic, envelope.SerializeToString())
+
+        async def go() -> None:
+            await self._ensure_topic(channel)
+            s = self._sender(channel)
+            if at_ns is None:
+                await s.send_messages(msg)
+            else:
+                from datetime import UTC, datetime, timedelta
+
+                secs, ns = divmod(at_ns, 1_000_000_000)
+                due = datetime.fromtimestamp(secs, UTC) + timedelta(microseconds=ns // 1000)
+                await s.schedule_messages(msg, due)
+
+        await asyncio.wait_for(go(), self._timeout)
+
+    async def dispatch(self, ctx: Context, channel: str, topic: str, envelope: Message) -> None:
+        await self._send(channel, topic, envelope, None)
+
+    async def dispatch_at(self, ctx: Context, channel: str, topic: str, envelope: Message, at_ns: int) -> None:
+        """Schedule envelope on the channel's topic for at_ns (Go's
+        ServiceBusBus.DispatchAt): every subscription receives it then. A
+        time not after now dispatches at once."""
+        if at_ns <= time.time_ns():
+            await self.dispatch(ctx, channel, topic, envelope)
+            return
+        await self._send(channel, topic, envelope, at_ns)
+
+    async def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        senders, self._senders = list(self._senders.values()), {}
+        for s in senders:
+            try:
+                await s.close()
+            except Exception:  # noqa: BLE001 — closing anyway
+                pass
+        await self._client.close()
+        if self._admin is not None:
+            await asyncio.to_thread(self._admin.close)
 
 
 class Router:

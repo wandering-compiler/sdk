@@ -290,7 +290,13 @@ class App:
         nats = redis = None
         try:
             if ev.nats_dsn_env and (dsn := res.get(ev.nats_dsn_env)):
-                nats = await events.NatsPublisher.connect(dsn, domain=self.manifest.domain)
+                # A deploy target without NATS (Azure) gives a Service Bus
+                # connection string in its place: the same durable broker
+                # for the channels on the NATS transport (eventbus.OpenDurable).
+                if events.is_service_bus_dsn(dsn):
+                    nats = await events.ServiceBusPublisher.connect(dsn, domain=self.manifest.domain)
+                else:
+                    nats = await events.NatsPublisher.connect(dsn, domain=self.manifest.domain)
         except Exception as e:
             raise BootError(f"eventbus nats: {ev.nats_dsn_env}: {e}") from e
         try:

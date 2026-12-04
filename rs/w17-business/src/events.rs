@@ -41,6 +41,10 @@
 //! - Redis Streams: `ZADD _w17:delayed:<channel> <due unix ms>
 //!   "w17d1\n<id>\n<topic>\n<domain>\n<envelope bytes>"`.
 //!
+//! A channel on the NATS transport whose DSN is an Azure Service Bus
+//! connection string (`Endpoint=sb://…`) publishes to Service Bus instead:
+//! see [`crate::servicebus`] (a delayed event is a scheduled message there).
+//!
 //! A due time not after now is a plain dispatch. A dispatcher that cannot
 //! hold an event reports the emit as failed rather than delivering it early.
 
@@ -58,6 +62,7 @@ use prost_reflect::{
     ReflectMessage as _, Value,
 };
 
+pub use crate::servicebus::{ServiceBusPublisher, is_service_bus_dsn};
 use crate::{
     ctx::Ctx,
     manifest::{Delivery, DeliveryKind, Emit, Invalidate},

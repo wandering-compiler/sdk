@@ -111,6 +111,31 @@ jobs:
             -v "$PWD/go:/w" -w /w golang:1.27 \
             go test -race -count=1 -run Cluster ./lib/eventbus/ ./lib/eventlog/ ./lib/redisdsn/
 
+  # The event bus and the request stream on Azure Service Bus, against the
+  # official emulator (its entities from lib/eventbus/testdata/servicebus-emulator.json;
+  # it has no management API, so the adapters create nothing there).
+  servicebus:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Service Bus emulator
+        run: |
+          docker network create sb
+          docker run -d --name sbsql --network sb -e ACCEPT_EULA=Y -e MSSQL_SA_PASSWORD='W17ci!Passw0rd' \
+            mcr.microsoft.com/azure-sql-edge@sha256:902628a8be89e35dfb7895ca31d602974c7bafde4d583a0d0873844feb1c42cf
+          docker run -d --name sbemu --network sb -e ACCEPT_EULA=Y -e SQL_SERVER=sbsql -e MSSQL_SA_PASSWORD='W17ci!Passw0rd' \
+            -v "$PWD/go/lib/eventbus/testdata/servicebus-emulator.json:/ServiceBus_Emulator/ConfigFiles/Config.json:ro" \
+            mcr.microsoft.com/azure-messaging/servicebus-emulator@sha256:5a96d893b245031740f7d46e0fe5ff282d24b78c4b7d761dd57590f3f010a9b3
+          for _ in $(seq 1 120); do docker logs sbemu 2>&1 | grep -q 'Successfully Up' && break; sleep 2; done
+          docker logs sbemu 2>&1 | grep -q 'Successfully Up' || { docker logs sbemu; exit 1; }
+      - name: go test (service bus)
+        run: |
+          docker run --rm --network sb \
+            -e GOFLAGS=-buildvcs=false -e W17_REQUIRE_LIVE_SERVICEBUS=1 \
+            -e 'W17_TEST_SERVICEBUS_DSN=Endpoint=sb://sbemu;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true;' \
+            -v "$PWD/go:/w" -w /w golang:1.27 \
+            go test -race -count=1 -run 'ServiceBus' ./lib/eventbus/ ./lib/eventlog/
+
   lint:
     runs-on: ubuntu-latest
     container: golang:1.27

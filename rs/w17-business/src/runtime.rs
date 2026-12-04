@@ -49,7 +49,9 @@ use crate::{
     config::Config,
     ctx::Ctx,
     distx::{Coordinator, RemoteCommits},
-    events::{Dispatcher, NatsPublisher, RedisPublisher, Router},
+    events::{
+        Dispatcher, NatsPublisher, RedisPublisher, Router, ServiceBusPublisher, is_service_bus_dsn,
+    },
     files::FileStore,
     manifest::{self, Manifest},
     observability, principal,
@@ -441,12 +443,14 @@ impl App {
         let nats: Option<Box<dyn Dispatcher>> = if nats_dsn.is_empty() {
             None
         } else {
-            Some(Box::new(
-                NatsPublisher::connect(&nats_dsn, Duration::from_secs(30))
-                    .await
-                    .map_err(|e| BootError(format!("eventbus nats: {}: {e}", ev.nats_dsn_env)))?
-                    .with_domain(&m.domain),
-            ))
+            Some(durable_publisher(&nats_dsn, &m.domain).await.map_err(|e| {
+                let kind = if is_service_bus_dsn(&nats_dsn) {
+                    "servicebus"
+                } else {
+                    "nats"
+                };
+                BootError(format!("eventbus {kind}: {}: {e}", ev.nats_dsn_env))
+            })?)
         };
         let redis_dsn = get(&ev.redis_dsn_env);
         let redis: Option<Box<dyn Dispatcher>> = if redis_dsn.is_empty() {
@@ -1010,4 +1014,21 @@ pub(crate) fn install_auth_resp(pool: &DescriptorPool) {
             .filter(|d| d.name() == "AuthResp")
             .collect(),
     );
+}
+
+/// The publisher of the channels on the NATS transport: NATS for a `nats://`
+/// or `tls://` DSN, Azure Service Bus for a connection string
+/// (`Endpoint=sb://…`) — the deploy target's choice (eventbus.OpenDurable).
+pub(crate) async fn durable_publisher(
+    dsn: &str,
+    domain: &str,
+) -> Result<Box<dyn Dispatcher>, String> {
+    if is_service_bus_dsn(dsn) {
+        return Ok(Box::new(ServiceBusPublisher::new(dsn)?.with_domain(domain)));
+    }
+    Ok(Box::new(
+        NatsPublisher::connect(dsn, Duration::from_secs(30))
+            .await?
+            .with_domain(domain),
+    ))
 }

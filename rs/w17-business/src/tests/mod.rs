@@ -9,4 +9,5 @@ mod manifest;
 mod misc;
 mod otlp;
 mod remote_emit;
+mod servicebus;
 mod wire;

@@ -42,6 +42,7 @@ pub mod principal;
 pub mod runtime;
 pub mod secrets;
 pub mod server;
+pub mod servicebus;
 pub mod tlsconfig;
 pub mod txscope;
 

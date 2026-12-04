@@ -10,6 +10,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Azure/azure-sdk-for-go/sdk/messaging/azservicebus"
+	"github.com/Azure/azure-sdk-for-go/sdk/messaging/azservicebus/admin"
 	"github.com/google/uuid"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
@@ -131,6 +133,11 @@ type ConsumerConfig struct {
 	// Redis, instead of JS, consumes the Redis request stream: one consumer
 	// group per registered consumer, named as the durable would be.
 	Redis goredis.UniversalClient
+	// ServiceBus, instead of JS, consumes the Service Bus request topic: one
+	// subscription per registered consumer, named as the durable would be.
+	// ServiceBusAdmin creates them (nil: not ours to create — the emulator).
+	ServiceBus      *azservicebus.Client
+	ServiceBusAdmin *admin.Client
 	// ConsumerName names this process within each group (Redis). Default
 	// <hostname>-<pid>.
 	ConsumerName string
@@ -181,8 +188,8 @@ const DeadLetterMaxBytes = 1 << 30
 // MaxDeliver offers. A batch with no record of the consumer's purpose is
 // acknowledged without calling it.
 func (cs *Consumers) Run(ctx context.Context, cfg ConsumerConfig) error {
-	if (cfg.JS == nil && cfg.Redis == nil) || cfg.DurablePrefix == "" {
-		return errors.New("eventlog: Run needs JetStream or Redis, and a DurablePrefix")
+	if (cfg.JS == nil && cfg.Redis == nil && cfg.ServiceBus == nil) || cfg.DurablePrefix == "" {
+		return errors.New("eventlog: Run needs JetStream, Redis or Service Bus, and a DurablePrefix")
 	}
 	if cfg.MaxDeliver <= 0 {
 		cfg.MaxDeliver = 5
@@ -202,6 +209,9 @@ func (cs *Consumers) Run(ctx context.Context, cfg ConsumerConfig) error {
 	if len(list) == 0 {
 		<-ctx.Done()
 		return nil
+	}
+	if cfg.ServiceBus != nil {
+		return cs.runServiceBus(ctx, cfg, list)
 	}
 	if cfg.Redis != nil {
 		return cs.runRedis(ctx, cfg, list)
@@ -530,6 +540,15 @@ func (cs *Consumers) Serve(ctx context.Context, dsn string, cfg ConsumerConfig) 
 	// the transport from their own environment, and a split between them
 	// (one on NATS, one on Redis) is otherwise silent.
 	log.Printf("eventlog: request consumers read the %s request stream at %s", streamTransport(dsn), dsnredact.String(dsn))
+	if IsServiceBusDSN(dsn) {
+		c, a, err := dialServiceBus(dsn)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = c.Close(context.WithoutCancel(ctx)) }()
+		cfg.ServiceBus, cfg.ServiceBusAdmin = c, a
+		return cs.serveLoop(ctx, cfg)
+	}
 	if IsRedisDSN(dsn) {
 		c, err := dialRedis(ctx, dsn)
 		if err != nil {
