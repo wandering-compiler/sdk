@@ -204,8 +204,19 @@ service CodegenService {
   // whether it still matches — the CI drift hook (`w17ctl verify`).
   // Drift is reported as `ok=false` +
   // a message, NOT a gRPC error (it's an expected outcome).
+  //
+  // Both are unary, so the whole tree is one gRPC message — kept for the
+  // clients released before VerifyTree. A current client calls VerifyTree.
   rpc VerifyAcl(VerifyRequest) returns (VerifyResult);
   rpc VerifyEventbus(VerifyRequest) returns (VerifyResult);
+
+  // VerifyTree is VerifyAcl and VerifyEventbus in one call, with the REQUEST
+  // streamed: the first message carries the header (go_module and which
+  // locks to check), the rest carry the proto tree in chunks, as CompileIR
+  // does. The tree is uploaded once for both checks, and a project's size is
+  // not bounded by the message cap of any hop. A later message that changes
+  // a header field is refused rather than ignored.
+  rpc VerifyTree(stream VerifyTreeRequest) returns (VerifyTreeResult);
 
   // GenerateEgressClient turns an OpenAPI document into a signed egress
   // client: the client fetched or read
@@ -1772,6 +1783,28 @@ message VerifyRequest {
 message VerifyResult {
   bool ok = 1;       // true = in sync; false = drift (or a check failure)
   string message = 2; // the drift / failure detail when ok=false
+}
+
+// VerifyTreeRequest is one message of the VerifyTree stream. The first
+// carries the header fields (and may carry files); every later one carries
+// files only.
+message VerifyTreeRequest {
+  // Files is a chunk of the project proto set, INCLUDING the committed locks
+  // (w17.lock.acl.proto / w17.lock.events.proto) the checks compare against.
+  repeated ProtoFile files = 1;
+  // GoModule is the consumer's go.mod module line (plugin-activation
+  // placeholder expansion), as in VerifyRequest.
+  string go_module = 2;
+  // Acl / Eventbus name the locks to check. Neither set checks nothing.
+  bool acl = 3;
+  bool eventbus = 4;
+}
+
+// VerifyTreeResult answers each lock the request asked for; a lock it did
+// not ask for is absent. Drift is ok=false and a message, not a gRPC error.
+message VerifyTreeResult {
+  VerifyResult acl = 1;
+  VerifyResult eventbus = 2;
 }
 
 // VerifyLockRequest carries the committed lock as the raw on-disk
