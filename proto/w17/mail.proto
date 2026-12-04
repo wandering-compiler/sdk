@@ -17,7 +17,9 @@ option go_package = "github.com/wandering-compiler/sdk/go/pb/w17;w17pb";
 // `smtp://user:password@smtp.example.com:587` with STARTTLS) or a
 // transactional-mail API (`postmark://<server token>@`,
 // `sendgrid://<api key>@`, `mailgun://<api key>@<sending domain>`,
-// `resend://<api key>@`). The DSN may name the default sender
+// `resend://<api key>@`, `brevo://<api key>@`, Amazon SES v2 as
+// `ses://<access key id>:<secret>@?region=<region>`, or `ses://?region=…`
+// with the default AWS credential chain). The DSN may name the default sender
 // (`?from=Invoices <invoices@example.com>`).
 //
 // The platform sends; it does not template, queue or parse bounces. A
