@@ -319,6 +319,11 @@ var (
 	// so the widening is visible in review. ALL is the admin surface's
 	// range: widening to it on any other surface is a build error.
 	//
+	// A gateway without an audience honours it too: its methods run at the
+	// owner range of every owner-axis scope, and a method widened to ORG
+	// answers every owner's rows of the caller's organization (the
+	// generated pentest plan does not probe it as owner-scoped).
+	//
 	// optional w17.DataScope widen_scope = 50195;
 	E_WidenScope = &file_w17_audience_proto_extTypes[0]
 )

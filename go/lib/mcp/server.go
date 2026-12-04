@@ -688,6 +688,9 @@ func (s *Server) CallUnary(
 	reqMsg proto.Message,
 	invoke func(ctx context.Context, reqMsg proto.Message) (proto.Message, error),
 ) (result *mcp.CallToolResult, callErr error) {
+	// One call, one scope: the permission gate and the auth translator
+	// share what they resolve through OncePerCall.
+	ctx = withCallMemo(ctx)
 	conn := s.connInfo(ctx)
 	conn.Method = s.toolMethods[req.Params.Name]
 	// Every sentence this call answers with — the gate's, the decode's, the
