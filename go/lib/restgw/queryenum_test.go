@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/descriptorpb"
@@ -84,12 +85,10 @@ func TestSetEnumField_ByNumber(t *testing.T) {
 	}
 }
 
-// An undeclared value is refused, not silently accepted. proto3 tolerates
-// unknown enum numbers on the WIRE for forward compatibility, but a URL a
-// caller typed is a typo, and passing it through would hand the backend a
-// value with no meaning.
+// An undeclared NAME is refused, not silently accepted: a name is what a
+// typo looks like. So is something that is no enum number at all.
 func TestSetEnumField_RejectsUnknown(t *testing.T) {
-	for _, raw := range []string{"NOPE", "7", "done"} {
+	for _, raw := range []string{"NOPE", "done", "1.5", "99999999999", ""} {
 		msg := dynamicpb.NewMessage(enumFieldDescriptor(t))
 		err := SetEnumField(msg, "status", raw)
 		if err == nil {
@@ -116,5 +115,29 @@ func TestSetEnumField_Misuse(t *testing.T) {
 	}
 	if err := SetEnumField(nil, "status", "OPEN"); err == nil {
 		t.Error("nil message should error")
+	}
+}
+
+// An enum NUMBER the server does not declare is a wire value — what a client
+// built against a newer schema holds (the JSON wire carries enums as numbers,
+// and an older server receives one it has not heard of). A JSON body accepts
+// it (proto3 enums are open); the same request on GET, as a query param, must
+// mean the same thing rather than answer 400.
+func TestSetEnumField_UnknownNumberAccepted(t *testing.T) {
+	md := enumFieldDescriptor(t)
+	fromURL := dynamicpb.NewMessage(md)
+	if err := SetEnumField(fromURL, "status", "7"); err != nil {
+		t.Fatalf("SetEnumField(7): %v", err)
+	}
+	fromBody := dynamicpb.NewMessage(md)
+	if err := protojson.Unmarshal([]byte(`{"status":7}`), fromBody); err != nil {
+		t.Fatalf("the JSON body path: %v", err)
+	}
+	if statusOf(t, fromURL) != 7 || statusOf(t, fromBody) != 7 {
+		t.Errorf("query param = %d, body = %d; want 7 on both", statusOf(t, fromURL), statusOf(t, fromBody))
+	}
+	neg := dynamicpb.NewMessage(md)
+	if err := SetEnumField(neg, "status", "-2"); err != nil || statusOf(t, neg) != -2 {
+		t.Errorf("a negative number is an enum number too: %d, %v", statusOf(t, neg), err)
 	}
 }
