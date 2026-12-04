@@ -61,3 +61,19 @@ func TestNatsBus_DelayedEvent_RefusedWithoutMessageSchedules(t *testing.T) {
 	}
 	waitFor(t, 5*time.Second, "at-once event delivered", func() bool { return d.n.Load() >= 1 })
 }
+
+// The boot check: a binary whose bundle emits delayed events asks before it
+// serves, so a broker that would keep every delayed event for ever stops the
+// boot instead of losing them one at a time.
+func TestCheckDelayed_RefusesANatsServerWithoutMessageSchedules(t *testing.T) {
+	dsn := legacyNatsDSN(t)
+	bus := newNats(t, dsn, fmt.Sprintf("ck%d", time.Now().UnixNano()))
+	err := eventbus.CheckDelayed(context.Background(), bus, "orders")
+	if !errors.Is(err, eventbus.ErrNoMessageSchedules) {
+		t.Fatalf("CheckDelayed on a broker without message schedules: err = %v, want ErrNoMessageSchedules", err)
+	}
+	// No delayed channel: nothing to ask, nothing refused.
+	if err := eventbus.CheckDelayed(context.Background(), bus); err != nil {
+		t.Errorf("CheckDelayed with no channel: %v", err)
+	}
+}

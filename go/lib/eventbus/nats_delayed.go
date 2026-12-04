@@ -70,6 +70,23 @@ func (b *NatsBus) DispatchAt(ctx context.Context, channel, topic string, envelop
 	return nil
 }
 
+// CheckDelayed creates the channel's schedule stream ahead of the first
+// delayed emit and refuses a server without message schedules
+// (ErrNoMessageSchedules). Any other failure (the broker not answering yet)
+// is logged and not a refusal: the first delayed emit creates the stream.
+func (b *NatsBus) CheckDelayed(ctx context.Context, channel string) error {
+	cctx, cancel := context.WithTimeout(ctx, b.opts.PublishTimeout)
+	defer cancel()
+	err := b.ensureSchedStream(cctx, channel)
+	if errors.Is(err, ErrNoMessageSchedules) {
+		return err
+	}
+	if err != nil {
+		log.Printf("eventbus nats: delayed events of %q not checked at boot (checked again on the first one): %v", channel, err)
+	}
+	return nil
+}
+
 // ensureSchedStream creates the channel's schedule stream. Its config is
 // the same in every SDK language (they create it too): work-queue
 // retention — a fired event is gone once forwarded, and the scheduled
@@ -202,4 +219,7 @@ func (b *NatsBus) stopSchedForward() {
 	}
 }
 
-var _ DelayedDispatcher = (*NatsBus)(nil)
+var (
+	_ DelayedDispatcher = (*NatsBus)(nil)
+	_ DelayedChecker    = (*NatsBus)(nil)
+)

@@ -56,6 +56,33 @@ func DispatchAt(ctx context.Context, d Dispatcher, channel, topic string, envelo
 	return dd.DispatchAt(ctx, channel, topic, envelope, at)
 }
 
+// DelayedChecker is a Dispatcher that can tell, before its first delayed
+// emit, whether its broker holds a channel's event until a time.
+type DelayedChecker interface {
+	CheckDelayed(ctx context.Context, channel string) error
+}
+
+// CheckDelayed asks d, for each channel, whether its broker can hold an event
+// until a time, and returns the first refusal — ErrNoMessageSchedules: a NATS
+// server before 2.12, which would keep every delayed event without ever
+// firing it. A generated binary whose bundle emits delayed events calls it
+// at boot, so such a broker stops the boot instead of losing the events one
+// by one. A dispatcher that is no DelayedChecker (memory, nil) has nothing to
+// check; a broker that cannot be asked right now is not a refusal (the
+// delayed emit asks again).
+func CheckDelayed(ctx context.Context, d Dispatcher, channels ...string) error {
+	dc, ok := d.(DelayedChecker)
+	if !ok {
+		return nil
+	}
+	for _, ch := range channels {
+		if err := dc.CheckDelayed(ctx, ch); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // delayedID names one delayed event: the dedup key of its forward, so a
 // forward repeated after a crash is written once.
 func delayedID() string {
