@@ -160,6 +160,7 @@ type RedisBus struct {
 	// moving holds, per channel, the stop of its delayed-event mover
 	// (redis_delayed.go); guarded by mu.
 	moving map[string]context.CancelFunc
+	legacyDrain map[string]*legacyDrainState // drainLegacyDelayedOnce, per channel
 
 	// fanOutGroups are the per-process consumer groups this bus created in
 	// DeliveryFanOut mode. Unlike a queue group — which is the surface's

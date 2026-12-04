@@ -107,7 +107,9 @@ func redisDelayedKey(channel string) string     { return "_w17:delayed:{" + chan
 
 // redisLegacyDelayedKey is where publishers before the hash-tagged key
 // wrote: a subscriber drains it into redisDelayedKey (see drainLegacyDelayed).
-// Kept for one release, while publishers of the older SDKs still write it.
+// Kept for one release, while publishers of the older SDKs still write it:
+// removed, with the drain, in the release after the one that introduced the
+// hash-tagged key.
 func redisLegacyDelayedKey(channel string) string { return "_w17:delayed:" + channel }
 
 // DelayedIDHeader carries a delayed event's id from its schedule to its
