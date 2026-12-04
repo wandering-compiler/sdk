@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // A DSN that names no sslmode is defaulted to require; against a server that
@@ -25,10 +27,13 @@ func TestNew_ATLSRefusalNamesTheWayOut_Live(t *testing.T) {
 	bare := stripSSLMode(dsn)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+	if offersTLS(ctx, bare) {
+		t.Skip("the live server offers TLS: nothing is refused")
+	}
 	a, err := New(ctx, bare)
 	if err == nil {
 		_ = a.Close()
-		t.Skip("the live server offers TLS: nothing is refused")
+		t.Fatal("a DSN naming no sslmode connected in plaintext to a server without TLS")
 	}
 	if !strings.Contains(err.Error(), "sslmode=disable") || !strings.Contains(err.Error(), "PGSSLMODE") {
 		t.Errorf("the refusal names no way past it: %v", err)
@@ -62,4 +67,20 @@ func sep(dsn string) string {
 		return "&"
 	}
 	return "?"
+}
+
+// offersTLS reports whether the server behind dsn accepts a TLS connection:
+// against one that does, a DSN naming no sslmode connects, and there is no
+// refusal to test.
+func offersTLS(ctx context.Context, dsn string) bool {
+	sep := "?"
+	if strings.Contains(dsn, "?") {
+		sep = "&"
+	}
+	c, err := pgx.Connect(ctx, dsn+sep+"sslmode=require")
+	if err != nil {
+		return false
+	}
+	_ = c.Close(ctx)
+	return true
 }

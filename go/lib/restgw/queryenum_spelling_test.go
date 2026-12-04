@@ -7,12 +7,14 @@ import (
 	"google.golang.org/protobuf/types/dynamicpb"
 )
 
-// A number on the URL is read exactly as the same number in a JSON body:
-// every spelling the body takes (1e2, 1.0, -0) the URL takes with the same
-// value, and every spelling the body refuses (07, +7, 1.5, " 7") the URL
-// refuses — the dialect promises one set of values for both. Whitespace is
-// no part of a JSON number (a body's is between tokens), so a URL value
-// carrying it is refused.
+// A number on the URL is read as the same number in a JSON body: every JSON
+// number the body takes (1e2, 1.0, -0) the URL takes with the same value,
+// and every spelling the body refuses (07, +7, 1.5, " 7") the URL refuses —
+// the dialect promises one set of values for both. Two departures, both
+// towards RFC 8259: whitespace is no part of a JSON number (a body's is
+// between tokens), so a URL value carrying it is refused; and a dangling
+// exponent ("1e", "0.0e"), which the body decoder's scanner lets through, is
+// not a JSON number and is refused on the URL.
 func TestSetEnumField_NumberSpellingsAreTheBodys(t *testing.T) {
 	md := enumFieldDescriptor(t)
 	for _, raw := range []string{" 7", "7 "} {
