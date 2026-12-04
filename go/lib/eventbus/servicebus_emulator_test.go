@@ -238,10 +238,10 @@ type dropObserver struct {
 	drops *atomic.Int32
 }
 
-func (o *dropObserver) OnEmitSuccess(string, string)               {}
-func (o *dropObserver) OnEmitFailure(string, string, error)        {}
-func (o *dropObserver) OnDeliverSuccess(string, string)            {}
-func (o *dropObserver) OnDeliverFailure(string, string, error)     {}
+func (o *dropObserver) OnEmitSuccess(string, string)           {}
+func (o *dropObserver) OnEmitFailure(string, string, error)    {}
+func (o *dropObserver) OnDeliverSuccess(string, string)        {}
+func (o *dropObserver) OnDeliverFailure(string, string, error) {}
 func (o *dropObserver) OnDrop(_, _, reason string) {
 	if reason == eventbus.DropReasonMaxDeliverExceeded {
 		o.drops.Add(1)

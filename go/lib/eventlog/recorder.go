@@ -13,6 +13,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/Azure/azure-sdk-for-go/sdk/messaging/azservicebus"
+	"github.com/Azure/azure-sdk-for-go/sdk/messaging/azservicebus/admin"
 	"github.com/google/uuid"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
@@ -95,6 +97,11 @@ type RecorderConfig struct {
 	// Redis, instead of JS and NC, stores the batches on the Redis request
 	// stream ([RedisStreamKey]) — a project whose bus is Redis Streams.
 	Redis goredis.UniversalClient
+	// ServiceBus, instead of JS and NC, sends the batches to the Service Bus
+	// request topic ([ServiceBusRequestTopic]); ServiceBusAdmin creates the
+	// topic (nil: it is not ours to create — the emulator).
+	ServiceBus      *azservicebus.Client
+	ServiceBusAdmin *admin.Client
 	// Purposes per surface with the stream on.
 	Surfaces map[w17pb.RequestApi]Purposes
 	Auth     AuthFields
@@ -124,8 +131,9 @@ type Recorder struct {
 	surfaces map[w17pb.RequestApi]*Surface
 	fail     func(Failure)
 
-	conn  *nats.Conn              // owned when [Open] dialed it
-	redis goredis.UniversalClient // owned when [Open] dialed it
+	conn       *nats.Conn              // owned when [Open] dialed it
+	redis      goredis.UniversalClient // owned when [Open] dialed it
+	serviceBus *azservicebus.Client    // owned when [Open] dialed it
 
 	syncWait time.Duration
 	syncLate atomic.Int64 // last sync-wait report, unix nanos
@@ -206,7 +214,9 @@ func NewRecorder(ctx context.Context, cfg RecorderConfig) (*Recorder, error) {
 	}
 	batchBytes := 1<<20 - natsHeaderRoom // NATS's default max_payload until the server says
 	var ensure func(context.Context) error
-	if cfg.Sink == nil && cfg.Redis != nil {
+	if cfg.Sink == nil && cfg.ServiceBus != nil {
+		batchBytes = ServiceBusBatchBytes
+	} else if cfg.Sink == nil && cfg.Redis != nil {
 		batchBytes = RedisBatchBytes
 	} else if cfg.Sink == nil {
 		if cfg.JS == nil || cfg.NC == nil {
@@ -237,13 +247,15 @@ func NewRecorder(ctx context.Context, cfg RecorderConfig) (*Recorder, error) {
 		switch {
 		case sink != nil:
 			sf = sink(api)
+		case cfg.ServiceBus != nil:
+			sf = (&ServiceBusSink{Client: cfg.ServiceBus, Admin: cfg.ServiceBusAdmin, Subject: Subject(cfg.Domain, api), Stream: cfg.Stream}).Sink
 		case cfg.Redis != nil:
 			sf = (&RedisSink{Client: cfg.Redis, Subject: Subject(cfg.Domain, api), Stream: cfg.Stream}).Sink
 		default:
 			sf = (&NATSSink{JS: cfg.JS, Subject: Subject(cfg.Domain, api), Ensure: ensure}).Sink
 		}
 		s := &Surface{r: r, api: api, purposes: purposes}
-		if cfg.Sink == nil && cfg.Redis == nil {
+		if cfg.Sink == nil && cfg.Redis == nil && cfg.ServiceBus == nil {
 			// The server's max_payload is 0 until the connection is up
 			// (a recorder opened before NATS): learn it on each publish
 			// and lower the batch bound to it, so the batches after the
@@ -305,6 +317,9 @@ func (r *Recorder) Close(ctx context.Context) error {
 	if r.redis != nil {
 		_ = r.redis.Close()
 	}
+	if r.serviceBus != nil {
+		_ = r.serviceBus.Close(context.Background())
+	}
 	return errors.Join(errs...)
 }
 
@@ -319,6 +334,20 @@ func Open(ctx context.Context, dsn string, cfg RecorderConfig) (*Recorder, error
 	// Said once: the consumers pick the stream's transport from their own
 	// environment, so this line beside theirs is where a split shows.
 	log.Printf("eventlog: recording requests to the %s request stream at %s", streamTransport(dsn), dsnredact.String(dsn))
+	if IsServiceBusDSN(dsn) {
+		c, a, err := dialServiceBus(dsn)
+		if err != nil {
+			return nil, err
+		}
+		cfg.ServiceBus, cfg.ServiceBusAdmin = c, a
+		r, err := NewRecorder(ctx, cfg)
+		if err != nil {
+			_ = c.Close(context.Background())
+			return nil, err
+		}
+		r.serviceBus = c
+		return r, nil
+	}
 	if IsRedisDSN(dsn) {
 		c, err := dialRedis(ctx, dsn)
 		if err != nil {
@@ -1000,6 +1029,9 @@ func (r *Recorder) reportSyncLate(method string, err error) {
 // streamTransport names the broker a request-stream DSN points at, for the
 // boot lines of the recorder and the consumers.
 func streamTransport(dsn string) string {
+	if IsServiceBusDSN(dsn) {
+		return "Azure Service Bus"
+	}
 	if IsRedisDSN(dsn) {
 		return "Redis Streams"
 	}

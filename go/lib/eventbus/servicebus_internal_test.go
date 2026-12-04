@@ -10,7 +10,7 @@ import (
 func TestIsServiceBusDSN(t *testing.T) {
 	for dsn, want := range map[string]bool{
 		"Endpoint=sb://ns.servicebus.windows.net/;SharedAccessKeyName=k;SharedAccessKey=v": true,
-		"  endpoint=SB://localhost;UseDevelopmentEmulator=true":                           true,
+		"  endpoint=SB://localhost;UseDevelopmentEmulator=true":                            true,
 		"nats://localhost:4222":  false,
 		"redis://localhost:6379": false,
 		"":                       false,
