@@ -39,9 +39,9 @@ func TestKeepGoing_SkipsTheFailedTestAndRunsTheRest(t *testing.T) {
 		kgStep("d.own", "tests/rest/0040_d.yaml"),
 	}
 	err := RunScenario(context.Background(), steps, map[string]Caller{"rest": fc}, WithKeepGoing(0))
-	var f *Failures
+	var f *KeepGoingError
 	if !errors.As(err, &f) {
-		t.Fatalf("err = %v, want *Failures", err)
+		t.Fatalf("err = %v, want *KeepGoingError", err)
 	}
 	if len(f.Errs) != 2 || f.Skipped != 3 || f.Stopped {
 		t.Errorf("failures = %d, skipped = %d, stopped = %v; want 2, 3, false", len(f.Errs), f.Skipped, f.Stopped)
@@ -60,7 +60,7 @@ func TestKeepGoing_SkipsTheFailedTestAndRunsTheRest(t *testing.T) {
 func TestKeepGoing_OffStopsAtTheFirstFailure(t *testing.T) {
 	fc := &failingCaller{fail: map[string]bool{"a.own": true}}
 	err := RunScenario(context.Background(), []Step{kgStep("a.own", "t1"), kgStep("b.own", "t2")}, map[string]Caller{"rest": fc})
-	var f *Failures
+	var f *KeepGoingError
 	if err == nil || errors.As(err, &f) {
 		t.Fatalf("err = %v, want the first failure alone", err)
 	}
@@ -74,7 +74,7 @@ func TestKeepGoing_MaxFailuresStopsTheRun(t *testing.T) {
 	fc := &failingCaller{fail: map[string]bool{"a": true, "b": true, "c": true}}
 	steps := []Step{kgStep("a", "t1"), kgStep("b", "t2"), kgStep("c", "t3")}
 	err := RunScenario(context.Background(), steps, map[string]Caller{"rest": fc}, WithKeepGoing(2))
-	var f *Failures
+	var f *KeepGoingError
 	if !errors.As(err, &f) || len(f.Errs) != 2 || !f.Stopped {
 		t.Fatalf("err = %v, want two failures and a stop", err)
 	}
@@ -89,7 +89,7 @@ func TestKeepGoing_NoTestSkipsNothing(t *testing.T) {
 	fc := &failingCaller{fail: map[string]bool{"a": true}}
 	steps := []Step{kgStep("a", ""), kgStep("b", "")}
 	err := RunScenario(context.Background(), steps, map[string]Caller{"rest": fc}, WithKeepGoing(0))
-	var f *Failures
+	var f *KeepGoingError
 	if !errors.As(err, &f) || len(f.Errs) != 1 || f.Skipped != 0 || len(fc.calls) != 2 {
 		t.Fatalf("err = %v, calls %v", err, fc.calls)
 	}
@@ -101,7 +101,7 @@ func TestKeepGoing_RepeatedStepSkipsItsRemainingIterations(t *testing.T) {
 	s := kgStep("r", "t1")
 	s.Repeat = 3
 	err := RunScenario(context.Background(), []Step{s, kgStep("n", "t2")}, map[string]Caller{"rest": fc}, WithKeepGoing(0))
-	var f *Failures
+	var f *KeepGoingError
 	if !errors.As(err, &f) || len(f.Errs) != 1 || f.Skipped != 2 {
 		t.Fatalf("err = %v", err)
 	}

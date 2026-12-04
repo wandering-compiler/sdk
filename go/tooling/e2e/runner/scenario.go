@@ -49,7 +49,7 @@ func WithStreamCaller(sc StreamCaller) RunOption {
 // WithKeepGoing makes a failed step end only its own test: the remaining
 // steps of the same Test (its pre:/post: chain, which depends on it) are
 // skipped and reported as such, and the run continues with the next test.
-// The run returns every failure (Failures) instead of the first. maxFailures
+// The run returns every failure (KeepGoingError) instead of the first. maxFailures
 // > 0 stops the run once that many steps have failed, a guard against an
 // avalanche from a broken fixture every test shares.
 //
@@ -66,9 +66,9 @@ func WithKeepGoing(maxFailures int) RunOption {
 	}
 }
 
-// Failures is the error of a run that kept going: every failed step, in
+// KeepGoingError is the error of a run that kept going: every failed step, in
 // order, with how many steps were skipped because they depended on one.
-type Failures struct {
+type KeepGoingError struct {
 	Errs    []error
 	Skipped int
 	// Stopped is true when the run ended at the max-failures limit, leaving
@@ -76,7 +76,7 @@ type Failures struct {
 	Stopped bool
 }
 
-func (f *Failures) Error() string {
+func (f *KeepGoingError) Error() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%d step(s) failed", len(f.Errs))
 	if f.Skipped > 0 {
@@ -94,7 +94,7 @@ func (f *Failures) Error() string {
 }
 
 // Unwrap gives errors.Is/As every failure.
-func (f *Failures) Unwrap() []error { return f.Errs }
+func (f *KeepGoingError) Unwrap() []error { return f.Errs }
 
 // format selects per-step output: "text" (the default ✓/✗ checklist) or
 // "json" (one NDJSON record per step for machine consumption). The
@@ -262,7 +262,7 @@ func RunSteps(ctx context.Context, scope *runtime.Scope, steps []Step, callers m
 	}
 
 	done := 0
-	var failures Failures
+	var failures KeepGoingError
 	failedTest := "" // the Test whose remaining steps are skipped
 	for i, s := range steps {
 		reps := s.Repeat
