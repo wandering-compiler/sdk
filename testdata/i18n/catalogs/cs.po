@@ -1,0 +1,33 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: cs\n"
+
+#: src/handler.go:11
+msgid "This subscription is not active."
+msgstr "Toto předplatné není aktivní."
+
+msgid "Period {period} is already locked."
+msgstr "Období {period} je už uzavřené."
+
+# Untranslated: falls through to the default language.
+msgid "Monthly plan"
+msgstr ""
+
+# An unreviewed guess is not served.
+#, fuzzy
+msgid "The service is busy, try again in a minute."
+msgstr "Služba je přetížená."
+
+msgid "Quoted"
+msgstr ""
+"Řádek \"jedna\"\n"
+"řádek dvě\t\\"
+
+msgid ""
+"Split "
+"msgid"
+msgstr "Rozdělené msgid"
+
+#~ msgid "Obsolete"
+#~ msgstr "Zastaralé"

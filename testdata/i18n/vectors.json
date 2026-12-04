@@ -1,0 +1,160 @@
+{
+  "default_language": "en",
+  "cases": [
+    {
+      "name": "exact tag",
+      "language": "cs",
+      "msgid": "This subscription is not active.",
+      "want": "Toto předplatné není aktivní."
+    },
+    {
+      "name": "tag case is ignored",
+      "language": "CS",
+      "msgid": "This subscription is not active.",
+      "want": "Toto předplatné není aktivní."
+    },
+    {
+      "name": "region falls back to the base language",
+      "language": "cs-CZ",
+      "msgid": "This subscription is not active.",
+      "want": "Toto předplatné není aktivní."
+    },
+    {
+      "name": "Accept-Language list in q order",
+      "language": "fr-FR,fr;q=0.9,cs;q=0.8",
+      "msgid": "This subscription is not active.",
+      "want": "Toto předplatné není aktivní."
+    },
+    {
+      "name": "q=0 is a refusal, not a choice",
+      "language": "cs;q=0,pt-BR",
+      "msgid": "This subscription is not active.",
+      "want": "Esta assinatura não está ativa."
+    },
+    {
+      "name": "gettext file name pt_BR serves pt-BR",
+      "language": "pt-BR",
+      "msgid": "This subscription is not active.",
+      "want": "Esta assinatura não está ativa."
+    },
+    {
+      "name": "and pt_br",
+      "language": "pt_br",
+      "msgid": "This subscription is not active.",
+      "want": "Esta assinatura não está ativa."
+    },
+    {
+      "name": "a base language does not reach a regional catalog",
+      "language": "pt",
+      "msgid": "This subscription is not active.",
+      "want": "This subscription is not active."
+    },
+    {
+      "name": "no catalog for the language: the msgid",
+      "language": "de",
+      "msgid": "This subscription is not active.",
+      "want": "This subscription is not active."
+    },
+    {
+      "name": "no language: the default catalog",
+      "language": "",
+      "msgid": "Monthly plan",
+      "want": "Monthly subscription"
+    },
+    {
+      "name": "untranslated entry falls to the default language",
+      "language": "cs",
+      "msgid": "Monthly plan",
+      "want": "Monthly subscription"
+    },
+    {
+      "name": "fuzzy entry is not served",
+      "language": "cs",
+      "msgid": "The service is busy, try again in a minute.",
+      "want": "The service is busy, try again in a minute."
+    },
+    {
+      "name": "unknown msgid comes back as itself",
+      "language": "cs",
+      "msgid": "Never heard of it.",
+      "want": "Never heard of it."
+    },
+    {
+      "name": "placeholder",
+      "language": "cs",
+      "msgid": "Period {period} is already locked.",
+      "params": {
+        "period": "2027-03"
+      },
+      "want": "Období 2027-03 je už uzavřené."
+    },
+    {
+      "name": "placeholder in the msgid fallback",
+      "language": "de",
+      "msgid": "Period {period} is already locked.",
+      "params": {
+        "period": "2027-03"
+      },
+      "want": "Period 2027-03 is already locked."
+    },
+    {
+      "name": "missing parameter stays verbatim",
+      "language": "cs",
+      "msgid": "Period {period} is already locked.",
+      "params": {},
+      "want": "Období {period} je už uzavřené."
+    },
+    {
+      "name": "substitution is one pass",
+      "language": "cs",
+      "msgid": "Period {period} is already locked.",
+      "params": {
+        "period": "{period}"
+      },
+      "want": "Období {period} je už uzavřené."
+    },
+    {
+      "name": "a value is never rescanned",
+      "language": "cs",
+      "msgid": "{a} and {b}",
+      "params": {
+        "a": "{b}",
+        "b": "B"
+      },
+      "want": "{b} and B"
+    },
+    {
+      "name": "unclosed brace",
+      "language": "de",
+      "msgid": "{a",
+      "params": {
+        "a": "x"
+      },
+      "want": "{a"
+    },
+    {
+      "name": "multi-line msgstr with escapes",
+      "language": "cs",
+      "msgid": "Quoted",
+      "want": "Řádek \"jedna\"\nřádek dvě\t\\"
+    },
+    {
+      "name": "multi-line msgid",
+      "language": "cs",
+      "msgid": "Split msgid",
+      "want": "Rozdělené msgid"
+    },
+    {
+      "name": "obsolete entry is not served",
+      "language": "cs",
+      "msgid": "Obsolete",
+      "want": "Obsolete"
+    },
+    {
+      "name": "empty msgid is empty, not the header",
+      "language": "cs",
+      "msgid": "",
+      "want": ""
+    }
+  ]
+}

@@ -1,0 +1,36 @@
+{
+  "format": "w17-i18n-extract/1",
+  "messages": [
+    {
+      "msgid": "Monthly plan",
+      "locations": [
+        "src/handler.EXT:17"
+      ]
+    },
+    {
+      "msgid": "Period {period} is already locked.",
+      "locations": [
+        "src/handler.EXT:14"
+      ]
+    },
+    {
+      "msgid": "Plán „Měsíční“ & <víc> \"citace\"",
+      "locations": [
+        "src/handler.EXT:20"
+      ]
+    },
+    {
+      "msgid": "The service is busy, try again in a minute.",
+      "locations": [
+        "src/handler.EXT:16"
+      ]
+    },
+    {
+      "msgid": "This subscription is not active.",
+      "locations": [
+        "src/handler.EXT:11",
+        "src/handler.EXT:18"
+      ]
+    }
+  ]
+}
