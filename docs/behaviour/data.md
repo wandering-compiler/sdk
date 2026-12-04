@@ -436,9 +436,9 @@ Stamp table: `w17_collation`.
 
 ## D13. Blob store for uploads
 
-**Code.** `go/lib/kvfs/kvfs.go` — `BuildKey`, `Reader`, `SizedSeekableOpener`, `OpenSeekableSized`; `go/lib/kvfs/put.go` — `Put`, `Placement`, `ObjectKey`, `StageTempFile`; `go/lib/kvfs/local_fs/local_fs.go` — `New`, `EnsureRoot`, `PutFromTempFile`; `go/lib/kvfs/memory`; `go/lib/kvfs/s3/s3.go` — `ParseDSN`, `New`, `EnsureBucket`, `Driver`; `go/lib/kvfs/store/store.go` — `Open`; the `W17Files` server is D18.
+**Code.** `go/lib/kvfs/kvfs.go` — `BuildKey`, `Reader`, `SizedSeekableOpener`, `OpenSeekableSized`; `go/lib/kvfs/put.go` — `Put`, `Placement`, `ObjectKey`, `StageTempFile`; `go/lib/kvfs/local_fs/local_fs.go` — `New`, `EnsureRoot`, `PutFromTempFile`; `go/lib/kvfs/memory`; `go/lib/kvfs/s3/s3.go` — `ParseDSN`, `New`, `EnsureBucket`, `Driver`; `go/lib/kvfs/azblob/azblob.go` — `ParseDSN`, `New`, `EnsureContainer`, `Driver`; `go/lib/kvfs/store/store.go` — `Open`; the `W17Files` server is D18.
 
-**Purpose.** Driver interface for uploaded files: atomic publish from a temp file, streaming and seekable reads, stat, delete, hash-sharded keys. `store.Open` picks the driver (a directory or an S3-compatible bucket) from one URL; `kvfsgrpc` serves a business tier's stores over the `w17.common.files.W17Files` service for the non-Go business SDKs.
+**Purpose.** Driver interface for uploaded files: atomic publish from a temp file, streaming and seekable reads, stat, delete, hash-sharded keys. `store.Open` picks the driver (a directory, an S3-compatible bucket or an Azure Blob container) from one URL; `kvfsgrpc` serves a business tier's stores over the `w17.common.files.W17Files` service for the non-Go business SDKs.
 
 **Configuration.**
 
@@ -446,8 +446,9 @@ Stamp table: `w17_collation`.
 |---|---|---|
 | `BuildKey(bucketPath, objectKey, expectedObjects, maxPerBucket)` | `<bucket>/<hh>/<hh>/…/<objectKey>`; depth `ceil(log256(expected/maxPerBucket))`, `0` when flat | capped at 16 |
 | `local_fs.New(root)`, `EnsureRoot(root)` | root created with mode 0755; published objects 0644; staging under `<root>/.w17-staging` | A key under `.w17-staging` is not an object key (D13.17) |
-| `store.Open(ctx, url, ensure)` | `file:///<dir>` or an absolute path → `local_fs`; `s3://[<key-id>:<key>@]<bucket>[/<prefix>][?endpoint=…&region=…&profile=…&path_style=…]` → `kvfs/s3` (path-style whenever `endpoint` is set); `ensure` (the writer) creates a missing directory or bucket | empty, relative, `file://host/…`, another scheme, half a key pair, a non-boolean `path_style` → error |
+| `store.Open(ctx, url, ensure)` | `file:///<dir>` or an absolute path → `local_fs`; `s3://[<key-id>:<key>@]<bucket>[/<prefix>][?endpoint=…&region=…&profile=…&path_style=…]` → `kvfs/s3` (path-style whenever `endpoint` is set); `azblob://<account>/<container>[/<prefix>][?key=…\|sas=…][&endpoint=…][&client_id=…]` → `kvfs/azblob`; `ensure` (the writer) creates a missing directory, bucket or container | empty, relative, `file://host/…`, another scheme, half a key pair, a non-boolean `path_style` → error |
 | S3 DSN (`s3.ParseDSN`) | default AWS credential chain, region `us-east-1` | `s3://[<key id>:<key>@]<bucket>[/<prefix>]?endpoint=…&region=…&profile=…&path_style=…`; half a key pair, no bucket, another scheme or a `path_style` that is not a boolean → error. An `endpoint` (a non-AWS store) implies path-style addressing unless `path_style=false` |
+| Azure Blob DSN (`azblob.ParseDSN`) | endpoint `https://<account>.blob.core.windows.net`; without `key` or `sas` an Entra ID token — workload identity when `AZURE_FEDERATED_TOKEN_FILE` is set, the managed identity otherwise (`client_id` picks a user-assigned one) | `azblob://<account>/<container>[/<prefix>]?key=<account key>\|sas=<token, percent-encoded as one value>&endpoint=…&client_id=…`; query values are percent-decoded but a `+` stays a `+`; no or invalid account or container name, userinfo, an unknown or repeated parameter, a key that is not base64, a SAS without `sv`/`sig`, key with sas, `client_id` with key or sas, an endpoint that is not http(s) or has a query, an http endpoint without key or sas → error |
 
 **Guarantees.**
 
@@ -471,6 +472,9 @@ Stamp table: `w17_collation`.
 | D13.16 | The S3 driver MUST map a missing object to `ErrNotFound` — `NoSuchKey` on any call, a 404 without a body only on a HEAD (`Stat`, the bucket check) — and any other 404 (a wrong endpoint or path) to a store error, so a misconfigured store is not reported as a missing file and a Delete through it does not report success. | `TestLive_MissingIsErrNotFound`, `TestNotFound_ABare404IsMissingOnlyForAHead` |
 | D13.17 | A `local_fs` key naming a file under the staging area (`.w17-staging/…`, however spelled) MUST be refused like a key outside the root: reads report `ErrNotFound`, Delete errors and removes nothing. | `TestLocalFS_StagingAreaIsNotAnObjectKey` |
 | D13.18 | `OpenSeekableSized` MUST hand the size the caller already has to a driver that needs one (S3 opens without a second HEAD) and fall back to `OpenSeekable` for any other; the S3 reader MUST fetch lazily from the current offset and replay the first 512 bytes after a rewind instead of fetching them again. | `TestServeDownload_AnS3ImageIsOneHeadAndOneGet`, `TestServeDownload_S3RangesAreExact` (through the download handler, against a counting S3 endpoint) |
+| D13.19 | The Azure Blob DSN MUST carry the account, the container, the key prefix, the endpoint and exactly one credential (account key, SAS, or a managed / workload identity with an optional client id); no refusal MUST echo a value of the DSN, and no store error MUST carry the account key or a SAS signature. | `TestParseDSN`, `TestParseDSN_Refuses`, `TestNew_ManagedIdentityDialsNothing`, `TestClean_CutsTheSASOutOfATransportError`, `TestLive_AWrongKeyIsRefused`, `TestLive_ContainerSAS` (`kvfs/azblob`) |
+| D13.20 | The Azure Blob driver's `PutFromTempFile` MUST publish atomically — one Put Blob up to 32 MiB, staged blocks with ids unique to the upload committed by one Put Block List past it — and remove the staging file only after the store accepted it, with the S3 driver's failure rules (D13.15). | `TestLive_PutOpenStatDelete`, `TestLive_ALargeFileGoesInBlocks`, `TestLive_FailedPutKeepsTheStagingFile`, `TestPutFromTempFile_AStagingFileThatCannotBeRemovedIsNotAFailedPut` (`kvfs/azblob`) |
+| D13.21 | The Azure Blob driver MUST map only `BlobNotFound` to `ErrNotFound` (Delete: success); a missing container or a 404 without that code is a store error. `EnsureContainer` MUST create the container only on `ContainerNotFound`, probing with a blob read so a container SAS passes. Ranged reads MUST behave as the S3 reader's (D13.18). | `TestNotFound_OnlyBlobNotFoundIsMissing`, `TestLive_MissingIsErrNotFound`, `TestLive_AMissingContainerIsNotAMissingFile`, `TestLive_EnsureContainerCreatesOnlyWhatIsMissing`, `TestLive_ContainerSAS`, `TestLive_RangeThroughServeContent` (`kvfs/azblob`) |
 
 **Deliberate limits.**
 - No `fsync` before or after rename; durability across power loss is not guaranteed.
@@ -478,6 +482,7 @@ Stamp table: `w17_collation`.
 - The memory driver reads whole files into memory (test and development use).
 - A file a business method stores with `kvfs.Put` is not part of its distributed transaction: when the transaction rolls back afterwards, the object stays, referenced by no row, and nothing collects it. Storing it from `distx.OnCommit` instead inverts the risk (the row commits, the store can still fail). Which order a method needs is its own decision; the upload path's `RollbackUploads` has no business-tier counterpart.
 - The S3 driver's live tests run only against a reachable S3-compatible store (`W17_S3_ENDPOINT`); without one they skip unless `W17_REQUIRE_LIVE_S3=1`.
+- The Azure Blob driver's live tests run only against Azurite or an account given by an account-key DSN (`W17_TEST_AZBLOB_DSN`); without one they skip unless `W17_REQUIRE_LIVE_AZBLOB=1`. Managed and workload identity are proven only to build without dialling; their token exchange needs Azure.
 
 ## D14. Redis HASH entity codec
 

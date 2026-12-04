@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	kvazblob "github.com/wandering-compiler/sdk/go/lib/kvfs/azblob"
 	localfs "github.com/wandering-compiler/sdk/go/lib/kvfs/local_fs"
 	kvs3 "github.com/wandering-compiler/sdk/go/lib/kvfs/s3"
 	"github.com/wandering-compiler/sdk/go/lib/kvfs/store"
@@ -34,6 +35,13 @@ func TestOpen_PicksTheDriverByURL(t *testing.T) {
 	if _, ok := d.(*kvs3.Driver); !ok {
 		t.Errorf("s3 URL: driver %T, want kvfs/s3", d)
 	}
+	d, err = store.Open(ctx, "azblob://acct/media?key=a2V5&endpoint=http://127.0.0.1:1/acct", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := d.(*kvazblob.Driver); !ok {
+		t.Errorf("azblob URL: driver %T, want kvfs/azblob", d)
+	}
 }
 
 func TestOpen_Refuses(t *testing.T) {
@@ -44,6 +52,7 @@ func TestOpen_Refuses(t *testing.T) {
 		{"uploads/media", "relative path"},
 		{"file://host/media", "three slashes"},
 		{"gs://media", `scheme "gs" has no driver`},
+		{"azblob://acct", "names no container"},
 		{missing, "not readable"},
 	} {
 		_, err := store.Open(ctx, tc.raw, false)
@@ -58,5 +67,9 @@ func TestOpen_Refuses(t *testing.T) {
 	_, err := store.Open(ctx, "s3://id:topsecret@media?path_style=maybe", false)
 	if err == nil || strings.Contains(err.Error(), "topsecret") {
 		t.Errorf("an S3 refusal echoed the key: %v", err)
+	}
+	_, err = store.Open(ctx, "azblob://acct/media?key=topsecret&sas=sv%3D1%26sig%3Dtopsecret", false)
+	if err == nil || strings.Contains(err.Error(), "topsecret") {
+		t.Errorf("an Azure Blob refusal echoed the key: %v", err)
 	}
 }

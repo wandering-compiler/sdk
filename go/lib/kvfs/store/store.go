@@ -5,9 +5,10 @@
 //	file:///var/lib/w17/uploads/media     a directory (local_fs)
 //	/var/lib/w17/uploads/media            the same, as a plain absolute path
 //	s3://<key-id>:<key>@media?endpoint=…   a bucket (kvfs/s3), credentials optional
+//	azblob://<account>/media?sas=…         a container (kvfs/azblob), managed identity without key= or sas=
 //
-// The URL can carry a secret, so no error here repeats it: an S3 store is
-// named by its bucket, a directory by its path.
+// The URL can carry a secret, so no error here repeats it: an object store is
+// named by its bucket or container, a directory by its path.
 package store
 
 import (
@@ -19,12 +20,13 @@ import (
 	"strings"
 
 	"github.com/wandering-compiler/sdk/go/lib/kvfs"
+	kvazblob "github.com/wandering-compiler/sdk/go/lib/kvfs/azblob"
 	localfs "github.com/wandering-compiler/sdk/go/lib/kvfs/local_fs"
 	kvs3 "github.com/wandering-compiler/sdk/go/lib/kvfs/s3"
 )
 
 // Open opens the store raw names. ensure is the WRITER's flag (the gateway):
-// it creates a missing directory or bucket, the way a fresh dev stack needs.
+// it creates a missing directory, bucket or container, the way a fresh dev stack needs.
 // A reader passes false and is refused a store that is not there — a reader
 // that created its own root would turn a typo into an empty store whose every
 // read says "not found".
@@ -32,7 +34,7 @@ func Open(ctx context.Context, raw string, ensure bool) (kvfs.Driver, error) {
 	raw = strings.TrimSpace(raw)
 	switch {
 	case raw == "":
-		return nil, errors.New("kvfs store: no URL (file:///<dir>, an absolute path, or s3://<bucket>)")
+		return nil, errors.New("kvfs store: no URL (file:///<dir>, an absolute path, s3://<bucket> or azblob://<account>/<container>)")
 	case strings.HasPrefix(raw, "s3://"):
 		d, err := kvs3.New(ctx, raw)
 		if err != nil {
@@ -40,6 +42,17 @@ func Open(ctx context.Context, raw string, ensure bool) (kvfs.Driver, error) {
 		}
 		if ensure {
 			if err := d.EnsureBucket(ctx); err != nil {
+				return nil, err
+			}
+		}
+		return d, nil
+	case strings.HasPrefix(raw, "azblob://"):
+		d, err := kvazblob.New(ctx, raw)
+		if err != nil {
+			return nil, err
+		}
+		if ensure {
+			if err := d.EnsureContainer(ctx); err != nil {
 				return nil, err
 			}
 		}
@@ -55,7 +68,7 @@ func Open(ctx context.Context, raw string, ensure bool) (kvfs.Driver, error) {
 	}
 	scheme, _, _ := strings.Cut(raw, "://")
 	if strings.Contains(raw, "://") {
-		return nil, fmt.Errorf("kvfs store: scheme %q has no driver — file:// or s3://", scheme)
+		return nil, fmt.Errorf("kvfs store: scheme %q has no driver — file://, s3:// or azblob://", scheme)
 	}
 	return nil, errors.New("kvfs store: a relative path is not a store — write an absolute path or file:///<path>")
 }
