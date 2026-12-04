@@ -617,6 +617,14 @@ manual remedy. SQLite and NATS have no checked run lock.
   setting does not exist before 12). An older server gets only the three `tcp_keepalives_*`
   settings: a holder that dropped off the network still loses the lock within about a minute,
   but data the server sent into a dead link waits out the OS retransmission timeout there.
+- The Postgres lock session's keepalive settings make the server probe the peer IT sees. "Within
+  about a minute" is the direct-connection population. Through a session-mode pooler or proxy
+  (PgBouncer `pool_mode=session`, RDS Proxy, a cloud SQL connector) that peer is the pooler, which
+  holds its server connection — and the lock — until its own client-side timeouts notice the
+  migrator is gone (PgBouncer's defaults leave that to the OS keepalive, about two hours). Set the
+  pooler's client-side keepalive or idle timeout, or connect the migrator directly; `Check`'s
+  refusal for a transaction-mode pooler says so. The same bound limits how long a body the client
+  abandoned at its deadline over a partitioned link runs on server-side.
 - A MySQL run-lock heartbeat is bounded at 5 s, inside the 10 s release bound. A `RELEASE_LOCK`
   that fails because a beat started after the run's last write gave up (closing the session) is
   a warning, not a lost lock; a beat that failed while the run was writing still loses it

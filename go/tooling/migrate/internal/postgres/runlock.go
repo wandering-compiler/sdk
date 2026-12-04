@@ -72,6 +72,16 @@ func (a *Applier) AcquireRunLock(ctx context.Context) (migrate.RunLock, error) {
 // server sent that the client never acknowledged. A Unix-socket session
 // ignores all four.
 //
+// ⚠️ They probe the peer the SERVER sees. Connected directly, that is the
+// migrator. Through a session-mode pooler or a proxy (PgBouncer
+// pool_mode=session, RDS Proxy, a cloud SQL connector) it is the pooler, which
+// keeps its server connection — and with it the lock — for as long as ITS
+// client side believes the migrator is alive: PgBouncer's defaults leave that
+// to the OS keepalive, about two hours. So "within about a minute" is the
+// direct-connection population; behind a pooler, set the pooler's client-side
+// keepalive / idle timeout. The same bound limits how long a body the client
+// abandoned (a run deadline over a partitioned link) keeps running server-side.
+//
 // tcp_user_timeout exists from PostgreSQL 12 (server_version_num 120000); an
 // older server answers its SET "unrecognized configuration parameter", which
 // would refuse every apply. Below 12 it is left out and the three keepalive
@@ -138,7 +148,7 @@ func (l *runLock) Check(ctx context.Context) error {
 		return fmt.Errorf("postgres run lock: %w: the lock session could not be asked whether it still holds the lock: %w", migrate.ErrLockLost, err)
 	}
 	if !held && pid != l.pid {
-		return fmt.Errorf("postgres run lock: %w: the lock was taken on server process %d and this statement ran on %d — the connection goes through a pooler in transaction mode (PgBouncer pool_mode=transaction, or a managed pooler like it), which cannot carry a session advisory lock; point the migrator's DSN at the database directly or at a session-mode pool", migrate.ErrLockLost, l.pid, pid)
+		return fmt.Errorf("postgres run lock: %w: the lock was taken on server process %d and this statement ran on %d — the connection goes through a pooler in transaction mode (PgBouncer pool_mode=transaction, or a managed pooler like it), which cannot carry a session advisory lock; point the migrator's DSN at the database directly (preferred), or at a session-mode pool — which carries the lock but hides a dead migrator from the server, so set the pool's client-side keepalive or idle timeout", migrate.ErrLockLost, l.pid, pid)
 	}
 	if !held {
 		return fmt.Errorf("postgres run lock: %w: this run's session no longer holds it", migrate.ErrLockLost)

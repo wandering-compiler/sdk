@@ -955,6 +955,14 @@ const defaultRunTimeout = 30 * time.Minute
 // stops mid-migration: Postgres rolls the body back (a skirt resumes from its
 // cursor), MySQL may stop mid-DDL — so a migration known to run long needs a
 // longer --timeout, not a retry. 0 is no deadline.
+//
+// "Rolls the body back" assumes the server can be reached to be told. Over a
+// partitioned link the client gives up and the cancel request never arrives,
+// so the server runs the body it already received on until it notices the
+// client is gone — for the Postgres lock session (which is the body session)
+// that is its keepalive bound, about a minute on a direct connection, longer
+// behind a pooler (see the postgres run lock). The lock is held until then, so
+// nobody else applies meanwhile.
 func runContext(ctx context.Context, d time.Duration) (context.Context, context.CancelFunc) {
 	if d <= 0 {
 		return context.WithCancel(ctx)
