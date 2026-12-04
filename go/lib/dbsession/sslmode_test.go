@@ -1,6 +1,8 @@
 package dbsession
 
 import (
+	"errors"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -58,5 +60,34 @@ func TestApplyPGDSNParams_KeepsPGSSLMODE(t *testing.T) {
 	}
 	if cfg.TLSConfig != nil {
 		t.Errorf("PGSSLMODE=disable was overruled")
+	}
+}
+
+// A connection refused for want of TLS names the way past it only when the
+// sslmode was w17's default; an operator's own sslmode (in the DSN or
+// PGSSLMODE) and every other failure are reported as they are.
+func TestPGConnectError_NamesTheWayPastTheDefaultOnly(t *testing.T) {
+	refused := errors.New("failed to connect: tls error: server refused TLS connection")
+	t.Setenv("PGSSLMODE", "")
+	for _, dsn := range []string{"postgres://u@db/app", "host=db user=u"} {
+		if got := PGConnectError(dsn, refused); !strings.Contains(got.Error(), "sslmode=disable") || !errors.Is(got, refused) {
+			t.Errorf("%q: %v", dsn, got)
+		}
+	}
+	for _, dsn := range []string{"postgres://u@db/app?sslmode=require", "host=db user=u sslmode=verify-full"} {
+		if got := PGConnectError(dsn, refused); got != refused {
+			t.Errorf("%q names its sslmode: %v", dsn, got)
+		}
+	}
+	other := errors.New("password authentication failed")
+	if got := PGConnectError("postgres://u@db/app", other); got != other {
+		t.Errorf("another failure: %v", got)
+	}
+	if PGConnectError("postgres://u@db/app", nil) != nil {
+		t.Error("nil is not an error")
+	}
+	t.Setenv("PGSSLMODE", "require")
+	if got := PGConnectError("postgres://u@db/app", refused); got != refused {
+		t.Errorf("PGSSLMODE names the sslmode: %v", got)
 	}
 }

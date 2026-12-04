@@ -31,6 +31,7 @@
 package dbsession
 
 import (
+	"fmt"
 	"log/slog"
 	"net/url"
 	"os"
@@ -306,6 +307,44 @@ func pgDefaultParams() []string {
 		return nil
 	}
 	return []string{"sslmode=require"}
+}
+
+// PGConnectError is the error to report for a failed PostgreSQL connection
+// whose DSN went through [ApplyPGDSNParams]: when the server refused TLS and
+// the sslmode was w17's default (neither the DSN nor PGSSLMODE named one),
+// it says how to connect to a server without TLS. Any other error is
+// returned as it is.
+func PGConnectError(dsn string, err error) error {
+	if err == nil || !strings.Contains(err.Error(), "server refused TLS connection") {
+		return err
+	}
+	if os.Getenv("PGSSLMODE") != "" || pgNamesParam(dsn, "sslmode") {
+		return err
+	}
+	return fmt.Errorf("%w — the DSN names no sslmode, and w17 connects to PostgreSQL with sslmode=require unless told otherwise; "+
+		"for a server without TLS (a local or compose one) add sslmode=disable to the DSN, or set PGSSLMODE=disable", err)
+}
+
+// pgNamesParam reports a DSN (URL or keyword form) that names the parameter.
+func pgNamesParam(dsn, name string) bool {
+	if strings.Contains(dsn, "://") {
+		u, err := url.Parse(dsn)
+		if err != nil {
+			return false
+		}
+		q, err := url.ParseQuery(u.RawQuery)
+		if err != nil {
+			return false
+		}
+		_, ok := q[name]
+		return ok
+	}
+	named, ok := pgKeywords(dsn)
+	if !ok {
+		return false
+	}
+	_, ok = named[name]
+	return ok
 }
 
 // ApplyPGDSNParams appends every parameter from [PGDSNParams] the DSN does
