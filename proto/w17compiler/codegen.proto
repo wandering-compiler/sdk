@@ -1766,7 +1766,30 @@ message GenerateClientRequest {
   // catalog. The caller supplies the merged .po (GenerateProject merges the
   // scaffold with the uploaded existing; the standalone path uploads the
   // on-disk .po verbatim). Empty = no i18n catalogs (English-only client).
+  //
+  // Only an engine older than v0.3, or a client that did not set
+  // client_bakes_catalogs, is sent contents here: from v0.3 the catalogs stay
+  // on the developer's machine and the client bakes them itself (see
+  // client_bakes_catalogs). Removed in 0.4.
   repeated GeneratedFile po_files = 4;
+
+  // client_bakes_catalogs asks the engine to leave the catalog tables out of
+  // the generated client: `i18n.ts` and `w17client.js` carry a placeholder and
+  // a GeneratedFile.catalog_bake naming the `.po` files the client bakes from,
+  // and the translator's catalogs never leave the machine. po_files is then
+  // left empty and catalog_paths names the catalogs instead.
+  //
+  // An engine that honours it answers with a GeneratedFile whose only field is
+  // catalog_mode, BEFORE any file. A client that does not see it is talking to
+  // an older engine, which ignored the flag, and runs again without it.
+  bool client_bakes_catalogs = 5;
+
+  // catalog_paths are the project-root-relative paths of the `.po` files
+  // under `<languages_dir>/` on the developer's machine — names only, with
+  // client_bakes_catalogs. The engine keeps the per-domain ones (an admin
+  // bundle's catalog is a different translation space and never reaches the
+  // app client) and names them in catalog_bake.
+  repeated string catalog_paths = 6;
 }
 
 message VerifyRequest {
@@ -2044,8 +2067,13 @@ message GenerateProjectRequest {
   // harvested .po scaffolds (msgmerge-style: translator msgstrs survive, new
   // msgids land empty), emits the MERGED .po as the write op, AND feeds the
   // merged set to the FE generator so `i18n.ts` bakes the translated catalog.
-  // The .po merge thus runs fully server-side now. Empty on a first codegen
-  // (no existing catalogs yet) or a project with no languages.
+  // Empty on a first codegen (no existing catalogs yet) or a project with no
+  // languages.
+  //
+  // Sent only to an engine older than v0.3: from v0.3 the client sets
+  // client_merges_po and merges and bakes the catalogs on the developer's
+  // machine, so the translator's work never reaches the console. Removed in
+  // 0.4, when the last engine that needs it leaves the codegen window.
   repeated GeneratedFile existing_po = 12;
 
   // E2eInputs is the project's CURRENT on-disk e2e tree (`<e2e_dir>/**`,
@@ -2082,6 +2110,22 @@ message GenerateProjectRequest {
   // sends neither, and the render then refuses rather than guess.
   repeated string dockerfiles = 16;
   bool dockerfiles_listed = 17;
+
+  // client_merges_po says the client merges and bakes the i18n catalogs
+  // itself, and existing_po is empty on purpose. The engine then:
+  //   - sends a GeneratedOp.catalog_mode FIRST, before any other op — the
+  //     confirmation; a client that does not get it is talking to an engine
+  //     that ignored the flag, discards the run and runs again with
+  //     existing_po;
+  //   - emits each `.po` (the per-domain catalogs and every admin bundle's) as
+  //     the freshly harvested SCAFFOLD marked GeneratedFile.po_merge, which the
+  //     client merges into the file on disk (i18n.MergePO; written as is when
+  //     there is none);
+  //   - leaves a placeholder where a catalog table is baked (the FE client's
+  //     `i18n.ts` and `w17client.js`, each admin's `schema/admin.json`) and
+  //     names the `.po` files to bake from in GeneratedFile.catalog_bake.
+  // The written tree is byte-identical to the one existing_po produces.
+  bool client_merges_po = 18;
 }
 
 // HandlerMsgids is one domain's share of the hand-written sentences.
@@ -2119,7 +2163,44 @@ message GeneratedOp {
     // holds no key). The client has the console sign it, then writes it like
     // a `write`. Never written unsigned.
     SignRequest sign = 5;
+    // catalog_mode confirms GenerateProjectRequest.client_merges_po. Sent
+    // first, and only when the request set the flag.
+    CatalogMode catalog_mode = 6;
   }
+}
+
+// CatalogMode is an engine's confirmation that it runs in the mode where the
+// client merges and bakes the i18n catalogs (GenerateProjectRequest.
+// client_merges_po, GenerateClientRequest.client_bakes_catalogs).
+message CatalogMode {
+  bool client_merges_po = 1;
+}
+
+// CatalogBake tells the client to bake a catalog table into the file it rides
+// on: read po_paths (after this run's `.po` merges), build the table, render
+// it in `shape` and put it in place of `placeholder`, which occurs exactly once
+// in the file. The rendering is sdk/go/lib/i18n/catalogbake, the code the
+// engine bakes with when it holds the catalogs itself — the bytes are the same.
+message CatalogBake {
+  enum Shape {
+    SHAPE_UNSPECIFIED = 0;
+    // TS is the object literal of `i18n.ts`'s CATALOGS constant.
+    SHAPE_TS = 1;
+    // JS_VAR is the `var __W17_CATALOGS__ = …;` statement of `w17client.js`.
+    SHAPE_JS_VAR = 2;
+    // JSON_KEY is the `"catalogs": {…}` member of an admin's
+    // `schema/admin.json`; no translations removes the member.
+    SHAPE_JSON_KEY = 3;
+  }
+  string placeholder = 1;
+  Shape shape = 2;
+  // po_paths are project-root-relative, in the order the tables are built in:
+  // a msgid two catalogs of one language both carry takes the LAST one's
+  // msgstr.
+  repeated string po_paths = 3;
+  // admin builds the admin's table: entries that are untranslated, or whose
+  // msgstr is the msgid, are left out (catalogbake.AdminTable).
+  bool admin = 4;
 }
 
 // SdkRequirement is one declared sdk/go floor and what declared it.
@@ -2912,7 +2993,8 @@ message GenerateRequest {
   // It rides the main Generate rather than only GenerateProject because
   // the ADMIN spec has to carry translated strings, and the spec is
   // written here — one layer below where the merge used to live. Empty
-  // on a first codegen, or for a project with no languages.
+  // on a first codegen, for a project with no languages, and always with
+  // client_merges_po (the catalogs then stay on the developer's machine).
   repeated GeneratedFile existing_po = 19;
 
   // BusinessDomains lists the domains the project declares a
@@ -2962,6 +3044,12 @@ message GenerateRequest {
   // "untranslated": the .po merge drops every msgid the harvest does not
   // know, so a translator who added one by hand lost it on the next codegen.
   repeated HandlerMsgids handler_msgids = 23;
+
+  // client_merges_po is GenerateProjectRequest.client_merges_po carried into
+  // the main Generate: existing_po is empty, every `.po` is emitted as its
+  // scaffold marked po_merge, and each admin spec carries a catalog
+  // placeholder with a catalog_bake instead of the baked table.
+  bool client_merges_po = 24;
 }
 
 // FormatOverrideEntry is one (language, kind) → locale remap, the
@@ -3540,6 +3628,23 @@ message GeneratedFile {
   // benchmark and the examples, and a release is checked by regenerating
   // the adopters' projects and comparing.
   bool formatted = 4;
+
+  // po_merge says contents is a freshly harvested `.po` SCAFFOLD: the client
+  // merges it into the catalog on disk (i18n.MergePO, the translator's
+  // msgstrs survive) and writes the result; with no catalog on disk it writes
+  // the scaffold as is. Only in the client-merges mode
+  // (GenerateProjectRequest.client_merges_po).
+  bool po_merge = 5;
+
+  // catalog_bake says contents carries a catalog placeholder the client
+  // replaces with the table baked from the named `.po` files. Only in the
+  // client-merges mode.
+  CatalogBake catalog_bake = 6;
+
+  // catalog_mode is set, alone, on the first message of a GenerateClient
+  // stream that honours GenerateClientRequest.client_bakes_catalogs. It is not
+  // a file and is never written.
+  CatalogMode catalog_mode = 7;
 }
 
 // CodegenError is the typed status detail for gRPC error
