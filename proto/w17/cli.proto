@@ -97,6 +97,37 @@ message Cli {
   // Empty = derive the action from the method name (snake_case)
   // with no namespace and no positional bindings.
   string command = 1;
+
+  // schedule — run this command on a schedule in every deployed
+  // environment (a nightly import, a reminder sweep, offers that expire).
+  // The generated deployment runs it as a job of the image of the bundle
+  // that carries the CLI (`<binary> cli --each-organization <command>`),
+  // once per tick for the whole
+  // environment (never once per replica), and a run still going when the
+  // next tick is due is not started again. With the auth plugin's
+  // organizations, the command runs once per live organization, with that
+  // organization's whole range; without them, once. A positional argument
+  // has no value on a schedule, so a scheduled command binds none; its
+  // flags come from schedule.args.
+  CliSchedule schedule = 2;
+}
+
+// CliSchedule — when a scheduled `(w17.cli)` command runs.
+message CliSchedule {
+  // cron — five fields: minute hour day-of-month month day-of-week
+  // ("0 2 * * *" = 02:00 every day, "*/15 * * * *" = every 15 minutes).
+  // Day of month and day of week cannot both be restricted.
+  string cron = 1;
+  // timezone — the IANA zone the cron reads in ("Europe/Prague").
+  // Empty = UTC.
+  string timezone = 2;
+  // timeout — how long one run may take, a Go duration ("10m", "6h");
+  // then it is stopped. Empty = 24h.
+  string timeout = 3;
+  // args — the flags each run passes, after the command
+  // (["--limit", "100"], or ["--limit=100"]); a flag left out keeps
+  // its zero value. Every --name must be one of the command's flags.
+  repeated string args = 4;
 }
 
 // CliApi declares the CLI surface — the binary-level metadata for

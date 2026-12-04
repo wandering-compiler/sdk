@@ -48,7 +48,19 @@ type Cli struct {
 	//     action for another is a collision (hard error).
 	// Empty = derive the action from the method name (snake_case)
 	// with no namespace and no positional bindings.
-	Command       string `protobuf:"bytes,1,opt,name=command,proto3" json:"command,omitempty"`
+	Command string `protobuf:"bytes,1,opt,name=command,proto3" json:"command,omitempty"`
+	// schedule — run this command on a schedule in every deployed
+	// environment (a nightly import, a reminder sweep, offers that expire).
+	// The generated deployment runs it as a job of the image of the bundle
+	// that carries the CLI (`<binary> cli --each-organization <command>`),
+	// once per tick for the whole
+	// environment (never once per replica), and a run still going when the
+	// next tick is due is not started again. With the auth plugin's
+	// organizations, the command runs once per live organization, with that
+	// organization's whole range; without them, once. A positional argument
+	// has no value on a schedule, so a scheduled command binds none; its
+	// flags come from schedule.args.
+	Schedule      *CliSchedule `protobuf:"bytes,2,opt,name=schedule,proto3" json:"schedule,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -90,6 +102,92 @@ func (x *Cli) GetCommand() string {
 	return ""
 }
 
+func (x *Cli) GetSchedule() *CliSchedule {
+	if x != nil {
+		return x.Schedule
+	}
+	return nil
+}
+
+// CliSchedule — when a scheduled `(w17.cli)` command runs.
+type CliSchedule struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// cron — five fields: minute hour day-of-month month day-of-week
+	// ("0 2 * * *" = 02:00 every day, "*/15 * * * *" = every 15 minutes).
+	// Day of month and day of week cannot both be restricted.
+	Cron string `protobuf:"bytes,1,opt,name=cron,proto3" json:"cron,omitempty"`
+	// timezone — the IANA zone the cron reads in ("Europe/Prague").
+	// Empty = UTC.
+	Timezone string `protobuf:"bytes,2,opt,name=timezone,proto3" json:"timezone,omitempty"`
+	// timeout — how long one run may take, a Go duration ("10m", "6h");
+	// then it is stopped. Empty = 24h.
+	Timeout string `protobuf:"bytes,3,opt,name=timeout,proto3" json:"timeout,omitempty"`
+	// args — the flags each run passes, after the command
+	// (["--limit", "100"], or ["--limit=100"]); a flag left out keeps
+	// its zero value. Every --name must be one of the command's flags.
+	Args          []string `protobuf:"bytes,4,rep,name=args,proto3" json:"args,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CliSchedule) Reset() {
+	*x = CliSchedule{}
+	mi := &file_w17_cli_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CliSchedule) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CliSchedule) ProtoMessage() {}
+
+func (x *CliSchedule) ProtoReflect() protoreflect.Message {
+	mi := &file_w17_cli_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CliSchedule.ProtoReflect.Descriptor instead.
+func (*CliSchedule) Descriptor() ([]byte, []int) {
+	return file_w17_cli_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *CliSchedule) GetCron() string {
+	if x != nil {
+		return x.Cron
+	}
+	return ""
+}
+
+func (x *CliSchedule) GetTimezone() string {
+	if x != nil {
+		return x.Timezone
+	}
+	return ""
+}
+
+func (x *CliSchedule) GetTimeout() string {
+	if x != nil {
+		return x.Timeout
+	}
+	return ""
+}
+
+func (x *CliSchedule) GetArgs() []string {
+	if x != nil {
+		return x.Args
+	}
+	return nil
+}
+
 // CliApi declares the CLI surface — the binary-level metadata for
 // the generated command-line tools. The picked commands are marked
 // inline via `(w17.cli)`; this message carries only surface-level
@@ -112,7 +210,7 @@ type CliApi struct {
 
 func (x *CliApi) Reset() {
 	*x = CliApi{}
-	mi := &file_w17_cli_proto_msgTypes[1]
+	mi := &file_w17_cli_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -124,7 +222,7 @@ func (x *CliApi) String() string {
 func (*CliApi) ProtoMessage() {}
 
 func (x *CliApi) ProtoReflect() protoreflect.Message {
-	mi := &file_w17_cli_proto_msgTypes[1]
+	mi := &file_w17_cli_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -137,7 +235,7 @@ func (x *CliApi) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CliApi.ProtoReflect.Descriptor instead.
 func (*CliApi) Descriptor() ([]byte, []int) {
-	return file_w17_cli_proto_rawDescGZIP(), []int{1}
+	return file_w17_cli_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *CliApi) GetName() string {
@@ -212,9 +310,15 @@ var File_w17_cli_proto protoreflect.FileDescriptor
 
 const file_w17_cli_proto_rawDesc = "" +
 	"\n" +
-	"\rw17/cli.proto\x12\x03w17\x1a google/protobuf/descriptor.proto\"\x1f\n" +
+	"\rw17/cli.proto\x12\x03w17\x1a google/protobuf/descriptor.proto\"M\n" +
 	"\x03Cli\x12\x18\n" +
-	"\acommand\x18\x01 \x01(\tR\acommand\"X\n" +
+	"\acommand\x18\x01 \x01(\tR\acommand\x12,\n" +
+	"\bschedule\x18\x02 \x01(\v2\x10.w17.CliScheduleR\bschedule\"k\n" +
+	"\vCliSchedule\x12\x12\n" +
+	"\x04cron\x18\x01 \x01(\tR\x04cron\x12\x1a\n" +
+	"\btimezone\x18\x02 \x01(\tR\btimezone\x12\x18\n" +
+	"\atimeout\x18\x03 \x01(\tR\atimeout\x12\x12\n" +
+	"\x04args\x18\x04 \x03(\tR\x04args\"X\n" +
 	"\x06CliApi\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\tR\aversion\x12 \n" +
@@ -234,23 +338,25 @@ func file_w17_cli_proto_rawDescGZIP() []byte {
 	return file_w17_cli_proto_rawDescData
 }
 
-var file_w17_cli_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
+var file_w17_cli_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
 var file_w17_cli_proto_goTypes = []any{
 	(*Cli)(nil),                        // 0: w17.Cli
-	(*CliApi)(nil),                     // 1: w17.CliApi
-	(*descriptorpb.MethodOptions)(nil), // 2: google.protobuf.MethodOptions
-	(*descriptorpb.FileOptions)(nil),   // 3: google.protobuf.FileOptions
+	(*CliSchedule)(nil),                // 1: w17.CliSchedule
+	(*CliApi)(nil),                     // 2: w17.CliApi
+	(*descriptorpb.MethodOptions)(nil), // 3: google.protobuf.MethodOptions
+	(*descriptorpb.FileOptions)(nil),   // 4: google.protobuf.FileOptions
 }
 var file_w17_cli_proto_depIdxs = []int32{
-	2, // 0: w17.cli:extendee -> google.protobuf.MethodOptions
-	3, // 1: w17.cli_api:extendee -> google.protobuf.FileOptions
-	0, // 2: w17.cli:type_name -> w17.Cli
-	1, // 3: w17.cli_api:type_name -> w17.CliApi
-	4, // [4:4] is the sub-list for method output_type
-	4, // [4:4] is the sub-list for method input_type
-	2, // [2:4] is the sub-list for extension type_name
-	0, // [0:2] is the sub-list for extension extendee
-	0, // [0:0] is the sub-list for field type_name
+	1, // 0: w17.Cli.schedule:type_name -> w17.CliSchedule
+	3, // 1: w17.cli:extendee -> google.protobuf.MethodOptions
+	4, // 2: w17.cli_api:extendee -> google.protobuf.FileOptions
+	0, // 3: w17.cli:type_name -> w17.Cli
+	2, // 4: w17.cli_api:type_name -> w17.CliApi
+	5, // [5:5] is the sub-list for method output_type
+	5, // [5:5] is the sub-list for method input_type
+	3, // [3:5] is the sub-list for extension type_name
+	1, // [1:3] is the sub-list for extension extendee
+	0, // [0:1] is the sub-list for field type_name
 }
 
 func init() { file_w17_cli_proto_init() }
@@ -264,7 +370,7 @@ func file_w17_cli_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_w17_cli_proto_rawDesc), len(file_w17_cli_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   2,
+			NumMessages:   3,
 			NumExtensions: 2,
 			NumServices:   0,
 		},
