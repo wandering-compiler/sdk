@@ -1,0 +1,163 @@
+"""Translations: the shared vectors and extractor fixtures at the root of the
+SDK repository (testdata/i18n, testdata/i18nextract), which hold the Go,
+Python, TypeScript and Rust SDKs to the same answers, and the ErrorDetail a
+for_user refusal leaves with."""
+
+import json
+from pathlib import Path
+
+import pytest
+from grpclib.const import Status
+
+from w17_business import Context, for_user, for_user_with, i18n, t
+from w17_business.__main__ import main
+from w17_business.i18nextract import Message, harvest, harvest_paths, marshal_catalog
+from w17_business.server import _to_status
+
+REPO = Path(__file__).resolve().parents[2]
+VECTORS = REPO / "testdata" / "i18n"
+FIXTURES = REPO / "testdata" / "i18nextract"
+
+
+@pytest.fixture
+def catalogs():
+    i18n.reset()
+    v = json.loads((VECTORS / "vectors.json").read_text(encoding="utf-8"))
+    i18n.set_default_language(v["default_language"])
+    assert i18n.load_dir(str(VECTORS / "catalogs")) == ["cs", "en", "pt_BR"]
+    yield v
+    i18n.reset()
+
+
+def _ctx(lang):
+    return Context(incoming={"w17-language": lang} if lang else None)
+
+
+def test_shared_vectors(catalogs):
+    failures = []
+    for c in catalogs["cases"]:
+        got = t(_ctx(c["language"]), c["msgid"], c.get("params"))
+        if got != c["want"]:
+            failures.append(f"{c['name']}: t({c['language']!r}, {c['msgid']!r}) = {got!r}, want {c['want']!r}")
+    assert not failures, "\n".join(failures)
+
+
+def test_last_non_empty_language_wins(catalogs):
+    ctx = Context(incoming=[("w17-language", "pt-BR"), ("w17-language", "cs"), ("w17-language", " ")])
+    assert t(ctx, "This subscription is not active.") == "Toto předplatné není aktivní."
+    # No incoming value: the outgoing side (a context about to call on).
+    assert t(Context(outgoing={"w17-language": "cs"}), "This subscription is not active.") == \
+        "Toto předplatné není aktivní."
+    assert t(None, "Monthly plan") == "Monthly subscription"
+
+
+def test_po_problems_are_reported_and_what_parses_is_kept():
+    entries, problems = i18n.parse_po('msgid "a"\nmsgstr "A"\n\nbogus line\nmsgid "b"\nmsgstr "B\\q"\n'
+                                      'msgctxt "menu"\nmsgid "c"\nmsgstr "C"\n')
+    assert entries == {"a": "A"}
+    assert len(problems) == 2
+
+
+def test_register_merges_and_keeps_the_first_translation():
+    i18n.reset()
+    try:
+        assert i18n.register_catalog("cs", 'msgid "a"\nmsgstr "A"\n') == []
+        problems = i18n.register_catalog("CS", 'msgid "a"\nmsgstr "X"\n\nmsgid "b"\nmsgstr "B"\n')
+        assert len(problems) == 1 and "'a'" in problems[0]
+        assert t(_ctx("cs"), "a") == "A" and t(_ctx("cs"), "b") == "B"
+    finally:
+        i18n.reset()
+
+
+# --- ErrorDetail ---------------------------------------------------------------
+
+
+def test_for_user_detail_carries_the_msgid():
+    e = for_user(Status.FAILED_PRECONDITION, "SUBSCRIPTION_INACTIVE", "This subscription is not active.", "plan")
+    d = e.detail
+    assert (d.code, d.message, d.field, d.msgid, dict(d.params)) == (
+        "SUBSCRIPTION_INACTIVE", "This subscription is not active.", "plan", "This subscription is not active.", {})
+    assert e.message == "This subscription is not active."
+
+
+def test_for_user_with_detail_carries_the_params():
+    e = for_user_with(Status.FAILED_PRECONDITION, "PERIOD_LOCKED", "Period {period} is already locked.",
+                      {"period": "2027-03"}, dev="period locked")
+    d = e.detail
+    assert d.msgid == "Period {period} is already locked."
+    assert dict(d.params) == {"period": "2027-03"}
+    assert d.message == "Period 2027-03 is already locked."
+    assert e.message == "period locked"
+    assert for_user_with("NOT_FOUND", "X", "No {id}.", {"id": 7}).message == "No 7."
+
+
+def test_the_server_boundary_translates_for_the_caller(catalogs):
+    e = for_user_with(Status.FAILED_PRECONDITION, "PERIOD_LOCKED", "Period {period} is already locked.",
+                      {"period": "2027-03"}, dev="locked")
+    path = "/billing.v1.BillingService/Charge"
+    st = _to_status(e, path, _ctx("cs"))
+    assert st.message == "BillingService.Charge: locked"  # the operator's copy, untranslated
+    (d,) = st.details
+    assert d.message == "Období 2027-03 je už uzavřené."
+    assert d.msgid == "Period {period} is already locked." and dict(d.params) == {"period": "2027-03"}
+    assert e.detail.message == "Period 2027-03 is already locked."  # the raised error is not changed
+    # No language: the default catalog, else the msgid.
+    (d,) = _to_status(e, path, _ctx("")).details
+    assert d.message == "Period 2027-03 is already locked."
+    (d,) = _to_status(for_user(Status.UNAVAILABLE, "B", "Monthly plan"), path, _ctx("de")).details
+    assert d.message == "Monthly subscription"
+
+
+# --- the extractor -------------------------------------------------------------
+
+
+def _cases():
+    out = sorted(p.name for p in FIXTURES.iterdir() if p.is_dir())
+    assert out, "no extractor fixtures"
+    return out
+
+
+@pytest.mark.parametrize("case", _cases())
+def test_shared_extractor_fixtures(case):
+    root = FIXTURES / case
+    res = harvest_paths(str(root))
+    want = (root / "want.json").read_bytes().replace(b".EXT:", b".py:")
+    assert marshal_catalog(res.messages).encode() == want
+    got_warn = sorted(":".join(w.split(":", 2)[:2]) for w in res.warnings)
+    want_warn = sorted(
+        line.strip().replace(".EXT:", ".py:")
+        for line in (root / "warnings.txt").read_text(encoding="utf-8").splitlines() if line.strip())
+    assert got_warn == want_warn
+
+
+def test_extract_command(capsys):
+    root = FIXTURES / "handlers"
+    assert main(["extract", "--root", str(root), str(root / "src")]) == 0
+    captured = capsys.readouterr()
+    assert captured.out == (root / "want.json").read_text(encoding="utf-8").replace(".EXT:", ".py:")
+    assert captured.err.startswith("src/handler.py:19: ")
+
+
+def test_extractor_imports_and_constants():
+    files = [
+        ("a/h.py", "import w17_business as w\nimport w17_business.errors as e\n"
+                   "from w17_business.errors import for_user as fu\nfrom w17_business import i18n\n"
+                   "from .m import X\n"
+                   "w.for_user(1, 'C', 'one')\ne.for_user_with(1, 'C', msgid=('tw' 'o'))\n"
+                   "fu(1, 'C', message=X + '!')\ni18n.t(None, 'four')\nw.i18n.t(None, 'five')\n"
+                   "fu(1, 'C', 'six' * 2)\ni18n.t(None, name)\nnot_ours.for_user(1, 'C', 'seven')\n"
+                   "for_user(1, 'C', 'eight')\n"),
+        ("a/m.py", "X: str = 'three'\nY = 3\n"),
+        ("a/test_h.py", "from w17_business import t\nt(None, 'ten')\n"),
+        ("a/broken.py", "from w17_business import t\nt(None, 'eleven'\n"),
+        ("b/h.py", "from w17_business import for_user\nfor_user(1, 'C', X)\n"),
+    ]
+    res = harvest(files)
+    assert [m.msgid for m in res.messages] == ["five", "four", "one", "three!", "two"]
+    assert [w.split(": ")[0] for w in res.warnings] == ["a/h.py:11", "b/h.py:2"]
+
+
+def test_catalog_json_matches_go():
+    assert marshal_catalog([]) == '{\n  "format": "w17-i18n-extract/1",\n  "messages": []\n}\n'
+    got = marshal_catalog([Message("<a> &  \x01\"é\"", locations=["x.py:1"])])
+    assert '"msgid": "<a> & \\u2028\\u0001\\"é\\""' in got

@@ -70,6 +70,7 @@ docker run -d --name "$BIZ" --network "$NET" \
 	-e NOTES_EVENTBUS_NATS_DSN="nats://$HARNESS:4222" \
 	-e NOTES_COMPANION_ADDR="$HARNESS:50071" \
 	-e NOTES_API_TOKEN=conformance \
+	-e NOTES_I18N_DIR=/app/service/i18n \
 	"$IMAGE" >/dev/null
 
 rc=$(docker wait "$HARNESS")

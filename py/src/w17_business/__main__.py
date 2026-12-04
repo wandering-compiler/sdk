@@ -1,4 +1,4 @@
-"""``python -m w17_business serve|health [--manifest PATH]``.
+"""``python -m w17_business serve|health|extract``.
 
 - ``serve`` (also the default with no command) boots and serves the tier — what
   the container image runs.
@@ -6,6 +6,10 @@
   answers ``grpc.health.v1`` SERVING, on this host — the container HEALTHCHECK,
   as Go's ``<binary> health``. Exit 0 when it answered, 1 naming it otherwise.
   The address comes from the same environment the server reads.
+- ``extract --root DIR [PATH…]`` prints the ``w17-i18n-extract/1`` catalog of
+  the sentences the handlers under PATH (default DIR) raise, locations
+  relative to DIR, and warns on stderr about each sentence that is not a
+  constant (see ``i18nextract``). Exit 0 with warnings too.
 """
 
 from __future__ import annotations
@@ -144,6 +148,21 @@ def health(manifest: str | None, timeout: float) -> int:
     return 0
 
 
+def extract(root: str, paths: list[str]) -> int:
+    from .i18nextract import harvest_paths, marshal_catalog
+
+    try:
+        res = harvest_paths(root, paths or None)
+    except OSError as e:
+        print(f"extract: {e}", file=sys.stderr)
+        return 1
+    for w in res.warnings:
+        print(w, file=sys.stderr)
+    sys.stdout.buffer.write(marshal_catalog(res.messages).encode("utf-8", "surrogatepass"))
+    sys.stdout.flush()
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="w17_business", description="w17 business tier (Python)")
     sub = ap.add_subparsers(dest="cmd")
@@ -153,7 +172,12 @@ def main(argv: list[str] | None = None) -> int:
     h = sub.add_parser("health", help="probe this tier's listener (a container HEALTHCHECK)")
     h.add_argument("--manifest")
     h.add_argument("--timeout", default="3s", help="bound on the whole probe (default 3s)")
+    x = sub.add_parser("extract", help="print the translation catalog of the handlers' sentences")
+    x.add_argument("--root", default=".", help="the project root locations are relative to (default .)")
+    x.add_argument("paths", nargs="*", help="files or directories to read (default: the root)")
     args = ap.parse_args(argv)
+    if args.cmd == "extract":
+        return extract(args.root, args.paths)
     try:
         if args.cmd == "health":
             t = parse_duration(args.timeout)

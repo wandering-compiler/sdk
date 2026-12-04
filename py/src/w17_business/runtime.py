@@ -6,7 +6,10 @@ does what Go's generated business ``main`` does:
 1. read the manifest, load ``descriptor_set`` into the pool;
 2. the config (a value that does not parse, or a required key with no value,
    stops the boot naming it);
-3. Sentry and OpenTelemetry from ``W17_SENTRY_DSN`` / ``W17_OTEL_*``;
+3. Sentry and OpenTelemetry from ``W17_SENTRY_DSN`` / ``W17_OTEL_*``; the
+   translation catalogs: every ``*.po`` under ``<PREFIX>_I18N_DIR`` (unset or
+   empty: none, every sentence renders as its msgid; a broken catalog is
+   logged and what parses of it is served, as in Go);
 4. the buses: NATS and/or Redis Streams, each DSN resolved through the
    secrets chain; a bus whose DSN is empty is off and its events are dropped,
    as Go leaves the dispatcher nil;
@@ -46,7 +49,7 @@ from grpclib.health.check import ServiceStatus
 from grpclib.health.service import OVERALL, Health
 from grpclib.server import Server
 
-from . import _grpclib, events, observability, principal, tlsconfig, txscope
+from . import _grpclib, events, i18n, observability, principal, tlsconfig, txscope
 from .client import CompanionConn, Conn, ServiceClient, TxCoordinator, TxOutcomeClient, parse_addr
 from .config import Config, ConfigError
 from .context import Context
@@ -254,6 +257,7 @@ class App:
             self.obs = observability.init(m.bundle, scrub_fields=self.cfg.secret_env_names(), environ=self.env)
         except ValueError as e:
             raise BootError(f"observability: {e}") from e
+        self._catalogs()
         self.dispatcher = await self._bus()
         self.clients = Clients(self.pool, m, self.env)
         self.registry = Registry(
@@ -261,6 +265,17 @@ class App:
             tx_outcome=self.clients.transaction_outcome())
         self._check_events()
         await self._register()
+
+    def _catalogs(self) -> None:
+        d = self.env.get(f"{self.manifest.env_prefix}_I18N_DIR", "")
+        if not d:
+            return
+        if not os.path.isdir(d):
+            log.warning("i18n: %s_I18N_DIR=%s is not a directory; messages render untranslated",
+                        self.manifest.env_prefix, d)
+            return
+        langs = i18n.load_dir(d)
+        log.info("i18n: catalogs %s from %s", ", ".join(langs) or "(none)", d)
 
     def _auth_resp(self) -> None:
         # The project's AuthResp, for principal.user_id's envelope fallback:

@@ -358,7 +358,9 @@ def _to_status(e: BaseException, path: str, ctx: Context) -> GRPCError:
         method = ".".join(method.split(".")[-2:])
         prefix = f"{method}: "
         msg = e.message or ""
-        return GRPCError(e.status, msg if msg.startswith(prefix) else prefix + msg, e.details)
+        # The caller's sentence in the caller's language (Go translates in
+        # forCaller with the request ctx); the operator's copy stays as written.
+        return GRPCError(e.status, msg if msg.startswith(prefix) else prefix + msg, e.localize(ctx))
     if isinstance(e, GRPCError):
         return e
     if isinstance(e, _RETURNED):
