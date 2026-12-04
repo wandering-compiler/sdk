@@ -91,6 +91,27 @@ jobs:
               for i in $(seq 1 60); do wget -q -O /dev/null http://minio:9000/minio/health/live && break; sleep 1; done
               go test -race -count=1 ./lib/kvfs/s3/...'
 
+  # The Azure Blob Storage driver against Azurite, with its well-known
+  # development account and key (public, documented by Microsoft).
+  kvfs-azblob:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Azurite
+        run: |
+          docker network create azbtest
+          docker run -d --name azurite --network azbtest \
+            mcr.microsoft.com/azure-storage/azurite@sha256:c26024d62bf4a5b88a40968afd217234c00e1fc9a4790dc6105d1ca7979f6eec \
+            azurite-blob --blobHost 0.0.0.0 --skipApiVersionCheck
+      - name: go test ./lib/kvfs/azblob
+        run: |
+          docker run --rm --network azbtest \
+            -e GOFLAGS=-buildvcs=false -e W17_REQUIRE_LIVE_AZBLOB=1 \
+            -e 'W17_TEST_AZBLOB_DSN=azblob://devstoreaccount1/kvfs?key=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==&endpoint=http://azurite:10000/devstoreaccount1' \
+            -v "$PWD/go:/w" -w /w golang:1.27 sh -c '
+              for i in $(seq 1 60); do wget -q -O /dev/null http://azurite:10000/devstoreaccount1?comp=list 2>/dev/null; [ $? -ne 4 ] && break; sleep 1; done
+              go test -race -count=1 ./lib/kvfs/azblob/... ./lib/kvfs/store/...'
+
   # The Redis bus, the request stream and lib/redisdsn against a live
   # 3-shard Redis Cluster: what a cluster-mode ElastiCache / MemoryDB is. The
   # cluster announces 127.0.0.1, so the tests share its network namespace.

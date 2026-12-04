@@ -108,7 +108,8 @@ type FileStorage struct {
 type FileConnection struct {
 	Name string `json:"name"`
 	// RootEnv is the variable naming the store: a directory (a path or
-	// file:///…) or a bucket (s3://…). The gateway reads the same one.
+	// file:///…), a bucket (s3://…) or a container (azblob://…). The
+	// gateway reads the same one.
 	RootEnv string `json:"root_env"`
 	// DefaultRoot is the value the bundles' .env.defaults write for it;
 	// the companion itself requires the variable, as a Go tier does.

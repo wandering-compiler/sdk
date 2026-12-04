@@ -15,14 +15,15 @@
 //     uploaded fixtures during one `go test` run would
 //     punish every developer's SSD).
 //   - dialect symmetry — the same interface fits future
-//     networked stores (S3, MinIO, GCS) so the gateway
+//     networked stores (S3, MinIO, Azure Blob) so the gateway
 //     emit path doesn't branch on dialect at runtime.
 //   - atomic-put semantics — every implementation MUST
 //     present a put-from-tmpfile primitive that's atomic
 //     against concurrent readers (no half-written objects
 //     visible mid-write). Local FS uses `os.Rename` within
-//     one filesystem; S3 uses a single PutObject; memory
-//     swaps a map entry under a write lock.
+//     one filesystem; S3 uses a single PutObject; Azure Blob
+//     a Put Blob (or Put Block List); memory swaps a map entry
+//     under a write lock.
 package kvfs
 
 import (
