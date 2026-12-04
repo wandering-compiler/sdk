@@ -52,6 +52,7 @@ const (
 	CodegenService_SignAclLock_FullMethodName             = "/w17.storage.codegen.CodegenService/SignAclLock"
 	CodegenService_VerifyAcl_FullMethodName               = "/w17.storage.codegen.CodegenService/VerifyAcl"
 	CodegenService_VerifyEventbus_FullMethodName          = "/w17.storage.codegen.CodegenService/VerifyEventbus"
+	CodegenService_VerifyTree_FullMethodName              = "/w17.storage.codegen.CodegenService/VerifyTree"
 	CodegenService_GenerateEgressClient_FullMethodName    = "/w17.storage.codegen.CodegenService/GenerateEgressClient"
 	CodegenService_VerifyEgressClient_FullMethodName      = "/w17.storage.codegen.CodegenService/VerifyEgressClient"
 	CodegenService_VerifyLock_FullMethodName              = "/w17.storage.codegen.CodegenService/VerifyLock"
@@ -235,8 +236,18 @@ type CodegenServiceClient interface {
 	// whether it still matches — the CI drift hook (`w17ctl verify`).
 	// Drift is reported as `ok=false` +
 	// a message, NOT a gRPC error (it's an expected outcome).
+	//
+	// Both are unary, so the whole tree is one gRPC message — kept for the
+	// clients released before VerifyTree. A current client calls VerifyTree.
 	VerifyAcl(ctx context.Context, in *VerifyRequest, opts ...grpc.CallOption) (*VerifyResult, error)
 	VerifyEventbus(ctx context.Context, in *VerifyRequest, opts ...grpc.CallOption) (*VerifyResult, error)
+	// VerifyTree is VerifyAcl and VerifyEventbus in one call, with the REQUEST
+	// streamed: the first message carries the header (go_module and which
+	// locks to check), the rest carry the proto tree in chunks, as CompileIR
+	// does. The tree is uploaded once for both checks, and a project's size is
+	// not bounded by the message cap of any hop. A later message that changes
+	// a header field is refused rather than ignored.
+	VerifyTree(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[VerifyTreeRequest, VerifyTreeResult], error)
 	// GenerateEgressClient turns an OpenAPI document into a signed egress
 	// client: the client fetched or read
 	// the document, the console selects the operations, converts them to the
@@ -648,9 +659,22 @@ func (c *codegenServiceClient) VerifyEventbus(ctx context.Context, in *VerifyReq
 	return out, nil
 }
 
+func (c *codegenServiceClient) VerifyTree(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[VerifyTreeRequest, VerifyTreeResult], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &CodegenService_ServiceDesc.Streams[9], CodegenService_VerifyTree_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[VerifyTreeRequest, VerifyTreeResult]{ClientStream: stream}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type CodegenService_VerifyTreeClient = grpc.ClientStreamingClient[VerifyTreeRequest, VerifyTreeResult]
+
 func (c *codegenServiceClient) GenerateEgressClient(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[GenerateEgressClientRequest, GenerateEgressClientResponse], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &CodegenService_ServiceDesc.Streams[9], CodegenService_GenerateEgressClient_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &CodegenService_ServiceDesc.Streams[10], CodegenService_GenerateEgressClient_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -713,7 +737,7 @@ func (c *codegenServiceClient) DumpFixtures(ctx context.Context, in *DumpFixture
 
 func (c *codegenServiceClient) GenerateClient(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[GenerateClientRequest, GeneratedFile], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &CodegenService_ServiceDesc.Streams[10], CodegenService_GenerateClient_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &CodegenService_ServiceDesc.Streams[11], CodegenService_GenerateClient_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -736,7 +760,7 @@ func (c *codegenServiceClient) DiscoverPluginSandboxes(ctx context.Context, in *
 
 func (c *codegenServiceClient) GeneratePluginPb(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[GeneratePluginPbRequest, GeneratedFile], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &CodegenService_ServiceDesc.Streams[11], CodegenService_GeneratePluginPb_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &CodegenService_ServiceDesc.Streams[12], CodegenService_GeneratePluginPb_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -759,7 +783,7 @@ func (c *codegenServiceClient) MergePo(ctx context.Context, in *MergePoRequest, 
 
 func (c *codegenServiceClient) RenderProjectScaffold(ctx context.Context, in *RenderProjectScaffoldRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[GeneratedFile], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &CodegenService_ServiceDesc.Streams[12], CodegenService_RenderProjectScaffold_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &CodegenService_ServiceDesc.Streams[13], CodegenService_RenderProjectScaffold_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -828,7 +852,7 @@ func (c *codegenServiceClient) ListPluginCatalog(ctx context.Context, in *ListPl
 
 func (c *codegenServiceClient) FetchPlugin(ctx context.Context, in *FetchPluginRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[GeneratedFile], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &CodegenService_ServiceDesc.Streams[13], CodegenService_FetchPlugin_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &CodegenService_ServiceDesc.Streams[14], CodegenService_FetchPlugin_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -847,7 +871,7 @@ type CodegenService_FetchPluginClient = grpc.ServerStreamingClient[GeneratedFile
 
 func (c *codegenServiceClient) Guide(ctx context.Context, in *GuideRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[GeneratedFile], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &CodegenService_ServiceDesc.Streams[14], CodegenService_Guide_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &CodegenService_ServiceDesc.Streams[15], CodegenService_Guide_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -1036,8 +1060,18 @@ type CodegenServiceServer interface {
 	// whether it still matches — the CI drift hook (`w17ctl verify`).
 	// Drift is reported as `ok=false` +
 	// a message, NOT a gRPC error (it's an expected outcome).
+	//
+	// Both are unary, so the whole tree is one gRPC message — kept for the
+	// clients released before VerifyTree. A current client calls VerifyTree.
 	VerifyAcl(context.Context, *VerifyRequest) (*VerifyResult, error)
 	VerifyEventbus(context.Context, *VerifyRequest) (*VerifyResult, error)
+	// VerifyTree is VerifyAcl and VerifyEventbus in one call, with the REQUEST
+	// streamed: the first message carries the header (go_module and which
+	// locks to check), the rest carry the proto tree in chunks, as CompileIR
+	// does. The tree is uploaded once for both checks, and a project's size is
+	// not bounded by the message cap of any hop. A later message that changes
+	// a header field is refused rather than ignored.
+	VerifyTree(grpc.ClientStreamingServer[VerifyTreeRequest, VerifyTreeResult]) error
 	// GenerateEgressClient turns an OpenAPI document into a signed egress
 	// client: the client fetched or read
 	// the document, the console selects the operations, converts them to the
@@ -1281,6 +1315,9 @@ func (UnimplementedCodegenServiceServer) VerifyAcl(context.Context, *VerifyReque
 }
 func (UnimplementedCodegenServiceServer) VerifyEventbus(context.Context, *VerifyRequest) (*VerifyResult, error) {
 	return nil, status.Error(codes.Unimplemented, "method VerifyEventbus not implemented")
+}
+func (UnimplementedCodegenServiceServer) VerifyTree(grpc.ClientStreamingServer[VerifyTreeRequest, VerifyTreeResult]) error {
+	return status.Error(codes.Unimplemented, "method VerifyTree not implemented")
 }
 func (UnimplementedCodegenServiceServer) GenerateEgressClient(grpc.BidiStreamingServer[GenerateEgressClientRequest, GenerateEgressClientResponse]) error {
 	return status.Error(codes.Unimplemented, "method GenerateEgressClient not implemented")
@@ -1540,6 +1577,13 @@ func _CodegenService_VerifyEventbus_Handler(srv interface{}, ctx context.Context
 	}
 	return interceptor(ctx, in, info, handler)
 }
+
+func _CodegenService_VerifyTree_Handler(srv interface{}, stream grpc.ServerStream) error {
+	return srv.(CodegenServiceServer).VerifyTree(&grpc.GenericServerStream[VerifyTreeRequest, VerifyTreeResult]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type CodegenService_VerifyTreeServer = grpc.ClientStreamingServer[VerifyTreeRequest, VerifyTreeResult]
 
 func _CodegenService_GenerateEgressClient_Handler(srv interface{}, stream grpc.ServerStream) error {
 	return srv.(CodegenServiceServer).GenerateEgressClient(&grpc.GenericServerStream[GenerateEgressClientRequest, GenerateEgressClientResponse]{ServerStream: stream})
@@ -1954,6 +1998,11 @@ var CodegenService_ServiceDesc = grpc.ServiceDesc{
 			StreamName:    "GenerateProject",
 			Handler:       _CodegenService_GenerateProject_Handler,
 			ServerStreams: true,
+			ClientStreams: true,
+		},
+		{
+			StreamName:    "VerifyTree",
+			Handler:       _CodegenService_VerifyTree_Handler,
 			ClientStreams: true,
 		},
 		{
