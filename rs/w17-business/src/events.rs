@@ -792,6 +792,23 @@ pub fn nats_sched_stream_config(channel: &str) -> async_nats::jetstream::stream:
     }
 }
 
+/// Refuses a schedule stream the server answered without message schedules:
+/// a nats-server before 2.12 ignores the setting it does not know, and keeps
+/// every scheduled publish as a message that never fires (Go's
+/// eventbus.ErrNoMessageSchedules).
+pub fn nats_sched_stream_ready(
+    answered: &async_nats::jetstream::stream::Config,
+    channel: &str,
+) -> Result<(), String> {
+    if answered.allow_message_schedules {
+        return Ok(());
+    }
+    Err(format!(
+        "eventbus nats: delayed events on {channel:?}: the server has no message schedules \
+         (nats-server 2.12 or later is needed for delayed events)"
+    ))
+}
+
 /// The broker's schedule has whole seconds (RFC 3339): a due time with a
 /// fraction rounds UP, so the event never arrives before its time.
 pub fn nats_schedule_at(due: SystemTime) -> String {
@@ -965,10 +982,13 @@ impl NatsPublisher {
         {
             return Ok(());
         }
-        self.js
+        let info = self
+            .js
             .create_or_update_stream(nats_sched_stream_config(channel))
             .await
             .map_err(|e| format!("ensure schedule stream {name}: {e}"))?;
+        // Read the setting back: a server before 2.12 answers without it.
+        nats_sched_stream_ready(&info.config, channel)?;
         self.streams
             .lock()
             .unwrap_or_else(|e| e.into_inner())

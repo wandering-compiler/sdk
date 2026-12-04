@@ -425,7 +425,11 @@ export interface JetStreamLike {
    * schedule stream goes through it: the client library's stream config
    * may not know `allow_msg_schedules`.
    */
-  apiRequest(subject: string, body: object, timeoutMs: number): Promise<{ error?: { code?: number; err_code?: number; description?: string } }>;
+  apiRequest(
+    subject: string,
+    body: object,
+    timeoutMs: number,
+  ): Promise<{ error?: { code?: number; err_code?: number; description?: string }; config?: Record<string, unknown> }>;
   isClosed(): boolean;
   close(): Promise<void>;
 }
@@ -466,6 +470,16 @@ export function natsScheduleAt(dueMs: number): string {
 /** A delayed event's id: 32 lowercase hex characters (eventbus.delayedID). */
 export function delayedId(): string {
   return randomBytes(16).toString("hex");
+}
+
+/**
+ * The NATS server has no message schedules (JetStream before nats-server
+ * 2.12): it accepts the schedule stream, ignoring the setting it does not
+ * know, and keeps a scheduled publish as a message that never fires — so a
+ * delayed emit there is refused (Go's eventbus.ErrNoMessageSchedules).
+ */
+export class NoMessageSchedulesError extends Error {
+  override name = "NoMessageSchedulesError";
 }
 
 /** A missing stream, or none answering on its subject. */
@@ -556,6 +570,14 @@ export class NatsPublisher implements Dispatcher {
     }
     if (r.error !== undefined) {
       throw new Error(`eventbus nats: ensure schedule stream ${JSON.stringify(name)}: ${r.error.description ?? JSON.stringify(r.error)}`);
+    }
+    // Read the setting back: a server before 2.12 answers without it, and
+    // would keep every scheduled publish as a message that never fires.
+    if (r.config?.allow_msg_schedules !== true) {
+      throw new NoMessageSchedulesError(
+        `eventbus nats: delayed events on ${JSON.stringify(channel)}: the server has no message schedules ` +
+          "(nats-server 2.12 or later is needed for delayed events)",
+      );
     }
     this.#schedStreams.add(channel);
   }

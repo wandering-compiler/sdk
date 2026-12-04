@@ -2,6 +2,7 @@ package eventbus
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -18,6 +19,13 @@ import (
 // events of one channel to the channel's stream. One name per channel, shared
 // by every process subscribed to it: each fired event is forwarded once.
 const natsSchedForwarder = "w17_sched_forward"
+
+// ErrNoMessageSchedules: the NATS server has no message schedules
+// (JetStream before nats-server 2.12). Such a server accepts the schedule
+// stream — it ignores the setting it does not know — and stores a scheduled
+// publish as a plain message that never fires, so a delayed emit there is
+// refused instead of reported delivered.
+var ErrNoMessageSchedules = errors.New("eventbus nats: the server has no message schedules (nats-server 2.12 or later is needed for delayed events)")
 
 // DispatchAt schedules envelope for at in the channel's schedule stream.
 func (b *NatsBus) DispatchAt(ctx context.Context, channel, topic string, envelope proto.Message, at time.Time) error {
@@ -82,8 +90,14 @@ func (b *NatsBus) ensureSchedStream(ctx context.Context, channel string) error {
 		AllowMsgSchedules: true,
 		AllowRollup:       true,
 	}
-	if _, err := b.js.CreateOrUpdateStream(ctx, cfg); err != nil {
+	st, err := b.js.CreateOrUpdateStream(ctx, cfg)
+	if err != nil {
 		return fmt.Errorf("ensure schedule stream %q: %w", name, err)
+	}
+	// Read the setting back: a server before 2.12 answers without it, and
+	// would keep every scheduled publish as a message that never fires.
+	if !st.CachedInfo().Config.AllowMsgSchedules {
+		return fmt.Errorf("delayed events on %q: nats-server %s: %w", channel, b.conn.ConnectedServerVersion(), ErrNoMessageSchedules)
 	}
 	b.mu.Lock()
 	b.streams[name] = true
@@ -104,6 +118,13 @@ func (b *NatsBus) startSchedForward(ctx context.Context, channel string) error {
 	}
 	b.mu.Unlock()
 	if err := b.ensureSchedStream(ctx, channel); err != nil {
+		if errors.Is(err, ErrNoMessageSchedules) {
+			// Nothing scheduled can fire on this server, so there is nothing
+			// to forward; the channel's own events are delivered as ever, and
+			// a delayed emit is refused where it is made.
+			log.Printf("eventbus nats: %v — the channel is subscribed, its delayed events are refused", err)
+			return nil
+		}
 		return err
 	}
 	cons, err := b.js.CreateOrUpdateConsumer(ctx, natsSchedStream(channel), jetstream.ConsumerConfig{

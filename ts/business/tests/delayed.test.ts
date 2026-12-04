@@ -152,6 +152,8 @@ class FakeJS implements events.JetStreamLike {
   sched = new Map<string, Record<string, unknown>>();
   published: [string, Uint8Array, Record<string, string> | undefined][] = [];
   apiError: { code: number; err_code: number; description: string } | undefined;
+  /** A nats-server before 2.12: it ignores the schedules setting and answers a config without it. */
+  legacy = false;
   async updateStream(cfg: events.StreamSpec) {
     if (!this.streams.has(cfg.name)) throw new events.StreamMissingError("not found");
     this.streams.set(cfg.name, cfg);
@@ -168,7 +170,9 @@ class FakeJS implements events.JetStreamLike {
       return { error: { code: 404, err_code: 10059, description: "stream not found" } };
     }
     this.sched.set(name, cfg);
-    return {};
+    const config = { ...cfg };
+    if (this.legacy) delete config.allow_msg_schedules;
+    return { config };
   }
   async publish(subject: string, payload: Uint8Array, _timeoutMs: number, headers?: Record<string, string>) {
     this.published.push([subject, payload, headers]);
@@ -231,6 +235,16 @@ describe("nats", () => {
     await expect(new events.NatsPublisher(js).dispatchAt(new Context(), "c", "t", EMPTY, Date.now() + 60_000)).rejects.toThrow(
       /schedules not supported/,
     );
+    expect(js.published).toEqual([]);
+  });
+
+  it("a server without message schedules is refused, nothing published", async () => {
+    // It would keep the scheduled message for ever, never firing it.
+    const js = new FakeJS();
+    js.legacy = true;
+    const err = await new events.NatsPublisher(js).dispatchAt(new Context(), "c", "t", EMPTY, Date.now() + 60_000).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(events.NoMessageSchedulesError);
+    expect(String(err)).toMatch(/2\.12/);
     expect(js.published).toEqual([]);
   });
 

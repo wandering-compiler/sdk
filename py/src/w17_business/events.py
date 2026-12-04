@@ -481,6 +481,13 @@ def _schedule_at(at_ns: int) -> str:
 _JS_ERR_STREAM_NOT_FOUND = 10059
 
 
+class NoMessageSchedulesError(RuntimeError):
+    """The NATS server has no message schedules (JetStream before
+    nats-server 2.12): it accepts the schedule stream, ignoring the setting it
+    does not know, and keeps a scheduled publish as a message that never
+    fires — so a delayed emit there is refused (Go's ErrNoMessageSchedules)."""
+
+
 class NatsPublisher:
     """Publishes to NATS JetStream as eventbus.NatsBus.Dispatch does."""
 
@@ -590,6 +597,12 @@ class NatsPublisher:
             err = resp.get("error")
         if err:
             raise RuntimeError(f"ensure schedule stream {name!r}: {err.get('description') or err}")
+        # Read the setting back: a server before 2.12 answers without it, and
+        # would keep every scheduled publish as a message that never fires.
+        if not (resp.get("config") or {}).get("allow_msg_schedules"):
+            raise NoMessageSchedulesError(
+                f"delayed events on {channel!r}: the NATS server has no message schedules "
+                "(nats-server 2.12 or later is needed for delayed events)")
         self._sched_streams.add(name)
 
     async def _js_api(self, subject: str, body: bytes) -> dict:
