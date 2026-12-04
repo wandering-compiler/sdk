@@ -474,7 +474,7 @@ fn a_redis_delayed_event_is_a_scored_member() {
             args(domain),
             vec![
                 b"ZADD".to_vec(),
-                b"_w17:delayed:bookings".to_vec(),
+                b"_w17:delayed:{bookings}".to_vec(),
                 // 123.999999 ms rounded up: never moved before its time.
                 b"1700000000124".to_vec(),
                 member(domain),

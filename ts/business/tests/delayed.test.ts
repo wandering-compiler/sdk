@@ -270,7 +270,7 @@ describe("redis", () => {
     await new events.RedisPublisher(r, { clock: () => now, domain: "billing" }).dispatchAt(new Context(), "audit", "row.kept", raw, now + 5000);
     expect(r.calls.length).toBe(1);
     const [op, key, score, member] = r.calls[0] as [string, string, number, Buffer];
-    expect([op, key, score]).toEqual(["zadd", "_w17:delayed:audit", now + 5000]);
+    expect([op, key, score]).toEqual(["zadd", "_w17:delayed:{audit}", now + 5000]);
     const id = member.subarray(6, 38).toString();
     expect(id).toMatch(/^[0-9a-f]{32}$/);
     expect(member).toEqual(Buffer.concat([Buffer.from(`w17d1\n${id}\nrow.kept\nbilling\n`), Buffer.from(raw)]));

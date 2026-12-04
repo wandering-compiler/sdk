@@ -30,7 +30,7 @@ due time, as Go's ``DispatchAt`` holds it (eventbus/delayed.go):
   published to ``_w17sched.<channel>.at.<id>`` with ``Nats-Schedule: @at
   <due, whole seconds rounded up>`` and ``Nats-Schedule-Target:
   _w17sched.<channel>.fire.<topic>``;
-- Redis: ``ZADD _w17:delayed:<channel> <due unix ms> "w17d1\n<id>\n<topic>\n
+- Redis: ``ZADD _w17:delayed:{<channel>} <due unix ms> "w17d1\n<id>\n<topic>\n
   <domain>\n<envelope bytes>"``;
 - Service Bus: the same message, scheduled for the due time (the broker
   holds it; no forwarder).
@@ -459,7 +459,9 @@ def nats_sched_stream(channel: str) -> str:
 
 
 def redis_delayed_key(channel: str) -> str:
-    return "_w17:delayed:" + channel
+    # The braces are a cluster hash tag: the set shares the slot of the
+    # channel's stream, which the Go mover's one script touches together.
+    return "_w17:delayed:{" + channel + "}"
 
 
 def redis_delayed_member(id_: str, topic: str, domain: str, payload: bytes) -> bytes:

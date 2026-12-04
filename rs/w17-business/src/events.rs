@@ -38,7 +38,7 @@
 //!   headers `Nats-Schedule: @at <due, whole seconds rounded up>`,
 //!   `Nats-Schedule-Target: _w17sched.<channel>.fire.<topic>`,
 //!   `W17-Delayed-Id: <id>` and the domain stamp;
-//! - Redis Streams: `ZADD _w17:delayed:<channel> <due unix ms>
+//! - Redis Streams: `ZADD _w17:delayed:{<channel>} <due unix ms>
 //!   "w17d1\n<id>\n<topic>\n<domain>\n<envelope bytes>"`.
 //!
 //! A channel on the NATS transport whose DSN is an Azure Service Bus
@@ -96,7 +96,9 @@ fn nats_sched_fire_prefix(channel: &str) -> String {
 }
 
 pub fn redis_delayed_key(channel: &str) -> String {
-    format!("_w17:delayed:{channel}")
+    // The braces are a cluster hash tag: the set shares the slot of the
+    // channel's stream, which the Go mover's one script touches together.
+    format!("_w17:delayed:{{{channel}}}")
 }
 
 /// One delayed event's id: 32 lowercase hex characters. The Go forward uses

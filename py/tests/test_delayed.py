@@ -275,7 +275,7 @@ async def test_redis_adds_what_go_adds():
     at = time.time_ns() + 3_600_000_000_123
     await events.RedisPublisher(r, domain="notes-domain").dispatch_at(Context(), "notes", "booking.remind", env, at)
     [(key, mapping, kw)] = r.calls
-    assert key == "_w17:delayed:notes" and kw == {}
+    assert key == "_w17:delayed:{notes}" and kw == {}
     [(member, score)] = mapping.items()
     assert score == -(-at // 1_000_000)  # rounded up: never moved before its time
     head, id_, topic, domain, payload = member.split(b"\n", 4)

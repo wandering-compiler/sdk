@@ -46,7 +46,7 @@
  *   `W17-Delayed-Id: <id>` and the domain stamp;
  * - Service Bus: a scheduled message (the message above, enqueued by the
  *   broker at the due time; no forwarder involved);
- * - Redis: `ZADD _w17:delayed:<channel> <due unix ms>
+ * - Redis: `ZADD _w17:delayed:{<channel>} <due unix ms>
  *   "w17d1\n<id>\n<topic>\n<domain>\n<envelope bytes>"`.
  */
 
@@ -827,13 +827,16 @@ export class RedisPublisher implements Dispatcher {
 
   /**
    * eventbus.RedisBus.DispatchAt: a member of the channel's delayed set,
-   * scored by its due time. One key, so a cluster client needs nothing more.
+   * scored by its due time. One key, so a cluster client needs nothing more;
+   * its hash tag puts it in the slot of the channel's stream for the mover.
    */
   async dispatchAt(ctx: Context, channel: string, topic: string, payload: Uint8Array, dueMs: number): Promise<void> {
     if (dueMs <= this.#clock()) return this.dispatch(ctx, channel, topic, payload);
     validateChannel(channel);
     validateTopic(topic);
-    const key = `_w17:delayed:${channel}`;
+    // The braces are a cluster hash tag: the set shares the slot of the
+    // channel's stream, which the Go mover's one script touches together.
+    const key = `_w17:delayed:{${channel}}`;
     const member = redisDelayedMember(delayedId(), topic, this.domain, payload);
     await withTimeout(this.client.zadd(key, dueMs, member), this.publishTimeoutMs, `eventbus redis: ZADD ${key}`);
   }

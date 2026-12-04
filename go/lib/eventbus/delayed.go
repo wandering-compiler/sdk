@@ -23,9 +23,11 @@ import (
 //     forwards it to `<channel>.<topic>`. The channel's own stream is never
 //     changed: a stream that allows schedules cannot stop allowing them, so a
 //     publisher that does not know about schedules would fail updating it.
-//   - Redis Streams: a member of the sorted set `_w17:delayed:<channel>`
+//   - Redis Streams: a member of the sorted set `_w17:delayed:{<channel>}`
 //     scored by its due time; a subscriber of the channel moves the due ones
-//     to the stream, atomically (one Lua script per batch).
+//     to the stream, atomically (one Lua script per batch). The braces are a
+//     cluster hash tag: the set and the channel's stream share a slot, which
+//     the one script touching both needs on a cluster.
 //   - in-memory: a timer, lost with the process like everything it holds.
 //
 // The forwarding runs wherever the channel is subscribed to: a channel no
@@ -74,7 +76,12 @@ func natsSchedAtSubject(channel, id string) string {
 	return "_w17sched." + channel + ".at." + id
 }
 func natsSchedFirePrefix(channel string) string { return "_w17sched." + channel + ".fire." }
-func redisDelayedKey(channel string) string     { return "_w17:delayed:" + channel }
+func redisDelayedKey(channel string) string     { return "_w17:delayed:{" + channel + "}" }
+
+// redisLegacyDelayedKey is where publishers before the hash-tagged key
+// wrote: a subscriber drains it into redisDelayedKey (see drainLegacyDelayed).
+// Kept for one release, while publishers of the older SDKs still write it.
+func redisLegacyDelayedKey(channel string) string { return "_w17:delayed:" + channel }
 
 // DelayedIDHeader carries a delayed event's id from its schedule to its
 // forward (NATS), where it becomes the publish's dedup id.
