@@ -105,3 +105,24 @@ type CheckedRunLock interface {
 	// error wrapping ErrLockLost once it is not.
 	Check(ctx context.Context) error
 }
+
+// LossSignalingRunLock is a CheckedRunLock that also SAYS when it is lost,
+// the moment it knows, rather than only when it is asked.
+//
+// Check is asked between statements. A lock held on a connection of its own
+// while the body runs on others (MySQL's GET_LOCK session beside the pool) can
+// be lost DURING a body — a heartbeat that gives up closes the lock session,
+// and the server frees the lock with it — and the body runs on, on a healthy
+// connection, while another run takes the lock and applies too. Asking
+// afterwards is too late. So the orchestrator runs everything it writes under
+// the lock on a context that ends when Lost is closed: the statement in flight
+// is cancelled (on a dialect that commits DDL implicitly it may still complete
+// server-side — loud and too late for that one statement) and nothing after
+// it starts. Failing closed is the point; a lock that cannot tell keeps the
+// between-statements Check.
+type LossSignalingRunLock interface {
+	CheckedRunLock
+	// Lost returns a channel that is closed once the lock is known to be no
+	// longer held by this run. It never reopens.
+	Lost() <-chan struct{}
+}

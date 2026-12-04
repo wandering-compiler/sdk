@@ -104,23 +104,9 @@ func WriteReplaced(root string, fetched []string, replaced map[string]map[string
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		return fmt.Errorf("mkdir %s: %w", root, err)
 	}
-	tmp, err := os.CreateTemp(root, "."+ReplacedFileName+".*")
-	if err != nil {
-		return fmt.Errorf("WriteReplaced: %w", err)
-	}
-	defer func() { _ = os.Remove(tmp.Name()) }()
-	if _, err := tmp.Write(append(buf, '\n')); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("WriteReplaced: %w", err)
-	}
-	if err := tmp.Chmod(0o644); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("WriteReplaced: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("WriteReplaced: %w", err)
-	}
-	if err := os.Rename(tmp.Name(), path); err != nil {
+	// Aside, synced, renamed: a crash leaves the old list or the new one,
+	// never a torn or empty file (writeFileWhole).
+	if err := writeFileWhole(path, append(buf, '\n')); err != nil {
 		return fmt.Errorf("WriteReplaced: %w", err)
 	}
 	return nil

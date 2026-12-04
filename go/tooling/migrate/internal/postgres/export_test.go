@@ -1,6 +1,9 @@
 package postgres
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 // SearchPathForTest reads the applier session's search_path, so a test can
 // prove an operation left the session's settings as it found them.
@@ -45,3 +48,11 @@ func RunLockSeenThroughForTest(rl interface{}, other *Applier) interface {
 // CompletesAPendingRowForTest is completesAPendingRow, so a test can feed it
 // the served (decorated) shape of a skirt.
 var CompletesAPendingRowForTest = completesAPendingRow
+
+// SetSeedLockTimeoutForTest replaces the per-row lock wait a seed allows,
+// until the returned func restores it.
+func SetSeedLockTimeoutForTest(d time.Duration) func() {
+	prev := seedLockTimeout
+	seedLockTimeout = d
+	return func() { seedLockTimeout = prev }
+}
