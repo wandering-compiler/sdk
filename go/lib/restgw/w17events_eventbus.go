@@ -239,7 +239,8 @@ func (e *EventbusEventSource) WithEventRows(rows EventRowsFunc) *EventbusEventSo
 }
 
 // WithOwnerLifted names the entities (touched model names, as an
-// invalidation carries them) this audience serves at the organization
+// invalidation carries them, or `<group>.<name>` when another module's
+// model shares the name) this audience serves at the organization
 // range although its default is the owner's — a method of it widens to the
 // organization (`(w17.widen_scope)`) and returns that model. Their
 // invalidations are not narrowed by owner, so a member's list of the
@@ -465,7 +466,7 @@ func (e *EventbusEventSource) handleDelivery(ctx context.Context, channel, topic
 	if e.rowScoped() {
 		if topic == eventbus.W17InvalidateTopic {
 			d.scopes = invalidateScopes(envelope)
-			if e.ownerLifted[invalidateMessage(envelope)] {
+			if e.ownerLiftedEntity(envelope) {
 				for _, name := range e.ownerScopes {
 					delete(d.scopes, name)
 				}
@@ -501,29 +502,47 @@ func (e *EventbusEventSource) rowScoped() bool {
 // hub needs no type; a field that does not parse yields what was read
 // before it — fewer known scopes, which narrow less but never admit a
 // client a carried value excludes.
-// invalidateMessage reads InvalidateEvent.message (field 2) — the touched
-// entity's name — off the wire bytes.
-func invalidateMessage(envelope []byte) string {
+// ownerLiftedEntity reports whether an invalidation names an entity the
+// audience lifts (WithOwnerLifted): by its name alone, or by
+// `<group>.<name>` — how an entity whose name another module's model
+// shares is lifted, so the other module's invalidations stay narrowed.
+func (e *EventbusEventSource) ownerLiftedEntity(envelope []byte) bool {
+	if len(e.ownerLifted) == 0 {
+		return false
+	}
+	group, message := invalidateEntity(envelope)
+	return e.ownerLifted[message] || (group != "" && e.ownerLifted[group+"."+message])
+}
+
+// invalidateEntity reads InvalidateEvent.group (field 1) and .message
+// (field 2) — the touched entity's group and name — off the wire bytes.
+func invalidateEntity(envelope []byte) (group, message string) {
 	b := envelope
 	for len(b) > 0 {
 		num, typ, n := protowire.ConsumeTag(b)
 		if n < 0 {
-			return ""
+			return group, message
 		}
 		b = b[n:]
-		if num == 2 && typ == protowire.BytesType {
+		if (num == 1 || num == 2) && typ == protowire.BytesType {
 			v, n := protowire.ConsumeBytes(b)
 			if n < 0 {
-				return ""
+				return group, message
 			}
-			return string(v)
+			if num == 1 {
+				group = string(v)
+			} else {
+				message = string(v)
+			}
+			b = b[n:]
+			continue
 		}
 		if n = protowire.ConsumeFieldValue(num, typ, b); n < 0 {
-			return ""
+			return group, message
 		}
 		b = b[n:]
 	}
-	return ""
+	return group, message
 }
 
 func invalidateScopes(envelope []byte) map[string]string {
