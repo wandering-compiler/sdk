@@ -30,7 +30,7 @@ due time, as Go's ``DispatchAt`` holds it (eventbus/delayed.go):
   published to ``_w17sched.<channel>.at.<id>`` with ``Nats-Schedule: @at
   <due, whole seconds rounded up>`` and ``Nats-Schedule-Target:
   _w17sched.<channel>.fire.<topic>``;
-- Redis: ``ZADD _w17:delayed:<channel> <due unix ms> "w17d1\n<id>\n<topic>\n
+- Redis: ``ZADD _w17:delayed:{<channel>} <due unix ms> "w17d1\n<id>\n<topic>\n
   <domain>\n<envelope bytes>"``;
 - Service Bus: the same message, scheduled for the due time (the broker
   holds it; no forwarder).
@@ -459,7 +459,9 @@ def nats_sched_stream(channel: str) -> str:
 
 
 def redis_delayed_key(channel: str) -> str:
-    return "_w17:delayed:" + channel
+    # The braces are a cluster hash tag: the set shares the slot of the
+    # channel's stream, which the Go mover's one script touches together.
+    return "_w17:delayed:{" + channel + "}"
 
 
 def redis_delayed_member(id_: str, topic: str, domain: str, payload: bytes) -> bytes:
@@ -477,6 +479,13 @@ def _schedule_at(at_ns: int) -> str:
 
 #: JetStream API error code for "stream not found".
 _JS_ERR_STREAM_NOT_FOUND = 10059
+
+
+class NoMessageSchedulesError(RuntimeError):
+    """The NATS server has no message schedules (JetStream before
+    nats-server 2.12): it accepts the schedule stream, ignoring the setting it
+    does not know, and keeps a scheduled publish as a message that never
+    fires — so a delayed emit there is refused (Go's ErrNoMessageSchedules)."""
 
 
 class NatsPublisher:
@@ -588,6 +597,12 @@ class NatsPublisher:
             err = resp.get("error")
         if err:
             raise RuntimeError(f"ensure schedule stream {name!r}: {err.get('description') or err}")
+        # Read the setting back: a server before 2.12 answers without it, and
+        # would keep every scheduled publish as a message that never fires.
+        if not (resp.get("config") or {}).get("allow_msg_schedules"):
+            raise NoMessageSchedulesError(
+                f"delayed events on {channel!r}: the NATS server has no message schedules "
+                "(nats-server 2.12 or later is needed for delayed events)")
         self._sched_streams.add(name)
 
     async def _js_api(self, subject: str, body: bytes) -> dict:

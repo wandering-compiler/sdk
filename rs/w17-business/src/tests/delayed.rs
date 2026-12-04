@@ -19,8 +19,9 @@ use crate::{
     ctx::Ctx,
     events::{
         BoxFuture, DELAY_UNSUPPORTED, DELAYED_ID_HEADER, DOMAIN_HEADER, Dispatcher,
-        EnvelopeBuilder, MemoryPublisher, Router, delayed_id, nats_sched_message,
-        nats_sched_stream_config, nats_schedule_at, redis_delayed_zadd_cmd,
+        EnvelopeBuilder, MemoryPublisher, NatsPublisher, Router, delayed_id, nats_sched_message,
+        nats_sched_stream_config, nats_sched_stream_ready, nats_schedule_at,
+        redis_delayed_zadd_cmd,
     },
     manifest::{Delivery, DeliveryKind, Emit, PayloadBinding},
 };
@@ -447,6 +448,48 @@ fn the_nats_schedule_stream_is_configured_as_go_configures_it() {
 }
 
 #[test]
+fn a_schedule_stream_without_schedules_is_refused() {
+    // What a nats-server before 2.12 answers: the config without the
+    // setting it ignored. It would keep every scheduled publish for ever.
+    let mut cfg = serde_json::to_value(nats_sched_stream_config("bookings")).unwrap();
+    cfg.as_object_mut().unwrap().remove("allow_msg_schedules");
+    let legacy: async_nats::jetstream::stream::Config = serde_json::from_value(cfg).unwrap();
+    let err = nats_sched_stream_ready(&legacy, "bookings").unwrap_err();
+    assert!(err.contains("2.12"), "{err}");
+    assert!(nats_sched_stream_ready(&nats_sched_stream_config("bookings"), "bookings").is_ok());
+}
+
+/// Against a real nats-server older than 2.12 (W17_TEST_NATS_LEGACY_DSN):
+/// the delayed emit is refused by name, an at-once one is published.
+#[tokio::test]
+async fn a_delayed_emit_on_a_server_without_schedules_is_refused() {
+    let Ok(dsn) = std::env::var("W17_TEST_NATS_LEGACY_DSN") else {
+        return;
+    };
+    let p = NatsPublisher::connect(&dsn, Duration::from_secs(5))
+        .await
+        .unwrap();
+    let ch = format!(
+        "rs{}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    );
+    let err = p
+        .dispatch_at(
+            &ch,
+            "t",
+            vec![1],
+            SystemTime::now() + Duration::from_secs(60),
+        )
+        .await
+        .unwrap_err();
+    assert!(err.contains("2.12"), "{err}");
+    p.dispatch(&ch, "t", vec![1]).await.unwrap();
+}
+
+#[test]
 fn a_redis_delayed_event_is_a_scored_member() {
     let args = |domain: &str| -> Vec<Vec<u8>> {
         redis_delayed_zadd_cmd(
@@ -474,7 +517,7 @@ fn a_redis_delayed_event_is_a_scored_member() {
             args(domain),
             vec![
                 b"ZADD".to_vec(),
-                b"_w17:delayed:bookings".to_vec(),
+                b"_w17:delayed:{bookings}".to_vec(),
                 // 123.999999 ms rounded up: never moved before its time.
                 b"1700000000124".to_vec(),
                 member(domain),

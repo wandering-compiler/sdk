@@ -91,7 +91,7 @@ func New(ctx context.Context, dsn string) (*Applier, error) {
 	// runtime never looks.
 	conn, err := connectPrintingWarnings(ctx, dbsession.ApplyPGDSNParams(dsn))
 	if err != nil {
-		return nil, fmt.Errorf("postgres.New: %w", err)
+		return nil, fmt.Errorf("postgres.New: %w", dbsession.PGConnectError(dsn, err))
 	}
 	return &Applier{conn: conn, dsn: dsn}, nil
 }

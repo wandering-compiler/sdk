@@ -209,16 +209,18 @@ func bind(args []Arg, key string, md metadata.MD, lifted bool) ([]any, bool) {
 			out = append(out, key)
 			continue
 		}
-		// Required even where the range lifts it, as the model's own
-		// generated reads require it: a caller without the scope reads
-		// nothing of the model.
-		vals := md.Get(principal.ScopeKey(a.Scope))
-		if len(vals) != 1 || vals[0] == "" {
-			return nil, false
-		}
+		// The owner scope under an org / all range is lifted before it is
+		// asked for, as the model's own generated reads lift it: a caller
+		// admitted for the organization without an owner identity (a
+		// scheduled job, an internal call) lists the row, so it reads the
+		// row's file too. Every other scope is required, exactly once.
 		if a.Owner && lifted {
 			out = append(out, nil)
 			continue
+		}
+		vals := md.Get(principal.ScopeKey(a.Scope))
+		if len(vals) != 1 || vals[0] == "" {
+			return nil, false
 		}
 		out = append(out, vals[0])
 	}

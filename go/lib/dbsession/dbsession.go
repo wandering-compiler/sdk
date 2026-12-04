@@ -31,8 +31,10 @@
 package dbsession
 
 import (
+	"fmt"
 	"log/slog"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 )
@@ -288,9 +290,67 @@ func PGDSNParams() []string {
 	}
 }
 
+// pgDefaultParams are connection settings w17 defaults without pinning
+// them: an operator's own value — in the DSN or, for libpq's environment
+// variable, in PGSSLMODE — is kept silently, since choosing one is the
+// operator's business and not a deviation from what generated SQL needs.
+//
+//   - sslmode=require — TLS or no connection. Storage generated before 0.2
+//     opened PostgreSQL through lib/pq, whose default for a DSN that names
+//     no sslmode is `require`; pgx's default is `prefer`, which connects in
+//     plaintext when the server offers no TLS, without an error. Defaulting
+//     it here keeps a hand-written managed-database DSN as safe as it was.
+//     A DSN w17 renders always names its sslmode (the compose overlay says
+//     `disable`), so this reaches only a DSN that says nothing.
+func pgDefaultParams() []string {
+	if os.Getenv("PGSSLMODE") != "" {
+		return nil
+	}
+	return []string{"sslmode=require"}
+}
+
+// PGConnectError is the error to report for a failed PostgreSQL connection
+// whose DSN went through [ApplyPGDSNParams]: when the server refused TLS and
+// the sslmode was w17's default (neither the DSN nor PGSSLMODE named one),
+// it says how to connect to a server without TLS. Any other error is
+// returned as it is.
+func PGConnectError(dsn string, err error) error {
+	if err == nil || !strings.Contains(err.Error(), "server refused TLS connection") {
+		return err
+	}
+	if os.Getenv("PGSSLMODE") != "" || pgNamesParam(dsn, "sslmode") {
+		return err
+	}
+	return fmt.Errorf("%w — the DSN names no sslmode, and w17 connects to PostgreSQL with sslmode=require unless told otherwise; "+
+		"for a server without TLS (a local or compose one) add sslmode=disable to the DSN, or set PGSSLMODE=disable", err)
+}
+
+// pgNamesParam reports a DSN (URL or keyword form) that names the parameter.
+func pgNamesParam(dsn, name string) bool {
+	if strings.Contains(dsn, "://") {
+		u, err := url.Parse(dsn)
+		if err != nil {
+			return false
+		}
+		q, err := url.ParseQuery(u.RawQuery)
+		if err != nil {
+			return false
+		}
+		_, ok := q[name]
+		return ok
+	}
+	named, ok := pgKeywords(dsn)
+	if !ok {
+		return false
+	}
+	_, ok = named[name]
+	return ok
+}
+
 // ApplyPGDSNParams appends every parameter from [PGDSNParams] the DSN does
 // not already speak to, matching on the parameter NAME so an operator's
-// own value survives. Handles both the URL form (`postgres://…?k=v`) and
+// own value survives. It also appends the defaults (sslmode=require) the
+// DSN does not name. Handles both the URL form (`postgres://…?k=v`) and
 // the keyword form (`host=… user=…`). Idempotent.
 //
 // The DSN is parsed, not searched: a password that contains
@@ -321,6 +381,16 @@ func ApplyPGDSNParams(dsn string) string {
 			dsn += " "
 		}
 		dsn += name + "=" + value
+	}
+	for _, p := range pgDefaultParams() {
+		name, _, _ := strings.Cut(p, "=")
+		if _, ok := named[name]; ok {
+			continue
+		}
+		if dsn != "" {
+			dsn += " "
+		}
+		dsn += p
 	}
 	return dsn
 }
@@ -358,6 +428,14 @@ func applyPGURL(dsn string) string {
 			if have != value {
 				reportKept("postgres", name, value)
 			}
+			continue
+		}
+		head = appendQuery(head, hasQuery, p)
+		hasQuery = true
+	}
+	for _, p := range pgDefaultParams() {
+		name, _, _ := strings.Cut(p, "=")
+		if _, ok := named[name]; ok {
 			continue
 		}
 		head = appendQuery(head, hasQuery, p)

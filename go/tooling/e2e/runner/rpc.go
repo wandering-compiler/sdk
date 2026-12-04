@@ -108,11 +108,11 @@ func (c *RPCCaller) Fire(ctx context.Context, ep Endpoint, input map[string]any,
 			return codes.Unknown, fmt.Errorf("rpc %s: input does not fit %s: %w", ep.FullMethod, ep.RPCRequest, err)
 		}
 	}
-	md := metadata.MD{}
-	for k, v := range headers {
-		md.Append(k, v)
-	}
-	if token != "" && ep.AuthRequired && !ep.CredentialInURL && !ep.Mint {
+	md := rpcHeaders(headers)
+	// The run's token goes out with every op, as the REST load sends it
+	// (LoadCaller's fasthttp path): which caller hits a public method does
+	// not depend on the wire under load.
+	if token != "" && !ep.CredentialInURL && !ep.Mint {
 		md.Set("authorization", "Bearer "+token)
 	}
 	if len(md) > 0 {
@@ -126,6 +126,22 @@ func (c *RPCCaller) Fire(ctx context.Context, ep Endpoint, input map[string]any,
 		return st.Code(), nil
 	}
 	return codes.Unavailable, err
+}
+
+// rpcHeaders are a step's or an op's static headers as outgoing metadata.
+// An Authorization header is never one of them — the REST caller drops it
+// too: a step that means to replace the credential says so with
+// `credential:`, which is the difference between an override and an
+// accident.
+func rpcHeaders(headers map[string]string) metadata.MD {
+	md := metadata.MD{}
+	for k, v := range headers {
+		if strings.EqualFold(k, "Authorization") {
+			continue
+		}
+		md.Append(k, v)
+	}
+	return md
 }
 
 // Call makes one unary call.
@@ -154,10 +170,7 @@ func (c *RPCCaller) Call(ctx context.Context, ep Endpoint, input map[string]any,
 			return nil, fmt.Errorf("%s: input does not fit %s: %w", op, ep.RPCRequest, err)
 		}
 	}
-	md := metadata.MD{}
-	for k, v := range headers {
-		md.Append(k, v)
-	}
+	md := rpcHeaders(headers)
 	switch {
 	case credential != "":
 		md.Set("authorization", credential)

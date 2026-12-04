@@ -16,8 +16,9 @@ import (
 // database/sql driver hands a PostgreSQL TIME / TIMETZ over as its text form,
 // MySQL sends TIME as bytes even with parseTime, and SQLite stores it as text.
 // A plain `*time.Time` destination fails on every one of those rows, so the
-// scan accepts all three shapes. A time of day is dated 0000-01-01 UTC (or in
-// its own offset for TIMETZ). A NULL is an error: the generated query scans a
+// scan accepts all three shapes. A time of day is dated 1970-01-01 UTC (or in
+// its own offset for TIMETZ) — the epoch day, a date every Timestamp
+// consumer accepts; a writer's date is ignored by a TIME column. A NULL is an error: the generated query scans a
 // NOT NULL column through here, and a nullable one through [ScanNullTime].
 func ScanTime(dst *time.Time) sql.Scanner { return timeScanner{dst: dst} }
 
@@ -70,6 +71,10 @@ var sqlTimeLayouts = []string{
 	"2006-01-02",
 }
 
+// timeOfDayLayouts is how many of sqlTimeLayouts, from the front, carry no
+// date.
+const timeOfDayLayouts = 3
+
 func parseSQLTime(src any) (time.Time, error) {
 	var s string
 	switch v := src.(type) {
@@ -82,8 +87,16 @@ func parseSQLTime(src any) (time.Time, error) {
 	default:
 		return time.Time{}, fmt.Errorf("dqlbind: cannot scan %T into a time", src)
 	}
-	for _, layout := range sqlTimeLayouts {
+	for i, layout := range sqlTimeLayouts {
 		if t, err := time.Parse(layout, s); err == nil {
+			if i < timeOfDayLayouts {
+				// time.Parse dates a bare clock 0000-01-01, a year no
+				// google.protobuf.Timestamp may carry: protojson refuses
+				// it, so every JSON surface answered 500. The epoch day
+				// keeps the clock (and a TIMETZ offset) and makes the
+				// Timestamp's seconds the seconds since midnight.
+				t = t.AddDate(1970, 0, 0)
+			}
 			return t, nil
 		}
 	}

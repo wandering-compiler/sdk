@@ -2,7 +2,11 @@ package restgw
 
 import (
 	"fmt"
+	"math"
+	"math/big"
+	"regexp"
 	"strconv"
+	"strings"
 
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -20,7 +24,8 @@ import (
 // The value is resolved against the field's own descriptor, accepting
 // either the enum VALUE NAME (the protojson form, e.g. "WIDGET_STATUS_
 // ACTIVE") or its decimal number — the same pair protojson itself
-// accepts, so a query param and a JSON body spell the value the same way.
+// accepts, so a query param and a JSON body spell the value the same way,
+// and accept the same values (an undeclared number on an open enum too).
 //
 // Errors name the field and list the accepted values, so a caller who
 // guesses a spelling gets told the right one instead of a silent no-op.
@@ -45,19 +50,22 @@ func SetEnumField(msg proto.Message, field, raw string) error {
 }
 
 // enumNumber resolves one enum value from its name or decimal number.
-// A numeric form outside the declared set is REFUSED rather than passed
-// through: proto3 tolerates unknown enum numbers on the wire for forward
-// compatibility, but a URL the caller typed is not a forward-compat
-// concern — it is a typo, and accepting it would hand the backend a
-// value with no meaning.
+//
+// A NAME must be declared: a name is what a typo looks like, and the error
+// lists the accepted values. A NUMBER is a wire value, and an open (proto3)
+// enum takes one it does not declare, as a JSON body does — the JSON wire
+// carries enums as numbers, so a client built against a newer schema holds
+// numbers this server has not heard of, and the same filter must not mean
+// one thing in a POST body and a 400 on the URL of a GET. A closed enum
+// keeps refusing an undeclared number, as protojson does.
 func enumNumber(ed protoreflect.EnumDescriptor, raw string) (protoreflect.EnumNumber, error) {
 	values := ed.Values()
 	if v := values.ByName(protoreflect.Name(raw)); v != nil {
 		return v.Number(), nil
 	}
-	if n, err := strconv.ParseInt(raw, 10, 32); err == nil {
-		if v := values.ByNumber(protoreflect.EnumNumber(n)); v != nil {
-			return v.Number(), nil
+	if n, ok := jsonEnumNumber(raw); ok {
+		if v := values.ByNumber(n); v != nil || !ed.IsClosed() {
+			return n, nil
 		}
 	}
 	return 0, fmt.Errorf("%q is not a value of %s (accepted: %s)",
@@ -83,4 +91,40 @@ func enumValueList(ed protoreflect.EnumDescriptor) string {
 		out = strconv.AppendInt(out, int64(v.Number()), 10)
 	}
 	return string(out)
+}
+
+// jsonNumber is the grammar of a JSON number token.
+var jsonNumber = regexp.MustCompile(`^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$`)
+
+// jsonEnumNumber reads raw as protojson reads an enum given as a JSON
+// number: any spelling of the JSON number grammar that is an integer in
+// int32 (`7`, `-0`, `1e2`, `1.0`), nothing else (`07`, `+7`, `1.5`). The
+// query string and a JSON body then accept the same values.
+func jsonEnumNumber(raw string) (protoreflect.EnumNumber, bool) {
+	if !jsonNumber.MatchString(raw) {
+		return 0, false
+	}
+	// A URL is the caller's: an exponent large enough to make big.Rat build
+	// a number of millions of digits is refused before it does. No int32
+	// needs one past 1e±40, except a zero.
+	mant, exp, hasExp := strings.Cut(strings.ToLower(raw), "e")
+	if hasExp {
+		e, err := strconv.Atoi(exp)
+		if err != nil || e > 40 || e < -40 {
+			if strings.Trim(mant, "-0.") == "" {
+				return 0, true
+			}
+			return 0, false
+		}
+	}
+	// Exactly, not through a float: 1.0000000000000001 is no integer.
+	r, ok := new(big.Rat).SetString(raw)
+	if !ok || !r.IsInt() || !r.Num().IsInt64() {
+		return 0, false
+	}
+	n := r.Num().Int64()
+	if n < math.MinInt32 || n > math.MaxInt32 {
+		return 0, false
+	}
+	return protoreflect.EnumNumber(n), true
 }

@@ -878,7 +878,7 @@ func isRetryable(err error, d Dialect) bool {
 	switch d {
 	case DialectPostgres:
 		if pe, ok := dialect.PgSQLError(err); ok {
-			return pe.Code == "40001" || pe.Code == "40P01"
+			return pe.Code == "40001" || pe.Code == "40P01" || isStaleCachedPlan(pe)
 		}
 	case DialectMySQL:
 		var me *mysql.MySQLError
@@ -887,6 +887,23 @@ func isRetryable(err error, d Dialect) bool {
 		}
 	}
 	return false
+}
+
+// isStaleCachedPlan recognises the 0A000 PostgreSQL raises when a statement
+// a connection prepared earlier now returns a different result type — a
+// migration changed a column's type while the pool held the statement (pgx
+// caches each statement per connection). pgx evicts the statement as the
+// error returns, so the same unit of work run again succeeds on that
+// connection: it is the caller's to retry, like a serialization failure,
+// and not a server fault. Recognised by the routine that raises it, which
+// the server never translates, or by the English message; every other
+// 0A000 (feature_not_supported) stays a fault.
+func isStaleCachedPlan(pe dialect.PgServerError) bool {
+	if pe.Code != "0A000" {
+		return false
+	}
+	return pe.Routine == "RevalidateCachedQuery" ||
+		strings.HasPrefix(pe.Message, "cached plan must not change result type")
 }
 
 // codeForKind maps the dialect-normalised Kind to the gRPC

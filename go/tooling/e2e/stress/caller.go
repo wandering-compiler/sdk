@@ -92,7 +92,10 @@ func (c *LoadCaller) fireRPC(ep runner.Endpoint, input map[string]any, token str
 		return -1, fmt.Errorf("load: %s is an RPC endpoint and this load caller has no RPC connection (WithRPC)", ep.Ref)
 	}
 	if c.signer != nil {
-		return -1, fmt.Errorf("load: %s: the RPC load signs no DPoP proof", ep.Ref)
+		// Unreachable from generated presets: codegen refuses a
+		// `transport: rpc` preset on a surface that binds devices, with the
+		// same reason.
+		return -1, fmt.Errorf("load: %s: the surface binds tokens to device keys, and the RPC load signs no DPoP proof yet — fire the load over rest (`transport: rest`)", ep.Ref)
 	}
 	rc := c.rpc[c.next.Add(1)%uint64(len(c.rpc))]
 	ctx, cancel := context.WithTimeout(context.Background(), c.timeout)
