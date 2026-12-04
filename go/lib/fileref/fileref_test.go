@@ -79,6 +79,13 @@ func TestReadable_FollowsTheRecord(t *testing.T) {
 	noOrg := caller("x-w17-scope-user_id", "alice")
 	emptyOrg := caller("x-w17-scope-org_id", "", "x-w17-scope-user_id", "")
 	nobody := context.Background()
+	// A principal admitted for the organization with no owner identity — a
+	// scheduled job, an internal call. The generated reads lift the owner
+	// filter under an org / all range without asking for the scope; the
+	// download gate must read the same rows.
+	orgJob := caller("x-w17-scope-org_id", "org-a", "x-w17-data-scope", "org")
+	allJob := caller("x-w17-scope-org_id", "org-a", "x-w17-data-scope", "all")
+	ownerRangeNoOwner := caller("x-w17-scope-org_id", "org-a")
 	twoOrgs := caller("x-w17-scope-org_id", "org-a", "x-w17-scope-org_id", "org-b", "x-w17-scope-user_id", "alice")
 
 	cases := []struct {
@@ -91,6 +98,9 @@ func TestReadable_FollowsTheRecord(t *testing.T) {
 		{"same organization, another owner, owner range", bob, "attachments/aa-staff-attached", false},
 		{"same organization, organization range", bobOrgRange, "attachments/aa-staff-attached", true},
 		{"another organization", otherOrg, "attachments/aa-staff-attached", false},
+		{"organization range, no owner identity", orgJob, "attachments/aa-staff-attached", true},
+		{"all range, no owner identity", allJob, "attachments/aa-staff-attached", true},
+		{"owner range, no owner identity", ownerRangeNoOwner, "attachments/aa-staff-attached", false},
 		{"a caller with no organization", noOrg, "attachments/aa-staff-attached", false},
 		{"a pre-existing (old-key) file: its record's owner", alice, "attachments/legacy-0000", true},
 		{"no-scope caller vs no-scope record (NULL)", noOrg, "attachments/no-org", false},
