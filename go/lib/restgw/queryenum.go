@@ -2,7 +2,11 @@ package restgw
 
 import (
 	"fmt"
+	"math"
+	"math/big"
+	"regexp"
 	"strconv"
+	"strings"
 
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -59,9 +63,9 @@ func enumNumber(ed protoreflect.EnumDescriptor, raw string) (protoreflect.EnumNu
 	if v := values.ByName(protoreflect.Name(raw)); v != nil {
 		return v.Number(), nil
 	}
-	if n, err := strconv.ParseInt(raw, 10, 32); err == nil {
-		if v := values.ByNumber(protoreflect.EnumNumber(n)); v != nil || !ed.IsClosed() {
-			return protoreflect.EnumNumber(n), nil
+	if n, ok := jsonEnumNumber(raw); ok {
+		if v := values.ByNumber(n); v != nil || !ed.IsClosed() {
+			return n, nil
 		}
 	}
 	return 0, fmt.Errorf("%q is not a value of %s (accepted: %s)",
@@ -87,4 +91,40 @@ func enumValueList(ed protoreflect.EnumDescriptor) string {
 		out = strconv.AppendInt(out, int64(v.Number()), 10)
 	}
 	return string(out)
+}
+
+// jsonNumber is the grammar of a JSON number token.
+var jsonNumber = regexp.MustCompile(`^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$`)
+
+// jsonEnumNumber reads raw as protojson reads an enum given as a JSON
+// number: any spelling of the JSON number grammar that is an integer in
+// int32 (`7`, `-0`, `1e2`, `1.0`), nothing else (`07`, `+7`, `1.5`). The
+// query string and a JSON body then accept the same values.
+func jsonEnumNumber(raw string) (protoreflect.EnumNumber, bool) {
+	if !jsonNumber.MatchString(raw) {
+		return 0, false
+	}
+	// A URL is the caller's: an exponent large enough to make big.Rat build
+	// a number of millions of digits is refused before it does. No int32
+	// needs one past 1e±40, except a zero.
+	mant, exp, hasExp := strings.Cut(strings.ToLower(raw), "e")
+	if hasExp {
+		e, err := strconv.Atoi(exp)
+		if err != nil || e > 40 || e < -40 {
+			if strings.Trim(mant, "-0.") == "" {
+				return 0, true
+			}
+			return 0, false
+		}
+	}
+	// Exactly, not through a float: 1.0000000000000001 is no integer.
+	r, ok := new(big.Rat).SetString(raw)
+	if !ok || !r.IsInt() || !r.Num().IsInt64() {
+		return 0, false
+	}
+	n := r.Num().Int64()
+	if n < math.MinInt32 || n > math.MaxInt32 {
+		return 0, false
+	}
+	return protoreflect.EnumNumber(n), true
 }
