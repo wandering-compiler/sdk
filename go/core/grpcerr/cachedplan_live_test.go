@@ -31,13 +31,13 @@ func TestWrap_StaleCachedPlanAfterTypeChange_Live(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer pool.Close()
+	defer func() { _ = pool.Close() }()
 	pool.SetMaxOpenConns(1)
 	other, err := sql.Open("pgx", dbsession.ApplyPGDSNParams(dsn))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer other.Close()
+	defer func() { _ = other.Close() }()
 
 	const tbl = "w17_grpcerr_cachedplan_live"
 	mustExec := func(db *sql.DB, q string) {
