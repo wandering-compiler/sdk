@@ -36,6 +36,7 @@ __all__ = [
     "ConfigKey",
     "StorageTier",
     "PayloadBinding",
+    "Delivery",
     "Emit",
     "Invalidate",
     "Events",
@@ -120,6 +121,26 @@ class PayloadBinding:
 
 
 @dataclass(frozen=True)
+class Delivery:
+    """An emit's delayed delivery (``delay`` / ``deliver_at`` of
+    ``(w17.event_emit)``): the broker holds the event until its due time.
+
+    - ``kind="delay"`` with no ``source``: ``delay_ms`` after the RPC returned;
+    - ``kind="delay"`` with a ``source``: the ``google.protobuf.Duration`` at
+      ``path`` of the request or response, after the RPC returned;
+    - ``kind="at"``: the ``google.protobuf.Timestamp`` at ``path``, shifted by
+      ``offset_ms``.
+
+    An unset field, or a due time not after now, delivers at once."""
+
+    kind: str  # delay | at
+    delay_ms: int = 0
+    source: str = ""  # "" (a literal delay) | request | response
+    path: tuple[str, ...] = ()
+    offset_ms: int = 0
+
+
+@dataclass(frozen=True)
 class Emit:
     """A method's ``(w17.event_emit)``."""
 
@@ -130,6 +151,7 @@ class Emit:
     channel: str
     topic: str
     fields: tuple[PayloadBinding, ...] = ()
+    delivery: Delivery | None = None  # None: delivered at once
 
 
 @dataclass(frozen=True)
@@ -480,6 +502,48 @@ def _companion(d: dict) -> Companion | None:
     )
 
 
+def _int(d: dict, key: str, where: str) -> int:
+    """A JSON integer (negative too); absent (or null) is 0. 1.5, true and "1" are not."""
+    v = d.get(key)
+    if v is None:
+        return 0
+    if type(v) not in (int, _MinusZero):
+        raise ManifestError(f"manifest: {where}{key} must be an integer, not {_show(v)}")
+    return int(v)
+
+
+def _delivery(e: dict) -> Delivery | None:
+    """``events.emits[].delivery``. A kind, source or path this SDK cannot
+    honour is refused: an event held to the wrong time (or not at all) is
+    worse than a tier that does not boot."""
+    w = "events.emits[].delivery."
+    x = _obj(e, "delivery", "events.emits[].")
+    if x is None:
+        return None
+    kind = _str(x, "kind", w)
+    if kind not in ("delay", "at"):
+        raise ManifestError(f"manifest: {w}kind is {kind!r}; want \"delay\" or \"at\"")
+    source = _str(x, "source", w)
+    if source not in ("", "request", "response"):
+        raise ManifestError(f"manifest: {w}source is {source!r}; want \"request\" or \"response\"")
+    path = x.get("path") or []
+    if not isinstance(path, list) or not all(isinstance(p, str) and p for p in path):
+        raise ManifestError(f"manifest: {w}path must be a list of field names, not {_show(path)}")
+    if bool(source) != bool(path):
+        raise ManifestError(f"manifest: {w}source and path go together")
+    if kind == "at" and not source:
+        raise ManifestError(f"manifest: {w}kind \"at\" needs a source and path (a Timestamp field)")
+    delay_ms = _int(x, "delay_ms", w)
+    offset_ms = _int(x, "offset_ms", w)
+    if kind == "at" and delay_ms:
+        raise ManifestError(f"manifest: {w}delay_ms is for kind \"delay\"")
+    if kind == "delay" and offset_ms:
+        raise ManifestError(f"manifest: {w}offset_ms is for kind \"at\"")
+    if source and delay_ms:
+        raise ManifestError(f"manifest: {w}delay_ms is for a literal delay, not one read from {source}")
+    return Delivery(kind=kind, delay_ms=delay_ms, source=source, path=tuple(path), offset_ms=offset_ms)
+
+
 def from_dict(d: dict, base_dir: str = ".") -> Manifest:
     fmt = d.get("format")
     if not isinstance(fmt, int) or isinstance(fmt, bool) or fmt < 1:
@@ -574,6 +638,7 @@ def from_dict(d: dict, base_dir: str = ".") -> Manifest:
                     )
                     for f in _objects(e, "fields", "events.emits[].")
                 ),
+                delivery=_delivery(e),
             )
             for e in _objects(ev, "emits", "events.")
         )

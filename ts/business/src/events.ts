@@ -26,14 +26,31 @@
  *
  * Emits are fire-and-forget: a failure is logged and reported, never thrown
  * into the RPC, and bounded by the publish timeout (2s).
+ *
+ * Delayed events (`(w17.event_emit)` with `delay` / `deliver_at`, Go's
+ * `eventbus.DispatchAt`) are held in the broker until their time, in the
+ * namespace Go's eventbus/delayed.go names. This module only publishes them;
+ * a Go subscriber of the channel forwards each to the channel's stream when
+ * it comes due:
+ *
+ * - NATS: a scheduled message in the channel's schedule stream
+ *   `_w17sched_<channel>` (subjects `_w17sched.<channel>.>`, work-queue
+ *   retention, discard old, schedules and rollups allowed — created or
+ *   updated on first use), subject `_w17sched.<channel>.at.<id>`, headers
+ *   `Nats-Schedule: @at <due, whole seconds rounded up>`,
+ *   `Nats-Schedule-Target: _w17sched.<channel>.fire.<topic>`,
+ *   `W17-Delayed-Id: <id>` and the domain stamp;
+ * - Redis: `ZADD _w17:delayed:<channel> <due unix ms>
+ *   "w17d1\n<id>\n<topic>\n<domain>\n<envelope bytes>"`.
  */
 
+import { randomBytes } from "node:crypto";
 import { clone, create, toBinary, type DescField, type DescMessage, type Message } from "@bufbuild/protobuf";
 import { scalarZeroValue } from "@bufbuild/protobuf/reflect";
 import type { Context, Metadata } from "./context.js";
 import { isCredentialKey, reservedMetadataKey } from "./credentials.js";
 import type { AnyMessage, Pool } from "./descriptors.js";
-import type { Emit, Invalidate } from "./manifest.js";
+import type { Delivery, Emit, Invalidate } from "./manifest.js";
 import { errorText, reportError } from "./observability.js";
 import { LABEL_KEY_PREFIX, isGatewayOwnedKey } from "./principal.js";
 
@@ -47,6 +64,11 @@ export const MAX_CHANNEL_LEN = 200;
 export const W17_INVALIDATE_TOPIC = "w17.invalidate";
 /** eventbus.DomainHeader: the NATS header naming the emitting domain. */
 export const DOMAIN_HEADER = "W17-Domain";
+
+/** eventbus.DelayedIDHeader: a delayed event's id, its forward's dedup key. */
+export const DELAYED_ID_HEADER = "W17-Delayed-Id";
+/** JetStream's "stream not found" API error code. */
+export const JS_ERR_STREAM_NOT_FOUND = 10059;
 
 /** Tunables tests may lower. */
 export const settings = { publishTimeoutMs: DEFAULT_PUBLISH_TIMEOUT_MS };
@@ -209,6 +231,7 @@ export class EnvelopeBuilder {
         throw new RangeError(`emit ${emit.method}: event ${emit.event} has no field ${JSON.stringify(b.field)}`);
       }
     }
+    if (emit.delivery !== undefined && emit.delivery.source !== "") checkDeliveryPath(pool, emit, emit.delivery);
   }
 
   build(ctx: Context, req: Message, resp: Message): AnyMessage {
@@ -279,10 +302,70 @@ function assign(ev: AnyMessage, f: DescField, value: unknown, present: boolean):
   setField(ev, f, value);
 }
 
+// --- delivery time (EmitConfig.delay / deliver_at) ---------------------------
+
+/**
+ * At boot: the delivery's field path names a Timestamp (deliver_at) or a
+ * Duration (delay) of the method's request or response — a typo would
+ * otherwise drop every one of its events at run time.
+ */
+function checkDeliveryPath(pool: Pool, emit: Emit, delivery: Delivery): void {
+  const m = /^\/(.+)\/([^/]+)$/.exec(emit.method);
+  const method = m === null ? undefined : pool.service(m[1]!).methods.find((x) => x.name === m[2]);
+  if (method === undefined) throw new RangeError(`emit ${emit.method}: no such method for its delivery`);
+  let desc: DescMessage = delivery.source === "request" ? method.input : method.output;
+  let last: DescField | undefined;
+  for (const seg of delivery.path) {
+    if (last !== undefined) {
+      if (last.fieldKind !== "message") throw new RangeError(`emit ${emit.method}: delivery path ${delivery.path.join(".")}: ${last.name} is not a message`);
+      desc = last.message;
+    }
+    last = fieldByName(desc, seg);
+    if (last === undefined) throw new RangeError(`emit ${emit.method}: delivery path ${delivery.path.join(".")}: ${desc.typeName} has no field ${JSON.stringify(seg)}`);
+  }
+  const want = delivery.kind === "at" ? TIMESTAMP : DURATION;
+  if (last?.fieldKind !== "message" || last.message.typeName !== want) {
+    throw new RangeError(`emit ${emit.method}: delivery path ${delivery.path.join(".")} is not a ${want}`);
+  }
+}
+
+const TIMESTAMP = "google.protobuf.Timestamp";
+const DURATION = "google.protobuf.Duration";
+
+/**
+ * When one emit's event is due, in unix milliseconds — undefined when it is
+ * delivered at once (no delivery, or its field unset). Read after the RPC
+ * returned, from its request and response; the field path is walked as a
+ * payload binding walks it, so an unset message on the way is an unset field.
+ * A fraction of a millisecond rounds up: an event is never early.
+ */
+export function dueTime(pool: Pool, delivery: Delivery | undefined, req: Message, resp: Message, now = Date.now()): number | undefined {
+  if (delivery === undefined) return undefined;
+  if (delivery.kind === "delay" && delivery.source === "") return now + delivery.delayMs;
+  const src = (delivery.source === "request" ? req : resp) as AnyMessage;
+  const want = delivery.kind === "at" ? TIMESTAMP : DURATION;
+  const [value, present] = walk(pool, src, delivery.path);
+  const got = (value as AnyMessage | undefined)?.$typeName;
+  if (got !== want) {
+    throw new TypeError(`delivery path ${delivery.path.join(".")}: want a ${want}, not ${got ?? typeof value}`);
+  }
+  if (!present) return undefined;
+  const v = value as { seconds: bigint; nanos: number };
+  const ms = Number(v.seconds) * 1000 + Math.ceil(v.nanos / 1e6);
+  return delivery.kind === "at" ? ms + delivery.offsetMs : now + ms;
+}
+
 // --- brokers ---------------------------------------------------------------
 
 export interface Dispatcher {
   dispatch(ctx: Context, channel: string, topic: string, payload: Uint8Array): Promise<void>;
+  /**
+   * Hold the event until `dueMs` (unix milliseconds), then deliver it (Go's
+   * eventbus.DelayedDispatcher). A due time not after now dispatches at once.
+   * A dispatcher without it cannot delay: {@link fire} reports such an emit
+   * rather than delivering it early.
+   */
+  dispatchAt?(ctx: Context, channel: string, topic: string, payload: Uint8Array, dueMs: number): Promise<void>;
   close(): Promise<void>;
   /** Bounds one dispatch; the default is the publish timeout. */
   readonly publishTimeoutMs?: number;
@@ -291,11 +374,21 @@ export interface Dispatcher {
 /** Records dispatches in memory (tests, and a tier with no broker). */
 export class MemoryPublisher implements Dispatcher {
   readonly published: [channel: string, topic: string, payload: Uint8Array][] = [];
+  /** Delayed events, recorded with their due time and never delivered (nothing here forwards them). */
+  readonly delayed: [channel: string, topic: string, payload: Uint8Array, dueMs: number][] = [];
 
   dispatch(_ctx: Context, channel: string, topic: string, payload: Uint8Array): Promise<void> {
     validateChannel(channel);
     validateTopic(topic);
     this.published.push([channel, topic, payload]);
+    return Promise.resolve();
+  }
+
+  dispatchAt(ctx: Context, channel: string, topic: string, payload: Uint8Array, dueMs: number): Promise<void> {
+    if (dueMs <= Date.now()) return this.dispatch(ctx, channel, topic, payload);
+    validateChannel(channel);
+    validateTopic(topic);
+    this.delayed.push([channel, topic, payload, dueMs]);
     return Promise.resolve();
   }
 
@@ -320,6 +413,13 @@ export interface JetStreamLike {
   addStream(cfg: StreamSpec): Promise<void>;
   /** `headers` (when given) ride the message as NATS headers. */
   publish(subject: string, payload: Uint8Array, timeoutMs: number, headers?: Record<string, string>): Promise<void>;
+  /**
+   * A JetStream API request (`$JS.API.…`) with a JSON body; resolves to the
+   * decoded JSON response, its `error` included (the caller checks it). The
+   * schedule stream goes through it: the client library's stream config
+   * may not know `allow_msg_schedules`.
+   */
+  apiRequest(subject: string, body: object, timeoutMs: number): Promise<{ error?: { code?: number; err_code?: number; description?: string } }>;
   isClosed(): boolean;
   close(): Promise<void>;
 }
@@ -335,6 +435,33 @@ export interface StreamSpec {
   maxMsgs: number;
 }
 
+/**
+ * The schedule stream eventbus.ensureSchedStream declares, in JetStream's
+ * own JSON field names. No age or count limit: work-queue retention drops a
+ * fired event once forwarded, and the broker purges a schedule when it fires.
+ */
+export function schedStreamConfig(channel: string): Record<string, unknown> {
+  return {
+    name: `_w17sched_${channel}`,
+    subjects: [`_w17sched.${channel}.>`],
+    retention: "workqueue",
+    discard: "old",
+    allow_msg_schedules: true,
+    allow_rollup_hdrs: true,
+  };
+}
+
+/** `@at <RFC 3339 UTC, whole seconds>`, rounded up: the broker has whole seconds, and an event is never early. */
+export function natsScheduleAt(dueMs: number): string {
+  const secs = Math.ceil(dueMs / 1000);
+  return `@at ${new Date(secs * 1000).toISOString().replace(/\.\d{3}Z$/, "Z")}`;
+}
+
+/** A delayed event's id: 32 lowercase hex characters (eventbus.delayedID). */
+export function delayedId(): string {
+  return randomBytes(16).toString("hex");
+}
+
 /** A missing stream, or none answering on its subject. */
 export class StreamMissingError extends Error {
   override name = "StreamMissingError";
@@ -344,6 +471,7 @@ export class StreamMissingError extends Error {
 export class NatsPublisher implements Dispatcher {
   readonly publishTimeoutMs: number;
   readonly #streams = new Set<string>();
+  readonly #schedStreams = new Set<string>();
   readonly js: JetStreamLike;
 
   /** The emitting domain, stamped as the `W17-Domain` header; "" stamps nothing. */
@@ -409,6 +537,50 @@ export class NatsPublisher implements Dispatcher {
       }
     };
     await withTimeout(go(), this.publishTimeoutMs, `eventbus nats: publish ${subject}`);
+  }
+
+  /** The channel's schedule stream: update it, create it when there is none (CreateOrUpdateStream). */
+  async #ensureSchedStream(channel: string): Promise<void> {
+    if (this.#schedStreams.has(channel)) return;
+    const cfg = schedStreamConfig(channel);
+    const name = cfg.name as string;
+    let r = await this.js.apiRequest(`$JS.API.STREAM.UPDATE.${name}`, cfg, this.publishTimeoutMs);
+    if (r.error?.err_code === JS_ERR_STREAM_NOT_FOUND) {
+      r = await this.js.apiRequest(`$JS.API.STREAM.CREATE.${name}`, cfg, this.publishTimeoutMs);
+    }
+    if (r.error !== undefined) {
+      throw new Error(`eventbus nats: ensure schedule stream ${JSON.stringify(name)}: ${r.error.description ?? JSON.stringify(r.error)}`);
+    }
+    this.#schedStreams.add(channel);
+  }
+
+  /** eventbus.NatsBus.DispatchAt: a scheduled message in the channel's schedule stream. */
+  async dispatchAt(ctx: Context, channel: string, topic: string, payload: Uint8Array, dueMs: number): Promise<void> {
+    if (dueMs <= Date.now()) return this.dispatch(ctx, channel, topic, payload);
+    validateChannel(channel);
+    validateTopic(topic);
+    if (this.js.isClosed()) throw new Error("eventbus nats: connection is closed");
+    const id = delayedId();
+    const subject = `_w17sched.${channel}.at.${id}`;
+    const headers: Record<string, string> = {
+      "Nats-Schedule": natsScheduleAt(dueMs),
+      "Nats-Schedule-Target": `_w17sched.${channel}.fire.${topic}`,
+      [DELAYED_ID_HEADER]: id,
+    };
+    if (this.domain) headers[DOMAIN_HEADER] = this.domain;
+    const go = async () => {
+      await this.#ensureSchedStream(channel);
+      try {
+        await this.js.publish(subject, payload, this.publishTimeoutMs, headers);
+      } catch (e) {
+        if (!(e instanceof StreamMissingError)) throw e;
+        // As dispatch: the broker lost the stream; re-create it, publish once more.
+        this.#schedStreams.delete(channel);
+        await this.#ensureSchedStream(channel);
+        await this.js.publish(subject, payload, this.publishTimeoutMs, headers);
+      }
+    };
+    await withTimeout(go(), this.publishTimeoutMs, `eventbus nats: schedule ${subject}`);
   }
 
   async close(): Promise<void> {
@@ -543,6 +715,10 @@ async function natsJetStream(o: NatsConnectOptions, connectWaitMs: number): Prom
         throw e;
       }
     },
+    async apiRequest(subject, body, timeoutMs) {
+      const m = await nc.request(subject, JSON.stringify(body), { timeout: timeoutMs });
+      return JSON.parse(new TextDecoder().decode(m.data)) as Awaited<ReturnType<JetStreamLike["apiRequest"]>>;
+    },
     isClosed: () => nc.isClosed(),
     async close() {
       await nc.drain();
@@ -554,7 +730,16 @@ async function natsJetStream(o: NatsConnectOptions, connectWaitMs: number): Prom
 export interface RedisLike {
   xadd(...args: (string | Buffer | number)[]): Promise<unknown>;
   xtrim(...args: (string | number)[]): Promise<unknown>;
+  zadd(...args: (string | Buffer | number)[]): Promise<unknown>;
   quit(): Promise<unknown>;
+}
+
+/**
+ * A delayed set's member, byte for byte Go's redisDelayedMember: the payload
+ * raw after the header lines, the domain empty when there is none.
+ */
+export function redisDelayedMember(id: string, topic: string, domain: string, payload: Uint8Array): Buffer {
+  return Buffer.concat([Buffer.from(`w17d1\n${id}\n${topic}\n${domain}\n`), Buffer.from(payload)]);
 }
 
 /** Appends to Redis Streams as eventbus.RedisBus.Dispatch does. */
@@ -634,6 +819,19 @@ export class RedisPublisher implements Dispatcher {
     await withTimeout(go(), this.publishTimeoutMs, `eventbus redis: XADD ${channel}`);
   }
 
+  /**
+   * eventbus.RedisBus.DispatchAt: a member of the channel's delayed set,
+   * scored by its due time. One key, so a cluster client needs nothing more.
+   */
+  async dispatchAt(ctx: Context, channel: string, topic: string, payload: Uint8Array, dueMs: number): Promise<void> {
+    if (dueMs <= this.#clock()) return this.dispatch(ctx, channel, topic, payload);
+    validateChannel(channel);
+    validateTopic(topic);
+    const key = `_w17:delayed:${channel}`;
+    const member = redisDelayedMember(delayedId(), topic, this.domain, payload);
+    await withTimeout(this.client.zadd(key, dueMs, member), this.publishTimeoutMs, `eventbus redis: ZADD ${key}`);
+  }
+
   async close(): Promise<void> {
     await this.client.quit();
   }
@@ -671,6 +869,12 @@ export class Router implements Dispatcher {
     await d.dispatch(ctx, channel, topic, payload);
   }
 
+  async dispatchAt(ctx: Context, channel: string, topic: string, payload: Uint8Array, dueMs: number): Promise<void> {
+    const d = this.forChannel(channel);
+    if (d === undefined) return;
+    await dispatchAt(d, ctx, channel, topic, payload, dueMs);
+  }
+
   async close(): Promise<void> {
     for (const d of [this.nats, this.redis]) if (d !== undefined) await d.close();
   }
@@ -686,11 +890,31 @@ export function invalidateEvents(pool: Pool, inv: Invalidate, ctx: Context): Any
   return inv.entities.map((entity) => create(schema, { group: inv.group, message: entity, labels: { ...labels } }) as AnyMessage);
 }
 
+/** Raised for a delayed event a dispatcher cannot hold (eventbus.ErrDelayUnsupported). */
+export class DelayUnsupportedError extends Error {
+  override name = "DelayUnsupportedError";
+}
+
+/**
+ * eventbus.DispatchAt: deliver at `dueMs`, or at once when that is not after
+ * now; a dispatcher that cannot hold an event refuses it rather than
+ * delivering it early.
+ */
+export function dispatchAt(d: Dispatcher, ctx: Context, channel: string, topic: string, payload: Uint8Array, dueMs: number): Promise<void> {
+  if (dueMs <= Date.now()) return d.dispatch(ctx, channel, topic, payload);
+  if (d.dispatchAt === undefined) {
+    return Promise.reject(new DelayUnsupportedError("eventbus: this dispatcher cannot hold an event until a time (no dispatchAt)"));
+  }
+  return d.dispatchAt(ctx, channel, topic, payload, dueMs);
+}
+
 /**
  * Publish fire-and-forget: a failure is reported, never thrown (the RPC
  * already succeeded). Runs detached from the request's cancellation, bounded
  * by the dispatcher's publish timeout as Go bounds each Dispatch: a broker
  * that stopped answering must not hold the committing path (nor the drain).
+ * With `dueMs` (unix milliseconds) the event is held until then
+ * ({@link dispatchAt}).
  */
 export async function fire(
   dispatcher: Dispatcher | undefined,
@@ -699,11 +923,14 @@ export async function fire(
   topic: string,
   payload: Uint8Array,
   what = "",
+  dueMs?: number,
 ): Promise<void> {
   if (dispatcher === undefined) return;
   const timeout = dispatcher.publishTimeoutMs ?? settings.publishTimeoutMs;
+  const c = ctx.withoutCancel();
   try {
-    await withTimeout(dispatcher.dispatch(ctx.withoutCancel(), channel, topic, payload), timeout, `${channel}/${topic}`);
+    const sent = dueMs === undefined ? dispatcher.dispatch(c, channel, topic, payload) : dispatchAt(dispatcher, c, channel, topic, payload, dueMs);
+    await withTimeout(sent, timeout, `${channel}/${topic}`);
   } catch (e) {
     reportError(ctx, new Error(`eventbus: emit ${channel}/${topic}${what ? ` for ${what}` : ""} failed: ${errorText(e)}`));
   }

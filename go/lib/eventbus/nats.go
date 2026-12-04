@@ -179,6 +179,10 @@ type NatsBus struct {
 	// client prefetch buffer. The load-bearing, replica-agnostic guard is
 	// the broker-shared poison-outcome claim — see claimPoisonOutcome.
 	inFlight sync.Map // map[string]struct{} keyed by natsInFlightKey
+
+	// forwarding holds, per channel, the forward of its fired delayed
+	// events (nats_delayed.go); guarded by mu.
+	forwarding map[string]jetstream.ConsumeContext
 }
 
 // natsInFlightKey identifies one delivery within the consumer identity that
@@ -352,6 +356,7 @@ func (b *NatsBus) Close(ctx context.Context) error {
 	conn := b.conn
 	b.mu.Unlock()
 
+	b.stopSchedForward()
 	drainErr := drainAll(ctx, "nats", subs, func(s *natsSubscriber) string { return s.channel })
 	if conn != nil {
 		conn.Close()
@@ -448,6 +453,10 @@ func (b *NatsBus) Subscriber(ctx context.Context, channel string) (Subscriber, e
 		return nil, ErrBusClosed
 	}
 	if err := b.ensureStream(ctx, channel); err != nil {
+		return nil, err
+	}
+	// A subscribed channel forwards its fired delayed events.
+	if err := b.startSchedForward(ctx, channel); err != nil {
 		return nil, err
 	}
 	sub := &natsSubscriber{bus: b, channel: channel}

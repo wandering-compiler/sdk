@@ -302,6 +302,28 @@ message EmitConfig {
   // or a literal string and lands it in the named event field.
   // Unmapped event fields take their proto3 zero value.
   PayloadMapping payload = 2;
+
+  // Delayed delivery. Empty (with deliver_at empty): the event is
+  // delivered at once, as always. Set: the transport holds the event and
+  // its subscribers receive it then — a reminder before a booking, an
+  // offer that expires. The event is never cancelled: a handler of a
+  // delayed event reads the state again and does nothing when the
+  // deadline no longer applies.
+  //
+  // How long after the RPC returns: a duration literal ("15m", "48h"),
+  // or "$request.<field>" / "$response.<field>" naming a
+  // google.protobuf.Duration field. An unset field delivers at once.
+  // Not with deliver_at.
+  string delay = 3;
+
+  // When: "$request.<field>" / "$response.<field>" naming a
+  // google.protobuf.Timestamp field, shifted by offset. An unset field,
+  // or a time already past, delivers at once. Not with delay.
+  string deliver_at = 4;
+
+  // A duration literal added to deliver_at ("-2h": two hours before).
+  // Only with deliver_at.
+  string offset = 5;
 }
 
 // PayloadMapping — declarative field-to-source mapping for the

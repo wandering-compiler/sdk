@@ -110,10 +110,13 @@ class _Method:
             if emit is not None and builder is not None:
                 try:
                     env = builder.build(c, req, resp)
+                    # A delayed emit's due time, read when the write behind
+                    # it has landed (as the Go helper does); None: at once.
+                    at = events.due_ns(emit.delivery, req, resp)
                 except Exception as e:  # noqa: BLE001 — an emit never fails the RPC
                     observability.report_error(c, RuntimeError(f"eventbus: build the {path} event: {e!r}"))
                 else:
-                    await events.fire(reg.dispatcher, c, emit.channel, emit.topic, env, path)
+                    await events.fire(reg.dispatcher, c, emit.channel, emit.topic, env, path, at_ns=at)
             for inv in self.invalidates:
                 for ev in events.invalidate_events(reg.pool, inv, c):
                     await events.fire(reg.dispatcher, c, inv.channel, inv.topic, ev, path)

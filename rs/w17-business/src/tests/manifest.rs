@@ -247,3 +247,77 @@ fn the_companion_section_is_read_as_go_reads_it() {
             .is_none()
     );
 }
+
+fn with_delivery(delivery: Value) -> Value {
+    let mut e = json!({"method": "/a.S/M", "event": "a.E", "envelope_field": "e", "channel": "c", "topic": "t"});
+    if !delivery.is_null() {
+        e["delivery"] = delivery;
+    }
+    min(json!({"events": {"envelope": "a.Env", "emits": [e]}}))
+}
+
+#[test]
+fn an_emits_delivery_is_read() {
+    use crate::manifest::{Delivery, DeliveryKind};
+    let read = |d: Value| {
+        from_value(&with_delivery(d), Path::new("."))
+            .unwrap()
+            .emits()[0]
+            .delivery
+            .clone()
+    };
+    assert_eq!(read(Value::Null), None, "absent: at once");
+    assert_eq!(
+        read(json!({"kind": "delay", "delay_ms": 900000})),
+        Some(Delivery {
+            kind: DeliveryKind::Delay,
+            delay_ms: 900_000,
+            source: String::new(),
+            path: vec![],
+            offset_ms: 0,
+        })
+    );
+    assert_eq!(
+        read(
+            json!({"kind": "at", "source": "request", "path": ["booking", "starts_at"], "offset_ms": -7200000})
+        ),
+        Some(Delivery {
+            kind: DeliveryKind::At,
+            delay_ms: 0,
+            source: "request".into(),
+            path: vec!["booking".into(), "starts_at".into()],
+            offset_ms: -7_200_000,
+        })
+    );
+    let d = read(json!({"kind": "delay", "source": "response", "path": ["wait"]})).unwrap();
+    assert_eq!(
+        (d.kind, d.source.as_str()),
+        (DeliveryKind::Delay, "response")
+    );
+
+    for (bad, want) in [
+        (json!({"kind": "later"}), "kind is \"later\""),
+        (json!({}), "kind is \"\""),
+        (json!({"kind": "at"}), "source is required"),
+        (
+            json!({"kind": "at", "source": "header", "path": ["x"]}),
+            "source is \"header\"",
+        ),
+        (
+            json!({"kind": "delay", "source": "request"}),
+            "path is required",
+        ),
+        (
+            json!({"kind": "delay", "delay_ms": 1.5}),
+            "delay_ms must be an integer",
+        ),
+        (
+            json!({"kind": "delay", "delay_ms": "15m"}),
+            "delay_ms must be an integer",
+        ),
+        (json!("15m"), "delivery must be an object"),
+    ] {
+        let msg = refused(with_delivery(bad.clone()));
+        assert!(msg.contains(want), "{bad}: {msg}");
+    }
+}

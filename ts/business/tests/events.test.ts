@@ -148,6 +148,9 @@ class FakeRedis implements events.RedisLike {
   async xtrim(...args: unknown[]) {
     this.calls.push(["xtrim", ...args]);
   }
+  async zadd(...args: unknown[]) {
+    this.calls.push(["zadd", ...args]);
+  }
   async quit() {}
 }
 
@@ -199,6 +202,9 @@ class FakeJS implements events.JetStreamLike {
   }
   async addStream(cfg: events.StreamSpec) {
     this.streams.set(cfg.name, cfg);
+  }
+  async apiRequest() {
+    return {};
   }
   async publish(subject: string, payload: Uint8Array, _timeoutMs: number, headers?: Record<string, string>) {
     if (this.loseStream) {

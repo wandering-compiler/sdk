@@ -99,6 +99,26 @@ export interface Emit {
   readonly channel: string;
   readonly topic: string;
   readonly fields: readonly PayloadBinding[];
+  /** When the event is delivered; undefined: at once. */
+  readonly delivery?: Delivery;
+}
+
+/**
+ * An emit's `delay` / `deliver_at` (EmitConfig): when its event is due.
+ *
+ * - kind "delay" with no source: `delayMs` after the RPC returned;
+ * - kind "delay" with a source: the `google.protobuf.Duration` at `path` of
+ *   the request or response after the RPC returned (unset: at once);
+ * - kind "at": the `google.protobuf.Timestamp` at `path`, plus `offsetMs`
+ *   (unset: at once).
+ */
+export interface Delivery {
+  readonly kind: "delay" | "at";
+  readonly delayMs: number;
+  /** "request" | "response"; "" for a literal delay. */
+  readonly source: string;
+  readonly path: readonly string[];
+  readonly offsetMs: number;
 }
 
 /**
@@ -488,6 +508,44 @@ function companionOf(d: Obj): Companion | null {
   return { addressEnv, defaultAddress, egress, files };
 }
 
+/** A JSON integer that fits a double exactly (a number, or a bigint parseJSON kept); absent (or null) is 0. */
+function int(d: Obj, key: string, where: string): number {
+  const v = d[key];
+  if (v === undefined || v === null) return 0;
+  if (typeof v === "bigint" && v >= BigInt(Number.MIN_SAFE_INTEGER) && v <= BigInt(Number.MAX_SAFE_INTEGER)) return Number(v);
+  if (typeof v === "number" && Number.isSafeInteger(v)) return v + 0;
+  throw new ManifestError(`manifest: ${where}${key} must be an integer, not ${show(v)}`);
+}
+
+/**
+ * An emit's `delivery`, as `{ delivery }` to spread into the Emit (nothing
+ * when absent: delivered at once). A kind this SDK does not know is refused:
+ * delivering such an event at once could deliver it early.
+ */
+function deliveryOf(e: Obj): { delivery?: Delivery } {
+  const w = "events.emits[].delivery.";
+  const d = obj(e, "delivery", "events.emits[].");
+  if (d === null) return {};
+  const kind = str(d.kind);
+  if (kind !== "delay" && kind !== "at") {
+    throw new ManifestError(`manifest: ${w}kind is ${JSON.stringify(kind)}; want "delay" or "at"`);
+  }
+  const source = str(d.source);
+  if (source !== "" && source !== "request" && source !== "response") {
+    throw new ManifestError(`manifest: ${w}source is ${JSON.stringify(source)}; want "request" or "response"`);
+  }
+  const path = strs(d.path);
+  if (source === "" && (kind === "at" || path.length)) {
+    throw new ManifestError(`manifest: ${w}source is required for ${kind === "at" ? "kind \"at\"" : "a path"}`);
+  }
+  if (source !== "" && !path.length) throw new ManifestError(`manifest: ${w}path is required with a source`);
+  const delayMs = int(d, "delay_ms", w);
+  const offsetMs = int(d, "offset_ms", w);
+  if (kind === "at" && delayMs) throw new ManifestError(`manifest: ${w}delay_ms is for kind "delay" only`);
+  if (kind === "delay" && offsetMs) throw new ManifestError(`manifest: ${w}offset_ms is for kind "at" only`);
+  return { delivery: { kind, delayMs, source, path, offsetMs } };
+}
+
 export function fromObject(d: Obj, baseDir = "."): Manifest {
   const fmt = d.format;
   const formats = SUPPORTED_FORMATS.join(" and ");
@@ -588,6 +646,7 @@ export function fromObject(d: Obj, baseDir = "."): Manifest {
         path: strs(f.path),
         value: str(f.value),
       })),
+      ...deliveryOf(e),
     }));
     for (const e of emits) {
       if (!e.envelope) throw new ManifestError(`manifest: events.envelope is required for the emit of ${e.method}`);

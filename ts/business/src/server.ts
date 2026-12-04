@@ -153,13 +153,17 @@ class MethodImpl {
     const publish = async (c: Context) => {
       if (emit !== undefined && builder !== undefined) {
         let payload: Uint8Array | undefined;
+        let dueMs: number | undefined;
         try {
           payload = builder.marshal(builder.build(c, req, resp));
+          // A delayed emit's due time (delay / deliver_at); undefined: at once.
+          dueMs = events.dueTime(reg.pool, emit.delivery, req, resp);
         } catch (e) {
           // an emit never fails the RPC
           observability.reportError(c, new Error(`eventbus: build the ${path} event: ${observability.errorText(e)}`));
+          payload = undefined;
         }
-        if (payload !== undefined) await events.fire(reg.dispatcher, c, emit.channel, emit.topic, payload, path);
+        if (payload !== undefined) await events.fire(reg.dispatcher, c, emit.channel, emit.topic, payload, path, dueMs);
       }
       const schema = reg.pool.schema("w17.InvalidateEvent");
       for (const inv of invalidates) {

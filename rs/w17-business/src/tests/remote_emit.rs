@@ -151,6 +151,8 @@ async fn coordinator(outcomes: Arc<Outcomes>, serve_outcome: bool) -> RemoteComm
 /// `Stat` answers OK; its invalidate is the event under test.
 struct Method;
 
+const MOD_TIME: i64 = 4_102_444_800;
+
 #[tonic::async_trait]
 impl W17Files for Method {
     async fn put(
@@ -169,7 +171,11 @@ impl W17Files for Method {
     async fn stat(&self, _: Request<StatRequest>) -> Result<Response<StatResponse>, Status> {
         Ok(Response::new(StatResponse {
             size: 1,
-            mod_time: None,
+            // 2100-01-01T00:00:00Z: what the delayed emit below is due by.
+            mod_time: Some(prost_types::Timestamp {
+                seconds: MOD_TIME,
+                nanos: 0,
+            }),
         }))
     }
 
@@ -504,4 +510,64 @@ async fn remote_emit_a_wait_the_shutdown_abandons_stops_and_never_publishes() {
         let _ = send.unbounded_send(msg(TxOutcome::Committed));
     }
     assert_eq!(t.settle(1).await, 0);
+}
+
+/// A delayed emit goes through the same wrapper: the middleware computes its
+/// due time from the response (a Timestamp, shifted by the offset) and hands
+/// it to `dispatch_at` — held, not published at once.
+#[tokio::test]
+async fn a_delayed_emit_is_handed_to_dispatch_at() {
+    use crate::manifest::{Delivery, DeliveryKind, Emit, PayloadBinding};
+    let mut pool =
+        prost_reflect::DescriptorPool::decode(&include_bytes!("../sdk_descriptors.binpb")[..])
+            .unwrap();
+    pool.add_file_descriptor_proto(super::delayed::envelope_file(vec![], vec![]))
+        .unwrap();
+    let emit = Emit {
+        method: "/w17.common.files.W17Files/Stat".into(),
+        event: "d.Ev".into(),
+        envelope: "d.Env".into(),
+        envelope_field: "ev".into(),
+        channel: "files".into(),
+        topic: "file.stale".into(),
+        fields: vec![PayloadBinding {
+            field: "text".into(),
+            source: "request".into(),
+            path: vec!["handle".into()],
+            value: String::new(),
+        }],
+        delivery: Some(Delivery {
+            kind: DeliveryKind::At,
+            delay_ms: 0,
+            source: "response".into(),
+            path: vec!["mod_time".into()],
+            offset_ms: -3_600_000,
+        }),
+    };
+    let mut r = Registry::new(
+        pool,
+        &["w17.common.files.W17Files".to_string()],
+        &[emit],
+        &[],
+    );
+    r.register(W17FilesServer::new(Method)).unwrap();
+    let published = Arc::new(MemoryPublisher::default());
+    let dispatcher: Arc<dyn Dispatcher> = published.clone();
+    let served = r.finish(Some(dispatcher), None, |routes| routes);
+    let t = Tier { served, published };
+    t.call("open-delayed", None).await;
+    let until = tokio::time::Instant::now() + Duration::from_secs(3);
+    while t.published.delayed.lock().unwrap().is_empty() && tokio::time::Instant::now() < until {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let delayed = t.published.delayed.lock().unwrap().clone();
+    assert_eq!(delayed.len(), 1, "{delayed:?}");
+    let (channel, topic, _, due) = &delayed[0];
+    assert_eq!((channel.as_str(), topic.as_str()), ("files", "file.stale"));
+    assert_eq!(
+        *due,
+        std::time::UNIX_EPOCH + Duration::from_secs(MOD_TIME as u64 - 3600),
+        "an hour before the response's time"
+    );
+    assert_eq!(t.count(), 0, "nothing published at once");
 }

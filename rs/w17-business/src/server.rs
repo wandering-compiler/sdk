@@ -779,15 +779,19 @@ async fn emit(
     let invalidates = method.invalidates.clone();
     let dispatcher = shared.dispatcher.clone();
     let what = path.to_string();
+    // A delay counts from when the RPC returned, not from the commit the
+    // publish may wait for.
+    let returned = std::time::SystemTime::now();
     let publish: txscope::Hook = Box::pin(async move {
         if let Some(b) = builder {
-            match b.build(&deferred, &req, &resp) {
-                Ok(payload) => {
-                    events::fire(
+            match b.build_at(&deferred, &req, &resp, returned) {
+                Ok((payload, due)) => {
+                    events::fire_at(
                         dispatcher.as_deref(),
                         &b.emit().channel,
                         &b.emit().topic,
                         payload,
+                        due,
                         &what,
                     )
                     .await;

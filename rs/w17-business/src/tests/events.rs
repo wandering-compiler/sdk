@@ -132,6 +132,7 @@ fn emit() -> Emit {
             b("text", "request", &["text"], ""),
             b("by", "literal", &[], "rust"),
         ],
+        delivery: None,
     }
 }
 
@@ -499,6 +500,7 @@ fn a_binding_reads_nested_oneof_repeated_map_optional_and_enum_fields() {
             b("resp_inner", "response", &["inner"]),
             b("one_name", "request", &["inner", "name"]),
         ],
+        delivery: None,
     };
     let input = pool.get_message_by_name("s.Req").unwrap();
     let output = pool.get_message_by_name("s.Resp").unwrap();

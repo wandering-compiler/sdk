@@ -1,0 +1,184 @@
+package eventbus
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"strings"
+	"time"
+
+	natsgo "github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/jetstream"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/wandering-compiler/sdk/go/core/observx"
+)
+
+// natsSchedForwarder is the durable consumer that forwards fired delayed
+// events of one channel to the channel's stream. One name per channel, shared
+// by every process subscribed to it: each fired event is forwarded once.
+const natsSchedForwarder = "w17_sched_forward"
+
+// DispatchAt schedules envelope for at in the channel's schedule stream.
+func (b *NatsBus) DispatchAt(ctx context.Context, channel, topic string, envelope proto.Message, at time.Time) error {
+	if !at.After(time.Now()) {
+		return b.Dispatch(ctx, channel, topic, envelope)
+	}
+	if err := validateEmit(channel, topic); err != nil {
+		b.opts.Observer.OnEmitFailure(channel, topic, err)
+		return err
+	}
+	pubCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), b.opts.PublishTimeout)
+	defer cancel()
+	if err := b.ensureSchedStream(pubCtx, channel); err != nil {
+		b.opts.Observer.OnEmitFailure(channel, topic, err)
+		return err
+	}
+	raw, err := proto.Marshal(envelope)
+	if err != nil {
+		b.opts.Observer.OnEmitFailure(channel, topic, err)
+		return err
+	}
+	id := delayedID()
+	msg := &natsgo.Msg{Subject: natsSchedAtSubject(channel, id), Data: raw, Header: natsgo.Header{}}
+	msg.Header.Set(DelayedIDHeader, id)
+	if b.opts.Domain != "" {
+		msg.Header.Set(DomainHeader, b.opts.Domain)
+	}
+	// The broker's schedule has whole seconds (RFC 3339): round up, so the
+	// event never arrives before its time.
+	if t := at.Truncate(time.Second); !t.Equal(at) {
+		at = t.Add(time.Second)
+	}
+	opts := []jetstream.PublishOpt{
+		jetstream.WithScheduleAt(at),
+		jetstream.WithScheduleTarget(natsSchedFirePrefix(channel) + topic),
+	}
+	if _, err := b.js.PublishMsg(pubCtx, msg, opts...); err != nil {
+		b.opts.Observer.OnEmitFailure(channel, topic, err)
+		return err
+	}
+	b.opts.Observer.OnEmitSuccess(channel, topic)
+	return nil
+}
+
+// ensureSchedStream creates the channel's schedule stream. Its config is
+// the same in every SDK language (they create it too): work-queue
+// retention — a fired event is gone once forwarded, and the scheduled
+// message itself is purged when it fires — so no age or count limit.
+func (b *NatsBus) ensureSchedStream(ctx context.Context, channel string) error {
+	name := natsSchedStream(channel)
+	b.mu.Lock()
+	if b.streams[name] {
+		b.mu.Unlock()
+		return nil
+	}
+	b.mu.Unlock()
+	cfg := jetstream.StreamConfig{
+		Name:              name,
+		Subjects:          []string{natsSchedSubjects(channel)},
+		Retention:         jetstream.WorkQueuePolicy,
+		Discard:           jetstream.DiscardOld,
+		AllowMsgSchedules: true,
+		AllowRollup:       true,
+	}
+	if _, err := b.js.CreateOrUpdateStream(ctx, cfg); err != nil {
+		return fmt.Errorf("ensure schedule stream %q: %w", name, err)
+	}
+	b.mu.Lock()
+	b.streams[name] = true
+	b.mu.Unlock()
+	return nil
+}
+
+// startSchedForward forwards the channel's fired delayed events, once per
+// bus and channel. Called when the channel gets a subscriber.
+func (b *NatsBus) startSchedForward(ctx context.Context, channel string) error {
+	b.mu.Lock()
+	if b.forwarding == nil {
+		b.forwarding = map[string]jetstream.ConsumeContext{}
+	}
+	if _, ok := b.forwarding[channel]; ok {
+		b.mu.Unlock()
+		return nil
+	}
+	b.mu.Unlock()
+	if err := b.ensureSchedStream(ctx, channel); err != nil {
+		return err
+	}
+	cons, err := b.js.CreateOrUpdateConsumer(ctx, natsSchedStream(channel), jetstream.ConsumerConfig{
+		Durable:       natsSchedForwarder,
+		FilterSubject: natsSchedFirePrefix(channel) + ">",
+		AckPolicy:     jetstream.AckExplicitPolicy,
+		AckWait:       30 * time.Second,
+	})
+	if err != nil {
+		return fmt.Errorf("delayed events of %q: forward consumer: %w", channel, err)
+	}
+	cc, err := cons.Consume(func(m jetstream.Msg) { b.forwardFired(channel, m) })
+	if err != nil {
+		return fmt.Errorf("delayed events of %q: forward: %w", channel, err)
+	}
+	b.mu.Lock()
+	if _, ok := b.forwarding[channel]; ok || b.closed {
+		b.mu.Unlock()
+		cc.Stop()
+		return nil
+	}
+	b.forwarding[channel] = cc
+	b.mu.Unlock()
+	return nil
+}
+
+// forwardFired writes one fired delayed event to the channel's stream and
+// acknowledges it. A failed write is not acknowledged: the broker offers it
+// again after the ack wait. The publish dedups on the event's id, so a
+// forward repeated after a crash between write and ack is written once.
+func (b *NatsBus) forwardFired(channel string, m jetstream.Msg) {
+	topic := strings.TrimPrefix(m.Subject(), natsSchedFirePrefix(channel))
+	if err := validateEmit(channel, topic); err != nil {
+		// Never written by a w17 publisher; nothing could deliver it.
+		log.Printf("eventbus nats: dropping fired delayed event on %q: %v", m.Subject(), err)
+		_ = m.Term()
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), b.opts.PublishTimeout)
+	defer cancel()
+	if err := b.ensureStream(ctx, channel); err != nil {
+		b.forwardFailed(channel, topic, err)
+		return
+	}
+	out := &natsgo.Msg{Subject: natsSubject(channel, topic), Data: m.Data(), Header: natsgo.Header{}}
+	if d := m.Headers().Get(DomainHeader); d != "" {
+		out.Header.Set(DomainHeader, d)
+	}
+	var opts []jetstream.PublishOpt
+	if id := m.Headers().Get(DelayedIDHeader); id != "" {
+		opts = append(opts, jetstream.WithMsgID("w17-delayed-"+id))
+	}
+	if _, err := b.js.PublishMsg(ctx, out, opts...); err != nil {
+		b.forwardFailed(channel, topic, err)
+		return
+	}
+	if err := m.Ack(); err != nil {
+		log.Printf("eventbus nats: delayed event on %s.%s forwarded, ack failed (it is forwarded again, deduplicated): %v", channel, topic, err)
+	}
+}
+
+func (b *NatsBus) forwardFailed(channel, topic string, err error) {
+	log.Printf("eventbus nats: delayed event on %s.%s not forwarded (retried after the ack wait): %v", channel, topic, err)
+	observx.ReportError(context.Background(), fmt.Errorf("eventbus nats: forward delayed event %s.%s: %w", channel, topic, err))
+}
+
+// stopSchedForward stops every forward of the bus (Close).
+func (b *NatsBus) stopSchedForward() {
+	b.mu.Lock()
+	fw := b.forwarding
+	b.forwarding = nil
+	b.mu.Unlock()
+	for _, cc := range fw {
+		cc.Stop()
+	}
+}
+
+var _ DelayedDispatcher = (*NatsBus)(nil)

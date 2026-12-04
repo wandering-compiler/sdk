@@ -270,9 +270,12 @@ class App:
             principal.set_auth_resp_type(self.pool.message(found[0]))
 
     def _check_events(self) -> None:
+        methods = {m.path: m for s in self.manifest.services for m in s.methods}
         for e in self.manifest.emits:
             try:
                 events.EnvelopeBuilder(self.pool, e)
+                if (m := methods.get(e.method)) is not None:
+                    events.check_delivery(self.pool, e, m.input, m.output)
             except (KeyError, ValueError) as err:
                 raise BootError(f"events: {e.method}: {err}") from err
 

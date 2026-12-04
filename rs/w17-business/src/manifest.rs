@@ -118,6 +118,33 @@ pub struct Emit {
     pub channel: String,
     pub topic: String,
     pub fields: Vec<PayloadBinding>,
+    /// `delay` / `deliver_at`: when the event is delivered; `None` at once.
+    pub delivery: Option<Delivery>,
+}
+
+/// How long an emitted event waits (EmitConfig.delay / deliver_at / offset).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeliveryKind {
+    /// A duration after the RPC returned.
+    Delay,
+    /// A point in time (a Timestamp field, shifted by the offset).
+    At,
+}
+
+/// A method's delayed delivery, as the manifest's `events.emits[].delivery`
+/// carries it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Delivery {
+    pub kind: DeliveryKind,
+    /// Kind `Delay` without a source: the literal delay.
+    pub delay_ms: i64,
+    /// "" (a literal delay), request or response: where the Duration
+    /// (`Delay`) or the Timestamp (`At`) is read.
+    pub source: String,
+    /// Proto field names, as [`PayloadBinding::path`].
+    pub path: Vec<String>,
+    /// Kind `At` only: added to the timestamp ("-2h": two hours before).
+    pub offset_ms: i64,
 }
 
 /// A method's `(w17.touches_entities)`: one `w17.InvalidateEvent` per
@@ -460,6 +487,63 @@ fn unique<'a>(values: impl IntoIterator<Item = &'a str>, what: &str) -> Result<(
     Ok(())
 }
 
+/// A JSON integer (negative too); absent (or null) is 0. 1.0 and "1" are not.
+fn int(d: &Obj, key: &str, w: &str) -> Result<i64, ManifestError> {
+    match d.get(key) {
+        None | Some(Value::Null) => Ok(0),
+        Some(v) => v.as_i64().map_or_else(
+            || {
+                err(format!(
+                    "manifest: {w}{key} must be an integer, not {}",
+                    show(v)
+                ))
+            },
+            Ok,
+        ),
+    }
+}
+
+/// `events.emits[].delivery`: absent delivers at once. A kind this runtime
+/// does not know is refused rather than delivered at once — an event meant
+/// for later must never arrive early.
+fn delivery_of(e: &Obj) -> Result<Option<Delivery>, ManifestError> {
+    let w = "events.emits[].delivery.";
+    let Some(d) = obj(e, "delivery", "events.emits[].")? else {
+        return Ok(None);
+    };
+    let kind = match cstr(d, "kind", w)?.as_str() {
+        "delay" => DeliveryKind::Delay,
+        "at" => DeliveryKind::At,
+        other => {
+            return err(format!(
+                "manifest: {w}kind is {other:?}; want \"delay\" or \"at\""
+            ));
+        }
+    };
+    let source = cstr(d, "source", w)?;
+    if !["", "request", "response"].contains(&source.as_str()) {
+        return err(format!(
+            "manifest: {w}source is {source:?}; want \"request\" or \"response\""
+        ));
+    }
+    let path = strs(d.get("path"));
+    if !source.is_empty() && path.is_empty() {
+        return err(format!("manifest: {w}path is required with a source"));
+    }
+    if kind == DeliveryKind::At && source.is_empty() {
+        return err(format!(
+            "manifest: {w}source is required for kind \"at\" (the Timestamp field)"
+        ));
+    }
+    Ok(Some(Delivery {
+        kind,
+        delay_ms: int(d, "delay_ms", w)?,
+        source,
+        path,
+        offset_ms: int(d, "offset_ms", w)?,
+    }))
+}
+
 // Then what bizcompanion.Companion.check refuses: the required fields, a
 // name listed twice, a placement on an unknown connection, a file service
 // other than FILES_SERVICE.
@@ -707,6 +791,7 @@ pub fn from_value(v: &Value, base_dir: &Path) -> Result<Manifest, ManifestError>
                     channel: req(e, "channel", w)?,
                     topic: req(e, "topic", w)?,
                     fields,
+                    delivery: delivery_of(e)?,
                 };
                 if emit.envelope.is_empty() {
                     return err(format!(
