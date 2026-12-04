@@ -309,6 +309,18 @@ func pgDefaultParams() []string {
 	return []string{"sslmode=require"}
 }
 
+// PGDefaultSSLMode is the sslmode w17 connects a PostgreSQL client with when
+// the operator chose none: "require" when neither the DSN nor PGSSLMODE names
+// one, "" when they did. For a client [ApplyPGDSNParams] cannot reach — a
+// libpq binary (pg_dump, psql) that refuses the session parameters in a DSN —
+// so it still gets the default every pgx connection gets, through PGSSLMODE.
+func PGDefaultSSLMode(dsn string) string {
+	if os.Getenv("PGSSLMODE") != "" || pgNamesParam(dsn, "sslmode") {
+		return ""
+	}
+	return "require"
+}
+
 // PGConnectError is the error to report for a failed PostgreSQL connection
 // whose DSN went through [ApplyPGDSNParams]: when the server refused TLS and
 // the sslmode was w17's default (neither the DSN nor PGSSLMODE named one),

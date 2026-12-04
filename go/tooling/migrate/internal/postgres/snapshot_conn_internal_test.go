@@ -10,8 +10,7 @@ import (
 
 // conn() password routing: a URL DSN carrying a password strips it from
 // the returned dbname (so it never lands on the client argv) and routes it
-// via PGPASSWORD in the child env. Every other DSN form passes through with
-// a nil env (the child inherits os.Environ()).
+// via PGPASSWORD in the child env. Every other DSN form passes through.
 func TestSnapshotterConn(t *testing.T) {
 	t.Run("url with password strips + routes PGPASSWORD", func(t *testing.T) {
 		s := &Snapshotter{dsn: "postgres://alice:s3cret@db.local:5432/app"}
@@ -33,24 +32,37 @@ func TestSnapshotterConn(t *testing.T) {
 		}
 	})
 
-	t.Run("url without password passes through, nil env", func(t *testing.T) {
+	// No password to route: the DSN passes through as it is, and the child
+	// env carries no PGPASSWORD (it carries the sslmode default, see
+	// TestSnapshotter_ConnCarriesTheSSLModeDefault).
+	t.Run("url without password passes through", func(t *testing.T) {
 		s := &Snapshotter{dsn: "postgres://bob@db.local:5432/app"}
 		dbname, env := s.conn()
 		if dbname != s.dsn {
 			t.Errorf("dbname = %q, want pass-through %q", dbname, s.dsn)
 		}
-		if env != nil {
-			t.Errorf("env = %v, want nil (inherit)", env)
+		for _, kv := range env {
+			if strings.HasPrefix(kv, "PGPASSWORD=") && !slicesContains(os.Environ(), kv) {
+				t.Errorf("env sets %q for a DSN with no password", kv)
+			}
 		}
 	})
 
 	t.Run("libpq keyword/value DSN passes through", func(t *testing.T) {
 		s := &Snapshotter{dsn: "host=db.local user=bob dbname=app"}
-		dbname, env := s.conn()
-		if dbname != s.dsn || env != nil {
-			t.Errorf("conn() = (%q,%v), want pass-through nil-env", dbname, env)
+		if dbname, _ := s.conn(); dbname != s.dsn {
+			t.Errorf("dbname = %q, want pass-through", dbname)
 		}
 	})
+}
+
+func slicesContains(xs []string, x string) bool {
+	for _, v := range xs {
+		if v == x {
+			return true
+		}
+	}
+	return false
 }
 
 // Dump / Restore happy paths: point the client binaries at trivial stand-in
