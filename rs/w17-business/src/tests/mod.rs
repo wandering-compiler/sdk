@@ -2,6 +2,7 @@
 
 mod config;
 mod context;
+mod delayed;
 mod distx;
 mod events;
 mod manifest;

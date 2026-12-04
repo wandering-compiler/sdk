@@ -157,6 +157,9 @@ type RedisBus struct {
 	groups      map[string]bool
 	closed      bool
 	subscribers []*redisSubscriber
+	// moving holds, per channel, the stop of its delayed-event mover
+	// (redis_delayed.go); guarded by mu.
+	moving map[string]context.CancelFunc
 
 	// fanOutGroups are the per-process consumer groups this bus created in
 	// DeliveryFanOut mode. Unlike a queue group — which is the surface's
@@ -297,6 +300,7 @@ func (b *RedisBus) Close(ctx context.Context) error {
 	groups := append([]redisGroupRef(nil), b.fanOutGroups...)
 	client := b.client
 	b.mu.Unlock()
+	b.stopDelayedMovers()
 
 	drainErr := drainAll(ctx, "redis", subs, func(s *redisSubscriber) string { return s.channel })
 	if client != nil {
@@ -382,6 +386,8 @@ func (b *RedisBus) Subscriber(ctx context.Context, channel string) (Subscriber, 
 	}
 	b.subscribers = append(b.subscribers, sub)
 	b.mu.Unlock()
+	// A subscribed channel moves its due delayed events to its stream.
+	b.startDelayedMover(channel)
 	return sub, nil
 }
 

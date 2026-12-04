@@ -3,6 +3,7 @@ stand-in for storage (served by the same Registry) and the business service."""
 
 import asyncio
 import base64
+import time
 
 import pytest
 from grpclib.client import Channel
@@ -430,6 +431,27 @@ async def test_direct_call_skips_the_emit_self_does_not(pool, msg):
     assert pub.published == []
     await reg.self("NoteService").CreateNote(Context(), msg("CreateNoteRequest")(text="served"))
     assert len(pub.published) == 1
+
+
+async def test_a_delayed_emit_is_held_until_its_time(pool, msg):
+    from w17_business.manifest import Delivery
+
+    class Local(NoteService):
+        async def CreateNote(self, ctx, req):
+            return msg("Note")(id=1, text=req.text)
+
+    pub = events.MemoryPublisher()
+    delayed = Emit(**{**EMIT.__dict__, "delivery": Delivery(kind="delay", delay_ms=900_000)})
+    reg = Registry(pool, (delayed,), pub)
+    reg.register("conformance.v1.NoteService", Local(reg, None, None))
+    before = time.time_ns()
+    await reg.self("NoteService").CreateNote(Context(), msg("CreateNoteRequest")(text="later"))
+    assert pub.published == []
+    [(channel, topic, raw, at)] = pub.delayed
+    assert (channel, topic) == ("notes", "note.created")
+    assert before + 900 * 10**9 <= at <= time.time_ns() + 900 * 10**9
+    env = pool.message("conformance.events.Event").FromString(raw)
+    assert env.v1_note_created.text == "later"
 
 
 async def test_draining_refuses_new_calls(stack, msg):

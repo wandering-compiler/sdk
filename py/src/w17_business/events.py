@@ -15,6 +15,22 @@ Brokers, as the Go adapters address them:
 - Redis Streams: ``XADD <channel> MINID ~ <now-7d>-0 * topic <topic> payload
   <envelope bytes> domain <domain>``.
 
+A delayed emit (the manifest's ``delivery``) is held by the broker until its
+due time, as Go's ``DispatchAt`` holds it (eventbus/delayed.go):
+
+- NATS: a scheduled message in the channel's schedule stream
+  ``_w17sched_<channel>`` (subjects ``_w17sched.<channel>.>``, work-queue
+  retention, discard old, ``allow_msg_schedules``, ``allow_rollup_hdrs``),
+  published to ``_w17sched.<channel>.at.<id>`` with ``Nats-Schedule: @at
+  <due, whole seconds rounded up>`` and ``Nats-Schedule-Target:
+  _w17sched.<channel>.fire.<topic>``;
+- Redis: ``ZADD _w17:delayed:<channel> <due unix ms> "w17d1\n<id>\n<topic>\n
+  <domain>\n<envelope bytes>"``.
+
+This module only writes them. When one fires, a Go subscriber of the channel
+forwards it to the channel's stream — a channel nobody subscribes to has
+nobody to deliver to anyway.
+
 The domain stamp is the manifest's domain (eventbus ``Domain`` option): two
 domains that declare one channel name share its stream on one broker, and a
 Go subscriber with a Domain settles a message stamped with another domain
@@ -27,7 +43,9 @@ the RPC, and bounded by the publish timeout (2s).
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import secrets
 import time
 import unicodedata
 from collections.abc import Callable
@@ -39,7 +57,7 @@ from google.protobuf.message import Message
 from . import principal
 from .context import Context, Metadata
 from .descriptors import Pool
-from .manifest import Emit, Invalidate
+from .manifest import Delivery, Emit, Invalidate
 from .observability import report_error
 
 __all__ = [
@@ -57,6 +75,10 @@ __all__ = [
     "Router",
     "invalidate_events",
     "fire",
+    "dispatch_at",
+    "due_ns",
+    "check_delivery",
+    "DelayUnsupportedError",
     "DEFAULT_STREAM_MAX_AGE",
     "DEFAULT_PUBLISH_TIMEOUT",
     "LABEL_KEY_PREFIX",
@@ -272,6 +294,61 @@ def _walk(msg: Message, path: tuple[str, ...]) -> tuple[Any, bool]:
     return cur, present
 
 
+_DURATION = "google.protobuf.Duration"
+_TIMESTAMP = "google.protobuf.Timestamp"
+
+
+def due_ns(delivery: Delivery | None, req: Message, resp: Message, now_ns: int | None = None) -> int | None:
+    """When an emit with ``delivery`` is due, in unix nanoseconds; None to
+    deliver at once (no delivery, an unset field). A time not after now is
+    returned as it is: ``dispatch_at`` publishes it at once.
+
+    The field is read as the payload bindings read theirs (``_walk``): an
+    unset message on the way, or the Duration / Timestamp itself unset, is
+    "no time"."""
+    if delivery is None:
+        return None
+    now = time.time_ns() if now_ns is None else now_ns
+    if not delivery.source:
+        return now + delivery.delay_ms * 1_000_000
+    src = req if delivery.source == "request" else resp
+    value, present = _walk(src, delivery.path)
+    want = _DURATION if delivery.kind == "delay" else _TIMESTAMP
+    got = getattr(getattr(value, "DESCRIPTOR", None), "full_name", type(value).__name__)
+    if got != want:
+        raise ValueError(f"delivery path {'.'.join(delivery.path)}: a {got}, want a {want}")
+    if not present:
+        return None
+    ns = value.seconds * 1_000_000_000 + value.nanos
+    if delivery.kind == "delay":
+        return now + ns
+    return ns + delivery.offset_ms * 1_000_000
+
+
+def check_delivery(pool: Pool, emit: Emit, input_type: str, output_type: str) -> None:
+    """Refuse a delivery whose path does not name a Duration (``delay``) or
+    Timestamp (``at``) field of the method's request or response — at boot,
+    not on the first emit."""
+    d = emit.delivery
+    if d is None or not d.source:
+        return
+    typ = input_type if d.source == "request" else output_type
+    if not typ:
+        return
+    desc = pool.message_descriptor(typ)
+    fd = None
+    for seg in d.path:
+        if desc is None:
+            raise ValueError(f"delivery path {'.'.join(d.path)}: {fd.full_name} is not a message")
+        fd = desc.fields_by_name.get(seg)
+        if fd is None:
+            raise ValueError(f"delivery path {'.'.join(d.path)}: {desc.full_name} has no field {seg!r}")
+        desc = None if _is_repeated(fd) else fd.message_type
+    want = _DURATION if d.kind == "delay" else _TIMESTAMP
+    if desc is None or desc.full_name != want:
+        raise ValueError(f"delivery path {'.'.join(d.path)}: {fd.full_name} is not a {want}")
+
+
 def _is_repeated(fd: FieldDescriptor) -> bool:
     # protobuf 6+ has is_repeated; older releases only label.
     rep = getattr(fd, "is_repeated", None)
@@ -303,16 +380,54 @@ class Dispatcher(Protocol):
     async def close(self) -> None: ...
 
 
+class DelayUnsupportedError(RuntimeError):
+    """eventbus.ErrDelayUnsupported: the dispatcher cannot hold an event."""
+
+    def __init__(self) -> None:
+        super().__init__("eventbus: this dispatcher cannot hold an event until a time (no dispatch_at)")
+
+
+async def dispatch_at(d: Any, ctx: Context, channel: str, topic: str, envelope: Message, at_ns: int) -> None:
+    """eventbus.DispatchAt: hand envelope to d for delivery at at_ns (unix
+    nanoseconds). A time not after now dispatches at once; a dispatcher
+    without ``dispatch_at`` raises DelayUnsupportedError rather than
+    delivering the event early."""
+    if at_ns <= time.time_ns():
+        await d.dispatch(ctx, channel, topic, envelope)
+        return
+    fn = getattr(d, "dispatch_at", None)
+    if fn is None:
+        raise DelayUnsupportedError()
+    await fn(ctx, channel, topic, envelope, at_ns)
+
+
+def _delayed_id() -> str:
+    # One delayed event's name: the dedup key of its forward (Go's
+    # delayedID), so a forward repeated after a crash is written once.
+    return secrets.token_hex(16)
+
+
 class MemoryPublisher:
-    """Records dispatches in memory (tests, and a tier with no broker)."""
+    """Records dispatches in memory (tests, and a tier with no broker). A
+    delayed event is recorded in ``delayed`` with its due time (unix ns) and
+    never delivered: nothing here would deliver it at its time."""
 
     def __init__(self) -> None:
         self.published: list[tuple[str, str, bytes]] = []
+        self.delayed: list[tuple[str, str, bytes, int]] = []
 
     async def dispatch(self, ctx: Context, channel: str, topic: str, envelope: Message) -> None:
         validate_channel(channel)
         validate_topic(topic)
         self.published.append((channel, topic, envelope.SerializeToString()))
+
+    async def dispatch_at(self, ctx: Context, channel: str, topic: str, envelope: Message, at_ns: int) -> None:
+        if at_ns <= time.time_ns():
+            await self.dispatch(ctx, channel, topic, envelope)
+            return
+        validate_channel(channel)
+        validate_topic(topic)
+        self.delayed.append((channel, topic, envelope.SerializeToString(), at_ns))
 
     async def close(self) -> None:
         pass
@@ -322,6 +437,36 @@ class MemoryPublisher:
 DOMAIN_HEADER = "W17-Domain"
 #: The Redis stream entry field carrying it.
 REDIS_FIELD_DOMAIN = "domain"
+#: eventbus.DelayedIDHeader: a delayed event's id, from its schedule to its
+#: forward (where it becomes the publish's dedup id).
+DELAYED_ID_HEADER = "W17-Delayed-Id"
+#: Heads every member of the Redis delayed set (eventbus.redisDelayedVersion).
+REDIS_DELAYED_VERSION = b"w17d1"
+
+
+def nats_sched_stream(channel: str) -> str:
+    return "_w17sched_" + channel
+
+
+def redis_delayed_key(channel: str) -> str:
+    return "_w17:delayed:" + channel
+
+
+def redis_delayed_member(id_: str, topic: str, domain: str, payload: bytes) -> bytes:
+    """eventbus.redisDelayedMember: the exact bytes a Go subscriber parses."""
+    return b"\n".join((REDIS_DELAYED_VERSION, id_.encode(), topic.encode(), domain.encode(), payload))
+
+
+def _schedule_at(at_ns: int) -> str:
+    """``@at <RFC 3339 UTC>`` for the ``Nats-Schedule`` header. The broker's
+    schedule has whole seconds: a fraction rounds UP, so the event never
+    arrives before its time."""
+    secs = -(-at_ns // 1_000_000_000)
+    return "@at " + time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(secs))
+
+
+#: JetStream API error code for "stream not found".
+_JS_ERR_STREAM_NOT_FOUND = 10059
 
 
 class NatsPublisher:
@@ -334,7 +479,9 @@ class NatsPublisher:
         self._headers = {DOMAIN_HEADER: domain} if domain else None
         self._timeout = self.publish_timeout = publish_timeout
         self._max_age, self._max_msgs = max_age, max_msgs
+        self._domain = domain
         self._streams: set[str] = set()
+        self._sched_streams: set[str] = set()
 
     @classmethod
     async def connect(cls, dsn: str, *, connect_wait: float = 30.0, **kw: Any) -> NatsPublisher:
@@ -398,6 +545,84 @@ class NatsPublisher:
                 self._streams.discard(channel)
                 await self._ensure_stream(channel)
                 await self._js.publish(subject, raw, timeout=self._timeout, headers=self._headers)
+
+        await asyncio.wait_for(go(), self._timeout)
+
+    async def _ensure_sched_stream(self, channel: str) -> None:
+        """The channel's schedule stream, as Go's ensureSchedStream creates it
+        (every SDK language creates it with this config): work-queue
+        retention — a fired event is gone once forwarded, the scheduled
+        message is purged when it fires — so no age or count limit.
+
+        Sent as a raw JetStream API request rather than through StreamConfig:
+        nats-py releases this SDK accepts may not know
+        ``allow_msg_schedules``, and one that drops it would create a stream
+        whose schedules never fire."""
+        name = nats_sched_stream(channel)
+        if name in self._sched_streams:
+            return
+        cfg = json.dumps({
+            "name": name,
+            "subjects": [f"_w17sched.{channel}.>"],
+            "retention": "workqueue",
+            "discard": "old",
+            "allow_msg_schedules": True,
+            "allow_rollup_hdrs": True,
+        }).encode()
+        prefix = getattr(self._js, "_prefix", None) or "$JS.API"
+        # CreateOrUpdateStream: update first, create when it does not exist.
+        resp = await self._js_api(f"{prefix}.STREAM.UPDATE.{name}", cfg)
+        err = resp.get("error")
+        if err and err.get("err_code") == _JS_ERR_STREAM_NOT_FOUND:
+            resp = await self._js_api(f"{prefix}.STREAM.CREATE.{name}", cfg)
+            err = resp.get("error")
+        if err:
+            raise RuntimeError(f"ensure schedule stream {name!r}: {err.get('description') or err}")
+        self._sched_streams.add(name)
+
+    async def _js_api(self, subject: str, body: bytes) -> dict:
+        msg = await self._nc.request(subject, body, timeout=self._timeout)
+        try:
+            out = json.loads(msg.data or b"{}")
+        except ValueError as e:
+            raise RuntimeError(f"{subject}: not a JetStream API response: {e}") from e
+        return out if isinstance(out, dict) else {}
+
+    async def dispatch_at(self, ctx: Context, channel: str, topic: str, envelope: Message, at_ns: int) -> None:
+        """Schedule envelope for at_ns in the channel's schedule stream (Go's
+        NatsBus.DispatchAt). A time not after now dispatches at once."""
+        if at_ns <= time.time_ns():
+            await self.dispatch(ctx, channel, topic, envelope)
+            return
+        validate_channel(channel)
+        validate_topic(topic)
+        if self._nc.is_closed:
+            raise ConnectionError("eventbus nats: connection is closed")
+        from nats.js.errors import NoStreamResponseError, NotFoundError
+
+        raw = envelope.SerializeToString()
+        id_ = _delayed_id()
+        subject = f"_w17sched.{channel}.at.{id_}"
+        headers = {
+            "Nats-Schedule": _schedule_at(at_ns),
+            "Nats-Schedule-Target": f"_w17sched.{channel}.fire.{topic}",
+            DELAYED_ID_HEADER: id_,
+        }
+        if self._domain:
+            headers[DOMAIN_HEADER] = self._domain
+
+        async def go() -> None:
+            # Through JetStream: the PubAck says the broker holds it (an
+            # error in it raises).
+            await self._ensure_sched_stream(channel)
+            try:
+                await self._js.publish(subject, raw, timeout=self._timeout, headers=headers)
+            except (NoStreamResponseError, NotFoundError):
+                # Lost with a broker restarted without persistence, as in
+                # dispatch: re-create it and publish once more.
+                self._sched_streams.discard(nats_sched_stream(channel))
+                await self._ensure_sched_stream(channel)
+                await self._js.publish(subject, raw, timeout=self._timeout, headers=headers)
 
         await asyncio.wait_for(go(), self._timeout)
 
@@ -473,6 +698,21 @@ class RedisPublisher:
 
         await asyncio.wait_for(go(), self._timeout)
 
+    async def dispatch_at(self, ctx: Context, channel: str, topic: str, envelope: Message, at_ns: int) -> None:
+        """Add envelope to the channel's delayed set, scored by its due time
+        in unix ms, rounded up (Go's RedisBus.DispatchAt: a subscriber moves
+        a member once its score is not after now, so rounding down could
+        deliver it early). One key, so a cluster client sends it as it is. A
+        time not after now dispatches at once."""
+        if at_ns <= time.time_ns():
+            await self.dispatch(ctx, channel, topic, envelope)
+            return
+        validate_channel(channel)
+        validate_topic(topic)
+        member = redis_delayed_member(_delayed_id(), topic, self._domain, envelope.SerializeToString())
+        await asyncio.wait_for(
+            self._client.zadd(redis_delayed_key(channel), {member: -(-at_ns // 1_000_000)}), self._timeout)
+
     async def close(self) -> None:
         await self._client.aclose()
 
@@ -499,6 +739,12 @@ class Router:
             return
         await d.dispatch(ctx, channel, topic, envelope)
 
+    async def dispatch_at(self, ctx: Context, channel: str, topic: str, envelope: Message, at_ns: int) -> None:
+        d = self.for_channel(channel)
+        if d is None:
+            return
+        await dispatch_at(d, ctx, channel, topic, envelope, at_ns)
+
     async def close(self) -> None:
         for d in (self.nats, self.redis):
             if d is not None:
@@ -522,9 +768,13 @@ def invalidate_events(pool: Pool, inv: Invalidate, ctx: Context) -> list[Message
 
 
 async def fire(dispatcher: Dispatcher | None, ctx: Context, channel: str, topic: str, envelope: Message,
-               what: str = "") -> None:
+               what: str = "", *, at_ns: int | None = None) -> None:
     """Publish fire-and-forget: a failure is reported, never raised (the RPC
-    already succeeded). Runs detached from the request's cancellation."""
+    already succeeded). Runs detached from the request's cancellation.
+
+    ``at_ns`` (unix nanoseconds) holds the event until then (``dispatch_at``);
+    a dispatcher that cannot hold it reports the failure and drops the event
+    rather than deliver it early."""
     if dispatcher is None:
         return
     # Go bounds each Dispatch by the adapter's PublishTimeout: the emit runs on
@@ -532,6 +782,11 @@ async def fire(dispatcher: Dispatcher | None, ctx: Context, channel: str, topic:
     # it (nor, here, the drain) indefinitely. Any dispatcher gets the bound.
     timeout = getattr(dispatcher, "publish_timeout", None) or DEFAULT_PUBLISH_TIMEOUT
     try:
-        await asyncio.wait_for(dispatcher.dispatch(ctx.without_cancel(), channel, topic, envelope), timeout)
+        c = ctx.without_cancel()
+        if at_ns is None:
+            op = dispatcher.dispatch(c, channel, topic, envelope)
+        else:
+            op = dispatch_at(dispatcher, c, channel, topic, envelope, at_ns)
+        await asyncio.wait_for(op, timeout)
     except Exception as e:  # noqa: BLE001
         report_error(ctx, RuntimeError(f"eventbus: emit {channel}/{topic}{' for ' + what if what else ''} failed: {e!r}"))

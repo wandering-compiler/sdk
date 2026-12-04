@@ -555,7 +555,26 @@ type EmitConfig struct {
 	// Each entry pulls a value from the RPC's request, response,
 	// or a literal string and lands it in the named event field.
 	// Unmapped event fields take their proto3 zero value.
-	Payload       *PayloadMapping `protobuf:"bytes,2,opt,name=payload,proto3" json:"payload,omitempty"`
+	Payload *PayloadMapping `protobuf:"bytes,2,opt,name=payload,proto3" json:"payload,omitempty"`
+	// Delayed delivery. Empty (with deliver_at empty): the event is
+	// delivered at once, as always. Set: the transport holds the event and
+	// its subscribers receive it then — a reminder before a booking, an
+	// offer that expires. The event is never cancelled: a handler of a
+	// delayed event reads the state again and does nothing when the
+	// deadline no longer applies.
+	//
+	// How long after the RPC returns: a duration literal ("15m", "48h"),
+	// or "$request.<field>" / "$response.<field>" naming a
+	// google.protobuf.Duration field. An unset field delivers at once.
+	// Not with deliver_at.
+	Delay string `protobuf:"bytes,3,opt,name=delay,proto3" json:"delay,omitempty"`
+	// When: "$request.<field>" / "$response.<field>" naming a
+	// google.protobuf.Timestamp field, shifted by offset. An unset field,
+	// or a time already past, delivers at once. Not with delay.
+	DeliverAt string `protobuf:"bytes,4,opt,name=deliver_at,json=deliverAt,proto3" json:"deliver_at,omitempty"`
+	// A duration literal added to deliver_at ("-2h": two hours before).
+	// Only with deliver_at.
+	Offset        string `protobuf:"bytes,5,opt,name=offset,proto3" json:"offset,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -602,6 +621,27 @@ func (x *EmitConfig) GetPayload() *PayloadMapping {
 		return x.Payload
 	}
 	return nil
+}
+
+func (x *EmitConfig) GetDelay() string {
+	if x != nil {
+		return x.Delay
+	}
+	return ""
+}
+
+func (x *EmitConfig) GetDeliverAt() string {
+	if x != nil {
+		return x.DeliverAt
+	}
+	return ""
+}
+
+func (x *EmitConfig) GetOffset() string {
+	if x != nil {
+		return x.Offset
+	}
+	return ""
 }
 
 // PayloadMapping — declarative field-to-source mapping for the
@@ -959,11 +999,15 @@ const file_w17_event_proto_rawDesc = "" +
 	"\x04from\x18\x06 \x01(\tR\x04from\x12\x0e\n" +
 	"\x02to\x18\a \x01(\tR\x02to\x12-\n" +
 	"\apayload\x18\b \x01(\v2\x13.w17.PayloadMappingR\apayload\x12%\n" +
-	"\x0ereconstruct_fn\x18\t \x01(\tR\rreconstructFn\"Q\n" +
+	"\x0ereconstruct_fn\x18\t \x01(\tR\rreconstructFn\"\x9e\x01\n" +
 	"\n" +
 	"EmitConfig\x12\x14\n" +
 	"\x05event\x18\x01 \x01(\tR\x05event\x12-\n" +
-	"\apayload\x18\x02 \x01(\v2\x13.w17.PayloadMappingR\apayload\";\n" +
+	"\apayload\x18\x02 \x01(\v2\x13.w17.PayloadMappingR\apayload\x12\x14\n" +
+	"\x05delay\x18\x03 \x01(\tR\x05delay\x12\x1d\n" +
+	"\n" +
+	"deliver_at\x18\x04 \x01(\tR\tdeliverAt\x12\x16\n" +
+	"\x06offset\x18\x05 \x01(\tR\x06offset\";\n" +
 	"\x0ePayloadMapping\x12)\n" +
 	"\x06fields\x18\x01 \x03(\v2\x11.w17.PayloadFieldR\x06fields\"]\n" +
 	"\fPayloadField\x12\x10\n" +
