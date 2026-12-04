@@ -51,6 +51,16 @@ func runFixtures(ctx context.Context, args []string, opts Options, out io.Writer
 	if err != nil {
 		return err
 	}
+	// The seed is a deploy step the next service waits on. Behind an
+	// application transaction that never ends (an idle-in-transaction leak
+	// holding a row the seed upserts) it waited for ever, holding every row it
+	// had already written; a deadline makes that a failed step instead.
+	timeout := f.timeout
+	if !f.timeoutSet {
+		timeout = defaultSeedTimeout
+	}
+	ctx, cancel := runContext(ctx, timeout)
+	defer cancel()
 	lk, err := migrate.LoadLockView(f.lock)
 	if err != nil {
 		return fmt.Errorf("fixtures: %w", err)

@@ -117,7 +117,7 @@ refuses unknown bare words so that a mistyped verb never starts the server.
 | `--lock-wait D` | 5m (`migrate.DefaultLockWait`) | how long `apply` and `rollback` wait for another run's run lock; `0` fails at once |
 | `--allow-no-dsn` | — | `fixtures apply` only; on `apply`, `status`, `rollback` and `fetch` refused with a message naming `fixtures apply` |
 | DSN | `W17_TARGET_<CONN>` (connection name upper-cased, `-` → `_`) | no flag accepts a DSN or a token |
-| `--timeout D` | 30m | `apply` and `rollback`: deadline of the whole run; `0` = no deadline. A run it stops is stopped mid-migration (Postgres rolls the body back and resumes a skirt from its cursor; MySQL may stop mid-DDL), so a migration known to run long needs a longer `--timeout`, not a retry |
+| `--timeout D` | 30m (`fixtures apply`: 10m, see T6) | `apply` and `rollback`: deadline of the whole run; `0` = no deadline. A run it stops is stopped mid-migration (Postgres rolls the body back and resumes a skirt from its cursor; MySQL may stop mid-DDL), so a migration known to run long needs a longer `--timeout`, not a retry |
 | A flag the verb does not read | — | refused, naming the verbs that read it (`status --fake`, `apply --to`, `apply --domain`, …) |
 
 **Guarantees.**
@@ -308,6 +308,7 @@ connections (`Options.Connections`), and a migration belongs to exactly one conn
 | `--dry-run` | off | — |
 | `--allow-stale` | off | accepts a render older than its fixture |
 | `--allow-no-dsn` | off | accepts a run with no DSN anywhere; accepted by `fixtures apply` only (T2.10) |
+| `--timeout D` | 10m | deadline of the whole seed; `0` = no deadline. On Postgres each statement also waits at most 30 s for a lock another session holds (`lock_timeout`, SQLSTATE 55P03), so a seed behind an application transaction that never ends fails instead of holding the deploy step |
 
 **Guarantees.**
 
@@ -324,6 +325,7 @@ connections (`Options.Connections`), and a migration belongs to exactly one conn
 | T6.9 | With `Options.Domains` set, a run with no `--domain` MUST seed only those domains' fixtures, from disk and over `--fetch` (filtered client-side as well as asked of the console); a `--domain` outside them MUST be refused before any store is opened. | `TestFixturesApply_DefaultsToTheBinarysOwnDomain`, `TestFixturesApply_AForeignDomainIsRefused`, `TestFixturesApply_FetchSeedsOnlyTheOwnDomain`, `TestFixturesApply_DryRunListsOnlyTheOwnDomain`, `TestFixturesApply_EachBinarySeedsOnlyItsOwnStore_Live` |
 | T6.10 | A seed whose render names a connection the binary does not serve MUST NOT reach its store: refused when the scope was chosen, skipped with a note when every domain is in scope. A rendered connection the binary serves with a store that cannot seed MUST NOT be the target (ignored with a note); an explicit `--connection` MUST win over the rendered name with a note; seeds on two seedable owned connections MUST be refused. | `TestFixturesApply_AnOwnDomainSeedOnAForeignStoreIsRefused`, `TestFixturesApply_UnknownIdentitySkipsOtherStoresByTheRenderedConnection`, `TestFixturesApply_AnUnseedableRenderedStoreDoesNotWin`, `TestFixturesApply_AnUnseedableRenderedStoreWithoutADSNDoesNotWin`, `TestFixturesApply_ConnectionFlagOverridesTheRenderedStoreWithANote`, `TestFixturesApply_SeedsOnTwoOwnedStoresAskForADomain` |
 | T6.11 | A rendered seed MUST carry its connection through write and load; one with none MUST write the same bytes as before the field. | `TestFixtureSeed_ConnectionRoundTrips` |
+| T6.12 | A seed MUST run under a deadline (`--timeout`, default 10m, `0` = none), and a Postgres seed MUST NOT wait longer than its lock timeout for a row another session holds locked; once the holder ends, the same seed MUST apply. | `TestFixturesApply_RunDeadlineIsTheOperators`, `TestFixturesApply_HasADefaultDeadline`, `TestFixturesApply_TimeoutZeroIsNoDeadline`, `TestPG_ExecSeed_DoesNotWaitForeverBehindARowLock_Live` |
 
 **Deliberate limits.**
 - Groups are a naming convention, not a safety gate; nothing refuses seeding a production store.
