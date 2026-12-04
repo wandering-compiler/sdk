@@ -48,6 +48,11 @@ type PgServerError struct {
 	Constraint string
 	Table      string
 	Column     string
+	// Message and Routine are the server's primary message (translated by
+	// the server's lc_messages) and the C function that raised the error
+	// (never translated). lib/pq names the message field `Message` too.
+	Message string
+	Routine string
 }
 
 // PgSQLError finds a PostgreSQL server error in err's chain: pgx's
@@ -60,7 +65,8 @@ func PgSQLError(err error) (PgServerError, bool) {
 	}
 	var pgxErr *pgconn.PgError
 	if errors.As(err, &pgxErr) {
-		return PgServerError{Code: pgxErr.Code, Constraint: pgxErr.ConstraintName, Table: pgxErr.TableName, Column: pgxErr.ColumnName}, true
+		return PgServerError{Code: pgxErr.Code, Constraint: pgxErr.ConstraintName, Table: pgxErr.TableName, Column: pgxErr.ColumnName,
+			Message: pgxErr.Message, Routine: pgxErr.Routine}, true
 	}
 	var st interface{ SQLState() string }
 	if !errors.As(err, &st) {
@@ -79,6 +85,7 @@ func PgSQLError(err error) (PgServerError, bool) {
 			return ""
 		}
 		out.Constraint, out.Table, out.Column = field("Constraint"), field("Table"), field("Column")
+		out.Message, out.Routine = field("Message"), field("Routine")
 	}
 	return out, out.Code != ""
 }

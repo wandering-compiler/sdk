@@ -33,6 +33,7 @@ package dbsession
 import (
 	"log/slog"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 )
@@ -288,9 +289,29 @@ func PGDSNParams() []string {
 	}
 }
 
+// pgDefaultParams are connection settings w17 defaults without pinning
+// them: an operator's own value — in the DSN or, for libpq's environment
+// variable, in PGSSLMODE — is kept silently, since choosing one is the
+// operator's business and not a deviation from what generated SQL needs.
+//
+//   - sslmode=require — TLS or no connection. Storage generated before 0.2
+//     opened PostgreSQL through lib/pq, whose default for a DSN that names
+//     no sslmode is `require`; pgx's default is `prefer`, which connects in
+//     plaintext when the server offers no TLS, without an error. Defaulting
+//     it here keeps a hand-written managed-database DSN as safe as it was.
+//     A DSN w17 renders always names its sslmode (the compose overlay says
+//     `disable`), so this reaches only a DSN that says nothing.
+func pgDefaultParams() []string {
+	if os.Getenv("PGSSLMODE") != "" {
+		return nil
+	}
+	return []string{"sslmode=require"}
+}
+
 // ApplyPGDSNParams appends every parameter from [PGDSNParams] the DSN does
 // not already speak to, matching on the parameter NAME so an operator's
-// own value survives. Handles both the URL form (`postgres://…?k=v`) and
+// own value survives. It also appends the defaults (sslmode=require) the
+// DSN does not name. Handles both the URL form (`postgres://…?k=v`) and
 // the keyword form (`host=… user=…`). Idempotent.
 //
 // The DSN is parsed, not searched: a password that contains
@@ -321,6 +342,16 @@ func ApplyPGDSNParams(dsn string) string {
 			dsn += " "
 		}
 		dsn += name + "=" + value
+	}
+	for _, p := range pgDefaultParams() {
+		name, _, _ := strings.Cut(p, "=")
+		if _, ok := named[name]; ok {
+			continue
+		}
+		if dsn != "" {
+			dsn += " "
+		}
+		dsn += p
 	}
 	return dsn
 }
@@ -358,6 +389,14 @@ func applyPGURL(dsn string) string {
 			if have != value {
 				reportKept("postgres", name, value)
 			}
+			continue
+		}
+		head = appendQuery(head, hasQuery, p)
+		hasQuery = true
+	}
+	for _, p := range pgDefaultParams() {
+		name, _, _ := strings.Cut(p, "=")
+		if _, ok := named[name]; ok {
 			continue
 		}
 		head = appendQuery(head, hasQuery, p)

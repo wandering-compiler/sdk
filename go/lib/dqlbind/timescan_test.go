@@ -8,8 +8,8 @@ import (
 
 func TestScanTime_DriverShapes(t *testing.T) {
 	stamp := time.Date(2026, 8, 14, 12, 34, 56, 0, time.UTC)
-	clock := time.Date(0, 1, 1, 12, 34, 56, 0, time.UTC)
-	clockMicro := time.Date(0, 1, 1, 12, 34, 56, 123456000, time.UTC)
+	clock := time.Date(1970, 1, 1, 12, 34, 56, 0, time.UTC)
+	clockMicro := time.Date(1970, 1, 1, 12, 34, 56, 123456000, time.UTC)
 	cases := []struct {
 		name string
 		src  any
@@ -19,8 +19,8 @@ func TestScanTime_DriverShapes(t *testing.T) {
 		{"pgx TIME text", "12:34:56", clock},
 		{"pgx TIME text with micros", "12:34:56.123456", clockMicro},
 		{"mysql TIME bytes", []byte("12:34:56"), clock},
-		{"pgx TIMETZ short offset", "12:34:56+02", time.Date(0, 1, 1, 12, 34, 56, 0, time.FixedZone("", 2*3600))},
-		{"pgx TIMETZ long offset", "12:34:56+05:30", time.Date(0, 1, 1, 12, 34, 56, 0, time.FixedZone("", 5*3600+1800))},
+		{"pgx TIMETZ short offset", "12:34:56+02", time.Date(1970, 1, 1, 12, 34, 56, 0, time.FixedZone("", 2*3600))},
+		{"pgx TIMETZ long offset", "12:34:56+05:30", time.Date(1970, 1, 1, 12, 34, 56, 0, time.FixedZone("", 5*3600+1800))},
 		{"sqlite text timestamp", "2026-08-14 12:34:56", stamp},
 		{"rfc3339 text", "2026-08-14T12:34:56Z", stamp},
 		{"date text", "2026-08-14", time.Date(2026, 8, 14, 0, 0, 0, 0, time.UTC)},

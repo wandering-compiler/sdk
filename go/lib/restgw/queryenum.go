@@ -20,7 +20,8 @@ import (
 // The value is resolved against the field's own descriptor, accepting
 // either the enum VALUE NAME (the protojson form, e.g. "WIDGET_STATUS_
 // ACTIVE") or its decimal number — the same pair protojson itself
-// accepts, so a query param and a JSON body spell the value the same way.
+// accepts, so a query param and a JSON body spell the value the same way,
+// and accept the same values (an undeclared number on an open enum too).
 //
 // Errors name the field and list the accepted values, so a caller who
 // guesses a spelling gets told the right one instead of a silent no-op.
@@ -45,19 +46,22 @@ func SetEnumField(msg proto.Message, field, raw string) error {
 }
 
 // enumNumber resolves one enum value from its name or decimal number.
-// A numeric form outside the declared set is REFUSED rather than passed
-// through: proto3 tolerates unknown enum numbers on the wire for forward
-// compatibility, but a URL the caller typed is not a forward-compat
-// concern — it is a typo, and accepting it would hand the backend a
-// value with no meaning.
+//
+// A NAME must be declared: a name is what a typo looks like, and the error
+// lists the accepted values. A NUMBER is a wire value, and an open (proto3)
+// enum takes one it does not declare, as a JSON body does — the JSON wire
+// carries enums as numbers, so a client built against a newer schema holds
+// numbers this server has not heard of, and the same filter must not mean
+// one thing in a POST body and a 400 on the URL of a GET. A closed enum
+// keeps refusing an undeclared number, as protojson does.
 func enumNumber(ed protoreflect.EnumDescriptor, raw string) (protoreflect.EnumNumber, error) {
 	values := ed.Values()
 	if v := values.ByName(protoreflect.Name(raw)); v != nil {
 		return v.Number(), nil
 	}
 	if n, err := strconv.ParseInt(raw, 10, 32); err == nil {
-		if v := values.ByNumber(protoreflect.EnumNumber(n)); v != nil {
-			return v.Number(), nil
+		if v := values.ByNumber(protoreflect.EnumNumber(n)); v != nil || !ed.IsClosed() {
+			return protoreflect.EnumNumber(n), nil
 		}
 	}
 	return 0, fmt.Errorf("%q is not a value of %s (accepted: %s)",
