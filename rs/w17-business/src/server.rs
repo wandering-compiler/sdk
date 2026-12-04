@@ -27,7 +27,9 @@
 //!   context carries an open transaction (dropped on rollback), or — reached
 //!   over the wire inside a transaction another process runs — after that
 //!   commit, as its coordinator reports it. Streaming methods carry no emit;
-//! - a [`crate::for_user`] status leaves prefixed with the method; a panic
+//! - a [`crate::for_user`] status leaves prefixed with the method, its
+//!   `w17.ErrorDetail` message translated into the caller's language
+//!   (`w17-language`, see [`crate::i18n`]); a panic
 //!   answers `INTERNAL` `"<method>: internal error"` and is reported;
 //! - the page position a forwarded storage call reported answers as the
 //!   method's own response headers.
@@ -447,6 +449,8 @@ impl Drop for CallGuards {
 struct ServerBody {
     inner: Body,
     path: String,
+    /// The caller's `w17-language`, for a [`crate::for_user`] status.
+    language: String,
     deadline: Option<Pin<Box<tokio::time::Sleep>>>,
     kill: Option<Pin<Box<tokio_util::sync::WaitForCancellationFutureOwned>>>,
     ended: bool,
@@ -549,7 +553,7 @@ impl HttpBody for ServerBody {
                     s.end(Some(st.message()));
                 }
                 Poll::Ready(Some(Ok(Frame::trailers(
-                    match finish_for_user(&st, &this.path) {
+                    match finish_for_user(&st, &this.path, &this.language) {
                         Some(user) => status_trailers(user),
                         None => trailers,
                     },
@@ -635,6 +639,8 @@ impl Served {
             }
         };
 
+        let language = crate::i18n::language(&ctx);
+
         // What ends a call from the network before it answers: its deadline,
         // or the drain cancelling what is still running.
         let cut_off = async {
@@ -694,7 +700,7 @@ impl Served {
             if let Some(s) = guards.span.take() {
                 s.end(Some(st.message()));
             }
-            if let Some(user) = finish_for_user(&st, &path) {
+            if let Some(user) = finish_for_user(&st, &path, &language) {
                 return answer(user);
             }
             if st.code() == tonic::Code::Unavailable {
@@ -751,6 +757,7 @@ impl Served {
             Body::new(ServerBody {
                 inner,
                 path,
+                language,
                 deadline: deadline.map(|d| Box::pin(tokio::time::sleep_until(d.into()))),
                 kill: Some(Box::pin(shared.kill.clone().cancelled_owned())),
                 ended: false,

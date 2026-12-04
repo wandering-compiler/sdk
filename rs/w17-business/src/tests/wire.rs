@@ -192,6 +192,15 @@ impl W17Files for Biz {
         let handle = req.into_inner().handle;
         let size = match handle.as_str() {
             "panic" => panic!("a handler panicked"),
+            "user-with" => {
+                return Err(crate::for_user_with(
+                    Code::FailedPrecondition,
+                    "PERIOD_LOCKED",
+                    "Period {period} is already locked.",
+                    &[("period", "2027-03")],
+                    "",
+                ));
+            }
             "user" => {
                 return Err(for_user_dev(
                     Code::FailedPrecondition,
@@ -544,6 +553,24 @@ async fn the_tier_over_the_wire() {
     );
     assert_eq!(crate::error_detail(&e).unwrap().code, "LOCKED");
     assert!(e.metadata().get(crate::errors::FOR_USER_MARKER).is_none());
+    // ... its sentence in the caller's language, the operator's copy not.
+    super::i18n::register_fixture_catalogs();
+    let mut r = stat("user-with");
+    r.metadata_mut()
+        .insert("w17-language", "cs".parse().unwrap());
+    let e = c.stat(r).await.unwrap_err();
+    assert_eq!(
+        e.message(),
+        "W17Files.Stat: Period 2027-03 is already locked."
+    );
+    let d = crate::error_detail(&e).unwrap();
+    assert_eq!(
+        (d.message.as_str(), d.msgid.as_str()),
+        (
+            "Období 2027-03 je už uzavřené.",
+            "Period {period} is already locked."
+        )
+    );
 
     // The same two once a server stream has started writing: the panic is
     // INTERNAL in the trailers (and the connection survives it), the

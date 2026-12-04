@@ -3,7 +3,9 @@
 //! The Rust twin of `grpcerr.ForUser` (sdk/go/core/grpcerr): the gRPC status
 //! carries the OPERATOR's copy, prefixed with the method (`Svc.Method:
 //! <dev>`) when it leaves the handler, and a `w17.ErrorDetail{code, message,
-//! field}` carries the caller's sentence, which the gateway renders. Encoded
+//! field, msgid, params}` carries the caller's sentence — its msgid, and the
+//! message translated into the caller's language as it leaves the handler
+//! (see [`crate::i18n`]) — which the gateway renders. Encoded
 //! as Go encodes it: a `google.rpc.Status` in `grpc-status-details-bin` with
 //! the detail packed as `type.googleapis.com/w17.ErrorDetail`.
 //!
@@ -62,8 +64,13 @@ pub fn status_details(st: &Status) -> Vec<Any> {
 /// ```
 ///
 /// `detail_code` is what a client dispatches on, `message` the sentence it
-/// shows, `field` the request field it is about ("" for none). The operator's
-/// copy (the status message) is `message`; [`for_user_dev`] gives it apart.
+/// shows — its msgid: the runtime translates it into the caller's language
+/// (`w17-language`) from the project's catalogs when the status leaves the
+/// handler, falling back to the sentence as written — and `field` the request
+/// field it is about ("" for none). The operator's copy (the status message)
+/// is `message`; [`for_user_dev`] gives it apart. Write the sentence as a
+/// literal or a `const`, so `w17-business-extract` can put it in the
+/// catalogs; a sentence that names a value is [`for_user_with`].
 pub fn for_user(code: Code, detail_code: &str, message: &str, field: &str) -> Status {
     for_user_dev(code, detail_code, message, field, message)
 }
@@ -77,13 +84,45 @@ pub fn for_user_dev(
     field: &str,
     dev: &str,
 ) -> Status {
-    // msgid / params stay empty: this sentence is the author's own text,
-    // not a catalog entry a client could re-translate.
+    for_caller(code, detail_code, message, &[], field, dev)
+}
+
+/// [`for_user`] for a sentence that has to name a value: `msgid` keeps
+/// `{placeholder}` holes and `params` fills them after translation, so one
+/// catalog entry serves every value (`"Period {period} is already locked."`
+/// with `[("period", "2027-03")]`). The operator's copy is the sentence with
+/// its values, untranslated.
+pub fn for_user_with(
+    code: Code,
+    detail_code: &str,
+    msgid: &str,
+    params: &[(&str, &str)],
+    field: &str,
+) -> Status {
+    let dev = crate::i18n::substitute(msgid, params);
+    for_caller(code, detail_code, msgid, params, field, &dev)
+}
+
+/// The status of a refusal for a person: `w17.ErrorDetail{code, message,
+/// field, msgid, params}`, `message` untranslated until the server
+/// translates it for the caller ([`finish_for_user`]).
+fn for_caller(
+    code: Code,
+    detail_code: &str,
+    msgid: &str,
+    params: &[(&str, &str)],
+    field: &str,
+    dev: &str,
+) -> Status {
     let detail = ErrorDetail {
         code: detail_code.to_string(),
-        message: message.to_string(),
+        message: crate::i18n::substitute(msgid, params),
         field: field.to_string(),
-        ..Default::default()
+        msgid: msgid.to_string(),
+        params: params
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect(),
     };
     let any = Any {
         type_url: format!("{TYPE_PREFIX}w17.ErrorDetail"),
@@ -154,10 +193,12 @@ pub(crate) fn short_method(path: &str) -> String {
     }
 }
 
-/// A [`for_user`] status as it leaves `path`'s handler: the message prefixed
-/// with the method (also inside its details), the marker dropped. `None`
-/// for any other status.
-pub(crate) fn finish_for_user(st: &Status, path: &str) -> Option<Status> {
+/// A [`for_user`] status as it leaves `path`'s handler for a caller whose
+/// language is `language` (a `w17-language` value): the message prefixed
+/// with the method (also inside its details), the `w17.ErrorDetail`'s
+/// message translated from its msgid, the marker dropped. `None` for any
+/// other status.
+pub(crate) fn finish_for_user(st: &Status, path: &str, language: &str) -> Option<Status> {
     st.metadata().get(FOR_USER_MARKER)?;
     let prefix = format!("{}: ", short_method(path));
     let msg = if st.message().starts_with(&prefix) {
@@ -167,11 +208,39 @@ pub(crate) fn finish_for_user(st: &Status, path: &str) -> Option<Status> {
     };
     let mut md = st.metadata().clone();
     md.remove(FOR_USER_MARKER);
-    let details = encode_rpc_status(st.code(), &msg, status_details(st));
+    let details = status_details(st)
+        .into_iter()
+        .map(|d| translate_detail(d, language))
+        .collect();
+    let details = encode_rpc_status(st.code(), &msg, details);
     Some(Status::with_details_and_metadata(
         st.code(),
         msg,
         details,
         md,
     ))
+}
+
+/// A packed `w17.ErrorDetail` with its message translated from its msgid;
+/// any other detail, or one with no msgid, as it is.
+fn translate_detail(d: Any, language: &str) -> Any {
+    if !d.type_url.ends_with("/w17.ErrorDetail") {
+        return d;
+    }
+    let Ok(mut detail) = ErrorDetail::decode(d.value.as_slice()) else {
+        return d;
+    };
+    if detail.msgid.is_empty() {
+        return d;
+    }
+    let params: Vec<(&str, &str)> = detail
+        .params
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .collect();
+    detail.message = crate::i18n::t_in(language, &detail.msgid, &params);
+    Any {
+        type_url: d.type_url,
+        value: detail.encode_to_vec(),
+    }
 }

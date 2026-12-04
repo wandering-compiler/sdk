@@ -334,12 +334,12 @@ fn for_user_carries_the_detail_and_takes_the_method_prefix() {
         (d.code.as_str(), d.message.as_str(), d.field.as_str()),
         ("NOTE_LOCKED", "Locked.", "text")
     );
-    let out = finish_for_user(&st, "/conformance.v1.NoteService/Refuse").unwrap();
+    let out = finish_for_user(&st, "/conformance.v1.NoteService/Refuse", "en").unwrap();
     assert_eq!(out.message(), "NoteService.Refuse: note 7 is locked");
     assert!(out.metadata().get(crate::errors::FOR_USER_MARKER).is_none());
     assert_eq!(error_detail(&out).unwrap().code, "NOTE_LOCKED");
     assert!(
-        finish_for_user(&tonic::Status::internal("x"), "/a.S/M").is_none(),
+        finish_for_user(&tonic::Status::internal("x"), "/a.S/M", "en").is_none(),
         "only a for_user status"
     );
     assert_eq!(for_user(tonic::Code::NotFound, "C", "m", "").message(), "m");

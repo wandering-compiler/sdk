@@ -371,6 +371,9 @@ impl App {
             Config::load(&manifest.config, &env, resolver.as_ref()).map_err(|e| BootError(e.0))?;
         observability::init(&manifest.bundle, cfg.secret_env_names(), &env)
             .map_err(|e| BootError(format!("observability: {e}")))?;
+        // The project's translation catalogs (`<PREFIX>_I18N_DIR`); problems
+        // are logged, a sentence without a catalog renders as its msgid.
+        crate::i18n::load_from_env(&manifest.env_prefix, &env);
         let dispatcher = Self::bus(&manifest, resolver.as_ref()).await?;
         let clients = Clients::new(&pool, &manifest, &env)?;
         let services: Vec<String> = manifest.services.iter().map(|s| s.name.clone()).collect();

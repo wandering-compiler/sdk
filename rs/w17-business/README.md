@@ -163,11 +163,48 @@ Return a `Status`:
 
 - `for_user(code, detail_code, message, field)` (or `for_user_dev` with the
   operator's copy apart) refuses with a sentence for a person: the status
-  leaves as `Svc.Method: <dev>` with a `w17.ErrorDetail`;
+  leaves as `Svc.Method: <dev>` with a `w17.ErrorDetail` whose message is the
+  sentence in the caller's language (see Translations);
+- `for_user_with(code, detail_code, msgid, &[("period", p)], field)` is the
+  same for a sentence that names a value: the msgid keeps a `{period}` hole,
+  the value fills it after translation;
 - a status a storage or companion call returned goes out unchanged;
 - the SDK's errors (`distx::Error`, `principal::NoPrincipal`, `ConfigError`)
   convert with `?` into `UNKNOWN` with their message;
 - a panic answers `INTERNAL` `"<method>: internal error"` and is reported.
+
+### Translations
+
+A sentence is its English msgid. `for_user*` carry it in the
+`w17.ErrorDetail` (`msgid`, `params`), and the runtime translates the detail's
+`message` into the caller's language (`w17-language`, a tag or an
+Accept-Language list) as the status leaves the handler; the status message,
+the operator's copy, stays as written. `t(&ctx, msgid, &[("name", v)])`
+translates anything else. A language without the sentence falls back to the
+default language (`en`), then to the msgid; `{name}` placeholders are filled
+in one pass.
+
+The catalogs are the project's gettext `.po` files: the runtime loads every
+`*.po` under `<PREFIX>_I18N_DIR` at boot (`cs.po`, `pt_BR.po` serves
+`pt-BR`). Without it every sentence renders as its msgid. Fuzzy, obsolete and
+untranslated entries are not served.
+
+The sentences reach the catalogs through the extractor, which runs on your
+machine (`w17ctl` runs it; the `extract` feature of this crate builds it)
+and prints a `w17-i18n-extract/1` catalog, the shape every w17 SDK's
+extractor writes:
+
+```
+cargo install --locked --git https://github.com/wandering-compiler/sdk --tag rs/v0.1.0 \
+  --features extract --bin w17-business-extract w17-business
+w17-business-extract --root business/shop-rs > sentences.json
+```
+
+It reads the msgid of `for_user`, `for_user_dev`, `for_user_with` and `t`
+imported from `w17_business` (or called through it), when it is a literal,
+`concat!` of literals or a `const X: &str` of the same directory; a
+`for_user*` sentence it cannot read is a warning on stderr (`path:line`),
+since no catalog can carry it. `tests/` is skipped.
 
 ### Events
 
@@ -232,7 +269,8 @@ functions: a client that needs one stays on a Go tier.
 | `distx::{run, begin, begin_request, TxHandle, Error}`, `on_commit` | transactions |
 | `Clients::{storage, distributed_transaction, egress, store}` | the channels |
 | `Registry::{register, self_channel, register_shutdown}` | serving |
-| `for_user`, `for_user_dev`, `error_detail` | errors |
+| `for_user`, `for_user_dev`, `for_user_with`, `error_detail` | errors |
+| `t`, `i18n::{t_in, language, register_catalog, register_dir}` | translations |
 | `Config`, `Secret` | configuration |
 
 Health (`grpc.health.v1`), reflection (`<PREFIX>_GRPC_REFLECTION=1`), internal
