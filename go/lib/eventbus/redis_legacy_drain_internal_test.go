@@ -17,9 +17,9 @@ import (
 type legacyHook struct {
 	legacy, key string
 	reads       atomic.Int64
-	failLegacy  bool          // every command on the legacy key fails
-	hangZAddKey bool          // a ZADD to the current key waits out its context
-	afterZRem   func()        // runs after a ZREM of the legacy key returns
+	failLegacy  bool   // every command on the legacy key fails
+	hangZAddKey bool   // a ZADD to the current key waits out its context
+	afterZRem   func() // runs after a ZREM of the legacy key returns
 	mu          sync.Mutex
 }
 
