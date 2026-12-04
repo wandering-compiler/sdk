@@ -121,6 +121,11 @@ type hubClient struct {
 	// a hub with an owner range only.
 	scopes map[string]string
 	out    chan Event
+	// ended is closed (under the hub's mu, once — overflowed guards it) when
+	// the client could not take an invalidation: its cleanup goroutine then
+	// ends the stream, so the browser reconnects and refetches.
+	ended      chan struct{}
+	overflowed bool
 }
 
 // hubClientBuffer bounds each client's pending-frame queue.
@@ -129,6 +134,11 @@ type hubClient struct {
 // can never stall the shared hub (and thereby every other
 // client). SSE is fire-and-forget — a dropped frame is a missed
 // event, not a corrupted stream; dashboards re-fetch state.
+//
+// Except an invalidation (`w17.invalidate`): it is the generated client
+// cache's correctness signal, and a dropped one leaves a stale list on a
+// healthy stream. A client whose buffer cannot take one is ENDED instead:
+// its EventSource reconnects and the client refetches what it shows.
 const hubClientBuffer = 64
 
 // TranscodeFunc turns one raw envelope delivery into the
@@ -281,7 +291,7 @@ func (e *EventbusEventSource) Subscribe(ctx context.Context, topics []string, us
 	if e.principal != nil {
 		labels = e.principal(userData)
 	}
-	c := &hubClient{wanted: wanted, labels: labels, out: make(chan Event, hubClientBuffer)}
+	c := &hubClient{wanted: wanted, labels: labels, out: make(chan Event, hubClientBuffer), ended: make(chan struct{})}
 	if e.rowScoped() {
 		c.scopes = e.principalScopes(userData)
 	}
@@ -311,8 +321,15 @@ func (e *EventbusEventSource) Subscribe(ctx context.Context, topics []string, us
 			select {
 			case <-ctx.Done():
 				break wait
+			case <-c.ended:
+				break wait
 			case <-changed:
-				if labelsEqual(e.principal(watch.latest()), labels) {
+				// The labels, and on a row-scoped hub the data scopes the
+				// client is filtered by: a scope value can move while the
+				// labels stay (an axis carried in scopes only).
+				latest := watch.latest()
+				if labelsEqual(e.principal(latest), labels) &&
+					(!e.rowScoped() || labelsEqual(e.principalScopes(latest), c.scopes)) {
 					continue
 				}
 				break wait
@@ -681,9 +698,23 @@ func (e *EventbusEventSource) fanOut(topic string, d delivery, ev Event) {
 				continue
 			}
 		}
+		if c.overflowed {
+			continue
+		}
 		select {
 		case c.out <- ev:
 		default:
+			if topic == eventbus.W17InvalidateTopic {
+				// A missed invalidation is a stale cache: end the stream
+				// (after what it holds), so the client reconnects and
+				// refetches. Nothing more is queued for it.
+				c.overflowed = true
+				if c.ended != nil {
+					close(c.ended)
+				}
+				log.Printf("w17-events: a client could not take an invalidation (%d frames pending); its stream is ended so it reconnects and refetches", len(c.out))
+				continue
+			}
 			// Buffer full — drop for this client only.
 		}
 	}
