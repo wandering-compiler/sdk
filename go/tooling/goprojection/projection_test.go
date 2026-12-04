@@ -132,7 +132,7 @@ func f(ctx context.Context) error {
 	return grpcerr.ForUser(ctx, 9, "S.M", "dev", "GEN", "A sentence of the generator.")
 }
 `
-	got := Project([]File{{Path: "srcgo/domains/app/queries/q.go", Contents: []byte(src)}})
+	got := Project([]File{{Path: "app/domains/app/queries/q.go", Contents: []byte(src)}})
 	if len(got.Files) != 1 {
 		t.Fatalf("projections = %d, want the generated file projected", len(got.Files))
 	}
@@ -159,7 +159,7 @@ func f(ctx context.Context) error {
 // imports-only parse — the projection must not be blinder than the source.
 func TestProject_AnUnparseableBodyKeepsItsImports(t *testing.T) {
 	src := "//go:build ignore\n\npackage tools\n\nimport (\n\t\"fmt\"\n\n\tbs \"example.com/p/gen/clients/billing/storage\"\n)\n\nfunc main() { fmt.Println(bs.X( }\n"
-	got := Project([]File{{Path: "srcgo/domains/app/tools/t.go", Contents: []byte(src)}})
+	got := Project([]File{{Path: "app/domains/app/tools/t.go", Contents: []byte(src)}})
 	if len(got.Files) != 1 {
 		t.Fatalf("projections = %d, want the package and imports", len(got.Files))
 	}
