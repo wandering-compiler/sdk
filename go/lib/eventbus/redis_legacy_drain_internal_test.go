@@ -72,13 +72,10 @@ func legacyMember(id string) goredis.Z {
 	return goredis.Z{Score: float64(time.Now().Add(-time.Second).UnixMilli()), Member: "w17d1\n" + id + "\norder.legacy\n\npayload"}
 }
 
-// Once the legacy set is found empty (after the transition window), the
-// mover stops asking for it: no read of it on every tick for the life of
-// the process.
-func TestRedisLegacyDrain_StopsOnceTheLegacySetIsEmpty(t *testing.T) {
-	prev := legacyDelayedDrainWindow
-	legacyDelayedDrainWindow = 0
-	t.Cleanup(func() { legacyDelayedDrainWindow = prev })
+// Once the legacy set is found empty the drain backs off: no read of it on
+// every tick for the life of the process.
+func TestRedisLegacyDrain_BacksOffOnceTheLegacySetIsEmpty(t *testing.T) {
+	setLegacyDrainBound(t, time.Hour)
 	bus, _, raw, h := legacyDrainBus(t)
 	if err := raw.ZAdd(context.Background(), h.legacy, legacyMember("a")).Err(); err != nil {
 		t.Fatal(err)
@@ -88,30 +85,13 @@ func TestRedisLegacyDrain_StopsOnceTheLegacySetIsEmpty(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// One read that moved the member and found the batch short, then none.
-	if n := h.reads.Load(); n != 1 {
-		t.Errorf("the legacy set was read %d times over five ticks, want 1 (it is empty after the first)", n)
+	// One read that moved the member, one that found the set empty, then
+	// none until the back-off (DelayedForwardInterval, then doubling) is over.
+	if n := h.reads.Load(); n != 2 {
+		t.Errorf("the legacy set was read %d times over five immediate ticks, want 2", n)
 	}
 	if n, _ := raw.XLen(context.Background(), "orders").Result(); n != 1 {
 		t.Errorf("stream holds %d event(s), want the legacy one", n)
-	}
-	// Within the window the drain goes on: an older publisher still
-	// writing the legacy key during a rolling upgrade is not stranded.
-	legacyDelayedDrainWindow = time.Hour
-	bus2, _, raw2, h2 := legacyDrainBus(t)
-	for i := 0; i < 3; i++ {
-		if err := bus2.moveDue(context.Background(), "orders"); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := raw2.ZAdd(context.Background(), h2.legacy, legacyMember("late")).Err(); err != nil {
-		t.Fatal(err)
-	}
-	if err := bus2.moveDue(context.Background(), "orders"); err != nil {
-		t.Fatal(err)
-	}
-	if n, _ := raw2.XLen(context.Background(), "orders").Result(); n != 1 {
-		t.Errorf("a legacy member written within the window was not moved (stream holds %d)", n)
 	}
 }
 
@@ -160,4 +140,44 @@ func TestRedisLegacyDrain_ARemovedMemberIsNeverLost(t *testing.T) {
 			t.Errorf("the member is gone: legacy set %d, current set %d", legacy, cur)
 		}
 	})
+}
+
+// A member an older publisher writes to the legacy set long after the mover
+// started, and after the drain found the set empty, still reaches the stream
+// within the drain's back-off bound — not at the next restart of a subscriber.
+func TestRedisLegacyDrain_ALateMemberIsStillMoved(t *testing.T) {
+	const bound = 50 * time.Millisecond
+	setLegacyDrainBound(t, bound)
+	bus, _, raw, h := legacyDrainBus(t)
+	// The mover has run past the old stop condition: the set was found empty.
+	for i := 0; i < 3; i++ {
+		if err := bus.moveDue(context.Background(), "orders"); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(bound)
+	}
+	if err := raw.ZAdd(context.Background(), h.legacy, legacyMember("late")).Err(); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(3 * bound)
+	for time.Now().Before(deadline) {
+		if err := bus.moveDue(context.Background(), "orders"); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	stream, _ := raw.XLen(context.Background(), "orders").Result()
+	legacy, _ := raw.ZCard(context.Background(), h.legacy).Result()
+	if stream != 1 || legacy != 0 {
+		t.Errorf("a legacy member written after the drain found the set empty was not moved within %s: stream=%d legacy=%d", 3*bound, stream, legacy)
+	}
+}
+
+// setLegacyDrainBound bounds how long a member written to the legacy set may
+// wait for the drain.
+func setLegacyDrainBound(t *testing.T, d time.Duration) {
+	t.Helper()
+	prev := legacyDelayedDrainMaxInterval
+	legacyDelayedDrainMaxInterval = d
+	t.Cleanup(func() { legacyDelayedDrainMaxInterval = prev })
 }

@@ -157,24 +157,27 @@ func (b *RedisBus) moveDue(ctx context.Context, channel string) error {
 	}
 }
 
-// legacyDelayedDrainWindow is how long after a channel's mover starts it
-// keeps asking for the legacy delayed set although it found it empty: long
-// enough for a rolling upgrade, during which publishers of an older SDK may
-// still write it. After that, the first time the set is found empty ends the
-// drain for this bus and channel; a process started later drains again.
-var legacyDelayedDrainWindow = 5 * time.Minute
+// legacyDelayedDrainMaxInterval bounds how long a member written to the
+// legacy delayed set waits for the drain. The drain never stops while the
+// process lives — a publisher of an older SDK (a separately versioned
+// business SDK, a tier rolled later, a stalled rollout) may write the legacy
+// key at any time — but each pass that finds the set empty doubles the wait
+// before the next one, from DelayedForwardInterval up to this bound, and a
+// pass that moves something resets it. One read per channel per bound is the
+// whole steady-state cost.
+var legacyDelayedDrainMaxInterval = time.Minute
 
 // legacyDrainState is one channel's legacy drain on one bus.
 type legacyDrainState struct {
-	start   time.Time
-	done    bool
+	next    time.Time     // no pass before this
+	backoff time.Duration // wait after the last pass; 0 = every tick
 	failing bool
 }
 
-// drainLegacyDelayedOnce runs one pass of drainLegacyDelayed unless the drain
-// is over for the channel. A failure is logged, never returned: on a cluster
-// the legacy set lives in another slot, often on another shard, and the
-// channel's current delayed events must not wait for it.
+// drainLegacyDelayedOnce runs one pass of drainLegacyDelayed when the
+// channel's back-off allows it. A failure is logged, never returned: on a
+// cluster the legacy set lives in another slot, often on another shard, and
+// the channel's current delayed events must not wait for it.
 //
 // The legacy drain is a transition path. It ships in the SDK release that
 // introduces the hash-tagged key and is removed, with
@@ -186,26 +189,34 @@ func (b *RedisBus) drainLegacyDelayedOnce(ctx context.Context, channel string) {
 	}
 	st := b.legacyDrain[channel]
 	if st == nil {
-		st = &legacyDrainState{start: time.Now()}
+		st = &legacyDrainState{}
 		b.legacyDrain[channel] = st
 	}
-	done := st.done
+	due := !time.Now().Before(st.next)
 	b.mu.Unlock()
-	if done {
+	if !due {
 		return
 	}
-	err := b.drainLegacyDelayed(ctx, channel)
+	moved, err := b.drainLegacyDelayed(ctx, channel)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	switch {
+	case moved > 0:
+		// Something still writes the legacy key: look again on every tick.
+		st.backoff = 0
+	case st.backoff == 0:
+		st.backoff = DelayedForwardInterval
+	default:
+		st.backoff *= 2
+	}
+	st.backoff = min(st.backoff, legacyDelayedDrainMaxInterval)
+	st.next = time.Now().Add(st.backoff)
+	switch {
 	case err != nil:
 		if !st.failing && ctx.Err() == nil {
-			log.Printf("eventbus redis: legacy delayed set %q of %q not drained (retrying; current delayed events move regardless): %v", redisLegacyDelayedKey(channel), channel, err)
+			log.Printf("eventbus redis: legacy delayed set %q of %q not drained (retrying within %s; current delayed events move regardless): %v", redisLegacyDelayedKey(channel), channel, legacyDelayedDrainMaxInterval, err)
 		}
 		st.failing = true
-	case time.Since(st.start) >= legacyDelayedDrainWindow:
-		// Drained to empty, past the window: stop asking.
-		st.done = true
 	default:
 		st.failing = false
 	}
@@ -214,17 +225,17 @@ func (b *RedisBus) drainLegacyDelayedOnce(ctx context.Context, channel string) {
 // drainLegacyDelayed moves the members of the channel's legacy delayed set
 // (`_w17:delayed:<channel>`, written by publishers before the key carried a
 // cluster hash tag) into the current one, each with its due time, and logs
-// how many it moved; it returns nil once the set is empty. The two keys live
+// how many it moved; it returns how many it moved and nil once the set is
+// empty. The two keys live
 // in different slots on a cluster, so this is two commands per member, not
 // one script: ZREM first, and ZADD only when this caller removed it — two
 // subscribers draining at once move each member once. A member this caller
 // removed is placed on a context of its own, which neither the mover's
 // cancellation nor a timed-out first attempt spends: it lands in the current
 // set or goes back to the legacy one. Only a crash between the two loses it.
-func (b *RedisBus) drainLegacyDelayed(ctx context.Context, channel string) error {
+func (b *RedisBus) drainLegacyDelayed(ctx context.Context, channel string) (moved int, err error) {
 	const batch = 100
 	legacy, key := redisLegacyDelayedKey(channel), redisDelayedKey(channel)
-	moved := 0
 	defer func() {
 		if moved > 0 {
 			log.Printf("eventbus redis: moved %d delayed event(s) of %q from the legacy key %q to %q", moved, channel, legacy, key)
@@ -241,14 +252,14 @@ func (b *RedisBus) drainLegacyDelayed(ctx context.Context, channel string) error
 		zs, err := b.client.ZRangeWithScores(cctx, legacy, 0, batch-1).Result()
 		cancel()
 		if err != nil {
-			return fmt.Errorf("read legacy delayed set %q: %w", legacy, err)
+			return moved, fmt.Errorf("read legacy delayed set %q: %w", legacy, err)
 		}
 		for _, z := range zs {
 			cctx, cancel := context.WithTimeout(ctx, b.opts.PublishTimeout)
 			n, err := b.client.ZRem(cctx, legacy, z.Member).Result()
 			cancel()
 			if err != nil {
-				return fmt.Errorf("move legacy delayed event of %q: %w", channel, err)
+				return moved, fmt.Errorf("move legacy delayed event of %q: %w", channel, err)
 			}
 			if n != 1 {
 				continue // another subscriber moved it
@@ -259,12 +270,12 @@ func (b *RedisBus) drainLegacyDelayed(ctx context.Context, channel string) error
 				if perr := place(func(c context.Context) error { return b.client.ZAdd(c, legacy, z).Err() }); perr != nil {
 					log.Printf("eventbus redis: a delayed event of %q removed from the legacy key %q could not be placed in either set and is lost: %v", channel, legacy, errors.Join(err, perr))
 				}
-				return fmt.Errorf("move legacy delayed event of %q: %w", channel, err)
+				return moved, fmt.Errorf("move legacy delayed event of %q: %w", channel, err)
 			}
 			moved++
 		}
 		if len(zs) < batch {
-			return nil
+			return moved, nil
 		}
 	}
 }
