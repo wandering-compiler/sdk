@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 
 	"google.golang.org/grpc/metadata"
 
@@ -228,4 +229,49 @@ func envKey(key string) string {
 		}
 	}
 	return string(out)
+}
+
+// OncePerCall runs fn once per tool call for key: CallUnary hands the
+// permission resolver and the auth translator one call context, and the
+// first answer fn gives in it — an error too — is the answer for both, so a
+// gated call authenticates once, not once per resolver (the auth method
+// records every call it answers: a token's last use, a bot's use summary).
+// Outside a tool call (tools/list, a resolver called directly) fn runs every
+// time.
+func OncePerCall[T any](ctx context.Context, key string, fn func() (T, error)) (T, error) {
+	memo, _ := ctx.Value(callMemoKey{}).(*callMemo)
+	if memo == nil {
+		return fn()
+	}
+	memo.mu.Lock()
+	defer memo.mu.Unlock()
+	if e, ok := memo.answers[key]; ok {
+		if v, ok := e.v.(T); ok || e.v == nil {
+			return v, e.err
+		}
+	}
+	v, err := fn()
+	if memo.answers == nil {
+		memo.answers = map[string]callAnswer{}
+	}
+	memo.answers[key] = callAnswer{v: v, err: err}
+	return v, err
+}
+
+// callMemoKey carries one tool call's OncePerCall answers (withCallMemo).
+type callMemoKey struct{}
+
+type callMemo struct {
+	mu      sync.Mutex
+	answers map[string]callAnswer
+}
+
+type callAnswer struct {
+	v   any
+	err error
+}
+
+// withCallMemo opens a tool call's OncePerCall scope.
+func withCallMemo(ctx context.Context) context.Context {
+	return context.WithValue(ctx, callMemoKey{}, &callMemo{})
 }
