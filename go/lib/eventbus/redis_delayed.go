@@ -138,6 +138,9 @@ func (b *RedisBus) startDelayedMover(channel string) {
 // moveDue moves every due delayed event of the channel, a batch at a time.
 func (b *RedisBus) moveDue(ctx context.Context, channel string) error {
 	const batch = 100
+	if err := b.drainLegacyDelayed(ctx, channel); err != nil {
+		return err
+	}
 	minID := ""
 	if maxAge, _ := b.opts.Retention.limits(DefaultStreamMaxAge); maxAge > 0 {
 		minID = strconv.FormatInt(time.Now().Add(-maxAge).UnixMilli(), 10) + "-0"
@@ -151,6 +154,53 @@ func (b *RedisBus) moveDue(ctx context.Context, channel string) error {
 			return err
 		}
 		if n < batch {
+			return nil
+		}
+	}
+}
+
+// drainLegacyDelayed moves the members of the channel's legacy delayed set
+// (`_w17:delayed:<channel>`, written by publishers before the key carried a
+// cluster hash tag) into the current one, each with its due time, and logs
+// how many it moved. The two keys live in different slots on a cluster, so
+// this is two commands per member, not one script: ZREM first, and ZADD only
+// when this caller removed it — two subscribers draining at once move each
+// member once. A crash between the two loses that member; it is a
+// transition path for one release, the steady state never takes it.
+func (b *RedisBus) drainLegacyDelayed(ctx context.Context, channel string) error {
+	const batch = 100
+	legacy, key := redisLegacyDelayedKey(channel), redisDelayedKey(channel)
+	moved := 0
+	defer func() {
+		if moved > 0 {
+			log.Printf("eventbus redis: moved %d delayed event(s) of %q from the legacy key %q to %q", moved, channel, legacy, key)
+		}
+	}()
+	for {
+		cctx, cancel := context.WithTimeout(ctx, b.opts.PublishTimeout)
+		zs, err := b.client.ZRangeWithScores(cctx, legacy, 0, batch-1).Result()
+		cancel()
+		if err != nil {
+			return fmt.Errorf("read legacy delayed set %q: %w", legacy, err)
+		}
+		for _, z := range zs {
+			cctx, cancel := context.WithTimeout(ctx, b.opts.PublishTimeout)
+			n, err := b.client.ZRem(cctx, legacy, z.Member).Result()
+			if err == nil && n == 1 {
+				if err = b.client.ZAdd(cctx, key, z).Err(); err != nil {
+					// Put it back where it came from; the next tick retries.
+					_ = b.client.ZAdd(cctx, legacy, z).Err()
+				}
+			}
+			cancel()
+			if err != nil {
+				return fmt.Errorf("move legacy delayed event of %q: %w", channel, err)
+			}
+			if n == 1 {
+				moved++
+			}
+		}
+		if len(zs) < batch {
 			return nil
 		}
 	}

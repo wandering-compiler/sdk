@@ -169,3 +169,27 @@ func TestDispatchAt_RefusesWithoutDelay(t *testing.T) {
 		t.Errorf("err = %v, want ErrDelayUnsupported", err)
 	}
 }
+
+// The boot check passes where a delayed event can be held: NATS with message
+// schedules, Redis, memory, and no bus at all.
+func TestCheckDelayed_PassesWhereDelayedEventsAreHeld(t *testing.T) {
+	ctx := context.Background()
+	if err := eventbus.CheckDelayed(ctx, newNats(t, startEmbeddedNATS(t), "ck"), "orders"); err != nil {
+		t.Errorf("NATS 2.14: %v", err)
+	}
+	mr := miniredis.RunT(t)
+	rb, err := eventbus.NewRedisBus(eventbus.RedisBusOptions{DSN: "redis://" + mr.Addr(), GroupPrefix: "ck"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = rb.Close(timeout(t, 5*time.Second)) })
+	if err := eventbus.CheckDelayed(ctx, rb, "orders"); err != nil {
+		t.Errorf("Redis: %v", err)
+	}
+	if err := eventbus.CheckDelayed(ctx, eventbus.NewMemoryBus(), "orders"); err != nil {
+		t.Errorf("memory: %v", err)
+	}
+	if err := eventbus.CheckDelayed(ctx, nil, "orders"); err != nil {
+		t.Errorf("no bus: %v", err)
+	}
+}

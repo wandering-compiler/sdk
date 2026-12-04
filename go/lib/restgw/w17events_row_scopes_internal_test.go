@@ -181,4 +181,26 @@ func TestHub_RowScopes(t *testing.T) {
 	if len(clients["alice"].out) != 1 || len(clients["bob"].out) != 0 {
 		t.Errorf("an entity not widened: alice=%d bob=%d, want 1 0", len(clients["alice"].out), len(clients["bob"].out))
 	}
+
+	// Two modules with a model of one name: only module a's is widened, so
+	// it is lifted by its qualified name. An invalidation of a.Note is
+	// lifted; one of b.Note keeps its owner narrowing — bob does not hear
+	// about alice's b.Note.
+	for _, c := range []struct {
+		group      string
+		alice, bob int
+	}{{"a", 1, 1}, {"b", 1, 0}} {
+		e, clients = newHub([]string{"user_id"})
+		e.WithOwnerLifted("a.Note")
+		bus := &lastDispatch{}
+		if err := eventbus.EmitInvalidateRows(staff, bus, "c", c.group, "Note", nil, eventbus.RowScopes(staff, noteScopes("x", "alice", false))); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.handleDelivery(context.Background(), "c", eventbus.W17InvalidateTopic, bus.env); err != nil {
+			t.Fatal(err)
+		}
+		if len(clients["alice"].out) != c.alice || len(clients["bob"].out) != c.bob {
+			t.Errorf("lifted a.Note, invalidation of %s.Note: alice=%d bob=%d, want %d %d", c.group, len(clients["alice"].out), len(clients["bob"].out), c.alice, c.bob)
+		}
+	}
 }

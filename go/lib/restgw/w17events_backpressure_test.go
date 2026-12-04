@@ -108,3 +108,55 @@ func TestHandleW17Events_StalledClientEndsWithinTheWriteDeadline(t *testing.T) {
 		time.Sleep(time.Millisecond)
 	}
 }
+
+// An invalidation is the client cache's correctness signal: dropping one
+// for a client whose buffer is full left it serving a stale list on a
+// healthy stream, which its reconnect refetch never sees. A client that
+// cannot take an invalidation is ended instead — its EventSource reconnects
+// and refetches — while other frames keep the drop policy (above).
+func TestEventbusEventSource_AClientThatCannotTakeAnInvalidationIsEnded(t *testing.T) {
+	bus := eventbus.NewMemoryBus()
+	source := restgw.NewEventbusEventSource(bus, []string{"default"}, rawTranscode, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	slow, err := source.Subscribe(ctx, []string{eventbus.W17InvalidateTopic}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	emit := func() {
+		if err := eventbus.EmitInvalidate(context.Background(), bus, "default", "g", "Note", nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < cap(slow); i++ {
+		emit()
+	}
+	// MemoryBus delivers asynchronously: wait for the buffer to fill, then
+	// send the one that does not fit and give the hub time to fan it out.
+	fill := time.After(5 * time.Second)
+	for len(slow) < cap(slow) {
+		select {
+		case <-fill:
+			t.Fatalf("buffer holds %d of %d", len(slow), cap(slow))
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	emit()
+	time.Sleep(300 * time.Millisecond)
+	deadline := time.After(5 * time.Second)
+	got := 0
+	for {
+		select {
+		case _, ok := <-slow:
+			if !ok {
+				if got != cap(slow) {
+					t.Errorf("the stream ended after %d frames, want the %d it had queued", got, cap(slow))
+				}
+				return
+			}
+			got++
+		case <-deadline:
+			t.Fatalf("read %d invalidations and the stream is still open: the one that did not fit was dropped and the client kept a stale cache", got)
+		}
+	}
+}

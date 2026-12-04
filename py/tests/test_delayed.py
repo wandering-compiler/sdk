@@ -150,10 +150,13 @@ class Reply:
 class FakeNC:
     is_closed = False
 
-    def __init__(self, exists=False, fail=None):
+    def __init__(self, exists=False, fail=None, legacy=False):
         self.requests = []
         self.exists = exists
         self.fail = fail
+        # legacy: a nats-server before 2.12, which ignores the schedules
+        # setting it does not know and answers a config without it.
+        self.legacy = legacy
 
     async def request(self, subject, body, timeout=None):
         self.requests.append((subject, json.loads(body)))
@@ -162,7 +165,10 @@ class FakeNC:
         if ".STREAM.UPDATE." in subject and not self.exists:
             return Reply({"error": {"code": 404, "err_code": 10059, "description": "stream not found"}})
         self.exists = True
-        return Reply({"type": "io.nats.jetstream.api.v1.stream_create_response"})
+        cfg = json.loads(body)
+        if self.legacy:
+            cfg.pop("allow_msg_schedules", None)
+        return Reply({"type": "io.nats.jetstream.api.v1.stream_create_response", "config": cfg})
 
 
 class FakeJS:
@@ -233,6 +239,16 @@ async def test_nats_a_stream_error_is_raised_and_nothing_published():
     assert js.published == []
 
 
+async def test_nats_a_server_without_schedules_is_refused_and_nothing_published():
+    # A server before 2.12 creates the stream without schedules and would keep
+    # the scheduled message for ever: refused by name, nothing published.
+    js = FakeJS()
+    pub = events.NatsPublisher(FakeNC(legacy=True), js)
+    with pytest.raises(events.NoMessageSchedulesError, match="2.12"):
+        await pub.dispatch_at(Context(), "notes", "t", empty_pb2.Empty(), time.time_ns() + 10**12)
+    assert js.published == []
+
+
 class DispatchJS(FakeJS):
     streams = {}
 
@@ -275,7 +291,7 @@ async def test_redis_adds_what_go_adds():
     at = time.time_ns() + 3_600_000_000_123
     await events.RedisPublisher(r, domain="notes-domain").dispatch_at(Context(), "notes", "booking.remind", env, at)
     [(key, mapping, kw)] = r.calls
-    assert key == "_w17:delayed:notes" and kw == {}
+    assert key == "_w17:delayed:{notes}" and kw == {}
     [(member, score)] = mapping.items()
     assert score == -(-at // 1_000_000)  # rounded up: never moved before its time
     head, id_, topic, domain, payload = member.split(b"\n", 4)

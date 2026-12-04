@@ -121,6 +121,11 @@ type hubClient struct {
 	// a hub with an owner range only.
 	scopes map[string]string
 	out    chan Event
+	// ended is closed (under the hub's mu, once — overflowed guards it) when
+	// the client could not take an invalidation: its cleanup goroutine then
+	// ends the stream, so the browser reconnects and refetches.
+	ended      chan struct{}
+	overflowed bool
 }
 
 // hubClientBuffer bounds each client's pending-frame queue.
@@ -129,6 +134,11 @@ type hubClient struct {
 // can never stall the shared hub (and thereby every other
 // client). SSE is fire-and-forget — a dropped frame is a missed
 // event, not a corrupted stream; dashboards re-fetch state.
+//
+// Except an invalidation (`w17.invalidate`): it is the generated client
+// cache's correctness signal, and a dropped one leaves a stale list on a
+// healthy stream. A client whose buffer cannot take one is ENDED instead:
+// its EventSource reconnects and the client refetches what it shows.
 const hubClientBuffer = 64
 
 // TranscodeFunc turns one raw envelope delivery into the
@@ -239,7 +249,8 @@ func (e *EventbusEventSource) WithEventRows(rows EventRowsFunc) *EventbusEventSo
 }
 
 // WithOwnerLifted names the entities (touched model names, as an
-// invalidation carries them) this audience serves at the organization
+// invalidation carries them, or `<group>.<name>` when another module's
+// model shares the name) this audience serves at the organization
 // range although its default is the owner's — a method of it widens to the
 // organization (`(w17.widen_scope)`) and returns that model. Their
 // invalidations are not narrowed by owner, so a member's list of the
@@ -280,7 +291,7 @@ func (e *EventbusEventSource) Subscribe(ctx context.Context, topics []string, us
 	if e.principal != nil {
 		labels = e.principal(userData)
 	}
-	c := &hubClient{wanted: wanted, labels: labels, out: make(chan Event, hubClientBuffer)}
+	c := &hubClient{wanted: wanted, labels: labels, out: make(chan Event, hubClientBuffer), ended: make(chan struct{})}
 	if e.rowScoped() {
 		c.scopes = e.principalScopes(userData)
 	}
@@ -310,8 +321,15 @@ func (e *EventbusEventSource) Subscribe(ctx context.Context, topics []string, us
 			select {
 			case <-ctx.Done():
 				break wait
+			case <-c.ended:
+				break wait
 			case <-changed:
-				if labelsEqual(e.principal(watch.latest()), labels) {
+				// The labels, and on a row-scoped hub the data scopes the
+				// client is filtered by: a scope value can move while the
+				// labels stay (an axis carried in scopes only).
+				latest := watch.latest()
+				if labelsEqual(e.principal(latest), labels) &&
+					(!e.rowScoped() || labelsEqual(e.principalScopes(latest), c.scopes)) {
 					continue
 				}
 				break wait
@@ -465,7 +483,7 @@ func (e *EventbusEventSource) handleDelivery(ctx context.Context, channel, topic
 	if e.rowScoped() {
 		if topic == eventbus.W17InvalidateTopic {
 			d.scopes = invalidateScopes(envelope)
-			if e.ownerLifted[invalidateMessage(envelope)] {
+			if e.ownerLiftedEntity(envelope) {
 				for _, name := range e.ownerScopes {
 					delete(d.scopes, name)
 				}
@@ -501,29 +519,47 @@ func (e *EventbusEventSource) rowScoped() bool {
 // hub needs no type; a field that does not parse yields what was read
 // before it — fewer known scopes, which narrow less but never admit a
 // client a carried value excludes.
-// invalidateMessage reads InvalidateEvent.message (field 2) — the touched
-// entity's name — off the wire bytes.
-func invalidateMessage(envelope []byte) string {
+// ownerLiftedEntity reports whether an invalidation names an entity the
+// audience lifts (WithOwnerLifted): by its name alone, or by
+// `<group>.<name>` — how an entity whose name another module's model
+// shares is lifted, so the other module's invalidations stay narrowed.
+func (e *EventbusEventSource) ownerLiftedEntity(envelope []byte) bool {
+	if len(e.ownerLifted) == 0 {
+		return false
+	}
+	group, message := invalidateEntity(envelope)
+	return e.ownerLifted[message] || (group != "" && e.ownerLifted[group+"."+message])
+}
+
+// invalidateEntity reads InvalidateEvent.group (field 1) and .message
+// (field 2) — the touched entity's group and name — off the wire bytes.
+func invalidateEntity(envelope []byte) (group, message string) {
 	b := envelope
 	for len(b) > 0 {
 		num, typ, n := protowire.ConsumeTag(b)
 		if n < 0 {
-			return ""
+			return group, message
 		}
 		b = b[n:]
-		if num == 2 && typ == protowire.BytesType {
+		if (num == 1 || num == 2) && typ == protowire.BytesType {
 			v, n := protowire.ConsumeBytes(b)
 			if n < 0 {
-				return ""
+				return group, message
 			}
-			return string(v)
+			if num == 1 {
+				group = string(v)
+			} else {
+				message = string(v)
+			}
+			b = b[n:]
+			continue
 		}
 		if n = protowire.ConsumeFieldValue(num, typ, b); n < 0 {
-			return ""
+			return group, message
 		}
 		b = b[n:]
 	}
-	return ""
+	return group, message
 }
 
 func invalidateScopes(envelope []byte) map[string]string {
@@ -662,9 +698,23 @@ func (e *EventbusEventSource) fanOut(topic string, d delivery, ev Event) {
 				continue
 			}
 		}
+		if c.overflowed {
+			continue
+		}
 		select {
 		case c.out <- ev:
 		default:
+			if topic == eventbus.W17InvalidateTopic {
+				// A missed invalidation is a stale cache: end the stream
+				// (after what it holds), so the client reconnects and
+				// refetches. Nothing more is queued for it.
+				c.overflowed = true
+				if c.ended != nil {
+					close(c.ended)
+				}
+				log.Printf("w17-events: a client could not take an invalidation (%d frames pending); its stream is ended so it reconnects and refetches", len(c.out))
+				continue
+			}
 			// Buffer full — drop for this client only.
 		}
 	}
