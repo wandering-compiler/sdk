@@ -567,6 +567,11 @@ func Run(ctx context.Context, cfg Config) (err error) {
 	if err := ac.lockInOrder(ctx, pending); err != nil {
 		return err
 	}
+	// Everything below writes under the locks, so it runs on a context that
+	// ends the moment one of them is known lost (see LossSignalingRunLock).
+	ctx, stopLoss := ac.untilLockLost(ctx)
+	defer stopLoss()
+	defer func() { err = withLockLoss(ctx, err) }()
 
 	// Before ANYTHING is written: does the target hold what the schema says it
 	// needs? `required_extensions` used to be a declaration nobody read — see
@@ -1357,6 +1362,46 @@ func (c *runApplierCache) checkHeld(ctx context.Context, conn string) error {
 	return nil
 }
 
+// untilLockLost returns a context derived from ctx that is cancelled, with a
+// cause wrapping ErrLockLost, as soon as any run lock this cache holds closes
+// its Lost channel. stop releases the watchers; it is safe to call once the
+// run is over.
+func (c *runApplierCache) untilLockLost(ctx context.Context) (context.Context, context.CancelFunc) {
+	lctx, cancel := context.WithCancelCause(ctx)
+	conns := make([]string, 0, len(c.locks))
+	for conn := range c.locks {
+		conns = append(conns, conn)
+	}
+	sort.Strings(conns)
+	for _, conn := range conns {
+		ls, ok := c.locks[conn].(LossSignalingRunLock)
+		if !ok {
+			continue
+		}
+		go func(conn string, lost <-chan struct{}) {
+			select {
+			case <-lost:
+				cancel(fmt.Errorf("connection %s: %w: the lock session ended while this run was writing, "+
+					"so the statement in flight was cancelled and nothing after it ran", conn, ErrLockLost))
+			case <-lctx.Done():
+			}
+		}(conn, ls.Lost())
+	}
+	return lctx, func() { cancel(nil) }
+}
+
+// withLockLoss makes a run that failed because its lock was lost say so: the
+// body's own error is a cancelled context, which names nothing.
+func withLockLoss(ctx context.Context, err error) error {
+	if err == nil || errors.Is(err, ErrLockLost) {
+		return err
+	}
+	if cause := context.Cause(ctx); cause != nil && errors.Is(cause, ErrLockLost) {
+		return fmt.Errorf("%w (%w)", err, cause)
+	}
+	return err
+}
+
 // closeAll releases every held run-lock (before closing, so the lock's final
 // conditional write still has a live client) then closes every cached applier.
 //
@@ -1742,6 +1787,9 @@ func RunRollback(ctx context.Context, cfg RollbackConfig) (err error) {
 	if err := ac.lockInOrder(ctx, pending); err != nil {
 		return err
 	}
+	ctx, stopLoss := ac.untilLockLost(ctx)
+	defer stopLoss()
+	defer func() { err = withLockLoss(ctx, err) }()
 
 	logger := newLogger(out, cfg.LogFormat)
 

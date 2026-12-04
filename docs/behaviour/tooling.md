@@ -606,6 +606,7 @@ manual remedy. SQLite and NATS have no checked run lock.
 | T15.20 | A Postgres rollback MUST hold the post-transaction advisory lock across `down_pre_tx` and `down_sql`. | `TestRollback_WaitsForTheSkirtLock_Live` |
 | T15.21 | A resume that starts at a `CREATE [UNIQUE] INDEX CONCURRENTLY` whose cursor was not recorded MUST NOT fail "already exists": a valid index of that name is recorded done and skipped, an invalid one is dropped and built again. An unqualified index name is looked up in the schema of the table it is built `ON`, where Postgres puts it. | `TestApplier_ResumeAtAFinishedUnpairedConcurrentBuild_Live`, `TestApplier_ResumeAtAFailedUnpairedConcurrentBuild_Live`, `…_SchemaQualified_Live` of both |
 | T15.22 | SQLite: a body MUST wait for another writer's open transaction (busy timeout) rather than fail at once. | `TestApply_WaitsForAnotherWritersTransaction` |
+| T15.23 | A run lock that knows it is lost while a body runs (`migrate.LossSignalingRunLock`; the MySQL lock, whose session a beat past its bound closes while the body writes on the pool) MUST end the body in flight: apply and rollback run everything written under their locks on a context that ends when `Lost()` closes, the run fails with `ErrLockLost`, and nothing after the cancelled statement starts. The MySQL lock MUST signal the loss by the time another applier can hold the lock, and a healthy lock or a clean release MUST NOT. | `TestRun_ALockThatSignalsLossCancelsTheBodyInFlight`, `TestRun_ALockThatNeverSignalsLossAppliesEverything`, `TestRunLock_ALostBeatStopsTheBody_Live`, `TestRunLock_AHealthyLockNeverSignalsLoss_Live` |
 
 **Deliberate limits.**
 - NATS accepts only the `nats://` scheme, without credentials in the DSN.
@@ -620,7 +621,10 @@ manual remedy. SQLite and NATS have no checked run lock.
   that fails because a beat started after the run's last write gave up (closing the session) is
   a warning, not a lost lock; a beat that failed while the run was writing still loses it
   (`TestRunLock_AHungBeatAtReleaseIsBoundedAndNotALoss_Live`,
-  `TestRunLock_ABeatThatGaveUpMidRunIsALoss_Live`).
+  `TestRunLock_ABeatThatGaveUpMidRunIsALoss_Live`). A round trip on the lock connection slower
+  than that bound therefore ends the lock session; the run fails closed (T15.23) rather than
+  writing on. The statement in flight when the loss is signalled is cancelled client-side; on
+  MySQL a DDL statement may still complete server-side (its implicit commit cannot be undone).
 - Redis wipe is `FLUSHDB` on the logical database.
 
 ## T16. Data migrations
