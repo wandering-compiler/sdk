@@ -130,8 +130,10 @@ conformance-py:
 NODE_IMAGE ?= node:24
 TS_CONF_IMAGE ?= w17-sdk-ts-conformance:dev
 TS_CONF_PREFIX ?= w17-sdk-ts-conformance
+# testdata/ (the shared i18n fixtures) is mounted read-only beside it.
 NODE_RUN = docker run --rm -u "$$(id -u):$$(id -g)" -e HOME=/tmp -e npm_config_update_notifier=false \
-	-v "$(CURDIR)/ts/business:/w" -w /w $(NODE_IMAGE)
+	-v "$(CURDIR)/ts/business:/w" -v "$(CURDIR)/testdata:/sdk-testdata:ro" -e W17_SDK_TESTDATA=/sdk-testdata \
+	-w /w $(NODE_IMAGE)
 
 .PHONY: test-ts-business ts-descriptors check-ts-descriptors conformance-ts-descriptors check-conformance-ts-descriptors conformance-ts
 test-ts-business:

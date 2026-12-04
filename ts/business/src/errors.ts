@@ -8,8 +8,11 @@
  * a `google.rpc.Status` in `grpc-status-details-bin` with the detail packed as
  * `type.googleapis.com/w17.ErrorDetail`.
  *
- * The message is the author's own text: translation catalogs are not part of
- * the first version of the non-Go SDKs.
+ * The sentence is a msgid: the English source text, with `{placeholder}`
+ * holes {@link forUserWith} fills. The detail carries it as `msgid` (and the
+ * values as `params`); its `message` is translated for the caller (the
+ * request's `w17-language`) against the project's catalogs when the error
+ * leaves the handler — see `t` in ./i18n.ts.
  *
  * How the runtime answers an error a handler throws:
  *
@@ -26,6 +29,7 @@ import { status as grpcStatus } from "@grpc/grpc-js";
 import { create, fromBinary, toBinary, type Message } from "@bufbuild/protobuf";
 import { BinaryReader, BinaryWriter, WireType } from "@bufbuild/protobuf/wire";
 import { type AnyMessage, getDefaultPool } from "./descriptors.js";
+import { substitute } from "./i18n.js";
 
 /** gRPC status codes (grpc-js's enum). */
 export const Status = grpcStatus;
@@ -126,8 +130,14 @@ export class StatusError extends Error {
   }
 }
 
-/** The `w17.ErrorDetail` (`code`, `message`, `field`) of `forUser`. */
-export function ErrorDetail(init: { code?: string; message?: string; field?: string }): AnyMessage {
+/** The `w17.ErrorDetail` (`code`, `message`, `field`, `msgid`, `params`) of `forUser`. */
+export function ErrorDetail(init: {
+  code?: string;
+  message?: string;
+  field?: string;
+  msgid?: string;
+  params?: Record<string, string>;
+}): AnyMessage {
   return create(getDefaultPool().schema("w17.ErrorDetail"), init) as AnyMessage;
 }
 
@@ -167,7 +177,9 @@ function toStatus(code: Status | number | string): Status {
  *                   "This subscription is not active.");
  *
  * `detailCode` is what a client dispatches on, `message` the sentence it
- * shows, `field` the request field it is about ("" for none). `dev` is the
+ * shows — a msgid, translated for the caller when the error leaves the
+ * handler (write it as a constant, so `w17-business extract` finds it) —
+ * and `field` the request field it is about ("" for none). `dev` is the
  * operator's copy for logs and Sentry; it defaults to `message`.
  */
 export function forUser(
@@ -177,8 +189,32 @@ export function forUser(
   field = "",
   dev?: string,
 ): UserError {
+  return forUserWith(code, detailCode, message, {}, field, dev);
+}
+
+/**
+ * {@link forUser} for a sentence that has to name a value: the msgid keeps
+ * `{placeholder}` holes and `params` the values, substituted after
+ * translation. A value written into the msgid instead would make a new msgid
+ * for every value, which no catalog can hold.
+ *
+ *     throw forUserWith(Status.FAILED_PRECONDITION, "PERIOD_LOCKED",
+ *                       "Period {period} is already locked.", { period });
+ */
+export function forUserWith(
+  code: Status | number | string,
+  detailCode: string,
+  msgid: string,
+  params: Readonly<Record<string, string>>,
+  field = "",
+  dev?: string,
+): UserError {
   const st = toStatus(code);
-  return new UserError(st, dev ?? message, ErrorDetail({ code: detailCode, message, field }));
+  return new UserError(
+    st,
+    dev ?? msgid,
+    ErrorDetail({ code: detailCode, message: substitute(msgid, params), field, msgid, params: { ...params } }),
+  );
 }
 
 /** The `w17.ErrorDetail` an error carries, or undefined. */

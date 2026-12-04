@@ -1,5 +1,5 @@
 /**
- * `w17-business serve|health [--manifest PATH]` (`node dist/main.js ...`).
+ * `w17-business serve|health|extract [...]` (`node dist/main.js ...`).
  *
  * - `serve` (also the default with no command) boots and serves the tier —
  *   what the container image runs.
@@ -8,6 +8,10 @@
  *   HEALTHCHECK, as Go's `<binary> health`. Exit 0 when it answered, 1
  *   naming it otherwise. The address comes from the same environment the
  *   server reads.
+ * - `extract --root DIR [PATH...]` writes the `w17-i18n-extract/1` catalog of
+ *   the sentences the handlers under PATHs (default DIR) raise, to stdout;
+ *   each non-constant sentence is a `path:line: …` warning on stderr (still
+ *   exit 0). Runs on the developer's machine; see extract.ts.
  */
 
 import { ManifestError, load } from "./manifest.js";
@@ -83,7 +87,7 @@ export async function runHealth(manifest: string | undefined, timeoutMs: number,
   return 0;
 }
 
-const USAGE = `usage: w17-business [serve|health] [options]
+const USAGE = `usage: w17-business [serve|health|extract] [options]
 
   serve     boot and serve the tier (default)
             --manifest PATH       w17-business.json (default $W17_BUSINESS_MANIFEST, else ./w17-business.json)
@@ -92,16 +96,22 @@ const USAGE = `usage: w17-business [serve|health] [options]
   health    probe this tier's listener (a container HEALTHCHECK)
             --manifest PATH
             --timeout DURATION    bound on the whole probe (default 3s)
+  extract   print the translation catalog (w17-i18n-extract/1) of the
+            sentences the handlers raise; warnings on stderr
+            --root DIR            locations are relative to it (required)
+            PATH...               files or directories to read (default DIR)
 `;
 
 interface Args {
   cmd: string;
   flags: Map<string, string>;
+  rest: string[];
 }
 
 function parseArgs(argv: readonly string[]): Args {
   const flags = new Map<string, string>();
   let cmd = "";
+  const rest: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
     if (a === "-h" || a === "--help") {
@@ -117,16 +127,19 @@ function parseArgs(argv: readonly string[]): Args {
       }
     } else if (!cmd) {
       cmd = a;
+    } else if (cmd === "extract") {
+      rest.push(a);
     } else {
       throw new RangeError(`unexpected argument ${JSON.stringify(a)}`);
     }
   }
-  return { cmd: cmd || "serve", flags };
+  return { cmd: cmd || "serve", flags, rest };
 }
 
 const ALLOWED: Record<string, readonly string[]> = {
   serve: ["manifest", "project-root"],
   health: ["manifest", "timeout"],
+  extract: ["root"],
 };
 
 export async function main(argv: readonly string[]): Promise<number> {
@@ -150,6 +163,21 @@ export async function main(argv: readonly string[]): Promise<number> {
     if (!allowed.includes(k)) {
       console.error(`w17-business ${args.cmd}: unknown flag --${k}\n${USAGE}`);
       return 2;
+    }
+  }
+  if (args.cmd === "extract") {
+    const root = args.flags.get("root");
+    if (!root) {
+      console.error(`w17-business extract: --root is required\n${USAGE}`);
+      return 2;
+    }
+    // Loaded here only: the typescript parser is no part of serving.
+    const { runExtract } = await import("./extract.js");
+    try {
+      return runExtract(root, args.rest, (s) => process.stdout.write(s), (s) => process.stderr.write(s));
+    } catch (e) {
+      console.error(`w17-business extract: ${(e as Error).message}`);
+      return 1;
     }
   }
   try {

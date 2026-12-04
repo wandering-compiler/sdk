@@ -202,6 +202,52 @@ export class ExportService {
   the principal, trace context, labels and deadline relayed as on a storage
   call, and never `w17-tx-id`, `w17-conn-id` or `x-w17-paging-*`.
 
+## Translations
+
+A sentence for a person is a **msgid**: the English source text, with
+`{placeholder}` holes for values. Write it as a constant, so the extractor
+finds it:
+
+```ts
+import { Status, forUser, forUserWith, t } from "@w17/business";
+
+throw forUser(Status.FAILED_PRECONDITION, "SUBSCRIPTION_INACTIVE", "This subscription is not active.");
+throw forUserWith(Status.FAILED_PRECONDITION, "PERIOD_LOCKED", "Period {period} is already locked.", { period });
+const label = t(ctx, "Monthly plan");
+```
+
+The `w17.ErrorDetail` carries `msgid` and `params`; its `message` is
+translated when the error leaves your handler, for the caller's language — the
+last `w17-language` value of the request (a tag such as `cs`, or an
+Accept-Language list). `t` does the same for any string. A catalog that lacks
+the sentence falls back to the default language's (`en`), then to the msgid;
+`{name}` placeholders are then filled in one pass (a name with no value stays
+as written). Never write a value into the msgid: each value would be a new
+sentence no catalog holds.
+
+The catalogs are gettext `.po` files, one per language, named by its tag
+(`cs.po`, `pt_BR.po`, which serves `pt-BR`). At boot the runtime loads every
+`*.po` under the directory `<env_prefix>_I18N_DIR` names (relative to the
+project root); without it every sentence renders as its msgid. A catalog
+problem is logged and the rest keeps serving. Fuzzy, untranslated, `msgctxt`
+and plural entries are not served.
+
+The sentences come from your code, read on your machine:
+
+```
+npx w17-business extract --root . src/ > i18n-extract.json
+```
+
+writes the `w17-i18n-extract/1` catalog (each sentence and its `path:line`
+locations, relative to `--root`) that sdk/go's extractor writes for a Go
+project. It reads the msgid of every `forUser`, `forUserWith` and `t` imported
+from `@w17/business` (by name, renamed, or through `import * as w`) when it is
+a string literal, a template literal without `${}`, a `+` of those, or a
+top-level `const` in a `.ts` file of the same directory. A `forUser` /
+`forUserWith` sentence that is not a constant is a `path:line:` warning on
+stderr (the exit status stays 0). Test files (`*.test.ts`, `*.spec.ts`) and
+`.d.ts` files are skipped.
+
 ## API
 
 | | |
@@ -213,7 +259,8 @@ export class ExportService {
 | `distx.run(ctx, client, req, fn)`, `distx.begin(ctx, client, req)` → `TxHandle.commit/rollback` | transactions; nested ones join |
 | `distx.RollbackOnlyError`, `NestedMismatchError`, `HandleFinishedError`, `CommitOutcomeUnknownError` | Go's four transaction errors |
 | `onCommit(ctx, fn)` | run after the root commit, never on rollback, at once outside a transaction |
-| `forUser(code, detailCode, message, field = "", dev?)` | a status with a `w17.ErrorDetail` (`Status.FAILED_PRECONDITION`, …) |
+| `forUser(code, detailCode, msgid, field = "", dev?)`, `forUserWith(code, detailCode, msgid, params, field = "", dev?)` | a status with a `w17.ErrorDetail` (`Status.FAILED_PRECONDITION`, …), its sentence translated for the caller (above) |
+| `t(ctx, msgid, params?)`, `i18n.*` | a sentence in the caller's language (above) |
 | `Config.str / int / bigint / bool / secret` | the manifest's keys; `Secret` prints `***` |
 | `Clients.service(name)`, `Clients.distributedTransaction()` | storage clients (retry on UNAVAILABLE, keepalive, internal TLS) |
 | `Clients.egress(name)`, `Clients.store(connection)` → `FileStore.put / open / read / stat / delete` | the companion's egress clients and file stores (above) |
