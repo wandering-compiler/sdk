@@ -3,7 +3,6 @@ package eventbus
 import (
 	"context"
 	"errors"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -20,7 +19,6 @@ type legacyHook struct {
 	failLegacy  bool   // every command on the legacy key fails
 	hangZAddKey bool   // a ZADD to the current key waits out its context
 	afterZRem   func() // runs after a ZREM of the legacy key returns
-	mu          sync.Mutex
 }
 
 func (h *legacyHook) DialHook(next goredis.DialHook) goredis.DialHook { return next }
