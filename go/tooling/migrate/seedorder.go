@@ -11,7 +11,8 @@ type SeedTx interface {
 }
 
 // ExecSeedFiles runs a seed's statements inside tx, a fixture at a time, in
-// an order the foreign keys accept.
+// an order the foreign keys accept. A rendered identity-sequence sync runs in
+// its guarded form (SeedStatementSQL).
 //
 // The renderer orders rows by foreign key WITHIN a fixture, never between
 // fixtures, and a seed is the fixtures of a domain in name order — so a row
@@ -44,7 +45,10 @@ func ExecSeedFiles(ctx context.Context, tx SeedTx, stmts []SeedStmt, deferrable 
 	}
 	run := func(f fixture) error {
 		for j, st := range f.stmts {
-			if err := tx.Exec(ctx, st.SQL, st.Args...); err != nil {
+			// A rendered identity-sequence sync runs guarded: it never
+			// lowers a sequence below an id a concurrent session holds
+			// (SeedStatementSQL).
+			if err := tx.Exec(ctx, SeedStatementSQL(st.SQL), st.Args...); err != nil {
 				where := fmt.Sprintf("statement %d of %d", f.first+j+1, len(stmts))
 				if f.file != "" {
 					where = "fixture " + f.file + ", " + where

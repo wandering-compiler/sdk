@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"strings"
 
+	"github.com/wandering-compiler/sdk/go/lib/dbsession"
 	"github.com/wandering-compiler/sdk/go/tooling/migrate"
 )
 
@@ -65,17 +66,40 @@ func NewSnapshotter(dsn string) (*Snapshotter, error) {
 // keyword/value, or a URL with no password) is passed through
 // unchanged with the inherited environment (env == nil → exec
 // inherits os.Environ()).
+//
+// The child also gets w17's sslmode default (PGSSLMODE=require) when neither
+// the DSN nor the environment names one — the default every pgx connection
+// w17 opens has. libpq's own default is `prefer`, which goes plaintext to a
+// server that offers no TLS, so a dump of a remote database could travel in
+// clear while every other connection to it refused to. Only sslmode: libpq
+// refuses the session parameters ApplyPGDSNParams pins (search_path, …) in a
+// connection string.
 func (s *Snapshotter) conn() (dbname string, env []string) {
-	u, err := url.Parse(s.dsn)
-	if err != nil || u.User == nil {
-		return s.dsn, nil
+	dbname = s.dsn
+	if u, err := url.Parse(s.dsn); err == nil && u.User != nil {
+		if pw, ok := u.User.Password(); ok {
+			u.User = url.User(u.User.Username())
+			dbname = u.String()
+			env = append(os.Environ(), "PGPASSWORD="+pw)
+		}
 	}
-	pw, ok := u.User.Password()
-	if !ok {
-		return s.dsn, nil
+	if mode := dbsession.PGDefaultSSLMode(s.dsn); mode != "" {
+		if env == nil {
+			env = os.Environ()
+		}
+		env = append(env, "PGSSLMODE="+mode)
 	}
-	u.User = url.User(u.User.Username())
-	return u.String(), append(os.Environ(), "PGPASSWORD="+pw)
+	return dbname, env
+}
+
+// sslHint says how to reach a server without TLS when the client refused it
+// under w17's default (the DSN and PGSSLMODE named no sslmode).
+func (s *Snapshotter) sslHint(stderr string) string {
+	if !strings.Contains(stderr, "SSL was required") || dbsession.PGDefaultSSLMode(s.dsn) == "" {
+		return ""
+	}
+	return " — the DSN names no sslmode, and w17 connects to PostgreSQL with sslmode=require unless told otherwise; " +
+		"for a server without TLS (a local or compose one) add sslmode=disable to the DSN, or set PGSSLMODE=disable"
 }
 
 // Dump streams a plain-SQL `pg_dump --clean --if-exists` of the whole
@@ -98,7 +122,7 @@ func (s *Snapshotter) Dump(ctx context.Context, w io.Writer) error {
 	cmd.Stdout = w
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("postgres Dump (%s): %w: %s", s.dumpBin, err, stderr.String())
+		return fmt.Errorf("postgres Dump (%s): %w: %s%s", s.dumpBin, err, stderr.String(), s.sslHint(stderr.String()))
 	}
 	return nil
 }
@@ -123,7 +147,7 @@ func (s *Snapshotter) Restore(ctx context.Context, r io.Reader) error {
 	cmd.Stdin = io.MultiReader(strings.NewReader(migrate.RestorePreambleSQLPostgres), r)
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("postgres Restore (%s): %w: %s", s.restoreBin, err, stderr.String())
+		return fmt.Errorf("postgres Restore (%s): %w: %s%s", s.restoreBin, err, stderr.String(), s.sslHint(stderr.String()))
 	}
 	return nil
 }
@@ -147,7 +171,7 @@ func (s *Snapshotter) StoreObjects(ctx context.Context) ([]string, error) {
 	cmd.Stdout = &out
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("postgres StoreObjects (%s): %w: %s", s.restoreBin, err, stderr.String())
+		return nil, fmt.Errorf("postgres StoreObjects (%s): %w: %s%s", s.restoreBin, err, stderr.String(), s.sslHint(stderr.String()))
 	}
 	return ParseObjectLines(out.String()), nil
 }

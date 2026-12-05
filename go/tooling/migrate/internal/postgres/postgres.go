@@ -778,6 +778,18 @@ func (a *Applier) Fingerprint(ctx context.Context) (string, error) {
 // The statements arrive parameterized ($1..$N with args alongside) and are
 // executed that way. Nothing here builds SQL, so a fixture value carrying a
 // quote is a value rather than syntax.
+// seedLockTimeout bounds how long one statement of a seed waits for a lock
+// another session holds (lock_timeout, transaction-local).
+//
+// A seed upserts and prunes rows a running application may hold. Behind a
+// transaction that never ends — an idle-in-transaction leak holding one of
+// those rows — the seed waited for that transaction's lifetime, holding every
+// row it had already written, while the deploy step that waits on it (the
+// compose one-shot seed, the swarm and Azure seed jobs) never finished. A
+// healthy application holds a row for milliseconds, so a wait this long is
+// the leak, and failing names it (SQLSTATE 55P03) instead of hanging.
+var seedLockTimeout = 30 * time.Second
+
 func (a *Applier) ExecSeed(ctx context.Context, stmts []migrate.SeedStmt) error {
 	if len(stmts) == 0 {
 		return nil
@@ -787,6 +799,9 @@ func (a *Applier) ExecSeed(ctx context.Context, stmts []migrate.SeedStmt) error 
 		return fmt.Errorf("postgres seed: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, fmt.Sprintf("SET LOCAL lock_timeout = %d", seedLockTimeout.Milliseconds())); err != nil {
+		return fmt.Errorf("postgres seed: bound the lock wait: %w", err)
+	}
 	// A fixture at a time, retrying one whose rows reference another
 	// fixture's applied after it (migrate.ExecSeedFiles).
 	if err := migrate.ExecSeedFiles(ctx, seedTx{tx}, stmts, IsForeignKeyViolation); err != nil {

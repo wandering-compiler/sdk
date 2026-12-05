@@ -117,7 +117,7 @@ refuses unknown bare words so that a mistyped verb never starts the server.
 | `--lock-wait D` | 5m (`migrate.DefaultLockWait`) | how long `apply` and `rollback` wait for another run's run lock; `0` fails at once |
 | `--allow-no-dsn` | — | `fixtures apply` only; on `apply`, `status`, `rollback` and `fetch` refused with a message naming `fixtures apply` |
 | DSN | `W17_TARGET_<CONN>` (connection name upper-cased, `-` → `_`) | no flag accepts a DSN or a token |
-| `--timeout D` | 30m | `apply` and `rollback`: deadline of the whole run; `0` = no deadline. A run it stops is stopped mid-migration (Postgres rolls the body back and resumes a skirt from its cursor; MySQL may stop mid-DDL), so a migration known to run long needs a longer `--timeout`, not a retry |
+| `--timeout D` | 30m (`fixtures apply`: 10m, see T6) | `apply` and `rollback`: deadline of the whole run; `0` = no deadline. A run it stops is stopped mid-migration (Postgres rolls the body back and resumes a skirt from its cursor; MySQL may stop mid-DDL), so a migration known to run long needs a longer `--timeout`, not a retry |
 | A flag the verb does not read | — | refused, naming the verbs that read it (`status --fake`, `apply --to`, `apply --domain`, …) |
 
 **Guarantees.**
@@ -230,7 +230,7 @@ prints that half. `W17_DPOP_KEY` and `W17_CONSOLE_DPOP_ORIGIN` mean what they me
 | T4.6 | An in-memory fetch (`--fetch`) MUST apply the same segment rule to connection names and ids as a fetch to disk. | `TestWriteMigration_RefusesPathShapedNames` |
 | T4.5 | A fetched set MUST contain only the requested connections, and a duplicate `(connection, id)` MUST be refused. | `TestFetch_KeepsOnlyRequestedConnections`, `TestFetch_RefusesADuplicateMigration`, `TestMigrationSetFS_RefusesADuplicate` |
 | T4.9 | `apply --fetch`, `status --fetch` and `migrate fetch` (for connections whose DSN it holds) MUST send each readable pinned database's applied head with its database id; the id MUST NOT depend on credentials or query parameters; an unreadable database MUST be skipped, not fail the fetch; an empty head without an id MUST NOT be sent; a fetch without a DSN MUST send no head and still write the artefacts. | `TestAppliedHeads_ReportsWhatEachDatabaseApplied`, `TestAppliedHeads_AnEmptyHeadWithoutAnIdIsNotSent`, `TestDatabaseID_IsTheLocationWithoutCredentials`, `TestFetch_SendsTheAppliedHeadsAndReturnsWhatWasReplaced`, `TestFetchThenApply_RefusesAHeadTheConsoleReplaced`, `TestFetch_WithoutADSNReportsNoHeadAndStillWrites` |
-| T4.10 | `migrate fetch` MUST write the console's replaced list to `w17-replaced.json` beside the connection directories, recording every fetched connection (with no entries when nothing on it was replaced) and keeping the entries of connections it did not fetch, so a later `apply --migrations` refuses a replaced head exactly as `apply --fetch` does. | `TestFetchThenApply_RefusesAHeadTheConsoleReplaced`, `TestWriteReplaced_KeepsOtherConnectionsAndRecordsEmptyOnes` |
+| T4.10 | `migrate fetch` MUST write the console's replaced list to `w17-replaced.json` beside the connection directories, recording every fetched connection (with no entries when nothing on it was replaced) and keeping the entries of connections it did not fetch, so a later `apply --migrations` refuses a replaced head exactly as `apply --fetch` does. The list MUST be written before the first artefact (an interrupted fetch never leaves artefacts without it), and every file the package writes for a deploy to read back MUST go aside, synced and renamed (`writeFileWhole`). | `TestFetchThenApply_RefusesAHeadTheConsoleReplaced`, `TestWriteReplaced_KeepsOtherConnectionsAndRecordsEmptyOnes`, `TestRunFetch_WritesTheReplacedListBeforeTheFirstArtefact`, `TestArtefactWrites_GoThroughWriteFileWhole` |
 | T4.11 | Every artefact `migrate fetch` writes (migrations, fixture seeds, the render manifest, the current-schema file) MUST replace the old file whole — written aside in its directory, synced, renamed over it — so a reader of a shared volume never sees a truncated one. | `TestWriteMigration_ReplacesTheArtefactWhole` |
 
 **Deliberate limits.**
@@ -308,6 +308,7 @@ connections (`Options.Connections`), and a migration belongs to exactly one conn
 | `--dry-run` | off | — |
 | `--allow-stale` | off | accepts a render older than its fixture |
 | `--allow-no-dsn` | off | accepts a run with no DSN anywhere; accepted by `fixtures apply` only (T2.10) |
+| `--timeout D` | `W17_SEED_TIMEOUT`, else 10m | deadline of the whole seed; `0` = no deadline. Without the flag the binary reads `W17_SEED_TIMEOUT` (a Go duration, `0` = none; anything else is refused before seeding) — for a pipeline step that runs the seed with a fixed command line. It reaches the binary only through that step's environment. On Postgres each statement also waits at most 30 s for a lock another session holds (`lock_timeout`, SQLSTATE 55P03), so a seed behind an application transaction that never ends fails instead of holding the deploy step |
 
 **Guarantees.**
 
@@ -324,6 +325,7 @@ connections (`Options.Connections`), and a migration belongs to exactly one conn
 | T6.9 | With `Options.Domains` set, a run with no `--domain` MUST seed only those domains' fixtures, from disk and over `--fetch` (filtered client-side as well as asked of the console); a `--domain` outside them MUST be refused before any store is opened. | `TestFixturesApply_DefaultsToTheBinarysOwnDomain`, `TestFixturesApply_AForeignDomainIsRefused`, `TestFixturesApply_FetchSeedsOnlyTheOwnDomain`, `TestFixturesApply_DryRunListsOnlyTheOwnDomain`, `TestFixturesApply_EachBinarySeedsOnlyItsOwnStore_Live` |
 | T6.10 | A seed whose render names a connection the binary does not serve MUST NOT reach its store: refused when the scope was chosen, skipped with a note when every domain is in scope. A rendered connection the binary serves with a store that cannot seed MUST NOT be the target (ignored with a note); an explicit `--connection` MUST win over the rendered name with a note; seeds on two seedable owned connections MUST be refused. | `TestFixturesApply_AnOwnDomainSeedOnAForeignStoreIsRefused`, `TestFixturesApply_UnknownIdentitySkipsOtherStoresByTheRenderedConnection`, `TestFixturesApply_AnUnseedableRenderedStoreDoesNotWin`, `TestFixturesApply_AnUnseedableRenderedStoreWithoutADSNDoesNotWin`, `TestFixturesApply_ConnectionFlagOverridesTheRenderedStoreWithANote`, `TestFixturesApply_SeedsOnTwoOwnedStoresAskForADomain` |
 | T6.11 | A rendered seed MUST carry its connection through write and load; one with none MUST write the same bytes as before the field. | `TestFixtureSeed_ConnectionRoundTrips` |
+| T6.12 | A seed MUST run under a deadline (`--timeout`, else `W17_SEED_TIMEOUT`, else 10m; `0` = none; an unparsable variable refused before seeding), and a Postgres seed MUST NOT wait longer than its lock timeout for a row another session holds locked; once the holder ends, the same seed MUST apply. | `TestFixturesApply_RunDeadlineIsTheOperators`, `TestFixturesApply_HasADefaultDeadline`, `TestFixturesApply_TimeoutZeroIsNoDeadline`, `TestFixturesApply_DeadlineFromTheEnvironment`, `TestFixturesApply_TimeoutFlagBeatsTheEnvironment`, `TestFixturesApply_EnvironmentZeroIsNoDeadline`, `TestFixturesApply_UnparsableEnvironmentTimeoutIsRefused`, `TestPG_ExecSeed_DoesNotWaitForeverBehindARowLock_Live` |
 
 **Deliberate limits.**
 - Groups are a naming convention, not a safety gate; nothing refuses seeding a production store.
@@ -468,7 +470,7 @@ console returned with a `--fetch`; when it is nil, Plan reads the list the migra
 | T11.2 | A missing extension MUST be refused before anything is written, also behind a decorator. | `TestPreflightExtensions_RefusesBeforeAnythingIsWritten`, `TestPreflightExtensions_SurvivesADecorator` |
 | T11.3 | Schema names MUST be quoted with embedded quotes doubled. | `TestSchemaPrepSQL_QuotesEachName` |
 | T11.4 | Work applied by a concurrent run while this one queued MUST be skipped. | `TestApply_SkipsWhatAnotherRunAppliedWhileWeQueued` |
-| T11.5 | A head that moved backward under the lock MUST be refused. | `TestApply_RefusesWhenTheHeadMovedBACKWARD` |
+| T11.5 | A head that moved backward under the lock MUST be refused, before anything is written — the namespaces schema prep would create included; the head is read once per connection as soon as the locks are held. | `TestApply_RefusesWhenTheHeadMovedBACKWARD`, `TestRun_ARunRefusedForABackwardHeadCreatesNoSchema`, `TestRun_AnUnmovedHeadStillPreparesItsSchema` |
 | T11.6 | A second run against a store whose run lock another run holds MUST wait for it for at most `--lock-wait` (`Config.LockWait`, default 5 m, T15.15) and then abort naming the wait; with `--lock-wait 0` (`LockWait` < 0) it MUST fail at once with "run-lock held", never wait. | `TestRun_LockHeldAbortsFailFast`, `TestRun_WaitsForAHeldLockAndApplies`, `TestRun_LockWaitIsBounded` |
 | T11.7 | On Postgres, a migration whose in-transaction half committed but whose post-transaction half did not MUST resume only the post-transaction half. | `TestRun_ResumesPendingSkirt`, `TestPreFingerprint_DoesNotWedgeAResume` |
 | T11.8 | A migration MUST NOT be applied twice within one run. | `TestRun_RefusesAConnectionListedTwice`, `TestApply_SkipsWhatAnotherRunAppliedWhileWeQueued` |
@@ -606,6 +608,7 @@ manual remedy. SQLite and NATS have no checked run lock.
 | T15.20 | A Postgres rollback MUST hold the post-transaction advisory lock across `down_pre_tx` and `down_sql`. | `TestRollback_WaitsForTheSkirtLock_Live` |
 | T15.21 | A resume that starts at a `CREATE [UNIQUE] INDEX CONCURRENTLY` whose cursor was not recorded MUST NOT fail "already exists": a valid index of that name is recorded done and skipped, an invalid one is dropped and built again. An unqualified index name is looked up in the schema of the table it is built `ON`, where Postgres puts it. | `TestApplier_ResumeAtAFinishedUnpairedConcurrentBuild_Live`, `TestApplier_ResumeAtAFailedUnpairedConcurrentBuild_Live`, `…_SchemaQualified_Live` of both |
 | T15.22 | SQLite: a body MUST wait for another writer's open transaction (busy timeout) rather than fail at once. | `TestApply_WaitsForAnotherWritersTransaction` |
+| T15.23 | A run lock that knows it is lost while a body runs (`migrate.LossSignalingRunLock`; the MySQL lock, whose session a beat past its bound closes while the body writes on the pool) MUST end the body in flight: apply and rollback run everything written under their locks on a context that ends when `Lost()` closes, the run fails with `ErrLockLost`, and nothing after the cancelled statement starts. The MySQL lock MUST signal the loss by the time another applier can hold the lock, and a healthy lock or a clean release MUST NOT. | `TestRun_ALockThatSignalsLossCancelsTheBodyInFlight`, `TestRun_ALockThatNeverSignalsLossAppliesEverything`, `TestRunLock_ALostBeatStopsTheBody_Live`, `TestRunLock_AHealthyLockNeverSignalsLoss_Live` |
 
 **Deliberate limits.**
 - NATS accepts only the `nats://` scheme, without credentials in the DSN.
@@ -616,11 +619,22 @@ manual remedy. SQLite and NATS have no checked run lock.
   setting does not exist before 12). An older server gets only the three `tcp_keepalives_*`
   settings: a holder that dropped off the network still loses the lock within about a minute,
   but data the server sent into a dead link waits out the OS retransmission timeout there.
+- The Postgres lock session's keepalive settings make the server probe the peer IT sees. "Within
+  about a minute" is the direct-connection population. Through a session-mode pooler or proxy
+  (PgBouncer `pool_mode=session`, RDS Proxy, a cloud SQL connector) that peer is the pooler, which
+  holds its server connection — and the lock — until its own client-side timeouts notice the
+  migrator is gone (PgBouncer's defaults leave that to the OS keepalive, about two hours). Set the
+  pooler's client-side keepalive or idle timeout, or connect the migrator directly; `Check`'s
+  refusal for a transaction-mode pooler says so. The same bound limits how long a body the client
+  abandoned at its deadline over a partitioned link runs on server-side.
 - A MySQL run-lock heartbeat is bounded at 5 s, inside the 10 s release bound. A `RELEASE_LOCK`
   that fails because a beat started after the run's last write gave up (closing the session) is
   a warning, not a lost lock; a beat that failed while the run was writing still loses it
   (`TestRunLock_AHungBeatAtReleaseIsBoundedAndNotALoss_Live`,
-  `TestRunLock_ABeatThatGaveUpMidRunIsALoss_Live`).
+  `TestRunLock_ABeatThatGaveUpMidRunIsALoss_Live`). A round trip on the lock connection slower
+  than that bound therefore ends the lock session; the run fails closed (T15.23) rather than
+  writing on. The statement in flight when the loss is signalled is cancelled client-side; on
+  MySQL a DDL statement may still complete server-side (its implicit commit cannot be undone).
 - Redis wipe is `FLUSHDB` on the logical database.
 
 ## T16. Data migrations
@@ -689,6 +703,7 @@ foreign-key closure, digested by the console) differs from what it was rendered 
 | T17.2 | Schema and extension names MUST be quoted with embedded quotes escaped. | `TestDevApplySQL_QuotesSchemaAndExtensionNames`, `TestPGQuoteIdent`, `TestExtensionPreflightSQL_TagAvoidsTheNames` |
 | T17.3 | Statement rewriting MUST NOT alter text inside dollar-quoted bodies and MUST recognise `COMMIT` in any case. | `TestDevApplySQL_IgnoresACommitInsideADollarQuotedBody`, `TestDevApplySQL_RecognisesCommitInAnyCase`, `TestStripConcurrently_LeavesDollarQuotedBodiesAlone`, `TestScanSQL_OpaqueForms`, `TestSplitStatements_QuotedIdentifiersAndEscapeStrings` |
 | T17.4 | Postgres and MySQL snapshot tools MUST receive a URL DSN's password through the environment, not argv. | `TestSnapshotter_ConnFlagsAndChildEnv` |
+| T17.4a | The Postgres snapshot tools (`pg_dump`, `psql`) MUST connect with `sslmode=require` when neither the DSN nor `PGSSLMODE` names an sslmode — the default every pgx connection gets — and MUST keep the operator's choice. | `TestSnapshotter_ConnCarriesTheSSLModeDefault`, `TestSnapshotter_ConnKeepsTheOperatorsSSLMode` |
 | T17.5 | A missing fixture source root MUST read as "cannot tell", not stale. | `TestStaleRenders_CannotTellIsNotStale` |
 | T17.6 | A seed whose recorded schema differs from the current one MUST be stale and name what changed, with or without the authoring tree beside it; an unchanged schema MUST be fresh. | `TestStaleRenders_AnFKAddedAfterTheRenderIsStale`, `TestStaleRenders_AnUnchangedSchemaIsFresh`, `TestStaleRenders_NamesEverySchemaChange`, `TestStaleRenders_TheSchemaAxisWorksWithoutTheAuthoringTree` |
 | T17.7 | A render that recorded no schema MUST be stale against a known current schema and MUST NOT be stale without one. | `TestStaleRenders_AnOldManifestEntryIsStaleOnce` |

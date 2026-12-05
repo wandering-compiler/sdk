@@ -567,18 +567,36 @@ func Run(ctx context.Context, cfg Config) (err error) {
 	if err := ac.lockInOrder(ctx, pending); err != nil {
 		return err
 	}
+	// Everything below writes under the locks, so it runs on a context that
+	// ends the moment one of them is known lost (see LossSignalingRunLock).
+	// It has its own name: stopLoss cancels it when the run returns, and ctx
+	// stays the run's own context, which the release above is handed.
+	lossCtx, stopLoss := ac.untilLockLost(ctx)
+	defer stopLoss()
+	defer func() { err = withLockLoss(lossCtx, err) }()
+
+	// The head each connection is at now that its run lock is held, read
+	// BEFORE anything is written — the namespaces below included. A run
+	// refused because the head moved backward says nothing the plan decided
+	// still describes the database; it used to say so after schema prep had
+	// already created the namespaces, leaving an empty schema behind a refusal
+	// that implied nothing was written. The loop reuses these reads.
+	headAtLock, err := readHeadsUnderLock(lossCtx, ac, pending)
+	if err != nil {
+		return err
+	}
 
 	// Before ANYTHING is written: does the target hold what the schema says it
 	// needs? `required_extensions` used to be a declaration nobody read — see
 	// preflightExtensions. Refusing here leaves the database untouched;
 	// refusing later would leave it half-migrated.
-	if err := preflightExtensions(ctx, ac, pending); err != nil {
+	if err := preflightExtensions(lossCtx, ac, pending); err != nil {
 		return err
 	}
 	// The namespaces the migrations' tables are qualified with — created here,
 	// after the extension check refused nothing (so a refused run still writes
 	// nothing) and before the first migration. See prepareSchemas.
-	if err := prepareSchemas(ctx, ac, pending); err != nil {
+	if err := prepareSchemas(lossCtx, ac, pending); err != nil {
 		return err
 	}
 
@@ -614,41 +632,21 @@ func Run(ctx context.Context, cfg Config) (err error) {
 	for _, p := range pending {
 		fmt.Fprintf(out, "apply: %s :: %s\n", p.Connection, p.Migration.GetId())
 
-		applier, err := ac.get(ctx, p.Connection)
+		applier, err := ac.get(lossCtx, p.Connection)
 		if err != nil {
 			return err
 		}
 		// Before every write, not once per run: a lock lost while the
 		// previous migration ran must stop the next one from starting.
-		if err := ac.checkHeld(ctx, p.Connection); err != nil {
+		if err := ac.checkHeld(lossCtx, p.Connection); err != nil {
 			return err
 		}
 
 		head, seen := headUnderLock[p.Connection]
 		if !seen {
-			h, hErr := applier.AppliedHead(ctx)
-			if hErr != nil {
-				return fmt.Errorf("connection %s: re-read applied head under the run lock: %w", p.Connection, hErr)
-			}
-			// A head that moved BACKWARD means another run rolled back while
-			// this one queued, and nothing the plan decided still holds.
-			//
-			// The forward case is a skip — somebody applied what we were
-			// going to. The backward case cannot be skipped past, and the
-			// sharp member is a squash baseline: `Pending.Adopt` was decided
-			// at plan time from the pre-lock head ("this database already
-			// sits at a migration the baseline replaces, so record it and
-			// run no DDL"), the adopt branch skips the drift gate as well,
-			// and `adopt_sql` then writes "everything up to here is applied"
-			// onto a database that no longer holds it. Silent, permanent,
-			// and the run reports success.
-			//
-			// One refusal closes that and the ordinary case together
-			// (proven against `Run` with a fake before it was fixed).
-			if h < p.PlannedHead {
-				return fmt.Errorf("connection %s: refusing to apply %s — the applied head was %q when this run was planned and is %q now, so another run rolled back while this one waited for the lock and nothing the plan decided still describes the database; re-plan and try again",
-					p.Connection, p.Migration.GetId(), p.PlannedHead, h)
-			}
+			// Read once the lock was held, before anything was written; a
+			// head that moved backward was refused there (readHeadsUnderLock).
+			h := headAtLock[p.Connection]
 			// The half-applied refusal Plan made is asked again here, from
 			// the ledger as it is NOW, whether or not the head moved: an
 			// applier carrying another history (a rolling deploy of an older
@@ -658,7 +656,7 @@ func Run(ctx context.Context, cfg Config) (err error) {
 			// without this the replacement would be built on top of its
 			// committed DDL.
 			if pl, ok := applier.(PendingLister); ok && p.chain != nil {
-				half, pErr := pl.PendingMigrations(ctx)
+				half, pErr := pl.PendingMigrations(lossCtx)
 				if pErr != nil {
 					return fmt.Errorf("connection %s: re-read half-applied migrations under the run lock: %w", p.Connection, pErr)
 				}
@@ -714,7 +712,7 @@ func Run(ctx context.Context, cfg Config) (err error) {
 			// ledger write go in as one body, and a failed preflight aborts
 			// the rest of it, so no record follows a failed check (see
 			// applyFake).
-			if err := applyFake(ctx, applier, p, out, logger, started); err != nil {
+			if err := applyFake(lossCtx, applier, p, out, logger, started); err != nil {
 				return err
 			}
 			faked++
@@ -742,7 +740,7 @@ func Run(ctx context.Context, cfg Config) (err error) {
 				UpSql:         adoptSQL,
 				ContentSha256: p.Migration.GetContentSha256(),
 			}
-			if err := applier.Apply(ctx, adoptOnly); err != nil {
+			if err := applier.Apply(lossCtx, adoptOnly); err != nil {
 				dur := time.Since(started)
 				err = fmt.Errorf("adopt %s/%s: %w", p.Connection, p.Migration.GetId(), err)
 				logMigration(logger, "adopt", p.Connection, p.Migration, dur, err)
@@ -766,14 +764,14 @@ func Run(ctx context.Context, cfg Config) (err error) {
 		// planned against has to be the state the database is in. See
 		// pre_fingerprint.go for why this is the check that has to exist
 		// before an unattended deploy applies anything.
-		if err := checkPreFingerprint(ctx, applier, p.Migration, out); err != nil {
+		if err := checkPreFingerprint(lossCtx, applier, p.Migration, out); err != nil {
 			dur := time.Since(started)
 			logMigration(logger, "apply", p.Connection, p.Migration, dur, err)
 			captureMigrationError("apply", p.Connection, p.Migration, err)
 			return err
 		}
 		if cfg.Checks {
-			if err := runMigrationChecks(ctx, applier, p, false, out); err != nil {
+			if err := runMigrationChecks(lossCtx, applier, p, false, out); err != nil {
 				logMigration(logger, "apply", p.Connection, p.Migration, time.Since(started), err)
 				captureMigrationError("apply", p.Connection, p.Migration, err)
 				return err
@@ -783,12 +781,12 @@ func Run(ctx context.Context, cfg Config) (err error) {
 		// and the checks above can take long, and on a dialect whose lock
 		// lives on a connection of its own (MySQL) a lock session killed
 		// meanwhile would leave the body running unguarded.
-		if err := ac.checkHeld(ctx, p.Connection); err != nil {
+		if err := ac.checkHeld(lossCtx, p.Connection); err != nil {
 			logMigration(logger, "apply", p.Connection, p.Migration, time.Since(started), err)
 			captureMigrationError("apply", p.Connection, p.Migration, err)
 			return err
 		}
-		if err := applyOrResume(ctx, applier, p.Migration, out); err != nil {
+		if err := applyOrResume(lossCtx, applier, p.Migration, out); err != nil {
 			dur := time.Since(started)
 			err = fmt.Errorf("apply %s/%s: %w", p.Connection, p.Migration.GetId(), err)
 			logMigration(logger, "apply", p.Connection, p.Migration, dur, err)
@@ -1357,6 +1355,88 @@ func (c *runApplierCache) checkHeld(ctx context.Context, conn string) error {
 	return nil
 }
 
+// readHeadsUnderLock reads, once per connection and in pending order, the
+// applied head each connection is at now that its run lock is held, and
+// refuses a head that moved BACKWARD since the plan read it.
+//
+// A head that moved backward means another run rolled back while this one
+// queued, and nothing the plan decided still holds. The forward case is a
+// skip — somebody applied what we were going to (the loop handles it). The
+// backward case cannot be skipped past, and the sharp member is a squash
+// baseline: `Pending.Adopt` was decided at plan time from the pre-lock head
+// ("this database already sits at a migration the baseline replaces, so
+// record it and run no DDL"), the adopt branch skips the drift gate as well,
+// and `adopt_sql` then writes "everything up to here is applied" onto a
+// database that no longer holds it. Silent, permanent, and the run reports
+// success. One refusal closes that and the ordinary case together, and it
+// comes before anything is written, schema prep included.
+func readHeadsUnderLock(ctx context.Context, ac *runApplierCache, pending []Pending) (map[string]string, error) {
+	heads := map[string]string{}
+	for _, p := range pending {
+		if _, seen := heads[p.Connection]; seen {
+			continue
+		}
+		applier, err := ac.get(ctx, p.Connection)
+		if err != nil {
+			return nil, err
+		}
+		if err := ac.checkHeld(ctx, p.Connection); err != nil {
+			return nil, err
+		}
+		h, err := applier.AppliedHead(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("connection %s: re-read applied head under the run lock: %w", p.Connection, err)
+		}
+		if h < p.PlannedHead {
+			return nil, fmt.Errorf("connection %s: refusing to apply %s — the applied head was %q when this run was planned and is %q now, so another run rolled back while this one waited for the lock and nothing the plan decided still describes the database; re-plan and try again (nothing was written)",
+				p.Connection, p.Migration.GetId(), p.PlannedHead, h)
+		}
+		heads[p.Connection] = h
+	}
+	return heads, nil
+}
+
+// untilLockLost returns a context derived from ctx that is cancelled, with a
+// cause wrapping ErrLockLost, as soon as any run lock this cache holds closes
+// its Lost channel. stop releases the watchers and CANCELS the returned
+// context; it is safe to call once the run is over, and nothing that runs
+// after it (the locks' release) may be handed that context.
+func (c *runApplierCache) untilLockLost(ctx context.Context) (context.Context, context.CancelFunc) {
+	lctx, cancel := context.WithCancelCause(ctx)
+	conns := make([]string, 0, len(c.locks))
+	for conn := range c.locks {
+		conns = append(conns, conn)
+	}
+	sort.Strings(conns)
+	for _, conn := range conns {
+		ls, ok := c.locks[conn].(LossSignalingRunLock)
+		if !ok {
+			continue
+		}
+		go func(conn string, lost <-chan struct{}) {
+			select {
+			case <-lost:
+				cancel(fmt.Errorf("connection %s: %w: the lock session ended while this run was writing, "+
+					"so the statement in flight was cancelled and nothing after it ran", conn, ErrLockLost))
+			case <-lctx.Done():
+			}
+		}(conn, ls.Lost())
+	}
+	return lctx, func() { cancel(nil) }
+}
+
+// withLockLoss makes a run that failed because its lock was lost say so: the
+// body's own error is a cancelled context, which names nothing.
+func withLockLoss(ctx context.Context, err error) error {
+	if err == nil || errors.Is(err, ErrLockLost) {
+		return err
+	}
+	if cause := context.Cause(ctx); cause != nil && errors.Is(cause, ErrLockLost) {
+		return fmt.Errorf("%w (%w)", err, cause)
+	}
+	return err
+}
+
 // closeAll releases every held run-lock (before closing, so the lock's final
 // conditional write still has a live client) then closes every cached applier.
 //
@@ -1742,6 +1822,9 @@ func RunRollback(ctx context.Context, cfg RollbackConfig) (err error) {
 	if err := ac.lockInOrder(ctx, pending); err != nil {
 		return err
 	}
+	lossCtx, stopLoss := ac.untilLockLost(ctx)
+	defer stopLoss()
+	defer func() { err = withLockLoss(lossCtx, err) }()
 
 	logger := newLogger(out, cfg.LogFormat)
 
@@ -1760,16 +1843,16 @@ func RunRollback(ctx context.Context, cfg RollbackConfig) (err error) {
 	for _, p := range pending {
 		fmt.Fprintf(out, "rollback: %s :: %s\n", p.Connection, p.Migration.GetId())
 
-		applier, err := ac.get(ctx, p.Connection)
+		applier, err := ac.get(lossCtx, p.Connection)
 		if err != nil {
 			return err
 		}
-		if err := ac.checkHeld(ctx, p.Connection); err != nil {
+		if err := ac.checkHeld(lossCtx, p.Connection); err != nil {
 			return err
 		}
 
 		if _, seen := headUnderLock[p.Connection]; !seen {
-			h, hErr := applier.AppliedHead(ctx)
+			h, hErr := applier.AppliedHead(lossCtx)
 			if hErr != nil {
 				return fmt.Errorf("connection %s: re-read applied head under the run lock: %w", p.Connection, hErr)
 			}
@@ -1789,7 +1872,7 @@ func RunRollback(ctx context.Context, cfg RollbackConfig) (err error) {
 			// half-applied row ABOVE an unchanged head, which the plan did
 			// not see and so would not undo — the rollback would remove what
 			// that migration was built on and leave it in place.
-			if err := refuseNewHalfApplied(ctx, applier, p.Connection, h, cfg.ToMigrationID, pending); err != nil {
+			if err := refuseNewHalfApplied(lossCtx, applier, p.Connection, h, cfg.ToMigrationID, pending); err != nil {
 				return err
 			}
 		}
@@ -1803,10 +1886,10 @@ func RunRollback(ctx context.Context, cfg RollbackConfig) (err error) {
 		// so the down body executed here is anchored too.
 
 		if cfg.Checks {
-			err := runMigrationChecks(ctx, applier, p, true, out)
+			err := runMigrationChecks(lossCtx, applier, p, true, out)
 			if err == nil {
 				// as on apply: the run lock is asked again before the body
-				err = ac.checkHeld(ctx, p.Connection)
+				err = ac.checkHeld(lossCtx, p.Connection)
 			}
 			if err != nil {
 				logMigration(logger, "rollback", p.Connection, p.Migration, 0, err)
@@ -1816,7 +1899,7 @@ func RunRollback(ctx context.Context, cfg RollbackConfig) (err error) {
 		}
 
 		started := time.Now()
-		if err := applier.Rollback(ctx, p.Migration); err != nil {
+		if err := applier.Rollback(lossCtx, p.Migration); err != nil {
 			dur := time.Since(started)
 			err = fmt.Errorf("rollback %s/%s: %w", p.Connection, p.Migration.GetId(), err)
 			logMigration(logger, "rollback", p.Connection, p.Migration, dur, err)

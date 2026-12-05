@@ -14,8 +14,8 @@ import (
 )
 
 var (
-	_ migrate.RunLockCapable = (*Applier)(nil)
-	_ migrate.CheckedRunLock = (*runLock)(nil)
+	_ migrate.RunLockCapable       = (*Applier)(nil)
+	_ migrate.LossSignalingRunLock = (*runLock)(nil)
 )
 
 // runLockPrefix is what an operator sees in
@@ -167,7 +167,7 @@ func (a *Applier) AcquireRunLock(ctx context.Context) (migrate.RunLock, error) {
 	// context may be a short wait bound, and the lock outlives it), and
 	// cancelled by Release.
 	beatCtx, stop := context.WithCancel(context.WithoutCancel(ctx))
-	l := &runLock{conn: conn, name: name, stop: stop, beatDone: make(chan struct{})}
+	l := &runLock{conn: conn, name: name, stop: stop, beatDone: make(chan struct{}), lost: make(chan struct{})}
 	go l.heartbeat(beatCtx)
 	return l, nil
 }
@@ -203,12 +203,29 @@ type runLock struct {
 	// have been gone for the rest of it.
 	beatFailedAtRelease error
 	beatFailedMidRun    bool
+	// lost is closed (once, by markLost) when the lock is known to be gone
+	// while the run goes on: the orchestrator ends the body's context on it.
+	lost     chan struct{}
+	lostOnce sync.Once
 }
 
+// Lost implements migrate.LossSignalingRunLock.
+//
+// The body runs on the pool, not on the lock session, so a lock session that
+// ends mid-body (a beat past its bound — the driver closes the connection to
+// abandon it, and the server frees GET_LOCK with the session) leaves the body
+// writing while another run takes the lock. Asking Check between migrations
+// learns that after the fact; this channel says it at once, and the run fails
+// closed. Widening the beat bound instead would make Release wait that long
+// for a beat in flight; the bound stays short because a loss is no longer
+// silent.
+func (l *runLock) Lost() <-chan struct{} { return l.lost }
+
+func (l *runLock) markLost() { l.lostOnce.Do(func() { close(l.lost) }) }
+
 // heartbeat keeps the lock session from reaching its idle limit while the run
-// is alive. A failed beat is not reported here: a session that is gone has
-// lost the lock, and Check — asked before every migration — and Release say
-// so.
+// is alive. A beat that fails mid-run closes Lost at once — the session that
+// held the lock is gone — and Check and Release say so as well.
 func (l *runLock) heartbeat(ctx context.Context) {
 	defer close(l.beatDone)
 	t := time.NewTicker(lockHeartbeatEvery)
@@ -232,6 +249,7 @@ func (l *runLock) heartbeat(ctx context.Context) {
 			switch {
 			case err != nil && ctx.Err() == nil:
 				l.beatFailedMidRun = true
+				l.markLost()
 			case err != nil && !l.beatFailedMidRun:
 				l.beatFailedAtRelease = err
 			}
@@ -304,10 +322,20 @@ func (l *runLock) Check(ctx context.Context) error {
 	defer l.mu.Unlock()
 	var mine sql.NullInt64
 	err := l.conn.QueryRowContext(ctx, "SELECT IS_USED_LOCK(?) = CONNECTION_ID()", l.name).Scan(&mine)
+	if err != nil && ctx.Err() != nil {
+		// The caller's context ended (a run's deadline, a cancel): the
+		// question was never answered, which says nothing about the session.
+		// Lost stays open — a reader of it must not act on a loss that did
+		// not happen. A session the cancel did end mid-query is reported by
+		// the next beat and by Release.
+		return fmt.Errorf("mysql run lock: check %s: %w", l.name, err)
+	}
 	if err != nil {
+		l.markLost()
 		return fmt.Errorf("mysql run lock: %w: the lock session could not be asked whether it still holds %s: %w", migrate.ErrLockLost, l.name, err)
 	}
 	if !mine.Valid || mine.Int64 != 1 {
+		l.markLost()
 		return fmt.Errorf("mysql run lock: %w: %s is no longer held by this run's session", migrate.ErrLockLost, l.name)
 	}
 	return nil
