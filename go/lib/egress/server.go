@@ -65,7 +65,7 @@ func Name(svc protoreflect.ServiceDescriptor) string {
 	return string(svc.Name())
 }
 
-// Register serves svc on reg, every call an HTTP request to the upstream dsn
+// RegisterClient serves svc on reg, every call an HTTP request to the upstream dsn
 // names. client is the egress client's name, as `w17ctl client generate`
 // named it (its file's `(w17.egress_client).name`; "" reads it from there,
 // [Name]): it names the client in every error, as the domain of its
@@ -75,7 +75,7 @@ func Name(svc protoreflect.ServiceDescriptor) string {
 //
 // The generated egress package (`w17/stubs/egress`) calls it; package mail's
 // Register takes the same arguments.
-func Register(reg grpc.ServiceRegistrar, svc protoreflect.ServiceDescriptor, client string, dsn *DSN, opts ...Option) error {
+func RegisterClient(reg grpc.ServiceRegistrar, svc protoreflect.ServiceDescriptor, client string, dsn *DSN, opts ...Option) error {
 	var o options
 	for _, opt := range opts {
 		opt(&o)
@@ -85,7 +85,7 @@ func Register(reg grpc.ServiceRegistrar, svc protoreflect.ServiceDescriptor, cli
 		return fmt.Errorf("egress client %s: %w", client, err)
 	}
 	if IsMail(svc) {
-		return fmt.Errorf("egress client %s is a mail client: its DSN is a mail one — RegisterFromEnv, or mail.Register", client)
+		return fmt.Errorf("egress client %s is a mail client: its DSN is a mail one — RegisterClientFromEnv, or mail.Register", client)
 	}
 	if err := matchesClient(svc, dsn); err != nil {
 		return fmt.Errorf("egress client %s: %w", client, err)
@@ -117,11 +117,11 @@ func IsMail(svc protoreflect.ServiceDescriptor) bool {
 	return c != nil && wire.Kind(c) == w17pb.EgressKind_EGRESS_KIND_MAIL
 }
 
-// RegisterUnconfigured serves svc refusing every call with
+// RegisterClientUnconfigured serves svc refusing every call with
 // FAILED_PRECONDITION naming env: a bundle whose environment carries no DSN
 // for the client still links its callers, and a call is how they learn.
 // client is [Register]'s.
-func RegisterUnconfigured(reg grpc.ServiceRegistrar, svc protoreflect.ServiceDescriptor, client, env string) error {
+func RegisterClientUnconfigured(reg grpc.ServiceRegistrar, svc protoreflect.ServiceDescriptor, client, env string) error {
 	client = clientName(svc, client)
 	if IsMail(svc) {
 		return mail.RegisterUnconfigured(reg, svc, client, env)
@@ -139,13 +139,13 @@ func RegisterUnconfigured(reg grpc.ServiceRegistrar, svc protoreflect.ServiceDes
 	return nil
 }
 
-// RegisterFromEnv registers svc configured from the env var env, read
+// RegisterClientFromEnv registers svc configured from the env var env, read
 // through lookup (the project's secret resolution): [Register] when it is
-// set, [RegisterUnconfigured] when it is not — package mail's for a mail
+// set, [RegisterClientUnconfigured] when it is not — package mail's for a mail
 // client. A DSN that is set but does not parse is an error — a
 // misconfiguration, reported at boot; the message names the variable and
 // never its value. client is [Register]'s.
-func RegisterFromEnv(reg grpc.ServiceRegistrar, svc protoreflect.ServiceDescriptor, client, env string, lookup func(string) (string, bool), opts ...Option) error {
+func RegisterClientFromEnv(reg grpc.ServiceRegistrar, svc protoreflect.ServiceDescriptor, client, env string, lookup func(string) (string, bool), opts ...Option) error {
 	client = clientName(svc, client)
 	if err := wire.CheckClient(wire.Client(svc.ParentFile())); err != nil {
 		return fmt.Errorf("egress client %s: %w", client, err)
@@ -163,13 +163,13 @@ func RegisterFromEnv(reg grpc.ServiceRegistrar, svc protoreflect.ServiceDescript
 	}
 	v, ok := lookup(env)
 	if !ok || v == "" {
-		return RegisterUnconfigured(reg, svc, client, env)
+		return RegisterClientUnconfigured(reg, svc, client, env)
 	}
 	dsn, err := ParseDSN(v)
 	if err != nil {
 		return fmt.Errorf("%s: %w", env, err)
 	}
-	return Register(reg, svc, client, dsn, opts...)
+	return RegisterClient(reg, svc, client, dsn, opts...)
 }
 
 type invoke func(m *method, in, out proto.Message) func(context.Context) error
@@ -261,4 +261,28 @@ func matchesClient(svc protoreflect.ServiceDescriptor, dsn *DSN) error {
 		return fmt.Errorf("the DSN is `dynamic`, but the client's destination is fixed — regenerate it with --per-call-destination, or give the DSN its base URL")
 	}
 	return nil
+}
+
+// Register is [RegisterClient] under the service's own egress name — the
+// form code generated before 0.3 calls.
+//
+// Deprecated: generated code calls RegisterClient; Register goes in 0.4.
+func Register(reg grpc.ServiceRegistrar, svc protoreflect.ServiceDescriptor, dsn *DSN, opts ...Option) error {
+	return RegisterClient(reg, svc, "", dsn, opts...)
+}
+
+// RegisterUnconfigured is [RegisterClientUnconfigured] under the service's
+// own egress name — the form code generated before 0.3 calls.
+//
+// Deprecated: generated code calls RegisterClientUnconfigured; it goes in 0.4.
+func RegisterUnconfigured(reg grpc.ServiceRegistrar, svc protoreflect.ServiceDescriptor, env string) error {
+	return RegisterClientUnconfigured(reg, svc, "", env)
+}
+
+// RegisterFromEnv is [RegisterClientFromEnv] under the service's own egress
+// name — the form code generated before 0.3 calls.
+//
+// Deprecated: generated code calls RegisterClientFromEnv; it goes in 0.4.
+func RegisterFromEnv(reg grpc.ServiceRegistrar, svc protoreflect.ServiceDescriptor, env string, lookup func(string) (string, bool), opts ...Option) error {
+	return RegisterClientFromEnv(reg, svc, "", env, lookup, opts...)
 }

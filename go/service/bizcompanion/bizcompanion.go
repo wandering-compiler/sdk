@@ -7,7 +7,7 @@
 //
 //   - every egress client's own `<Name>Api` service, unchanged, configured
 //     from its W17_CLIENT_<NAME>_DSN through the secret chain, exactly as a Go
-//     tier registers it ([egress.RegisterFromEnv]);
+//     tier registers it ([egress.RegisterClientFromEnv]);
 //   - w17.common.files.W17Files (lib/kvfs/kvfsgrpc) over the stores of the
 //     domain's UPLOADED_FILE / UPLOADED_IMAGE connections, each opened from
 //     the same root variable the gateway and a Go tier read.
@@ -363,7 +363,7 @@ func (c *Companion) check(files *protoregistry.Files) error {
 }
 
 // Register serves cfg's companion on reg: every egress client
-// ([egress.RegisterFromEnv], its DSN read through lookup — the secret chain,
+// ([egress.RegisterClientFromEnv], its DSN read through lookup — the secret chain,
 // secret.NewResolver().Lookup) and, when the domain has upload connections,
 // W17Files over a store per connection, opened from the connection's root
 // variable in the process environment (kvfs/store.Open; a writable
@@ -387,7 +387,7 @@ func Register(ctx context.Context, reg grpc.ServiceRegistrar, cfg *Config, looku
 		if svc == nil {
 			return nil, fmt.Errorf("companion: egress client %s was not resolved — build the Config with Load", e.Client)
 		}
-		if err := egress.RegisterFromEnv(reg, svc, e.Client, e.DSNEnv, lookup); err != nil {
+		if err := egress.RegisterClientFromEnv(reg, svc, e.Client, e.DSNEnv, lookup); err != nil {
 			return nil, fmt.Errorf("companion: egress client %s: %w", e.Client, err)
 		}
 	}

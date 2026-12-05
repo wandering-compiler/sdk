@@ -128,7 +128,7 @@ func serve(t *testing.T, dsnQuery string, replies ...reply) (*inprocgrpc.Conn, *
 		t.Fatal(err)
 	}
 	conn := inprocgrpc.New()
-	if err := Register(conn, svc, "", dsn); err != nil {
+	if err := RegisterClient(conn, svc, "", dsn); err != nil {
 		t.Fatal(err)
 	}
 	return conn, up
@@ -332,7 +332,7 @@ func TestCall_BodyCapAndUndecodable(t *testing.T) {
 func TestCall_TransportErrorIsRetriedThenUnavailable(t *testing.T) {
 	dsn, _ := ParseDSN("http://127.0.0.1:1/v2")
 	conn := inprocgrpc.New()
-	if err := Register(conn, svc, "", dsn); err != nil {
+	if err := RegisterClient(conn, svc, "", dsn); err != nil {
 		t.Fatal(err)
 	}
 	takeSlept()
@@ -373,14 +373,14 @@ func TestCall_HooksRunPerAttempt(t *testing.T) {
 
 func TestRegisterFromEnv(t *testing.T) {
 	conn := inprocgrpc.New()
-	if err := RegisterFromEnv(conn, svc, "", "W17_CLIENT_FEATURE_SHOP_DSN", func(string) (string, bool) { return "", false }); err != nil {
+	if err := RegisterClientFromEnv(conn, svc, "", "W17_CLIENT_FEATURE_SHOP_DSN", func(string) (string, bool) { return "", false }); err != nil {
 		t.Fatal(err)
 	}
 	err := conn.Invoke(context.Background(), svcPath+"GetPet", msg(t, "GetPetRequest", `{"id":"1"}`), out("GetPet"))
 	if status.Code(err) != codes.FailedPrecondition || !strings.Contains(err.Error(), "W17_CLIENT_FEATURE_SHOP_DSN") {
 		t.Errorf("unconfigured client: %v", err)
 	}
-	err = RegisterFromEnv(inprocgrpc.New(), svc, "", "W17_CLIENT_FEATURE_SHOP_DSN", func(string) (string, bool) {
+	err = RegisterClientFromEnv(inprocgrpc.New(), svc, "", "W17_CLIENT_FEATURE_SHOP_DSN", func(string) (string, bool) {
 		return "https://api.example?auth=bearer&tokn=secret-value", true
 	})
 	if err == nil || !strings.Contains(err.Error(), "W17_CLIENT_FEATURE_SHOP_DSN") || strings.Contains(err.Error(), "secret-value") {
@@ -452,7 +452,7 @@ message Entry { string id = 1 [(w17.egress_field) = { name: "id" }]; }
 	defer srv.Close()
 	dsn, _ := ParseDSN(srv.URL)
 	conn := inprocgrpc.New()
-	if err := Register(conn, ledger, "", dsn); err != nil {
+	if err := RegisterClient(conn, ledger, "", dsn); err != nil {
 		t.Fatal(err)
 	}
 	in := dynamicpb.NewMessage(fd.Messages().ByName("PostRequest"))
@@ -481,7 +481,7 @@ func TestCall_TransportErrorDoesNotCarryTheQueryKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	conn := inprocgrpc.New()
-	if err := Register(conn, svc, "", dsn); err != nil {
+	if err := RegisterClient(conn, svc, "", dsn); err != nil {
 		t.Fatal(err)
 	}
 	err = conn.Invoke(context.Background(), svcPath+"GetOrdersByOrderId", msg(t, "GetOrdersByOrderIdRequest", `{"orderId":"o1"}`), out("GetOrdersByOrderId"))
