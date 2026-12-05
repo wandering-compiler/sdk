@@ -240,16 +240,17 @@ func (c *caller) attempts(ctx context.Context, span trace.Span, m *method, in, o
 	for attempt := 1; ; attempt++ {
 		var status int
 		var respBody []byte
+		var location string
 		var wait time.Duration
 		var err error
 		if c.tokens != nil {
 			// The grant's token, cached or fetched now; a failure to get one
 			// is this attempt's failure.
 			if cv.token, err = c.tokens.token(ctx, c, cv); err == nil {
-				status, respBody, wait, err = c.attempt(ctx, m, target, req.Header, body, contentType, out, cv)
+				status, respBody, location, wait, err = c.attempt(ctx, m, target, req.Header, body, contentType, out, cv)
 			}
 		} else {
-			status, respBody, wait, err = c.attempt(ctx, m, target, req.Header, body, contentType, out, cv)
+			status, respBody, location, wait, err = c.attempt(ctx, m, target, req.Header, body, contentType, out, cv)
 		}
 		span.SetAttributes(attribute.Int("w17.egress.attempts", attempt))
 		if err == nil && status/100 == 2 {
@@ -284,7 +285,7 @@ func (c *caller) attempts(ctx context.Context, span trace.Span, m *method, in, o
 		default:
 			span.SetAttributes(attribute.Int("http.response.status_code", status))
 			cause = "HTTP " + strconv.Itoa(status)
-			final = httpError(c.client, status, attempt, respBody, c.dsn.PerCall)
+			final = httpError(c.client, status, attempt, respBody, location, c.dsn.PerCall)
 			if soap {
 				if f, ok := wire.ParseFault(respBody); ok {
 					// A fault is the service's answer, not a wire failure:
@@ -354,7 +355,7 @@ func stop(err error) error { return stopError{err} }
 // attempt sends the request once. It returns the status and, for a failure,
 // the (capped) body; for a success it decodes into out. wait is the
 // upstream's Retry-After, zero when it sent none.
-func (c *caller) attempt(ctx context.Context, m *method, target *url.URL, header http.Header, body []byte, contentType string, out proto.Message, cv callEnv) (status int, failBody []byte, wait time.Duration, err error) {
+func (c *caller) attempt(ctx context.Context, m *method, target *url.URL, header http.Header, body []byte, contentType string, out proto.Message, cv callEnv) (status int, failBody []byte, location string, wait time.Duration, err error) {
 	ctx, cancel := context.WithTimeout(ctx, c.timeout())
 	defer cancel()
 	var rd io.Reader
@@ -363,7 +364,7 @@ func (c *caller) attempt(ctx context.Context, m *method, target *url.URL, header
 	}
 	r, err := http.NewRequestWithContext(ctx, m.call.GetMethod(), target.String(), rd)
 	if err != nil {
-		return 0, nil, 0, stop(callError(codes.InvalidArgument, c.client, ReasonBadRequest, transportText(err), nil))
+		return 0, nil, "", 0, stop(callError(codes.InvalidArgument, c.client, ReasonBadRequest, transportText(err), nil))
 	}
 	r.Header = header.Clone()
 	if wire.IsSOAP(m.call) {
@@ -381,27 +382,27 @@ func (c *caller) attempt(ctx context.Context, m *method, target *url.URL, header
 		// the proxy a moment later is the proxy's policy to refuse).
 		if err := checkResolved(ctx, target.Hostname(), c.dsn.Allow); err != nil {
 			if re := refusedAddressCallError(c.client, err); re != nil {
-				return 0, nil, 0, stop(re)
+				return 0, nil, "", 0, stop(re)
 			}
-			return 0, nil, 0, err
+			return 0, nil, "", 0, err
 		}
 	}
 	for _, h := range hooksFor(&before, m) {
 		if err := h(ctx, r); err != nil {
-			return 0, nil, 0, stop(callError(codes.Internal, c.client, "HOOK_REFUSED", "before-request hook: "+err.Error(), nil))
+			return 0, nil, "", 0, stop(callError(codes.Internal, c.client, "HOOK_REFUSED", "before-request hook: "+err.Error(), nil))
 		}
 	}
 	resp, err := c.http.Do(r)
 	if err != nil {
 		if re := refusedAddressCallError(c.client, err); re != nil {
-			return 0, nil, 0, stop(re)
+			return 0, nil, "", 0, stop(re)
 		}
-		return 0, nil, 0, err
+		return 0, nil, "", 0, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	for _, h := range hooksFor(&after, m) {
 		if err := h(ctx, resp); err != nil {
-			return 0, nil, 0, stop(callError(codes.Internal, c.client, "HOOK_REFUSED", "after-response hook: "+err.Error(), nil))
+			return 0, nil, "", 0, stop(callError(codes.Internal, c.client, "HOOK_REFUSED", "after-response hook: "+err.Error(), nil))
 		}
 	}
 	// An operation that declares no response body returns google.protobuf.Empty:
@@ -412,34 +413,34 @@ func (c *caller) attempt(ctx context.Context, m *method, target *url.URL, header
 	// and dropped.
 	if resp.StatusCode/100 == 2 && declaresNoBody(out) && !wire.IsSOAP(m.call) {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, MaxResponseBytes))
-		return resp.StatusCode, nil, 0, nil
+		return resp.StatusCode, nil, "", 0, nil
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, MaxResponseBytes+1))
 	if err != nil {
-		return 0, nil, 0, err
+		return 0, nil, "", 0, err
 	}
 	if len(raw) > MaxResponseBytes {
-		return 0, nil, 0, stop(callError(codes.Internal, c.client, ReasonTooLarge,
+		return 0, nil, "", 0, stop(callError(codes.Internal, c.client, ReasonTooLarge,
 			"upstream body exceeds "+strconv.Itoa(MaxResponseBytes)+" bytes",
 			map[string]string{"http_status": strconv.Itoa(resp.StatusCode)}))
 	}
 	if resp.StatusCode/100 != 2 {
-		return resp.StatusCode, raw, retryAfter(resp.Header.Get("Retry-After")), nil
+		return resp.StatusCode, raw, redirectLocation(resp), retryAfter(resp.Header.Get("Retry-After")), nil
 	}
 	if wire.IsSOAP(m.call) {
 		// Some services answer a fault with 200.
 		if f, ok := wire.ParseFault(raw); ok {
-			return 0, nil, 0, stop(faultError(c.client, resp.StatusCode, 1, f))
+			return 0, nil, "", 0, stop(faultError(c.client, resp.StatusCode, 1, f))
 		}
 		if declaresNoBody(out) {
-			return resp.StatusCode, nil, 0, nil
+			return resp.StatusCode, nil, "", 0, nil
 		}
 		if err := wire.UnmarshalSOAP(raw, out); err != nil {
-			return 0, nil, 0, stop(callError(codes.Internal, c.client, ReasonUndecodable,
+			return 0, nil, "", 0, stop(callError(codes.Internal, c.client, ReasonUndecodable,
 				"upstream success body does not decode: "+err.Error(),
 				map[string]string{"http_status": strconv.Itoa(resp.StatusCode), "body": truncate(raw, maxErrorBody)}))
 		}
-		return resp.StatusCode, nil, 0, nil
+		return resp.StatusCode, nil, "", 0, nil
 	}
 	if len(bytes.TrimSpace(raw)) > 0 {
 		span := trace.SpanFromContext(ctx)
@@ -448,12 +449,12 @@ func (c *caller) attempt(ctx context.Context, m *method, target *url.URL, header
 				attribute.String("path", i.Path), attribute.String("issue", i.Message)))
 		}}
 		if err := uo.Unmarshal(raw, out); err != nil {
-			return 0, nil, 0, stop(callError(codes.Internal, c.client, ReasonUndecodable,
+			return 0, nil, "", 0, stop(callError(codes.Internal, c.client, ReasonUndecodable,
 				"upstream success body does not decode: "+err.Error(),
 				map[string]string{"http_status": strconv.Itoa(resp.StatusCode), "body": truncate(raw, maxErrorBody)}))
 		}
 	}
-	return resp.StatusCode, nil, 0, nil
+	return resp.StatusCode, nil, "", 0, nil
 }
 
 // transportText is a transport error without the request URL. net/http
@@ -662,4 +663,19 @@ func cloneValues(v url.Values) url.Values {
 // the operation declares no response body, so none is decoded.
 func declaresNoBody(out proto.Message) bool {
 	return out.ProtoReflect().Descriptor().FullName() == "google.protobuf.Empty"
+}
+
+// redirectLocation is where a 3xx points, resolved against the request's
+// URL. The call never follows it (a per-call destination could be sent
+// anywhere), but a redirect without its target is half an answer: the
+// caller reads it from the error's ErrorInfo metadata `location`.
+func redirectLocation(resp *http.Response) string {
+	if resp.StatusCode/100 != 3 {
+		return ""
+	}
+	loc, err := resp.Location()
+	if err != nil {
+		return ""
+	}
+	return loc.String()
 }
