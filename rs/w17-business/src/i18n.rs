@@ -149,6 +149,14 @@ impl std::fmt::Display for CatalogError {
 
 impl std::error::Error for CatalogError {}
 
+/// The error's text, so code written while the error was a `String` keeps
+/// compiling.
+impl From<CatalogError> for String {
+    fn from(e: CatalogError) -> Self {
+        e.to_string()
+    }
+}
+
 /// What [`register_dir`] registered: the languages, in walk order, and the
 /// problems found (a file that cannot be read, a catalog's
 /// [`CatalogError`], a tree with no catalog).

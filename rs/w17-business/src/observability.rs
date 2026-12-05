@@ -482,6 +482,14 @@ impl std::fmt::Display for InitError {
 
 impl std::error::Error for InitError {}
 
+/// The error's text, so code written while the error was a `String` keeps
+/// compiling.
+impl From<InitError> for String {
+    fn from(e: InitError) -> Self {
+        e.to_string()
+    }
+}
+
 fn init_inner(
     service: &str,
     scrub_fields: Vec<String>,

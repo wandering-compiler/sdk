@@ -150,6 +150,14 @@ impl From<HookError> for Status {
     }
 }
 
+/// The error's text, so code written while the error was a `String` — most
+/// often `.map_err(Status::internal)?` — keeps compiling.
+impl From<HookError> for String {
+    fn from(e: HookError) -> Self {
+        e.to_string()
+    }
+}
+
 /// What an [`on_commit`] future may end with: nothing, or a result whose
 /// error is reported.
 pub trait HookOutput {
@@ -252,4 +260,29 @@ macro_rules! include_protos {
         #[allow(unused_imports)]
         pub use __w17_protos::*;
     };
+}
+
+#[cfg(test)]
+mod typed_error_compat_tests {
+    use super::*;
+
+    // A11 typed the errors; code written against the `String` errors —
+    // `.map_err(Status::internal)?` — must still compile and keep the text.
+    fn as_status(r: Result<(), HookError>) -> Result<(), Status> {
+        r.map_err(Status::internal)?;
+        Ok(())
+    }
+
+    #[test]
+    fn hook_error_maps_through_status_internal() {
+        let err = as_status(Err(HookError::Failed("boom".into()))).unwrap_err();
+        assert_eq!(err.code(), tonic::Code::Internal);
+        assert_eq!(err.message(), "boom");
+        let s: String = crate::i18n::CatalogError {
+            lang: "cs".into(),
+            problems: vec!["x".into()],
+        }
+        .into();
+        assert_eq!(s, "cs: x");
+    }
 }
