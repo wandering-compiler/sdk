@@ -372,7 +372,7 @@ async def test_shutdown_drains_work_started_by_closing_the_server_before_closing
     # grpclib's close cancels the handlers still running; one cancelled after
     # its commit starts its events then. The drain must come after that, and
     # the bus must close only once they are done.
-    from w17_business import txscope
+    from w17_business import _txscope as txscope
 
     app = App(load(MANIFEST), project_root=PROJECT, environ=env())
     await app.boot()
@@ -430,7 +430,7 @@ async def test_the_whole_drain_stays_within_one_budget(chdir_tmp, msg):
     import dataclasses
     import time
 
-    from w17_business import txscope
+    from w17_business import _txscope as txscope
     from w17_business.client import Conn, ServiceClient
     from w17_business.context import Context
 

@@ -1,4 +1,4 @@
-package grpcerr
+package gen
 
 import (
 	"context"

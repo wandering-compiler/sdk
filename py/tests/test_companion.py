@@ -533,3 +533,25 @@ async def test_a_refused_file_call_answers_failed_precondition(companion):
     with pytest.raises(KeyError) as ei:
         files.resolve_field("file", [])
     assert _to_status(ei.value, "/x.Y/Z", Context()).status == Status.FAILED_PRECONDITION
+
+
+def test_upstream_status():
+    assert egress.upstream_status(GRPCError(Status.NOT_FOUND, "x", [_info_any(reason="UPSTREAM_HTTP_404")])) == 404
+    decoded = GRPCError(Status.UNAVAILABLE, "x", [error_details_pb2.ErrorInfo(domain="d", reason="UPSTREAM_HTTP_503")])
+    assert egress.upstream_status(decoded) == 503
+    assert egress.upstream_status(GRPCError(Status.UNAVAILABLE, "x", [_info_any(reason="TRANSPORT")])) is None
+    assert egress.upstream_status(GRPCError(Status.UNAVAILABLE, "x", [_info_any(reason="UPSTREAM_HTTP_x")])) is None
+    assert egress.upstream_status(GRPCError(Status.NOT_FOUND, "no details")) is None
+    assert egress.upstream_status(ValueError("not a status")) is None
+
+
+async def test_clients_attribute_form_is_deprecated(pool):
+    c = Clients(pool, load(MANIFEST), {})
+    try:
+        svc = c.service("NoteStorage")
+        with pytest.warns(DeprecationWarning, match=r'clients.service\("NoteStorage"\)|clients.service\(\'NoteStorage\'\)'):
+            assert c.NoteStorage is svc
+        with pytest.raises(AttributeError):
+            c.NoSuchService  # noqa: B018 — no warning for a name that does not resolve
+    finally:
+        c.close()

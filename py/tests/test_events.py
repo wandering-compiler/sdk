@@ -149,7 +149,7 @@ class FakeRedis:
 
 async def test_redis_publisher_writes_what_go_writes(pool, msg):
     r = FakeRedis()
-    pub = events.RedisPublisher(r, clock=lambda: 1_000_000.0)
+    pub = events._RedisPublisher(r, clock=lambda: 1_000_000.0)
     env = events.EnvelopeBuilder(pool, EMIT).build(Context(), msg("CreateNoteRequest")(text="t"), msg("Note")(id=1))
     await pub.dispatch(Context(), "notes", "note.created", env)
     op, stream, fields, kw = r.calls[0]
@@ -160,7 +160,7 @@ async def test_redis_publisher_writes_what_go_writes(pool, msg):
 
 async def test_redis_publisher_count_limit():
     r = FakeRedis()
-    pub = events.RedisPublisher(r, max_age=-1, max_msgs=10)
+    pub = events._RedisPublisher(r, max_age=-1, max_msgs=10)
     from google.protobuf import empty_pb2
 
     await pub.dispatch(Context(), "notes", "t", empty_pb2.Empty())
@@ -169,9 +169,9 @@ async def test_redis_publisher_count_limit():
 
 async def test_redis_dsn_validation():
     with pytest.raises(ValueError, match="scheme"):
-        await events.RedisPublisher.connect("http://x")
+        await events._RedisPublisher.connect("http://x")
     with pytest.raises(ValueError, match="database 0"):
-        await events.RedisPublisher.connect("redis://h:6379/3?cluster=true")
+        await events._RedisPublisher.connect("redis://h:6379/3?cluster=true")
 
 
 class FakeJS:
@@ -210,7 +210,7 @@ async def test_nats_publisher_stream_and_subject_are_gos():
     from nats.js.api import DiscardPolicy, RetentionPolicy
 
     js = FakeJS()
-    pub = events.NatsPublisher(FakeNC(), js)
+    pub = events._NatsPublisher(FakeNC(), js)
     await pub.dispatch(Context(), "notes", "note.created", empty_pb2.Empty())
     cfg = js.streams["notes"]
     assert cfg.subjects == ["notes.>"]
@@ -223,7 +223,7 @@ async def test_nats_publisher_recreates_a_lost_stream():
     from google.protobuf import empty_pb2
 
     js = FakeJS(lose_stream=True)
-    pub = events.NatsPublisher(FakeNC(), js)
+    pub = events._NatsPublisher(FakeNC(), js)
     await pub.dispatch(Context(), "notes", "t", empty_pb2.Empty())
     assert js.published == [("notes.t", b"")]
 
@@ -235,10 +235,10 @@ async def test_nats_publisher_stamps_its_domain():
     from google.protobuf import empty_pb2
 
     js = FakeJS()
-    await events.NatsPublisher(FakeNC(), js, domain="notes-domain").dispatch(Context(), "notes", "t", empty_pb2.Empty())
+    await events._NatsPublisher(FakeNC(), js, domain="notes-domain").dispatch(Context(), "notes", "t", empty_pb2.Empty())
     assert js.headers == [{"W17-Domain": "notes-domain"}]
     js = FakeJS()
-    await events.NatsPublisher(FakeNC(), js).dispatch(Context(), "notes", "t", empty_pb2.Empty())
+    await events._NatsPublisher(FakeNC(), js).dispatch(Context(), "notes", "t", empty_pb2.Empty())
     assert js.headers == [None]
 
 
@@ -246,10 +246,10 @@ async def test_redis_publisher_stamps_its_domain():
     from google.protobuf import empty_pb2
 
     r = FakeRedis()
-    await events.RedisPublisher(r, domain="notes-domain").dispatch(Context(), "notes", "t", empty_pb2.Empty())
+    await events._RedisPublisher(r, domain="notes-domain").dispatch(Context(), "notes", "t", empty_pb2.Empty())
     assert list(r.calls[0][2].items()) == [("topic", "t"), ("payload", b""), ("domain", "notes-domain")]
     r = FakeRedis()
-    await events.RedisPublisher(r).dispatch(Context(), "notes", "t", empty_pb2.Empty())
+    await events._RedisPublisher(r).dispatch(Context(), "notes", "t", empty_pb2.Empty())
     assert "domain" not in r.calls[0][2]
 
 

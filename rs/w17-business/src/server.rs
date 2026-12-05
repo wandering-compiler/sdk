@@ -27,7 +27,7 @@
 //!   context carries an open transaction (dropped on rollback), or — reached
 //!   over the wire inside a transaction another process runs — after that
 //!   commit, as its coordinator reports it. Streaming methods carry no emit;
-//! - a [`crate::for_user`] status leaves prefixed with the method, its
+//! - a [`crate::user_error`] status leaves prefixed with the method, its
 //!   `w17.ErrorDetail` message translated into the caller's language
 //!   (`w17-language`, see [`crate::i18n`]); a panic
 //!   answers `INTERNAL` `"<method>: internal error"` and is reported;
@@ -219,15 +219,17 @@ impl Registry {
             } else {
                 listed.join(", ")
             };
-            return Err(BootError(format!(
+            return Err(BootError::new(format!(
                 "registry: {name} is not a business service of this tier (the manifest lists: {listed})"
             )));
         }
         if self.registered.iter().any(|r| r == name) {
-            return Err(BootError(format!("registry: {name} is already registered")));
+            return Err(BootError::new(format!(
+                "registry: {name} is already registered"
+            )));
         }
         let desc = self.pool.get_service_by_name(name).ok_or_else(|| {
-            BootError(format!(
+            BootError::new(format!(
                 "registry: no service {name:?} in the descriptor set"
             ))
         })?;
@@ -237,13 +239,13 @@ impl Registry {
                 None => None,
                 Some(e) => Some(Arc::new(
                     EnvelopeBuilder::new(&self.pool, e, m.input(), m.output())
-                        .map_err(|err| BootError(format!("events: {path}: {err}")))?,
+                        .map_err(|err| BootError::new(format!("events: {path}: {err}")))?,
                 )),
             };
             let invalidates = self.invalidates.get(&path).cloned().unwrap_or_default();
             let streaming = m.is_client_streaming() || m.is_server_streaming();
             if streaming && (builder.is_some() || !invalidates.is_empty()) {
-                return Err(BootError(format!(
+                return Err(BootError::new(format!(
                     "registry: {path} is streaming and cannot emit an event"
                 )));
             }
@@ -443,13 +445,13 @@ impl Drop for CallGuards {
 /// the handler's future returned, so the handler's rules apply here too: a
 /// panic in the author's stream is reported and ends the call `INTERNAL`
 /// `"<method>: internal error"` (left alone, it would reset the HTTP/2
-/// stream, which a client reads as CANCELLED), and a [`crate::for_user`]
+/// stream, which a client reads as CANCELLED), and a [`crate::user_error`]
 /// status the stream ends with leaves prefixed with the method, its marker
 /// dropped.
 struct ServerBody {
     inner: Body,
     path: String,
-    /// The caller's `w17-language`, for a [`crate::for_user`] status.
+    /// The caller's `w17-language`, for a [`crate::user_error`] status.
     language: String,
     deadline: Option<Pin<Box<tokio::time::Sleep>>>,
     kill: Option<Pin<Box<tokio_util::sync::WaitForCancellationFutureOwned>>>,

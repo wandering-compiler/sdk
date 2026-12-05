@@ -8,9 +8,22 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { Metadata as GrpcMetadata } from "@grpc/grpc-js";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Context } from "../src/context.ts";
-import { STATUS_DETAILS_KEY, Status, decodeRpcStatus, forUser, forUserWith, unpack, errorDetail } from "../src/errors.ts";
+import {
+  CODE_ORGANIZATION_REQUIRED,
+  Code,
+  MSGID_ORGANIZATION_REQUIRED,
+  STATUS_DETAILS_KEY,
+  Status,
+  decodeRpcStatus,
+  errorDetail,
+  forUser,
+  forUserWith,
+  organizationRequired,
+  unpack,
+  userError,
+} from "../src/errors.ts";
 import { collect, harvest, marshalCatalog } from "../src/extract.ts";
 import * as i18n from "../src/i18n.ts";
 import { t } from "../src/index.ts";
@@ -94,6 +107,16 @@ describe("catalog problems", () => {
   it("an empty tree is a problem", () => {
     expect(i18n.registerDir(join(TESTDATA, "i18nextract")).problems.at(-1)).toMatch(/no \.po catalog/);
   });
+  it("register logs the problems and registers what parses", () => {
+    const warn = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      i18n.register("cs", 'msgid "A"\nmsgstr "jedna"\n#, fuzzy\nmsgid "B"\nmsgstr "dvě"\n');
+      expect(i18n.lookup("cs", "A")).toBe("jedna");
+      expect(warn.mock.calls.map((c) => String(c[0])).join("\n")).toMatch(/WARN w17_business: i18n: cs: .*fuzzy/);
+    } finally {
+      warn.mockRestore();
+    }
+  });
 });
 
 describe("forUser / forUserWith", () => {
@@ -104,20 +127,58 @@ describe("forUser / forUserWith", () => {
   afterEach(() => i18n.reset());
 
   it("carries the msgid and params in the detail", () => {
-    const e = forUserWith(Status.FAILED_PRECONDITION, "PERIOD_LOCKED", "Period {period} is already locked.", { period: "2027-03" }, "period");
+    const e = forUserWith(Code.FAILED_PRECONDITION, "PERIOD_LOCKED", "Period {period} is already locked.", { period: "2027-03" }, "period");
     const d = errorDetail(e)!;
     expect(d.code).toBe("PERIOD_LOCKED");
     expect(d.field).toBe("period");
     expect(d.msgid).toBe("Period {period} is already locked.");
     expect(d.params).toEqual({ period: "2027-03" });
     expect(d.message).toBe("Period 2027-03 is already locked.");
-    expect(e.message).toBe("Period {period} is already locked.");
+    expect(e.message).toBe("Period 2027-03 is already locked."); // dev: the msgid filled in (since 0.3)
 
-    const f = forUser(Status.FAILED_PRECONDITION, "SUBSCRIPTION_INACTIVE", "This subscription is not active.", "", "lapsed");
+    const f = forUser(Code.FAILED_PRECONDITION, "SUBSCRIPTION_INACTIVE", "This subscription is not active.", "", "lapsed");
     const fd = errorDetail(f)!;
     expect(fd.msgid).toBe("This subscription is not active.");
     expect(fd.params).toEqual({});
     expect(f.message).toBe("lapsed");
+  });
+
+  it("userError: one shape, dev the filled-in sentence by default", () => {
+    const e = userError(Code.FAILED_PRECONDITION, "PERIOD_LOCKED", "Period {period} is already locked.", {
+      params: { period: "2027-03" },
+      field: "period",
+    });
+    const d = errorDetail(e)!;
+    expect([d.code, d.field, d.msgid, d.message]).toEqual([
+      "PERIOD_LOCKED",
+      "period",
+      "Period {period} is already locked.",
+      "Period 2027-03 is already locked.",
+    ]);
+    expect(d.params).toEqual({ period: "2027-03" });
+    expect([e.code, e.message, e.dev]).toEqual([Code.FAILED_PRECONDITION, "Period 2027-03 is already locked.", "Period 2027-03 is already locked."]);
+
+    const bare = userError("not_found", "GONE", "It is gone.");
+    expect([bare.code, bare.dev, errorDetail(bare)!.field]).toEqual([Code.NOT_FOUND, "It is gone.", ""]);
+    expect(userError(Code.ABORTED, "X", "Try again.", { dev: "lost the race" }).message).toBe("lost the race");
+    expect(() => userError("NO_SUCH_CODE", "X", "Hi")).toThrow(RangeError);
+    // the deprecated alias is the same enum
+    expect(Status.FAILED_PRECONDITION).toBe(Code.FAILED_PRECONDITION);
+  });
+
+  it("organizationRequired is Go's refusal", () => {
+    const e = organizationRequired("needs billing.charge");
+    const d = errorDetail(e)!;
+    expect([e.code, e.dev, d.code, d.msgid]).toEqual([
+      Code.FAILED_PRECONDITION,
+      "needs billing.charge",
+      CODE_ORGANIZATION_REQUIRED,
+      MSGID_ORGANIZATION_REQUIRED,
+    ]);
+    expect(organizationRequired().dev).toBe(MSGID_ORGANIZATION_REQUIRED);
+    expect(MSGID_ORGANIZATION_REQUIRED).toBe(
+      "Choose the organization to act in: name it in the W17-Org header (the organization's slug) and try again.",
+    );
   });
 
   const served = (e: unknown, language: string) => {
@@ -129,7 +190,7 @@ describe("forUser / forUserWith", () => {
 
   it("translates the detail at the server boundary", () => {
     const { se, st, detail } = served(
-      forUser(Status.FAILED_PRECONDITION, "SUBSCRIPTION_INACTIVE", "This subscription is not active.", "", "lapsed"),
+      forUser(Code.FAILED_PRECONDITION, "SUBSCRIPTION_INACTIVE", "This subscription is not active.", "", "lapsed"),
       "cs",
     );
     expect(detail.message).toBe("Toto předplatné není aktivní.");
@@ -142,7 +203,7 @@ describe("forUser / forUserWith", () => {
 
   it("substitutes after translating", () => {
     const { detail } = served(
-      forUserWith(Status.FAILED_PRECONDITION, "PERIOD_LOCKED", "Period {period} is already locked.", { period: "2027-03" }),
+      forUserWith(Code.FAILED_PRECONDITION, "PERIOD_LOCKED", "Period {period} is already locked.", { period: "2027-03" }),
       "cs-CZ,en;q=0.5",
     );
     expect(detail.message).toBe("Období 2027-03 je už uzavřené.");
@@ -150,7 +211,7 @@ describe("forUser / forUserWith", () => {
   });
 
   it("an unknown language gets the msgid", () => {
-    const { detail } = served(forUser(Status.NOT_FOUND, "X", "Never heard of it."), "de");
+    const { detail } = served(forUser(Code.NOT_FOUND, "X", "Never heard of it."), "de");
     expect(detail.message).toBe("Never heard of it.");
   });
 });
@@ -214,5 +275,23 @@ describe("extractor", () => {
       { path: "d.ts", contents: 'import * as w from "@w17/business";\nw.forUserWith(1, "X", ("Hi " + "{n}"), {});\n' },
     ]);
     expect(res.messages).toEqual([{ msgid: "Hi {n}", locations: ["d.ts:2"] }]);
+  });
+  it("reads userError's msgid and warns about one that is not a constant", () => {
+    const res = harvest([
+      {
+        path: "e.ts",
+        contents:
+          'import { userError as ue } from "@w17/business";\n' +
+          'const GONE = "Period {period} is gone.";\n' +
+          'ue(9, "GONE", GONE, { params: { period: p } });\n' +
+          'ue(9, "X", "Locked " + p);\n',
+      },
+      { path: "f.ts", contents: 'import * as w from "@w17/business";\nw.userError(9, "Y", `Plain.`);\n' },
+    ]);
+    expect(res.messages).toEqual([
+      { msgid: "Period {period} is gone.", locations: ["e.ts:3"] },
+      { msgid: "Plain.", locations: ["f.ts:2"] },
+    ]);
+    expect(res.warnings.map((w) => w.split(":").slice(0, 2).join(":"))).toEqual(["e.ts:4"]);
   });
 });

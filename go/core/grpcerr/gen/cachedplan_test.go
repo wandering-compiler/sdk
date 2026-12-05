@@ -1,7 +1,8 @@
-package grpcerr
+package gen
 
 import (
 	"context"
+	"github.com/wandering-compiler/sdk/go/core/grpcerr/internal/errcore"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -33,8 +34,8 @@ func TestWrap_PgCachedPlanResultTypeChanged_IsConflictRetry(t *testing.T) {
 			if len(st.Details()) != 1 {
 				t.Fatalf("details = %v", st.Details())
 			}
-			if d, _ := st.Details()[0].(*w17pb.ErrorDetail); d.GetCode() != CodeConflictRetry {
-				t.Errorf("detail code = %q, want %q", d.GetCode(), CodeConflictRetry)
+			if d, _ := st.Details()[0].(*w17pb.ErrorDetail); d.GetCode() != errcore.CodeConflictRetry {
+				t.Errorf("detail code = %q, want %q", d.GetCode(), errcore.CodeConflictRetry)
 			}
 			if logged != "" {
 				t.Errorf("a stale cached plan must not be reported as a server fault; logged %q", logged)

@@ -21,7 +21,8 @@ from grpclib.exceptions import GRPCError
 from grpclib.server import Server
 
 from test_server import EMIT, NoteService
-from w17_business import distx, events, txscope
+from w17_business import _txscope as txscope
+from w17_business import distx, events
 from w17_business.client import Conn, ServiceClient, TxOutcomeClient
 from w17_business.context import Context
 from w17_business.errors import StatusDetailsCodec
@@ -98,7 +99,7 @@ async def _stack(pool, *, serve_outcome=True, wire_outcome=True):
     await csrv.start("127.0.0.1", 0)
     cconn = Conn(f"127.0.0.1:{csrv._server.sockets[0].getsockname()[1]}", tls=False)
 
-    pub = events.MemoryPublisher()
+    pub = events._MemoryPublisher()
     breg = Registry(pool, (EMIT,), pub)
     if wire_outcome:
         breg.tx_outcome = TxOutcomeClient(cconn)
@@ -260,7 +261,7 @@ async def test_remote_emit_dropped_when_the_coordinator_stops_answering(stack, m
 
 
 async def test_remote_emit_dropped_when_the_wait_is_not_confirmed_in_time(stack, msg, reported, monkeypatch):
-    monkeypatch.setattr(distx, "REGISTER_WAIT", 0.2, raising=False)
+    monkeypatch.setattr(distx, "_REGISTER_WAIT", 0.2, raising=False)
     stack.fake.scripts["tx-1"] = [Hold()]
     await _call(stack, msg)
     assert await _settle(stack.pub, 1, timeout=0.2) == 0

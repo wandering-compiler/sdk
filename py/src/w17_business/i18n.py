@@ -16,7 +16,7 @@ stays verbatim, a substituted value is never scanned again).
 
 Catalogs are gettext ``.po`` files, one per language, named after it
 (``cs.po``; ``pt_BR.po`` serves ``pt-BR``). The runtime loads every ``*.po``
-under ``<ENV_PREFIX>_I18N_DIR`` at boot (``load_dir``); with none, every
+under ``<ENV_PREFIX>_I18N_DIR`` at boot (``register_dir``); with none, every
 message renders as its msgid. Catalogs are process-global, like Go's.
 
 Only singular ``msgid``/``msgstr`` entries are served: a ``#, fuzzy`` entry,
@@ -33,8 +33,9 @@ import logging
 import os
 import re
 import threading
+import warnings
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, NamedTuple
 
 __all__ = [
     "LANGUAGE_METADATA_KEY",
@@ -43,8 +44,9 @@ __all__ = [
     "locale_from_context",
     "register",
     "register_catalog",
+    "register_dir",
+    "RegisterDirResult",
     "load_dir",
-    "parse_po",
     "set_default_language",
     "default_language",
     "reset",
@@ -103,7 +105,7 @@ def _unquote(s: str) -> str:
 _KEYWORD = re.compile(r'^(msgctxt|msgid_plural|msgid|msgstr(?:\[(\d+)\])?)\s+(".*)$')
 
 
-def parse_po(text: str) -> tuple[dict[str, str], list[str]]:
+def _parse_po(text: str) -> tuple[dict[str, str], list[str]]:
     """The served translations of a ``.po`` body (msgid → msgstr) and the
     problems met reading it, as ``line N: …``. What parses is kept."""
     entries: dict[str, str] = {}
@@ -174,7 +176,7 @@ def register_catalog(lang: str, po: str | bytes) -> list[str]:
         return []
     if isinstance(po, bytes):
         po = po.decode("utf-8", "replace")
-    entries, problems = parse_po(po)
+    entries, problems = _parse_po(po)
     conflicts: list[str] = []
     with _lock:
         cat = _catalogs.setdefault(_normalize(lang), {})
@@ -196,11 +198,24 @@ def register(lang: str, po: str | bytes) -> None:
         log.warning("i18n: %s: %s", lang, p)
 
 
-def load_dir(path: str) -> list[str]:
+class RegisterDirResult(NamedTuple):
+    """What ``register_dir`` registered: the languages, in walk order, and the
+    problems found (each prefixed with its file). Unpacks as a tuple too."""
+
+    languages: list[str]
+    problems: list[str]
+
+
+def register_dir(path: str) -> RegisterDirResult:
     """Registers every ``*.po`` under ``path`` (any depth), each under its
-    base filename without ``.po``, and returns the languages in walk order.
-    A catalog's problems are logged, not raised: a boot serves what parses."""
+    base filename without ``.po`` (``i18n/pt_BR.po`` → ``pt_BR``), and returns
+    the languages registered and the problems found — a catalog that does not
+    read, a problem ``register_catalog`` reports, a tree with no catalog at
+    all. A problem with one file never stops the others: a boot serves what
+    parses. The same function in every SDK (Go ``i18n.RegisterDir``,
+    TypeScript ``registerDir``, Rust ``register_dir``)."""
     langs: list[str] = []
+    problems: list[str] = []
     for root, dirs, files in os.walk(path):
         dirs.sort()
         for name in sorted(files):
@@ -212,13 +227,23 @@ def load_dir(path: str) -> list[str]:
                 with open(p, "rb") as f:
                     body = f.read()
             except OSError as e:
-                log.warning("i18n: %s: %s", p, e)
+                problems.append(f"{p}: {e}")
                 continue
-            for problem in register_catalog(lang, body):
-                log.warning("i18n: %s: %s", p, problem)
+            problems.extend(f"{p}: {problem}" for problem in register_catalog(lang, body))
             langs.append(lang)
     if not langs:
-        log.warning("i18n: no .po catalog under %s; messages render untranslated", path)
+        problems.append(f"i18n: no .po catalog under {path}; messages render untranslated")
+    return RegisterDirResult(langs, problems)
+
+
+def load_dir(path: str) -> list[str]:
+    """Deprecated: ``register_dir(path)``, which returns the problems instead
+    of logging them. Removed in 0.4."""
+    warnings.warn("w17_business.i18n.load_dir is deprecated; use register_dir (removed in 0.4)",
+                  DeprecationWarning, stacklevel=2)
+    langs, problems = register_dir(path)
+    for problem in problems:
+        log.warning("i18n: %s", problem)
     return langs
 
 

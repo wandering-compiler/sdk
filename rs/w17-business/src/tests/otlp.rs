@@ -116,5 +116,8 @@ fn init_refuses_an_unsupported_protocol() {
         ("OTEL_EXPORTER_OTLP_PROTOCOL", "http/json"),
     ]);
     let err = observability::init("x", Vec::new(), &e).expect_err("init accepted http/json");
-    assert!(err.contains("OTEL_EXPORTER_OTLP_PROTOCOL"), "{err}");
+    assert!(
+        err.message().contains("OTEL_EXPORTER_OTLP_PROTOCOL"),
+        "{err}"
+    );
 }

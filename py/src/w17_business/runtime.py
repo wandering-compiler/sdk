@@ -41,6 +41,7 @@ import logging
 import os
 import signal
 import sys
+import warnings
 from collections.abc import Mapping
 from typing import Any
 
@@ -49,7 +50,8 @@ from grpclib.health.check import ServiceStatus
 from grpclib.health.service import OVERALL, Health
 from grpclib.server import Server
 
-from . import _grpclib, events, i18n, observability, principal, tlsconfig, txscope
+from . import _grpclib, events, i18n, observability, principal, tlsconfig
+from . import _txscope as txscope
 from .client import CompanionConn, Conn, ServiceClient, TxCoordinator, TxOutcomeClient, parse_addr
 from .config import Config, ConfigError
 from .context import Context
@@ -82,9 +84,10 @@ class Clients:
     ``companion`` sections.
 
     ``clients.service("shop.core.OrderQuery")`` (or the short name when
-    unambiguous, also as an attribute: ``clients.OrderQuery``) returns a
+    unambiguous) returns a
     ``ServiceClient``; ``clients.distributed_transaction()`` returns the
-    coordinator ``distx`` drives. One connection serves them all.
+    coordinator ``distx`` drives. One connection serves them all. The
+    attribute form ``clients.OrderQuery`` is deprecated (removed in 0.4).
 
     ``clients.egress("quotes")`` (the client name, or its service's full name)
     is an egress client and ``clients.store("app-exports")`` a connection's
@@ -192,12 +195,16 @@ class Clients:
         raise KeyError(f"clients: {name!r} is ambiguous ({', '.join(sorted(matches))})")
 
     def __getattr__(self, name: str) -> ServiceClient:
+        # Deprecated (removed in 0.4): ``clients.NoteQuery`` → ``clients.service("NoteQuery")``.
         if name.startswith("_"):
             raise AttributeError(name)
         try:
-            return self.service(name)
+            svc = self.service(name)
         except KeyError as e:
             raise AttributeError(str(e)) from None
+        warnings.warn(f"clients.{name} is deprecated; use clients.service({name!r}) (removed in 0.4)",
+                      DeprecationWarning, stacklevel=2)
+        return svc
 
     def distributed_transaction(self) -> TxCoordinator:
         if self._tx is None:
@@ -274,15 +281,16 @@ class App:
             log.warning("i18n: %s_I18N_DIR=%s is not a directory; messages render untranslated",
                         self.manifest.env_prefix, d)
             return
-        langs = i18n.load_dir(d)
+        langs, problems = i18n.register_dir(d)
+        for problem in problems:
+            log.warning("i18n: %s", problem)
         log.info("i18n: catalogs %s from %s", ", ".join(langs) or "(none)", d)
 
     def _auth_resp(self) -> None:
-        # The project's AuthResp, for principal.user_id's envelope fallback:
-        # the one message of that name the descriptor set carries.
+        # Every realm's AuthResp, for principal.user_id's envelope fallback:
+        # the messages of that name the descriptor set carries.
         found = self.pool.find_messages_named("AuthResp")
-        if len(found) == 1:
-            principal.set_auth_resp_type(self.pool.message(found[0]))
+        principal.set_auth_resp_types([self.pool.message(f) for f in found])
 
     def _check_events(self) -> None:
         methods = {m.path: m for s in self.manifest.services for m in s.methods}
@@ -308,15 +316,15 @@ class App:
                 # A deploy target without NATS (Azure) gives a Service Bus
                 # connection string in its place: the same durable broker
                 # for the channels on the NATS transport (eventbus.OpenDurable).
-                if events.is_service_bus_dsn(dsn):
-                    nats = await events.ServiceBusPublisher.connect(dsn, domain=self.manifest.domain)
+                if events._is_service_bus_dsn(dsn):
+                    nats = await events._ServiceBusPublisher.connect(dsn, domain=self.manifest.domain)
                 else:
-                    nats = await events.NatsPublisher.connect(dsn, domain=self.manifest.domain)
+                    nats = await events._NatsPublisher.connect(dsn, domain=self.manifest.domain)
         except Exception as e:
             raise BootError(f"eventbus nats: {ev.nats_dsn_env}: {e}") from e
         try:
             if ev.redis_dsn_env and (dsn := res.get(ev.redis_dsn_env)):
-                redis = await events.RedisPublisher.connect(dsn, domain=self.manifest.domain)
+                redis = await events._RedisPublisher.connect(dsn, domain=self.manifest.domain)
         except Exception as e:
             raise BootError(f"eventbus redis: {ev.redis_dsn_env}: {e}") from e
         if nats is None and redis is None:

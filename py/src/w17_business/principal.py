@@ -20,22 +20,22 @@ only from trusted tiers. Keep the business container off untrusted networks.
 
 ``AuthResp`` is generated per project, so this module cannot name the type: the
 reader takes the message class, or uses the one the SDK resolved at boot
-(``set_auth_resp_type``; the manifest names it, otherwise the descriptor set's
-single ``AuthResp``).
+(``set_auth_resp_types``: every message named ``AuthResp`` the descriptor set
+carries, one per realm; ``user_id`` takes the id they agree on).
 """
 
 from __future__ import annotations
 
 import base64
 import binascii
-from collections.abc import Mapping
+import warnings
+from collections.abc import Iterable, Mapping
 
 from google.protobuf.message import DecodeError, Message
 
 from .context import Context, Metadata
 
 __all__ = [
-    "ErrNoPrincipal",
     "NoPrincipalError",
     "USER_METADATA_KEY",
     "SCOPE_KEY_PREFIX",
@@ -62,6 +62,7 @@ __all__ = [
     "act_as",
     "is_relayed_key",
     "is_gateway_owned_key",
+    "set_auth_resp_types",
     "set_auth_resp_type",
 ]
 
@@ -112,27 +113,71 @@ class NoPrincipalError(Exception):
         super().__init__(f"{msg}: {detail}" if detail else msg)
 
 
-# Go's sentinel name, for code that reads like the Go guide.
-ErrNoPrincipal = NoPrincipalError
+def __getattr__(name: str):
+    # Go's sentinel name, kept until 0.4.
+    if name == "ErrNoPrincipal":
+        warnings.warn("principal.ErrNoPrincipal is deprecated; use NoPrincipalError (removed in 0.4)",
+                      DeprecationWarning, stacklevel=2)
+        return NoPrincipalError
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
-_auth_resp_type: type[Message] | None = None
+
+_auth_resp_types: tuple[type[Message], ...] = ()
+
+
+def set_auth_resp_types(classes: Iterable[type[Message]] | None) -> None:
+    """Every realm's ``AuthResp`` message class (the descriptor set's messages
+    of that name): the runtime sets them at boot; tests may set them. Without
+    a ``dst``, ``user_id`` decodes the envelope through each and takes the
+    user id they agree on — ids that disagree are refused — and ``envelope``
+    decodes into the one type when only one is known. The same function in
+    every SDK."""
+    global _auth_resp_types
+    _auth_resp_types = tuple(c for c in (classes or ()) if c is not None)
 
 
 def set_auth_resp_type(cls: type[Message] | None) -> None:
-    """The project's AuthResp message class the readers decode into by default.
-    The runtime sets it at boot; tests may set it."""
-    global _auth_resp_type
-    _auth_resp_type = cls
+    """Deprecated: ``set_auth_resp_types([cls])``. Removed in 0.4."""
+    warnings.warn("principal.set_auth_resp_type is deprecated; use set_auth_resp_types (removed in 0.4)",
+                  DeprecationWarning, stacklevel=2)
+    set_auth_resp_types([] if cls is None else [cls])
 
 
 def _resolve(dst: Message | type[Message] | None) -> Message:
     if dst is None:
-        if _auth_resp_type is None:
+        if not _auth_resp_types:
             raise NoPrincipalError("no AuthResp type is known (pass the message class)")
-        return _auth_resp_type()
+        if len(_auth_resp_types) > 1:
+            raise NoPrincipalError("several AuthResp types are known (pass the message class)")
+        return _auth_resp_types[0]()
     if isinstance(dst, type):
         return dst()
     return dst
+
+
+def _user_id_of_envelope(md: Metadata) -> str:
+    """The user id the envelope carries, read through every known AuthResp
+    type: the one non-empty id the types that decode it agree on."""
+    if not _auth_resp_types:
+        raise NoPrincipalError("no AuthResp type is known (pass the message class)")
+    raw = _envelope_raw(md)
+    decoded = False
+    uid = ""
+    for cls in _auth_resp_types:
+        msg = cls()
+        try:
+            msg.ParseFromString(raw)
+        except DecodeError:
+            continue
+        decoded = True
+        u = getattr(msg, "user_id", "")
+        if u:
+            if uid and u != uid:
+                raise NoPrincipalError("the realms' AuthResp types read different user ids")
+            uid = u
+    if uid:
+        return uid
+    raise NoPrincipalError("" if decoded else "unmarshal envelope")
 
 
 def scope_key(name: str) -> str:
@@ -154,6 +199,8 @@ def user_id(ctx: Context, dst: Message | type[Message] | None = None) -> str:
     v = ctx.incoming.first(scope_key("user_id"))
     if v:
         return v
+    if dst is None:
+        return _user_id_of_envelope(ctx.incoming)
     msg = _envelope_from_md(ctx.incoming, _resolve(dst))
     uid = getattr(msg, "user_id", "")
     if uid:
@@ -168,14 +215,18 @@ def envelope(ctx: Context, dst: Message | type[Message] | None = None) -> Messag
     return _envelope_from_md(ctx.incoming, _resolve(dst))
 
 
-def _envelope_from_md(md: Metadata, dst: Message) -> Message:
+def _envelope_raw(md: Metadata) -> bytes:
     v = md.first(USER_METADATA_KEY)
     if not v:
         raise NoPrincipalError()
     try:
-        raw = base64.b64decode(v, validate=True)
+        return base64.b64decode(v, validate=True)
     except (binascii.Error, ValueError) as e:
         raise NoPrincipalError("undecodable envelope") from e
+
+
+def _envelope_from_md(md: Metadata, dst: Message) -> Message:
+    raw = _envelope_raw(md)
     try:
         dst.ParseFromString(raw)
     except DecodeError as e:

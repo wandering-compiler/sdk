@@ -181,15 +181,28 @@ export class Metadata implements Iterable<[string, readonly string[]]> {
   }
 }
 
-const CANCELED = "context canceled";
-const DEADLINE = "context deadline exceeded";
+/**
+ * Why a {@link Context} is done ({@link Context.err}), Go's spellings: Rust's
+ * `CtxError`, Python's `CtxError`. The values are plain strings, so a
+ * comparison with the text keeps working.
+ */
+export const CtxError = {
+  /** Cancelled (Go's `context.Canceled`). */
+  CANCELED: "context canceled",
+  /** Past its deadline (Go's `context.DeadlineExceeded`). */
+  DEADLINE_EXCEEDED: "context deadline exceeded",
+} as const;
+export type CtxError = (typeof CtxError)[keyof typeof CtxError];
+
+const CANCELED = CtxError.CANCELED;
+const DEADLINE = CtxError.DEADLINE_EXCEEDED;
 
 /** A cancellation flag shared by a context and the contexts derived from it. */
 class CancelNode {
   cancelled = false;
   /** When it was cancelled (`performance.now()`), and why. */
   at = 0;
-  reason = CANCELED;
+  reason: CtxError = CANCELED;
   readonly listeners = new Set<() => void>();
   readonly parent: CancelNode | undefined;
   constructor(parent?: CancelNode) {
@@ -207,7 +220,7 @@ class CancelNode {
     return out;
   }
 
-  cancel(reason = CANCELED): void {
+  cancel(reason: CtxError = CANCELED): void {
     if (this.cancelled) return;
     this.cancelled = true;
     this.at = performance.now();
@@ -329,9 +342,19 @@ export class Context {
     return this.deadline === undefined ? undefined : this.deadline - performance.now();
   }
 
-  /** True once cancelled or past the deadline (Go's `ctx.Err() != nil`). */
-  done(): boolean {
+  /** True once cancelled or past the deadline (Go's `ctx.Err() != nil`, Rust's `is_done`). */
+  isDone(): boolean {
     return this.err() !== undefined;
+  }
+
+  /**
+   * {@link Context.isDone} under its old name (in Rust `done()` is the future
+   * that resolves when the context is done).
+   *
+   * @deprecated Use {@link Context.isDone}; w17 0.4 removes `done()`.
+   */
+  done(): boolean {
+    return this.isDone();
   }
 
   /**
@@ -342,7 +365,7 @@ export class Context {
    * cancels a call whose deadline passed), and a cancel before the deadline
    * stays "canceled" after it passes.
    */
-  err(): string | undefined {
+  err(): CtxError | undefined {
     const c = this.#cancel.first();
     if (c !== undefined) {
       if (c.reason === DEADLINE || (this.deadline !== undefined && this.deadline <= c.at)) return DEADLINE;
@@ -371,7 +394,7 @@ export class Context {
         observability.reportError(this, new Error(`context: an onDone callback threw: ${observability.errorText(e, "stack")}`, { cause: e }));
       }
     };
-    if (this.done()) {
+    if (this.isDone()) {
       let live = true;
       queueMicrotask(() => live && fn());
       return () => {
@@ -400,7 +423,7 @@ export class Context {
     const arm = () => {
       const rem = this.timeRemaining();
       if (rem === undefined) return;
-      timer = setTimeout(() => (this.done() ? fire() : arm()), Math.max(Math.ceil(rem), 0));
+      timer = setTimeout(() => (this.isDone() ? fire() : arm()), Math.max(Math.ceil(rem), 0));
       timer.unref();
     };
     arm();

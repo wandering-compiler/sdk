@@ -25,7 +25,7 @@ import (
 // shipped with none, which for an SDK API whose whole point is the substitution
 // means the substitution was the untested part.
 func TestForUserWith_InterpolatesIntoTheSentenceTheCallerSees(t *testing.T) {
-	err := grpcerr.ForUserWith(context.Background(), codes.FailedPrecondition,
+	err := grpcerr.ForUserWith(context.Background(), codes.FailedPrecondition, //nolint:staticcheck // the deprecated wrapper keeps working until 0.4
 		"LedgerService.LockPeriod", "period 2027-03 is already locked",
 		"PERIOD_LOCKED", "Accounting period {period} is already closed.",
 		map[string]string{"period": "2027-03"})
@@ -70,7 +70,7 @@ func TestForUserWith_InterpolatesIntoTheSentenceTheCallerSees(t *testing.T) {
 // caller reaching ForUserWith with nothing to fill should get the msgid as
 // written rather than a crash or an empty sentence.
 func TestForUserWith_NoParamsLeavesTheMsgidAsWritten(t *testing.T) {
-	err := grpcerr.ForUserWith(context.Background(), codes.NotFound,
+	err := grpcerr.ForUserWith(context.Background(), codes.NotFound, //nolint:staticcheck // the deprecated wrapper keeps working until 0.4
 		"M", "dev", "C", "Nothing to interpolate here.", nil)
 	st, _ := status.FromError(err)
 	for _, d := range st.Details() {

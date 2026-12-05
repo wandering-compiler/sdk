@@ -9,14 +9,14 @@
  * `type.googleapis.com/w17.ErrorDetail`.
  *
  * The sentence is a msgid: the English source text, with `{placeholder}`
- * holes {@link forUserWith} fills. The detail carries it as `msgid` (and the
+ * holes the `params` of {@link userError} fill. The detail carries it as `msgid` (and the
  * values as `params`); its `message` is translated for the caller (the
  * request's `w17-language`) against the project's catalogs when the error
  * leaves the handler — see `t` in ./i18n.ts.
  *
  * How the runtime answers an error a handler throws:
  *
- * - a `StatusError` (`forUser`'s, or one a storage call threw and the handler
+ * - a `StatusError` (`userError`'s, or one a storage call threw and the handler
  *   let through) goes out as it is, details included — Go returns a storage
  *   status unchanged too;
  * - an SDK error (`DistxError`, `NoPrincipalError`, `ConfigError`) is a Go
@@ -31,9 +31,18 @@ import { BinaryReader, BinaryWriter, WireType } from "@bufbuild/protobuf/wire";
 import { type AnyMessage, getDefaultPool } from "./descriptors.js";
 import { substitute } from "./i18n.js";
 
-/** gRPC status codes (grpc-js's enum). */
-export const Status = grpcStatus;
-export type Status = grpcStatus;
+/** gRPC status codes (grpc-js's enum): `Code.FAILED_PRECONDITION`, … */
+export const Code = grpcStatus;
+export type Code = grpcStatus;
+
+/**
+ * The gRPC status codes under their old name.
+ *
+ * @deprecated Use {@link Code}. `Status` stays until w17 0.4.
+ */
+export const Status = Code;
+/** @deprecated Use {@link Code}. */
+export type Status = Code;
 
 export const STATUS_DETAILS_KEY = "grpc-status-details-bin";
 const TYPE_PREFIX = "type.googleapis.com/";
@@ -110,10 +119,10 @@ export function unpack(any: PackedAny): AnyMessage | undefined {
  */
 export class StatusError extends Error {
   override name = "StatusError";
-  readonly code: Status;
+  readonly code: Code;
   readonly statusDetails: Uint8Array | undefined;
 
-  constructor(code: Status, message: string, statusDetails?: Uint8Array) {
+  constructor(code: Code, message: string, statusDetails?: Uint8Array) {
     super(message);
     this.code = code;
     this.statusDetails = statusDetails;
@@ -121,7 +130,7 @@ export class StatusError extends Error {
 
   /** The code's name ("FAILED_PRECONDITION"). */
   get codeName(): string {
-    return Status[this.code] ?? String(this.code);
+    return Code[this.code] ?? String(this.code);
   }
 
   /** The packed details, decoded from `statusDetails`. */
@@ -142,7 +151,7 @@ export function ErrorDetail(init: {
 }
 
 /**
- * A status with a `w17.ErrorDetail`. Build it with {@link forUser}.
+ * A status with a `w17.ErrorDetail`. Build it with {@link userError}.
  *
  * `dev` is the operator's copy; the runtime prefixes it with the method being
  * served (`Svc.Method: dev`) when the error leaves the handler, as Go's
@@ -153,68 +162,112 @@ export class UserError extends StatusError {
   readonly dev: string;
   readonly detail: AnyMessage;
 
-  constructor(code: Status, dev: string, detail: AnyMessage) {
+  constructor(code: Code, dev: string, detail: AnyMessage) {
     super(code, dev, encodeRpcStatus({ code, message: dev, details: [pack(detail)] }));
     this.dev = dev;
     this.detail = detail;
   }
 }
 
-function toStatus(code: Status | number | string): Status {
+function toStatus(code: Code | number | string): Code {
   if (typeof code === "string") {
-    const v = (Status as unknown as Record<string, number>)[code.toUpperCase()];
-    if (typeof v !== "number") throw new RangeError(`for_user: unknown status code ${JSON.stringify(code)}`);
+    const v = (Code as unknown as Record<string, number>)[code.toUpperCase()];
+    if (typeof v !== "number") throw new RangeError(`userError: unknown status code ${JSON.stringify(code)}`);
     return v;
   }
-  if (Status[code] === undefined) throw new RangeError(`for_user: unknown status code ${code}`);
+  if (Code[code] === undefined) throw new RangeError(`userError: unknown status code ${code}`);
   return code;
 }
 
+/** The options of {@link userError}. */
+export interface UserErrorOptions {
+  /** Values for the msgid's `{placeholder}` holes, substituted after translation. */
+  readonly params?: Readonly<Record<string, string>>;
+  /** The request field the refusal is about; none when absent. */
+  readonly field?: string;
+  /** The operator's copy for logs and Sentry; defaults to the msgid with `params` filled in. */
+  readonly dev?: string;
+}
+
 /**
- * The error a handler throws to refuse with a sentence for a person.
+ * The error a handler throws to refuse with a sentence for a person — one
+ * shape in the four SDKs (Go `grpcerr.User`, Python `user_error`, Rust
+ * `user_error`):
  *
- *     throw forUser(Status.FAILED_PRECONDITION, "SUBSCRIPTION_INACTIVE",
- *                   "This subscription is not active.");
+ *     throw userError(Code.FAILED_PRECONDITION, "SUBSCRIPTION_INACTIVE",
+ *                     "This subscription is not active.");
+ *     throw userError(Code.FAILED_PRECONDITION, "PERIOD_LOCKED",
+ *                     "Period {period} is already locked.", { params: { period }, field: "period" });
  *
- * `detailCode` is what a client dispatches on, `message` the sentence it
- * shows — a msgid, translated for the caller when the error leaves the
- * handler (write it as a constant, so `w17-business extract` finds it) —
- * and `field` the request field it is about ("" for none). `dev` is the
- * operator's copy for logs and Sentry; it defaults to `message`.
+ * `detailCode` is what a client dispatches on, `msgid` the sentence it shows —
+ * translated for the caller when the error leaves the handler (write it as a
+ * constant, so `w17-business extract` finds it). A value goes in a
+ * `{placeholder}` hole filled from `params`, never into the msgid: a new msgid
+ * per value is one no catalog can hold. `field` names the request field it is
+ * about; `dev`, the operator's copy (the status message, prefixed with the
+ * method as it leaves the handler), defaults to the msgid with its params
+ * filled in.
+ */
+export function userError(code: Code | number | string, detailCode: string, msgid: string, opts: UserErrorOptions = {}): UserError {
+  const st = toStatus(code);
+  const params = { ...(opts.params ?? {}) };
+  const sentence = substitute(msgid, params);
+  return new UserError(
+    st,
+    opts.dev ?? sentence,
+    ErrorDetail({ code: detailCode, message: sentence, field: opts.field ?? "", msgid, params }),
+  );
+}
+
+/** The detail code of {@link organizationRequired} (Go's `grpcerr.CodeOrganizationRequired`). */
+export const CODE_ORGANIZATION_REQUIRED = "ORGANIZATION_REQUIRED";
+
+/** The sentence of {@link organizationRequired} (Go's `grpcerr.MsgidOrganizationRequired`). */
+export const MSGID_ORGANIZATION_REQUIRED =
+  "Choose the organization to act in: name it in the W17-Org header (the organization's slug) and try again.";
+
+/**
+ * The refusal of a request that names no organization while the permission
+ * it needs is held inside one: `FAILED_PRECONDITION` with the detail code
+ * `ORGANIZATION_REQUIRED` and its sentence, as Go's
+ * `grpcerr.OrganizationRequired`. `dev` is the operator's copy and may name the
+ * permission; it defaults to the sentence.
+ */
+export function organizationRequired(dev?: string): UserError {
+  return userError(Code.FAILED_PRECONDITION, CODE_ORGANIZATION_REQUIRED, MSGID_ORGANIZATION_REQUIRED, dev === undefined ? {} : { dev });
+}
+
+/**
+ * {@link userError} in its 0.2 shape.
+ *
+ * @deprecated Use `userError(code, detailCode, msgid, { field, dev })`; w17 0.4 removes `forUser`.
  */
 export function forUser(
-  code: Status | number | string,
+  code: Code | number | string,
   detailCode: string,
   message: string,
   field = "",
   dev?: string,
 ): UserError {
-  return forUserWith(code, detailCode, message, {}, field, dev);
+  return userError(code, detailCode, message, { field, ...(dev === undefined ? {} : { dev }) });
 }
 
 /**
- * {@link forUser} for a sentence that has to name a value: the msgid keeps
- * `{placeholder}` holes and `params` the values, substituted after
- * translation. A value written into the msgid instead would make a new msgid
- * for every value, which no catalog can hold.
+ * {@link userError} with `params`, in its 0.2 shape. Since w17 0.3 an absent
+ * `dev` is the msgid with its params filled in (it was the bare msgid), as in
+ * the other SDKs.
  *
- *     throw forUserWith(Status.FAILED_PRECONDITION, "PERIOD_LOCKED",
- *                       "Period {period} is already locked.", { period });
+ * @deprecated Use `userError(code, detailCode, msgid, { params, field, dev })`; w17 0.4 removes `forUserWith`.
  */
 export function forUserWith(
-  code: Status | number | string,
+  code: Code | number | string,
   detailCode: string,
   msgid: string,
   params: Readonly<Record<string, string>>,
   field = "",
   dev?: string,
 ): UserError {
-  const st = toStatus(code);
-  return new UserError(
-    st,
-    dev ?? msgid,
-    ErrorDetail({ code: detailCode, message: substitute(msgid, params), field, msgid, params: { ...params } }),
-  );
+  return userError(code, detailCode, msgid, { params, field, ...(dev === undefined ? {} : { dev }) });
 }
 
 /** The `w17.ErrorDetail` an error carries, or undefined. */

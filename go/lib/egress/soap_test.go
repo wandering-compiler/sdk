@@ -37,7 +37,7 @@ func serveSOAP(t *testing.T, replies ...reply) (*inprocgrpc.Conn, *upstream) {
 		t.Fatal(err)
 	}
 	conn := inprocgrpc.New()
-	if err := Register(conn, soapFile.Services().ByName("FeatureSoapApi"), dsn); err != nil {
+	if err := RegisterClient(conn, soapFile.Services().ByName("FeatureSoapApi"), "", dsn); err != nil {
 		t.Fatal(err)
 	}
 	return conn, up

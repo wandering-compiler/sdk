@@ -41,7 +41,7 @@ row does not apply to that language, with the reason.
 | B3 | Serving and error mapping | `server.py` — `Registry`, `_handler`, `_to_status`; `server.ts` — `Registry`, `handler`; `server.rs` — `Registry`, `Served::handle` |
 | B4 | Context: deadline and cancellation | `context.py` — `Context`; `context.ts` — `Context`; `ctx.rs` — `Ctx` |
 | B5 | Distributed transactions | `distx.py`; `distx.ts`; `distx.rs` |
-| B6 | Work after commit | `distx.py` — `on_commit`, `txscope.py`; `distx.ts` — `onCommit`, `txscope.ts`; `lib.rs` — `on_commit`, `txscope.rs` |
+| B6 | Work after commit | `distx.py` — `on_commit`, `_txscope.py`; `distx.ts` — `onCommit`, `txscope.ts`; `lib.rs` — `on_commit`, `txscope.rs` |
 | B7 | Events | `events.py`; `events.ts`; `events.rs`, `metadata.rs` |
 | B8 | Principal relay and page position | `principal.py`, `paging.py`; `principal.ts`, `paging.ts`; `principal.rs`, `paging.rs` |
 | B9 | Clients of storage and of the tier itself | `client.py` — `Conn`, `ServiceClient`; `client.ts` — `Conn`, `ServiceClient`; `channel.rs` — `Outbound` |
@@ -111,7 +111,7 @@ error mapping) over the wire and through the in-process `self` channel alike.
 | B3.1 | A handler's methods MUST be found by the exact RPC name (`CreateNote`, not `create_note`/`createNote`). | `test_snake_case_is_not_the_rpc_name` | "camelCase is not the RPC name" | — (the generated tonic trait names them) | — |
 | B3.2 | A unary or client-streaming method MUST be asynchronous and a server-streaming one an async generator: Python refuses anything else at registration; TypeScript refuses a function of the wrong declared kind at registration and checks what a plain function (a decorator's or proxy's wrapper) returns on each call — a promise, or an async iterable — answering INTERNAL otherwise. | `test_sync_method_is_refused`, `test_server_streaming_is_served_and_cannot_emit` | "a method that is not async answers INTERNAL on its call; an async generator is refused", "a wrapped method is served; one that returns no promise or stream answers INTERNAL" | — (the trait's signatures) | — |
 | B3.3 | An unexpected exception or panic MUST answer INTERNAL `"<method>: internal error"`, its text reported and never sent to the caller. | `test_an_unexpected_exception_is_internal_and_leaks_nothing` | "an unexpected error is INTERNAL and leaks nothing", "a handler that throws something unprintable still answers INTERNAL, traced or not" | `the_tier_over_the_wire` (the `panic` cases) | — |
-| B3.4 | A `for_user` refusal MUST leave prefixed with the method (Go's operator prefix), its `w17.ErrorDetail` intact. | `test_error_detail_and_operator_prefix` | "an error detail and the operator's prefix" | `for_user_carries_the_detail_and_takes_the_method_prefix`, `the_tier_over_the_wire` | `TestErrorDetail` |
+| B3.4 | A `user_error` / `userError` refusal (Go's `grpcerr.User`) MUST leave prefixed with the method (Go's operator prefix), its `w17.ErrorDetail` intact. | `test_error_detail_and_operator_prefix` | "an error detail and the operator's prefix" | `user_error_carries_the_detail_and_takes_the_method_prefix`, `the_tier_over_the_wire` | `TestErrorDetail` |
 | B3.5 | A handler's own `UNAVAILABLE` MUST go out after response headers carrying `w17-answered`, so a w17 client does not run the handler again. | `test_a_handlers_unavailable_is_answered_and_not_replayed` | "a handler's UNAVAILABLE is answered after headers and not replayed" | `the_tier_over_the_wire` | — |
 | B3.6 | Every method shape MUST be served, and an emit or invalidate on a streaming method MUST stop the registration. | `test_server_streaming_is_served_and_cannot_emit` | "every kind is served, and none can emit" | **no test** (`Registry` refuses it; `the_tier_over_the_wire` serves client and server streams) | — |
 | B3.7 | A served method MUST refuse a received message past 4 MiB with RESOURCE_EXHAUSTED before buffering it (grpc-go's limit): Python reads the length prefix through `_grpclib.bound_received`; TypeScript has grpc-js's default receive limit; Rust's emitting methods read the request through a 4 MiB bound (the generated server bounds the rest). | `test_a_request_message_past_4_mib_is_refused_before_it_is_buffered` | **no test** (grpc-js's default) | `an_emitting_methods_request_past_the_message_limit_is_refused` | — |
@@ -172,7 +172,7 @@ describes; the event middleware parks its publish the same way.
 | ID | Guarantee | Python | TypeScript | Rust | Conformance |
 |---|---|---|---|---|---|
 | B6.1 | Inside a transaction the work MUST run in order after the root commits and never after a rollback; inside a joined run it waits for the OUTER commit. | `test_on_commit_order_and_discard`, `test_on_commit_in_a_joined_run_waits_for_the_outer_commit` | "runs in order after the commit, never after a rollback", "in a joined run waits for the outer commit" | `parked_work_runs_after_commit_and_never_after_rollback`, `the_tier_over_the_wire` | `TestOnCommitRunsAfterCommit`, `TestRollbackDropsWritesEventsAndOnCommit` |
-| B6.2 | Outside a transaction, or after its commit, the work MUST run before `on_commit` returns and its failure MUST reach the caller (Rust: `Err` with the error or the panic text), as Go's `OnCommit` runs it on the calling goroutine. | `test_on_commit_outside_a_transaction_runs_now`, `test_after_the_transaction_ended` | "outside a transaction runs now", "after the transaction ended" | `on_commit_outside_a_transaction_runs_now_and_returns_its_failure` | — |
+| B6.2 | Outside a transaction, or after its commit, the work MUST run before `on_commit` returns and its failure MUST reach the caller (Rust: `Err` with a `HookError` — `Failed` or `Panicked`), as Go's `OnCommitE` returns it. | `test_on_commit_outside_a_transaction_runs_now`, `test_after_the_transaction_ended` | "outside a transaction runs now", "after the transaction ended" | `on_commit_outside_a_transaction_runs_now_and_returns_its_failure` | — |
 | B6.3 | A failure (or panic) of parked work MUST be reported per piece and never fail the committed call; the pieces after it still run. | `test_on_commit_failure_after_commit_does_not_fail_the_commit`, `test_one_hook_cannot_stop_the_rest`, `test_a_hooks_own_cancellation_is_still_caught_per_hook` | "a failure after the commit does not fail the commit", "one hook cannot stop the rest; each failure is reported", "each hook's failure is caught on its own" | `the_tier_over_the_wire` (the `panic-hook` case; data.md D6.5) | — |
 | B6.4 | Parked work MUST NOT be cut off by the caller's cancellation, and the drain MUST wait for it (B10). | `test_a_cancelled_caller_does_not_cut_off_the_parked_work`, `test_drain_waits_for_work_that_outlived_its_request` | "a cancelled caller does not cut off the parked work", "the drain waits for work that outlived its request" | `the_drain_sends_goaway_and_lets_the_call_in_flight_finish` | — |
 
@@ -264,3 +264,27 @@ the storage transaction or the page position.
 - The conformance suite proves the drain (B10) and a streaming method's refusals (B3.6, B5.8)
   per language only, through the unit tests above; it has no SIGTERM case and no streaming
   method in its service.
+
+## The author API across the four SDKs (0.3)
+
+The names an author calls, side by side. Each old name in the last column keeps working through
+0.3 with a deprecation (Go `// Deprecated:`, Python `DeprecationWarning`, TypeScript
+`@deprecated`, Rust `#[deprecated]`) and is removed in 0.4.
+
+| What | Go | Python | TypeScript | Rust | Deprecated in 0.3 |
+|---|---|---|---|---|---|
+| Refuse with a sentence for a person: `(code, detail code, msgid, options{params, field, dev})`; `dev` defaults to the msgid with its params filled in, and the operator's copy is prefixed with the method being served | `grpcerr.User(ctx, c, code, msgid, WithParams(…), WithField(…), WithDev(…))` | `user_error(code, detail_code, msgid, *, params, field, dev)` | `userError(code, detailCode, msgid, { params, field, dev })` | `user_error(code, detail_code, msgid).params(…).field(…).dev(…)` | Go `ForUser`, `ForUserWith`; Python `for_user`, `for_user_with`; TS `forUser`, `forUserWith`; Rust `for_user`, `for_user_dev`, `for_user_with` |
+| The unnamed-organization refusal | `grpcerr.OrganizationRequired` | `organization_required` | `organizationRequired` | `organization_required` | — |
+| The upstream HTTP status of an egress error | `egress.UpstreamStatus` | `egress.upstream_status` | `egress.upstreamStatus` | `egress::upstream_status` | — |
+| Register a directory of catalogs → `{languages, problems}` | `i18n.RegisterDir` | `i18n.register_dir` | `i18n.registerDir` | `i18n::register_dir` | Go `RegisterFS`, Python `load_dir` |
+| Work after commit that can fail (B6) | `distx.OnCommitE` | `on_commit` | `onCommit` | `on_commit` | — |
+| The gRPC code enum | `codes.Code` | `Code` | `Code` | `tonic::Code` | Python, TS `Status` |
+| Is the context done; why | `ctx.Err()` | `is_done()`, `err() → CtxError` | `isDone()`, `err() → CtxError` | `is_done()`, `err() → CtxError` | Python, TS `done()` |
+| The coordinator client; the outcome client | `DistributedTransaction()` | `TxCoordinator`, `transaction_outcome()` | `TxCoordinator`, `transactionOutcome()` | `TxCoordinator` | TS `txOutcome()`, Rust `Coordinator` |
+| The project's AuthResp types the principal readers decode through | — (typed `dst`) | `set_auth_resp_types` | `setAuthRespTypes` | `set_auth_resp_types` | `set_auth_resp_type` / `setAuthRespType` |
+| No principal | `principal.ErrNoPrincipal` | `NoPrincipalError` | `NoPrincipalError` | `NoPrincipalError` | Python `ErrNoPrincipal`, TS `Err*` aliases, Rust `NoPrincipal` |
+
+**Go-only at 1.0.** These stay in the Go SDK alone: `grpcerr.UserMsgid` and `Vocabulary`, the
+`grpcerr.Code*` / `Msgid*` vocabulary other than `ORGANIZATION_REQUIRED`, `grpcerr.ReplaySafe` /
+`IsReplaySafe` / `AnsweredHeader` (a non-Go tier answers `w17-answered` itself, B3.5), and
+everything in `grpcerr/gen` (the generated code's runtime, no LTS promise).

@@ -1,6 +1,6 @@
 """Errors that say one thing to an operator and another to a person.
 
-The Python twin of ``grpcerr.ForUser`` (sdk/go/core/grpcerr): the gRPC status
+The Python twin of ``grpcerr.User`` (sdk/go/core/grpcerr): the gRPC status
 carries the OPERATOR's copy, prefixed with the method (``Svc.Method: <dev>``),
 and a ``w17.ErrorDetail{code, message, field}`` carries the caller's sentence,
 which the gateway renders. Encoded as Go encodes it: a ``google.rpc.Status`` in
@@ -8,16 +8,16 @@ which the gateway renders. Encoded as Go encodes it: a ``google.rpc.Status`` in
 ``type.googleapis.com/w17.ErrorDetail``.
 
 The sentence is a msgid (``i18n``): the English source text, with
-``{placeholder}`` tokens ``for_user_with`` fills. The detail carries the msgid
+``{placeholder}`` tokens ``user_error``'s ``params`` fill. The detail carries the msgid
 and its params, so a client holding the catalogs can re-translate it, and its
 ``message`` is the sentence in the CALLER's language: the runtime translates it
 when the error leaves the handler (``localize``), from the request's
-``w17-language`` and the project's catalogs, as Go's ``ForUser`` does with its
+``w17-language`` and the project's catalogs, as Go's ``grpcerr.User`` does with its
 ``ctx``. The status message, the operator's copy, is never translated.
 
 How the runtime answers an exception a handler raises:
 
-- a ``GRPCError`` (``for_user``'s, or one a storage call raised and the handler
+- a ``GRPCError`` (``user_error``'s, or one a storage call raised and the handler
   let through) goes out as it is, details included — Go returns a storage
   status unchanged too;
 - an SDK error (``DistxError``, ``NoPrincipalError``, ``ConfigError``) is a Go
@@ -28,10 +28,11 @@ How the runtime answers an exception a handler raises:
 
 from __future__ import annotations
 
+import warnings
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
-from grpclib.const import Status
+from grpclib.const import Status as Code
 from grpclib.encoding.base import StatusDetailsCodecBase
 from grpclib.exceptions import GRPCError
 from google.protobuf import any_pb2
@@ -39,15 +40,41 @@ from google.protobuf import any_pb2
 from . import i18n
 from .descriptors import default_pool
 
-__all__ = ["UserError", "for_user", "for_user_with", "localize", "error_detail", "Status", "ErrorInfo", "error_info", "error_infos", "ERROR_INFO_TYPE"]
+__all__ = [
+    "Code",
+    "UserError",
+    "user_error",
+    "organization_required",
+    "CODE_ORGANIZATION_REQUIRED",
+    "MSGID_ORGANIZATION_REQUIRED",
+    "for_user",
+    "for_user_with",
+    "localize",
+    "error_detail",
+    "ErrorInfo",
+    "error_info",
+    "error_infos",
+    "ERROR_INFO_TYPE",
+]
+
+# ``Code`` is the gRPC status code enum (grpclib's ``Status``). ``Status`` is
+# its old name here, kept until 0.4 (module ``__getattr__`` below warns).
 
 
-def _status(code: Status | int | str) -> Status:
-    if isinstance(code, Status):
+def __getattr__(name: str):
+    if name == "Status":
+        warnings.warn("w17_business.errors.Status is deprecated; use Code (removed in 0.4)",
+                      DeprecationWarning, stacklevel=2)
+        return Code
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def _status(code: Code | int | str) -> Code:
+    if isinstance(code, Code):
         return code
     if isinstance(code, str):
-        return Status[code.upper()]
-    return Status(code)
+        return Code[code.upper()]
+    return Code(code)
 
 
 def ErrorDetail(**kw):  # noqa: N802 — a message constructor
@@ -56,13 +83,13 @@ def ErrorDetail(**kw):  # noqa: N802 — a message constructor
 
 
 class UserError(GRPCError):
-    """A status with a ``w17.ErrorDetail``. Build it with ``for_user``.
+    """A status with a ``w17.ErrorDetail``. Build it with ``user_error``.
 
     ``dev`` is the operator's copy; the runtime prefixes it with the method
     being served (``Svc.Method: dev``) when the error leaves the handler, as
     Go's ``method`` argument does."""
 
-    def __init__(self, status: Status, dev: str, detail) -> None:
+    def __init__(self, status: Code, dev: str, detail) -> None:
         super().__init__(status, dev, [detail])
         self.dev = dev
         self.detail = detail
@@ -74,55 +101,91 @@ class UserError(GRPCError):
         return [localize(d, ctx) if d is self.detail else d for d in self.details or ()]
 
 
+def user_error(
+    code: Code | int | str,
+    detail_code: str,
+    msgid: str,
+    *,
+    params: Mapping[str, object] | None = None,
+    field: str = "",
+    dev: str | None = None,
+) -> UserError:
+    """The error a handler raises to refuse with a sentence for a person.
+
+        raise user_error(Code.FAILED_PRECONDITION, "SUBSCRIPTION_INACTIVE",
+                         "This subscription is not active.")
+        raise user_error(Code.FAILED_PRECONDITION, "PERIOD_LOCKED",
+                         "Period {period} is already locked.", params={"period": p})
+
+    ``detail_code`` is what a client dispatches on; ``msgid`` the sentence it
+    shows — the English source text, translated into the caller's language
+    when the error leaves the handler, its ``{placeholder}`` tokens filled from
+    ``params`` after translating (one catalog entry whatever the value).
+    ``field`` is the request field it is about ("" for none). ``dev`` is the
+    operator's copy for logs and Sentry; it defaults to the msgid with the
+    params filled in. The runtime prefixes it with the method being served.
+
+    The same shape in every SDK: Go ``grpcerr.User(ctx, c, code, msgid,
+    WithParams, WithField, WithDev)``, TypeScript ``userError(code,
+    detailCode, msgid, {params, field, dev})``, Rust ``user_error(code,
+    detail_code, msgid)`` and its builder.
+
+    Pass the msgid as a literal or a module-level constant, so the extractor
+    (``python -m w17_business extract``) finds it; a value goes in a
+    ``{placeholder}``."""
+    st = _status(code)
+    params = {str(k): str(v) for k, v in (params or {}).items()}
+    filled = i18n._substitute(msgid, params)
+    detail = ErrorDetail(code=detail_code, message=filled, field=field, msgid=msgid, params=params)
+    return UserError(st, filled if dev is None else dev, detail)
+
+
+# grpcerr.CodeOrganizationRequired / grpcerr.MsgidOrganizationRequired.
+CODE_ORGANIZATION_REQUIRED = "ORGANIZATION_REQUIRED"
+MSGID_ORGANIZATION_REQUIRED = (
+    "Choose the organization to act in: name it in the W17-Org header (the organization's slug) and try again."
+)
+
+
+def organization_required(dev: str | None = None) -> UserError:
+    """The refusal of a request that names no organization while what it
+    needs is held inside one: ``FAILED_PRECONDITION`` with the detail code
+    ``ORGANIZATION_REQUIRED`` and the sentence asking the caller to name the
+    organization (the ``W17-Org`` header). ``dev``, the operator's copy, may
+    name what was needed; it defaults to the sentence. Go's
+    ``grpcerr.OrganizationRequired``."""
+    return user_error(Code.FAILED_PRECONDITION, CODE_ORGANIZATION_REQUIRED, MSGID_ORGANIZATION_REQUIRED, dev=dev)
+
+
 def for_user(
-    code: Status | int | str,
+    code: Code | int | str,
     detail_code: str,
     message: str,
     field: str = "",
     *,
     dev: str | None = None,
 ) -> UserError:
-    """The error a handler raises to refuse with a sentence for a person.
-
-        raise for_user(Status.FAILED_PRECONDITION, "SUBSCRIPTION_INACTIVE",
-                       "This subscription is not active.")
-
-    ``detail_code`` is what a client dispatches on, ``message`` the sentence it
-    shows — a msgid, translated into the caller's language when the error
-    leaves the handler — and ``field`` the request field it is about ("" for
-    none). ``dev`` is the operator's copy for logs and Sentry; it defaults to
-    ``message``.
-
-    Pass the sentence as a literal or a module-level constant, so the
-    extractor (``python -m w17_business extract``) finds it; a value goes in a
-    ``{placeholder}`` through ``for_user_with``."""
-    return for_user_with(code, detail_code, message, None, field, dev=dev)
+    """Deprecated: ``user_error(code, detail_code, message, field=field,
+    dev=dev)``. Removed in 0.4."""
+    warnings.warn("w17_business.for_user is deprecated; use user_error (removed in 0.4)",
+                  DeprecationWarning, stacklevel=2)
+    return user_error(code, detail_code, message, field=field, dev=dev)
 
 
 def for_user_with(
-    code: Status | int | str,
+    code: Code | int | str,
     detail_code: str,
     msgid: str,
-    params: Mapping[str, str] | None,
+    params: Mapping[str, object] | None,
     field: str = "",
     *,
     dev: str | None = None,
 ) -> UserError:
-    """``for_user`` with values for the sentence's ``{placeholder}`` tokens:
-
-        raise for_user_with(Status.FAILED_PRECONDITION, "PERIOD_LOCKED",
-                            "Period {period} is already locked.", {"period": p})
-
-    The msgid stays one catalog entry whatever the value; a translator moves
-    the placeholder, the runtime fills it after translating. ``dev`` defaults
-    to the msgid with the params filled in."""
-    st = _status(code)
-    params = {str(k): str(v) for k, v in (params or {}).items()}
-    detail = ErrorDetail(code=detail_code, message=i18n._substitute(msgid, params), field=field,
-                         msgid=msgid, params=params)
-    if dev is None:
-        dev = i18n._substitute(msgid, params)
-    return UserError(st, dev, detail)
+    """Deprecated: ``user_error(code, detail_code, msgid, params=params,
+    field=field, dev=dev)``. Removed in 0.4."""
+    warnings.warn("w17_business.for_user_with is deprecated; use user_error(..., params=...) (removed in 0.4)",
+                  DeprecationWarning, stacklevel=2)
+    return user_error(code, detail_code, msgid, params=params, field=field, dev=dev)
 
 
 def localize(detail, ctx):
@@ -156,7 +219,7 @@ class StatusDetailsCodec(StatusDetailsCodecBase):
     detail would be lost on the way through this tier. The encoding is the
     same: a ``google.rpc.Status`` with the details packed as ``Any``."""
 
-    def encode(self, status: Status, message: str | None, details) -> bytes:
+    def encode(self, status: Code, message: str | None, details) -> bytes:
         from google.rpc import status_pb2
 
         st = status_pb2.Status(code=status.value, message=message or "")
@@ -167,7 +230,7 @@ class StatusDetailsCodec(StatusDetailsCodecBase):
                 st.details.add().Pack(d)
         return st.SerializeToString()
 
-    def decode(self, status: Status, message: str | None, data: bytes):
+    def decode(self, status: Code, message: str | None, data: bytes):
         from google.rpc import status_pb2
 
         st = status_pb2.Status.FromString(data)

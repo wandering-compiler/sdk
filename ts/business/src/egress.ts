@@ -25,4 +25,22 @@
  * client that needs one stays on a Go tier.
  */
 
+import { errorInfos } from "./errors.js";
+
 export { type ErrorInfo, errorInfo } from "./errors.js";
+
+/**
+ * The HTTP status the upstream answered an egress call with, read from the
+ * error's `google.rpc.ErrorInfo` (reason `UPSTREAM_HTTP_<status>`); undefined
+ * for an error that carries none (the upstream was not reached, or the error
+ * is not an egress one). Go's `egress.UpstreamStatus`.
+ *
+ *     if (egress.upstreamStatus(e) === 404) return undefined;
+ */
+export function upstreamStatus(err: unknown): number | undefined {
+  for (const info of errorInfos(err)) {
+    const m = /^UPSTREAM_HTTP_(\d+)$/.exec(info.reason);
+    if (m) return Number(m[1]);
+  }
+  return undefined;
+}

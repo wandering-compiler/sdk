@@ -14,7 +14,7 @@ import { toBinary, type DescFile } from "@bufbuild/protobuf";
 import { BinaryReader, BinaryWriter, WireType } from "@bufbuild/protobuf/wire";
 import { FileDescriptorProtoSchema } from "@bufbuild/protobuf/wkt";
 import type { Pool } from "./descriptors.js";
-import { Status } from "./errors.js";
+import { Code } from "./errors.js";
 import { errorText } from "./observability.js";
 
 export const SERVICES = ["grpc.reflection.v1.ServerReflection", "grpc.reflection.v1alpha.ServerReflection"];
@@ -132,17 +132,17 @@ export function answer(pool: Pool, services: () => string[], b: Uint8Array): Buf
       } catch {
         f = pool.registry.getFile(req.arg);
       }
-      return f ? filesResponse(req, f) : errorResponse(req, Status.NOT_FOUND, `file not found: ${req.arg}`);
+      return f ? filesResponse(req, f) : errorResponse(req, Code.NOT_FOUND, `file not found: ${req.arg}`);
     }
     case "file_containing_symbol": {
       const f = fileOfSymbol(pool, req.arg);
-      return f ? filesResponse(req, f) : errorResponse(req, Status.NOT_FOUND, `symbol not found: ${req.arg}`);
+      return f ? filesResponse(req, f) : errorResponse(req, Code.NOT_FOUND, `symbol not found: ${req.arg}`);
     }
     case "file_containing_extension":
     case "all_extension_numbers_of_type":
-      return errorResponse(req, Status.NOT_FOUND, "extensions are not served");
+      return errorResponse(req, Code.NOT_FOUND, "extensions are not served");
     default:
-      return errorResponse(req, Status.INVALID_ARGUMENT, "unknown reflection request");
+      return errorResponse(req, Code.INVALID_ARGUMENT, "unknown reflection request");
   }
 }
 
@@ -174,7 +174,7 @@ export function addTo(server: Server, pool: Pool, services: () => string[]): voi
               out = answer(pool, services, b);
             } catch (e) {
               call.removeAllListeners("data");
-              call.emit("error", { code: Status.INVALID_ARGUMENT, details: `grpc: error unmarshalling request: ${errorText(e, "message")}` });
+              call.emit("error", { code: Code.INVALID_ARGUMENT, details: `grpc: error unmarshalling request: ${errorText(e, "message")}` });
               return;
             }
             call.write(out);

@@ -38,7 +38,7 @@ import {
 import { fromBinary, toBinary, type DescMessage, type Message } from "@bufbuild/protobuf";
 import { Context, Metadata } from "./context.js";
 import { type AnyMessage, type MethodInfo, type Pool, getDefaultPool } from "./descriptors.js";
-import { STATUS_DETAILS_KEY, Status, StatusError } from "./errors.js";
+import { STATUS_DETAILS_KEY, Code, StatusError } from "./errors.js";
 import * as observability from "./observability.js";
 import * as paging from "./paging.js";
 import * as principal from "./principal.js";
@@ -118,7 +118,7 @@ export function asStatusError(e: unknown, ctx?: Context): unknown {
   if (se && typeof se.code === "number") {
     let code = se.code;
     // A call cancelled because its deadline passed reads as the deadline.
-    if (code === Status.CANCELLED && ctx?.err() === "context deadline exceeded") code = Status.DEADLINE_EXCEEDED;
+    if (code === Code.CANCELLED && ctx?.err() === "context deadline exceeded") code = Code.DEADLINE_EXCEEDED;
     const raw = se.metadata?.get(STATUS_DETAILS_KEY)[0];
     const details = raw === undefined ? undefined : typeof raw === "string" ? Buffer.from(raw, "latin1") : new Uint8Array(raw);
     return new StatusError(code, se.details ?? se.message ?? "", details);
@@ -159,7 +159,7 @@ export class Conn {
     if (timeoutMs !== undefined) ctx = ctx.withTimeout(timeoutMs);
     const err = ctx.err();
     if (err !== undefined) {
-      throw new StatusError(err === "context deadline exceeded" ? Status.DEADLINE_EXCEEDED : Status.CANCELLED, err);
+      throw new StatusError(err === "context deadline exceeded" ? Code.DEADLINE_EXCEEDED : Code.CANCELLED, err);
     }
     const out = principal.forwardToOutgoing(ctx);
     const md = toGrpcMetadata(observability.injectTrace(out, out.outgoing.pairs()));
@@ -187,7 +187,7 @@ export class Conn {
             return;
           }
           if (reply === undefined) {
-            reject(new StatusError(Status.UNKNOWN, `${m.path}: no response message`));
+            reject(new StatusError(Code.UNKNOWN, `${m.path}: no response message`));
             return;
           }
           // A call made with paging.forward relays the page position storage
@@ -230,7 +230,7 @@ export class Conn {
         (err, reply) => {
           off();
           if (err) reject(asStatusError(err, ctx));
-          else if (reply === undefined) reject(new StatusError(Status.UNKNOWN, `${m.path}: no response message`));
+          else if (reply === undefined) reject(new StatusError(Code.UNKNOWN, `${m.path}: no response message`));
           else resolve(reply);
         },
       );

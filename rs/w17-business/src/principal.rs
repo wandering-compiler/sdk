@@ -66,11 +66,11 @@ const GATEWAY_OWNED_KEYS: &[&str] = &["w17-tx-id", "w17-conn-id"];
 /// for the caller and leaking it tells an unauthenticated prober how far it
 /// got. As a status it is `UNKNOWN` with its message, as Go returns it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NoPrincipal {
+pub struct NoPrincipalError {
     detail: String,
 }
 
-impl NoPrincipal {
+impl NoPrincipalError {
     fn new(detail: impl Into<String>) -> Self {
         Self {
             detail: detail.into(),
@@ -78,7 +78,7 @@ impl NoPrincipal {
     }
 }
 
-impl fmt::Display for NoPrincipal {
+impl fmt::Display for NoPrincipalError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("principal: no authenticated caller in context")?;
         if !self.detail.is_empty() {
@@ -88,10 +88,14 @@ impl fmt::Display for NoPrincipal {
     }
 }
 
-impl std::error::Error for NoPrincipal {}
+impl std::error::Error for NoPrincipalError {}
 
-impl From<NoPrincipal> for Status {
-    fn from(e: NoPrincipal) -> Self {
+/// The old name of [`NoPrincipalError`].
+#[deprecated(since = "0.3.0", note = "renamed NoPrincipalError")]
+pub type NoPrincipal = NoPrincipalError;
+
+impl From<NoPrincipalError> for Status {
+    fn from(e: NoPrincipalError) -> Self {
         Status::unknown(e.to_string())
     }
 }
@@ -100,6 +104,7 @@ static AUTH_RESP: RwLock<Vec<MessageDescriptor>> = RwLock::new(Vec::new());
 
 /// The project's `AuthResp`, which the readers decode the envelope through.
 /// The runtime sets it at boot ([`set_auth_resp_types`]); tests may set it.
+#[deprecated(since = "0.3.0", note = "use set_auth_resp_types(vec![desc])")]
 pub fn set_auth_resp_type(desc: Option<MessageDescriptor>) {
     set_auth_resp_types(desc.into_iter().collect());
 }
@@ -164,15 +169,15 @@ pub fn label_key(name: &str) -> String {
     format!("{LABEL_KEY_PREFIX}{name}")
 }
 
-fn envelope_bytes(md: &Metadata) -> Result<Vec<u8>, NoPrincipal> {
+fn envelope_bytes(md: &Metadata) -> Result<Vec<u8>, NoPrincipalError> {
     let v = md
         .first(USER_METADATA_KEY)
         .filter(|v| !v.is_empty())
-        .ok_or_else(|| NoPrincipal::new(""))?;
+        .ok_or_else(|| NoPrincipalError::new(""))?;
     // Go's base64.StdEncoding is strict: padding required, no whitespace.
     base64::engine::general_purpose::STANDARD
         .decode(v)
-        .map_err(|_| NoPrincipal::new("undecodable envelope"))
+        .map_err(|_| NoPrincipalError::new("undecodable envelope"))
 }
 
 fn user_id_of(msg: &DynamicMessage) -> Option<String> {
@@ -181,12 +186,12 @@ fn user_id_of(msg: &DynamicMessage) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
-/// The authenticated caller's user id; fails closed with [`NoPrincipal`].
+/// The authenticated caller's user id; fails closed with [`NoPrincipalError`].
 ///
 /// Reads the cheap `x-w17-scope-user_id` first, then decodes the envelope —
 /// the fallback is what makes it work in a project scoped by something other
 /// than user_id, where the gateway threads no user_id scope.
-pub fn user_id(ctx: &Ctx) -> Result<String, NoPrincipal> {
+pub fn user_id(ctx: &Ctx) -> Result<String, NoPrincipalError> {
     if let Some(v) = ctx
         .incoming()
         .first(&scope_key("user_id"))
@@ -195,24 +200,24 @@ pub fn user_id(ctx: &Ctx) -> Result<String, NoPrincipal> {
         return Ok(v.to_string());
     }
     if auth_resp_types().is_empty() {
-        return Err(NoPrincipal::new("no AuthResp type is known"));
+        return Err(NoPrincipalError::new("no AuthResp type is known"));
     }
     let raw = envelope_bytes(ctx.incoming())?;
     user_id_of_envelope(&raw).map_err(|e| match e {
-        NoUserId::NoType => NoPrincipal::new("no AuthResp type is known"),
-        NoUserId::Undecodable => NoPrincipal::new("unmarshal envelope"),
-        NoUserId::Empty => NoPrincipal::new(""),
+        NoUserId::NoType => NoPrincipalError::new("no AuthResp type is known"),
+        NoUserId::Undecodable => NoPrincipalError::new("unmarshal envelope"),
+        NoUserId::Empty => NoPrincipalError::new(""),
         NoUserId::Ambiguous => {
-            NoPrincipal::new("the realms' AuthResp types read different user ids")
+            NoPrincipalError::new("the realms' AuthResp types read different user ids")
         }
     })
 }
 
 /// The full verified principal, decoded into the project's `AuthResp` type
 /// (`principal::envelope::<pb::shop::AuthResp>(&ctx)`).
-pub fn envelope<T: prost::Message + Default>(ctx: &Ctx) -> Result<T, NoPrincipal> {
+pub fn envelope<T: prost::Message + Default>(ctx: &Ctx) -> Result<T, NoPrincipalError> {
     let raw = envelope_bytes(ctx.incoming())?;
-    T::decode(raw.as_slice()).map_err(|_| NoPrincipal::new("unmarshal envelope"))
+    T::decode(raw.as_slice()).map_err(|_| NoPrincipalError::new("unmarshal envelope"))
 }
 
 /// A declared data scope's value, `None` when absent. Fail closed on `None`

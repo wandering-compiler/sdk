@@ -86,7 +86,7 @@ tier → storage or other domains; adds the principal relay interceptors).
 | E30 | Client dial | `go/lib/grpcclient/grpcclient.go` — `Dial`, `TLSDialOption` |
 | E31 | Inter-tier dial options and principal relay | `go/core/grpcx/dial.go` — `DialOpts`, `InternalTLSEnabled` |
 | E32 | Connection pool | `go/core/grpcx/pool.go` — `Pool`, `Connect`, `ConnectScaled` |
-| E33 | Database error → gRPC status | `go/core/grpcerr/wrap.go`, `go/core/grpcerr/dialect` — `Wrap`, `RecoverPanic` |
+| E33 | Database error → gRPC status | `go/core/grpcerr/gen/wrap.go`, `go/core/grpcerr/dialect` — `Wrap`, `RecoverPanic`; `go/core/grpcerr/grpcerr.go` — `User` |
 | E34 | Egress JSON and form codec | `go/lib/egress/wire` — `plan.go`, `marshal.go`, `unmarshal.go`, `form.go`, `union.go` |
 | E35 | DPoP proofs and verifier | `go/lib/dpop` — `Verifier`, `NewProof`, `Thumbprint`, `HMACNonces`, `MemoryJTIStore` |
 | E36 | DPoP client helpers | `go/lib/dpop/dpopclient` — `Transport`, `Credentials`, `Refusal` |
@@ -1247,7 +1247,7 @@ returns the same connection unless it was closed.
 
 ## E33. Database error → gRPC status
 
-**Code.** `go/core/grpcerr/wrap.go` — `Wrap`, `ConstraintRegistry`, `UserMsgid`, `Vocabulary`, `RecoverPanic`, `RecoverPump`; `go/core/grpcerr/dialect` — per-driver classification.
+**Code.** `go/core/grpcerr/gen/wrap.go` — `Wrap`, `ConstraintRegistry`, `OnEmpty`, `OnPresent`; `go/core/grpcerr/gen/recover.go` — `RecoverPanic`, `RecoverPump`; `go/core/grpcerr/grpcerr.go` — `User`, `UserMsgid`, `Vocabulary`; `go/core/grpcerr/dialect` — per-driver classification. Package `gen` is the generated code's runtime (no LTS promise); `grpcerr` keeps forwarding aliases of its names until 0.4.
 
 **Purpose.** Translates driver errors (Postgres via pgx, and lib/pq for storage generated before 0.2, recognised by shape; MySQL; SQLite) into gRPC
 statuses carrying a user-facing `w17.ErrorDetail` and an operator-facing message.

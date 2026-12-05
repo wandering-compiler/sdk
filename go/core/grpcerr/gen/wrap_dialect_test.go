@@ -1,9 +1,10 @@
-package grpcerr
+package gen
 
 import (
 	"context"
 	"database/sql"
 	"errors"
+	"github.com/wandering-compiler/sdk/go/core/grpcerr/internal/errcore"
 	"strings"
 	"testing"
 
@@ -234,8 +235,8 @@ func TestWrap_LockNotAvailableIsRowLocked(t *testing.T) {
 			if st.Code() != codes.Aborted {
 				t.Fatalf("Code = %v, want Aborted", st.Code())
 			}
-			if got := detailCode(err); got != CodeRowLocked {
-				t.Errorf("detail code = %q, want %q", got, CodeRowLocked)
+			if got := detailCode(err); got != errcore.CodeRowLocked {
+				t.Errorf("detail code = %q, want %q", got, errcore.CodeRowLocked)
 			}
 			if !strings.Contains(st.Message(), "row locked by another transaction") {
 				t.Errorf("message = %q", st.Message())

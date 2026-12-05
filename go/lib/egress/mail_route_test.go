@@ -27,7 +27,7 @@ service MailerApi { rpc Send(w17.MailMessage) returns (w17.MailReceipt); }
 		t.Fatal("not a mail client")
 	}
 	conn := inprocgrpc.New()
-	if err := RegisterFromEnv(conn, svc, "W17_CLIENT_MAILER_DSN", func(string) (string, bool) { return "", false }); err != nil {
+	if err := RegisterClientFromEnv(conn, svc, "", "W17_CLIENT_MAILER_DSN", func(string) (string, bool) { return "", false }); err != nil {
 		t.Fatal(err)
 	}
 	err := conn.Invoke(context.Background(), "/clients.mailer.MailerApi/Send",
@@ -36,11 +36,11 @@ service MailerApi { rpc Send(w17.MailMessage) returns (w17.MailReceipt); }
 		t.Fatalf("%v", err)
 	}
 	// Its DSN is a mail one: an HTTP base URL fails the boot.
-	err = RegisterFromEnv(inprocgrpc.New(), svc, "W17_CLIENT_MAILER_DSN", func(string) (string, bool) { return "https://api.example.com", true })
+	err = RegisterClientFromEnv(inprocgrpc.New(), svc, "", "W17_CLIENT_MAILER_DSN", func(string) (string, bool) { return "https://api.example.com", true })
 	if err == nil || !strings.Contains(err.Error(), "W17_CLIENT_MAILER_DSN") {
 		t.Fatalf("%v", err)
 	}
-	if err := Register(inprocgrpc.New(), svc, &DSN{}); err == nil {
+	if err := RegisterClient(inprocgrpc.New(), svc, "", &DSN{}); err == nil {
 		t.Fatal("Register took a mail client with an HTTP DSN")
 	}
 }

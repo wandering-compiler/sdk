@@ -20,7 +20,7 @@ use tonic::{Code, Request, Response, Status};
 use crate::{
     Ctx,
     channel::{Outbound, StorageChannel},
-    distx::{self, Coordinator},
+    distx::{self, TxCoordinator},
     errors::encode_rpc_status,
     on_commit,
     pb::{
@@ -86,7 +86,7 @@ impl W17DistributedTransaction for Fake {
     }
 }
 
-async fn coordinator(script: Arc<Script>) -> Coordinator {
+async fn coordinator(script: Arc<Script>) -> TxCoordinator {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(
@@ -97,7 +97,7 @@ async fn coordinator(script: Arc<Script>) -> Coordinator {
     let ch = tonic::transport::Endpoint::from_shared(format!("http://{addr}"))
         .unwrap()
         .connect_lazy();
-    Coordinator::new(StorageChannel(Arc::new(Outbound::new(
+    TxCoordinator::new(StorageChannel(Arc::new(Outbound::new(
         ch,
         false,
         HashSet::new(),

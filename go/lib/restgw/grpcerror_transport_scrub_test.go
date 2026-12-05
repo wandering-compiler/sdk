@@ -124,9 +124,9 @@ func TestWriteGRPCError_StatusMessageNeverReachesTheClient(t *testing.T) {
 // `INVALID_ARGUMENT`. Nothing is lost by keeping the top level canonical; the
 // finer code is one level down, which is where a client looks for it.
 func TestWriteGRPCError_UserFacingDetailIsWhatTheClientSees(t *testing.T) {
-	err := grpcerr.ForUser(context.Background(), codes.FailedPrecondition,
-		"BillingService.Charge", "subscription is not active",
-		"SUBSCRIPTION_INACTIVE", "This subscription is not active.")
+	err := grpcerr.User(context.Background(), codes.FailedPrecondition,
+		"SUBSCRIPTION_INACTIVE", "This subscription is not active.",
+		grpcerr.WithDev("subscription is not active"))
 
 	rec := httptest.NewRecorder()
 	restgw.WriteGRPCError(rec, err)

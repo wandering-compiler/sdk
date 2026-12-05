@@ -152,3 +152,28 @@ func TestHarvest_MessagesAndCatalog(t *testing.T) {
 		t.Errorf("empty catalog = %q", b)
 	}
 }
+
+// grpcerr.User carries its msgid at argument 3, a non-constant one is warned.
+func TestHarvest_User(t *testing.T) {
+	src := `package x
+
+import (
+	"github.com/wandering-compiler/sdk/go/core/grpcerr"
+)
+
+const locked = "Period {period} is already locked."
+
+func f(p string) error {
+	_ = grpcerr.User(nil, 9, "INACTIVE", "This subscription is not active.")
+	_ = grpcerr.User(nil, 9, "LOCKED", locked, grpcerr.WithParams(map[string]string{"period": p}))
+	return grpcerr.User(nil, 9, "DYN", "x "+p)
+}
+`
+	got := Harvest([]File{{Path: "app/domains/d/x.go", Contents: []byte(src)}})
+	if want := []string{"Period {period} is already locked.", "This subscription is not active."}; !reflect.DeepEqual(got.ByDomain["d"], want) {
+		t.Errorf("ByDomain[d] = %q, want %q", got.ByDomain["d"], want)
+	}
+	if len(got.Warnings) != 1 || !strings.Contains(got.Warnings[0], "grpcerr.User") {
+		t.Errorf("Warnings = %q, want one naming grpcerr.User", got.Warnings)
+	}
+}

@@ -61,12 +61,16 @@ use crate::{
     metadata::Metadata,
     observability,
     pb::w17::common::distx::{
-        AwaitRequest, BeginRequest, CommitRequest, Isolation, RollbackRequest, TxOutcome,
+        AwaitRequest, BeginRequest, CommitRequest, RollbackRequest, TxOutcome,
         w17_distributed_transaction_client::W17DistributedTransactionClient,
         w17_transaction_outcome_client::W17TransactionOutcomeClient,
     },
     txscope::{self, Hook, Scope},
 };
+
+/// The isolation levels [`BeginRequest::with_isolation`] takes.
+pub use crate::pb::w17::common::distx::Isolation;
+pub use crate::txscope::Outcome;
 
 /// txregistry.HeaderName / distx.ConnIDHeader.
 pub const TX_ID_HEADER: &str = "w17-tx-id";
@@ -97,6 +101,12 @@ pub const ENDED_KEY: &str = "ended";
 /// connection's name in the lock (`shop-postgres`): the storage tier's
 /// coordinator opens the transaction on it and refuses a name it does not
 /// serve, the empty one included (`INVALID_ARGUMENT`, "unknown connection").
+///
+/// The timeout and the isolation are options on the request it returns:
+/// `begin_request("shop-postgres").with_tx_timeout(Duration::from_secs(5))
+/// .with_isolation(Isolation::Serializable)` — the same request as Python's
+/// `begin_request(connection_name=…, tx_timeout_ms=…, isolation=…)` and
+/// TypeScript's `beginRequest({ connectionName, txTimeoutMs, isolation })`.
 pub fn begin_request(connection: &str) -> BeginRequest {
     BeginRequest {
         connection_name: connection.to_string(),
@@ -105,10 +115,28 @@ pub fn begin_request(connection: &str) -> BeginRequest {
     }
 }
 
+impl BeginRequest {
+    /// How long the coordinator keeps the transaction open before it rolls
+    /// it back (whole milliseconds; zero keeps the coordinator's default).
+    #[must_use]
+    pub fn with_tx_timeout(mut self, timeout: Duration) -> Self {
+        self.tx_timeout_ms = i32::try_from(timeout.as_millis()).unwrap_or(i32::MAX);
+        self
+    }
+
+    /// The isolation level the transaction opens with.
+    #[must_use]
+    pub fn with_isolation(mut self, isolation: Isolation) -> Self {
+        self.isolation = isolation as i32;
+        self
+    }
+}
+
 /// A transaction error. As a status it is `UNKNOWN` with its message — a Go
 /// *returned* error — except [`Error::Rpc`], the coordinator's own status,
 /// which is returned unchanged.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub enum Error {
     /// A JOINED part rolled back, so the root rolled the whole transaction
     /// back instead of committing it.
@@ -187,13 +215,17 @@ fn rollback_only(detail: &str) -> Error {
 /// The coordinator client [`begin`] drives:
 /// `clients.distributed_transaction()?` returns one.
 #[derive(Clone)]
-pub struct Coordinator {
+pub struct TxCoordinator {
     client: W17DistributedTransactionClient<StorageChannel>,
     /// [`ROLLBACK_WAIT`]; tests shorten it.
     rollback_wait: Duration,
 }
 
-impl Coordinator {
+/// The old name of [`TxCoordinator`].
+#[deprecated(since = "0.3.0", note = "renamed TxCoordinator")]
+pub type Coordinator = TxCoordinator;
+
+impl TxCoordinator {
     pub(crate) fn new(channel: StorageChannel) -> Self {
         Self {
             client: W17DistributedTransactionClient::new(channel),
@@ -249,7 +281,7 @@ impl Coordinator {
 
 /// The root transaction a context belongs to.
 pub(crate) struct Root {
-    coord: Coordinator,
+    coord: TxCoordinator,
     tx_id: String,
     conn_id: String,
     connection: String,
@@ -545,7 +577,7 @@ fn outcome_unknown(st: &Status) -> bool {
 /// that belongs to the transaction.
 pub async fn begin(
     ctx: &Ctx,
-    coord: &Coordinator,
+    coord: &TxCoordinator,
     req: BeginRequest,
 ) -> Result<(TxHandle, Ctx), Error> {
     if ctx.is_bidi() {
@@ -658,7 +690,7 @@ impl Drop for DropGuard {
 /// ```
 pub async fn run<T, E, F, Fut>(
     ctx: &Ctx,
-    coord: &Coordinator,
+    coord: &TxCoordinator,
     req: BeginRequest,
     f: F,
 ) -> Result<T, E>

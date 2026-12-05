@@ -12,7 +12,7 @@ import { CompanionConn, stripCompanionMetadata } from "../src/client.ts";
 import { Context } from "../src/context.ts";
 import type { AnyMessage } from "../src/descriptors.ts";
 import * as egress from "../src/egress.ts";
-import { Status, StatusError, encodeRpcStatus, errorInfo } from "../src/errors.ts";
+import { Code, StatusError, encodeRpcStatus, errorInfo } from "../src/errors.ts";
 import * as files from "../src/files.ts";
 import { ManifestError, fromObject, load, parseJSON } from "../src/manifest.ts";
 import { BootError, Clients } from "../src/runtime.ts";
@@ -36,7 +36,7 @@ function errorInfoBytes(domain: string, reason: string, meta: Record<string, str
   return w.finish();
 }
 
-function withInfo(code: Status, message: string, domain: string, reason: string, meta: Record<string, string> = {}): StatusError {
+function withInfo(code: Code, message: string, domain: string, reason: string, meta: Record<string, string> = {}): StatusError {
   const details = encodeRpcStatus({
     code,
     message,
@@ -241,19 +241,22 @@ describe("manifest format 2", () => {
 
 describe("ErrorInfo", () => {
   it("is decoded by hand from the status details", () => {
-    const e = withInfo(Status.NOT_FOUND, "echo: upstream answered HTTP 404", "echo", "UPSTREAM_HTTP_404", { http_status: "404", attempts: "1" });
+    const e = withInfo(Code.NOT_FOUND, "echo: upstream answered HTTP 404", "echo", "UPSTREAM_HTTP_404", { http_status: "404", attempts: "1" });
     expect(egress.errorInfo(e)).toEqual({ domain: "echo", reason: "UPSTREAM_HTTP_404", metadata: { http_status: "404", attempts: "1" } });
-    expect(errorInfo(new StatusError(Status.NOT_FOUND, "no details"))).toBeUndefined();
+    expect(egress.upstreamStatus(e)).toBe(404);
+    expect(egress.upstreamStatus(withInfo(Code.UNAVAILABLE, "echo: unreachable", "echo", "UPSTREAM_UNREACHABLE"))).toBeUndefined();
+    expect(egress.upstreamStatus(new Error("not a status"))).toBeUndefined();
+    expect(errorInfo(new StatusError(Code.NOT_FOUND, "no details"))).toBeUndefined();
     expect(errorInfo(new Error("not a status"))).toBeUndefined();
     expect(errorInfo(undefined)).toBeUndefined();
     const broken = encodeRpcStatus({ code: 13, message: "x", details: [{ typeUrl: "type.googleapis.com/google.rpc.ErrorInfo", value: new Uint8Array([0x0a, 0xff]) }] });
-    expect(errorInfo(new StatusError(Status.INTERNAL, "x", broken))).toBeUndefined();
+    expect(errorInfo(new StatusError(Code.INTERNAL, "x", broken))).toBeUndefined();
   });
 
   it("isNotFound is the files reason only", () => {
-    expect(files.isNotFound(withInfo(Status.NOT_FOUND, "x", files.DOMAIN, "FILE_NOT_FOUND", { connection: "c" }))).toBe(true);
-    expect(files.isNotFound(withInfo(Status.NOT_FOUND, "x", "echo", "UPSTREAM_HTTP_404"))).toBe(false);
-    expect(files.isNotFound(new StatusError(Status.NOT_FOUND, "x"))).toBe(false);
+    expect(files.isNotFound(withInfo(Code.NOT_FOUND, "x", files.DOMAIN, "FILE_NOT_FOUND", { connection: "c" }))).toBe(true);
+    expect(files.isNotFound(withInfo(Code.NOT_FOUND, "x", "echo", "UPSTREAM_HTTP_404"))).toBe(false);
+    expect(files.isNotFound(new StatusError(Code.NOT_FOUND, "x"))).toBe(false);
     expect(files.isNotFound(new RangeError("x"))).toBe(false);
   });
 });
@@ -286,14 +289,14 @@ class FakeCompanion {
     this.calls.push(["GetEcho", ctx]);
     if (this.unavailable) {
       this.unavailable--;
-      throw withInfo(Status.UNAVAILABLE, "echo: upstream answered HTTP 503", "echo", "UPSTREAM_HTTP_503");
+      throw withInfo(Code.UNAVAILABLE, "echo: upstream answered HTTP 503", "echo", "UPSTREAM_HTTP_503");
     }
-    if (req.id === "missing") throw withInfo(Status.NOT_FOUND, "echo: upstream answered HTTP 404", "echo", "UPSTREAM_HTTP_404", { http_status: "404" });
+    if (req.id === "missing") throw withInfo(Code.NOT_FOUND, "echo: upstream answered HTTP 404", "echo", "UPSTREAM_HTTP_404", { http_status: "404" });
     return this.M("clients.echo.Echo", { id: req.id, message: `echo ${req.id}` });
   }
 
   #notFound(conn: string): StatusError {
-    return withInfo(Status.NOT_FOUND, "w17.files: no stored file", files.DOMAIN, "FILE_NOT_FOUND", { connection: conn });
+    return withInfo(Code.NOT_FOUND, "w17.files: no stored file", files.DOMAIN, "FILE_NOT_FOUND", { connection: conn });
   }
 
   async Put(ctx: Context, reqs: AsyncIterable<AnyMessage>): Promise<AnyMessage> {
@@ -313,10 +316,10 @@ class FakeCompanion {
     }
     const body = Buffer.concat(parts);
     if (body.length > 262144) {
-      throw withInfo(Status.INVALID_ARGUMENT, "w17.files: too large", files.DOMAIN, "FILE_TOO_LARGE", { field, limit_bytes: "262144" });
+      throw withInfo(Code.INVALID_ARGUMENT, "w17.files: too large", files.DOMAIN, "FILE_TOO_LARGE", { field, limit_bytes: "262144" });
     }
     // As kvfsgrpc: only the end marker commits.
-    if (!ended) throw withInfo(Status.INVALID_ARGUMENT, "w17.files: no end marker", files.DOMAIN, "BAD_REQUEST");
+    if (!ended) throw withInfo(Code.INVALID_ARGUMENT, "w17.files: no end marker", files.DOMAIN, "BAD_REQUEST");
     this.n++;
     const handle = `note-files/${createHash("sha256").update(body).digest("hex")}-${this.n.toString(16).padStart(32, "0")}`;
     this.objects.set(handle, body);
@@ -398,20 +401,20 @@ describe("over the wire", () => {
   it("egress errors pass through with their ErrorInfo", async () => {
     const e = await clients.egress("echo").GetEcho(new Context(), getEcho("missing")).catch((x: unknown) => x);
     expect(e).toBeInstanceOf(StatusError);
-    expect((e as StatusError).code).toBe(Status.NOT_FOUND);
+    expect((e as StatusError).code).toBe(Code.NOT_FOUND);
     expect(egress.errorInfo(e)).toEqual({ domain: "echo", reason: "UPSTREAM_HTTP_404", metadata: { http_status: "404" } });
   });
 
   it("the companion connection does not retry", async () => {
     fake.unavailable = 1;
     const e = await clients.egress("echo").GetEcho(new Context(), getEcho("1")).catch((x: unknown) => x);
-    expect((e as StatusError).code).toBe(Status.UNAVAILABLE);
+    expect((e as StatusError).code).toBe(Code.UNAVAILABLE);
     expect(fake.calls.map((c) => c[0])).toEqual(["GetEcho"]);
   });
 
   it("a done context is refused before sending", async () => {
     const e = await clients.egress("echo").GetEcho(new Context().withTimeout(0), getEcho("1")).catch((x: unknown) => x);
-    expect((e as StatusError).code).toBe(Status.DEADLINE_EXCEEDED);
+    expect((e as StatusError).code).toBe(Code.DEADLINE_EXCEEDED);
     expect(fake.calls).toEqual([]);
   });
 
@@ -469,7 +472,7 @@ describe("over the wire", () => {
   it("put refusals", async () => {
     const store = clients.store("notes-files");
     const e = await store.put(new Context(), "NoteFile.file", new Uint8Array(262144 + 1)).catch((x: unknown) => x);
-    expect((e as StatusError).code).toBe(Status.INVALID_ARGUMENT);
+    expect((e as StatusError).code).toBe(Code.INVALID_ARGUMENT);
     expect(errorInfo(e)?.reason).toBe("FILE_TOO_LARGE");
     await expect(store.put(new Context(), "Nope.file", new Uint8Array(1))).rejects.toThrow(/not a field this tier writes files for/);
     const media = clients.store("notes-media");
@@ -540,6 +543,6 @@ it("a refused file call answers FAILED_PRECONDITION, not a panic", async () => {
   }
   expect(refusals).toHaveLength(3);
   for (const e of refusals) {
-    expect(toServiceError(e, "/conformance.v1.Notes/Export", new Context()).code).toBe(Status.FAILED_PRECONDITION);
+    expect(toServiceError(e, "/conformance.v1.Notes/Export", new Context()).code).toBe(Code.FAILED_PRECONDITION);
   }
 });

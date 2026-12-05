@@ -30,7 +30,7 @@ half, with Go's semantics:
   parked work waits for the retry. ``run`` rolls such a transaction back
   rather than leave it holding its locks until the orphan timeout.
 - Rollback is detached from the caller's cancellation/deadline and bounded by
-  ``ROLLBACK_WAIT`` of its own; a rollback of a transaction that already ended
+  ``_ROLLBACK_WAIT`` of its own; a rollback of a transaction that already ended
   without committing is done, not a failure. A done context refuses to commit
   (``run``).
 - ``Aborted`` from storage is raised to the caller, who retries the unit of work.
@@ -50,7 +50,10 @@ from typing import Any, Protocol, TypeVar
 from grpclib.const import Status
 from grpclib.exceptions import GRPCError, StreamTerminatedError
 
-from . import txscope
+import warnings
+
+from . import _txscope as txscope
+from ._txscope import Outcome
 from .context import Context, Metadata
 from .descriptors import default_pool
 from .errors import error_infos
@@ -76,11 +79,9 @@ __all__ = [
     "begin",
     "run",
     "on_commit",
+    "Outcome",
     "OutcomeClient",
     "defer_remote",
-    "REGISTER_WAIT",
-    "OUTCOME_PROBE_TIMEOUT",
-    "ROLLBACK_WAIT",
     "ENDED_DOMAIN",
     "ENDED_REASON",
     "ENDED_KEY",
@@ -91,7 +92,7 @@ TX_ID_HEADER = "w17-tx-id"
 CONN_ID_HEADER = "w17-conn-id"
 
 # Bounds the rollback a commit sends to settle an ambiguous outcome.
-OUTCOME_PROBE_TIMEOUT = 10.0
+_OUTCOME_PROBE_TIMEOUT = 10.0
 
 # Bounds every rollback sent on a context detached from its caller's
 # (TxHandle.rollback, the rollback-only commit, run's rollback). Detaching
@@ -100,7 +101,7 @@ OUTCOME_PROBE_TIMEOUT = 10.0
 # the transaction before it waits for a running handler's lease, so a rollback
 # cut by this bound is still decided. Go's rollbackWait: the finish wait, equal
 # to the auto-rollback interceptor's RollbackWait.
-ROLLBACK_WAIT = 30.0
+_ROLLBACK_WAIT = 30.0
 
 # The google.rpc.ErrorInfo the coordinator attaches to a NotFound for a
 # transaction it remembers (its last 256 ids): metadata[ENDED_KEY] is
@@ -134,11 +135,28 @@ class Isolation:
     SERIALIZABLE = 4
 
 
-def begin_request(connection_name: str = "", tx_timeout_ms: int = 0, isolation: int = Isolation.UNSPECIFIED):
-    """The ``BeginRequest`` for ``begin`` / ``run``. ``connection_name`` is the
-    connection's name in the lock (``notes-postgres``): the storage tier's
-    coordinator opens the transaction on it and refuses a name it does not
-    serve, the empty one included (``InvalidArgument``, "unknown connection")."""
+def begin_request(*args: Any, connection_name: str = "", tx_timeout_ms: int = 0,
+                  isolation: int = Isolation.UNSPECIFIED):
+    """The ``BeginRequest`` for ``begin`` / ``run``, by keyword:
+    ``begin_request(connection_name="notes-postgres", tx_timeout_ms=5000,
+    isolation=Isolation.SERIALIZABLE)``. ``connection_name`` is the
+    connection's name in the lock: the storage tier's coordinator opens the
+    transaction on it and refuses a name it does not serve, the empty one
+    included (``InvalidArgument``, "unknown connection"). TypeScript takes the
+    same as an options object, Rust as ``begin_request(conn)`` and its
+    ``with_*`` setters.
+
+    Positional arguments are deprecated (removed in 0.4)."""
+    if args:
+        warnings.warn("distx.begin_request with positional arguments is deprecated; pass connection_name=, "
+                      "tx_timeout_ms=, isolation= by keyword (removed in 0.4)", DeprecationWarning, stacklevel=2)
+        if len(args) > 3:
+            raise TypeError(f"begin_request takes at most 3 positional arguments ({len(args)} given)")
+        names = ("connection_name", "tx_timeout_ms", "isolation")
+        given = dict(zip(names, args, strict=False))
+        connection_name = given.get("connection_name", connection_name)
+        tx_timeout_ms = given.get("tx_timeout_ms", tx_timeout_ms)
+        isolation = given.get("isolation", isolation)
     return BeginRequest(connection_name=connection_name, tx_timeout_ms=tx_timeout_ms, isolation=isolation)
 
 
@@ -352,7 +370,7 @@ class TxHandle:
         record (committed: None and the handle reads "committed"; not
         committed: an ordinary failure). Any other failure means it is gone
         and the outcome is unknown."""
-        probe = ctx.without_cancel().with_timeout(OUTCOME_PROBE_TIMEOUT)
+        probe = ctx.without_cancel().with_timeout(_OUTCOME_PROBE_TIMEOUT)
         try:
             await self._client.rollback(self.attach(probe), _msg("RollbackRequest")(tx_id=self._tx_id))
         except Exception as rerr:
@@ -392,7 +410,7 @@ class TxHandle:
         Outlives ctx's cancellation and deadline: the commonest reason to roll
         back is that the caller is gone, and a call refused on a done context
         would leave the transaction held until the server times it out. It is
-        bounded by ``ROLLBACK_WAIT`` instead, so a stalled coordinator cannot
+        bounded by ``_ROLLBACK_WAIT`` instead, so a stalled coordinator cannot
         hold the caller forever. A transaction that already ended without
         committing is rolled back as asked: no error."""
         if self._joined:
@@ -424,8 +442,8 @@ class TxHandle:
 
 def _detached_rollback_ctx(ctx: Context) -> Context:
     """ctx without its cancellation and deadline (values and metadata kept),
-    bounded by ``ROLLBACK_WAIT``."""
-    return ctx.without_cancel().with_timeout(ROLLBACK_WAIT)
+    bounded by ``_ROLLBACK_WAIT``."""
+    return ctx.without_cancel().with_timeout(_ROLLBACK_WAIT)
 
 
 def _left_open(e: BaseException) -> bool:
@@ -540,7 +558,7 @@ async def run(
         except Exception as rerr:  # noqa: BLE001
             ferr.add_note(f"distx.run: rollback also failed: {rerr!r}")
         raise
-    if ctx.done():
+    if ctx.is_done():
         # The refusal is what the caller acts on; a failed rollback is named
         # in it, as Go's Run does — the transaction may be left open until
         # the server times it out.
@@ -609,7 +627,7 @@ async def on_commit(ctx: Context, fn: Callable[[], Any]) -> txscope.Outcome:
 # watching the transaction. The method's caller is waiting for its answer
 # meanwhile, so the bound is short; a coordinator that cannot confirm in time
 # is one that cannot say how the transaction ends. Go's registerWait.
-REGISTER_WAIT = 10.0
+_REGISTER_WAIT = 10.0
 
 # TxOutcome, as Await reports it.
 _TX_PENDING, _TX_COMMITTED, _TX_NOT_COMMITTED = 0, 1, 2
@@ -654,7 +672,7 @@ async def defer_remote(ctx: Context, client: OutcomeClient | None, tx_id: str,
     wctx = Context(outgoing={CONN_ID_HEADER: conn_id} if conn_id else None)
     stream = client.await_outcome(wctx, _msg("AwaitRequest")(tx_id=tx_id))
     try:
-        first = await asyncio.wait_for(anext(stream), REGISTER_WAIT)
+        first = await asyncio.wait_for(anext(stream), _REGISTER_WAIT)
     except Exception as e:  # noqa: BLE001 — every failure is settled below
         await _close(stream)
         if isinstance(e, GRPCError) and e.status == Status.UNIMPLEMENTED:
@@ -666,7 +684,7 @@ async def defer_remote(ctx: Context, client: OutcomeClient | None, tx_id: str,
                                      "coordinator does not serve W17TransactionOutcome (upgrade the storage "
                                      "bundle), so the event cannot wait for the commit")
             return txscope.Outcome.NO_SCOPE
-        reason = (f"the coordinator did not confirm the wait within {REGISTER_WAIT:g}s"
+        reason = (f"the coordinator did not confirm the wait within {_REGISTER_WAIT:g}s"
                   if isinstance(e, TimeoutError) else _why(e))
         report_error(report_ctx, f"distx: dropped the deferred announcement of tx {_q(tx_id)}: its coordinator "
                                  f"could not be asked how the transaction ends ({reason})")

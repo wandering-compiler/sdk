@@ -191,7 +191,7 @@ SCHED_CFG = {
 
 async def test_nats_schedules_what_go_schedules():
     nc, js = FakeNC(), FakeJS()
-    pub = events.NatsPublisher(nc, js, domain="notes-domain")
+    pub = events._NatsPublisher(nc, js, domain="notes-domain")
     # A due time with a fraction of a second rounds UP: never early.
     at = (int(time.time()) + 3600) * 10**9 + 1
     env = empty_pb2.Empty()
@@ -215,7 +215,7 @@ async def test_nats_schedules_what_go_schedules():
     }
     # Whole seconds stay as they are; the stream is ensured once.
     at2 = (int(time.time()) + 7200) * 10**9
-    await events.NatsPublisher(FakeNC(exists=True), js).dispatch_at(Context(), "notes", "t", env, at2)
+    await events._NatsPublisher(FakeNC(exists=True), js).dispatch_at(Context(), "notes", "t", env, at2)
     assert js.published[1][2]["Nats-Schedule"] == "@at " + time.strftime(
         "%Y-%m-%dT%H:%M:%SZ", time.gmtime(at2 // 10**9))
     assert "W17-Domain" not in js.published[1][2]
@@ -226,14 +226,14 @@ async def test_nats_schedules_what_go_schedules():
 
 async def test_nats_existing_schedule_stream_is_updated_only():
     nc = FakeNC(exists=True)
-    await events.NatsPublisher(nc, FakeJS()).dispatch_at(
+    await events._NatsPublisher(nc, FakeJS()).dispatch_at(
         Context(), "notes", "t", empty_pb2.Empty(), time.time_ns() + 10**12)
     assert [s for s, _ in nc.requests] == ["$JS.API.STREAM.UPDATE._w17sched_notes"]
 
 
 async def test_nats_a_stream_error_is_raised_and_nothing_published():
     js = FakeJS()
-    pub = events.NatsPublisher(FakeNC(fail="insufficient resources"), js)
+    pub = events._NatsPublisher(FakeNC(fail="insufficient resources"), js)
     with pytest.raises(RuntimeError, match="insufficient resources"):
         await pub.dispatch_at(Context(), "notes", "t", empty_pb2.Empty(), time.time_ns() + 10**12)
     assert js.published == []
@@ -243,7 +243,7 @@ async def test_nats_a_server_without_schedules_is_refused_and_nothing_published(
     # A server before 2.12 creates the stream without schedules and would keep
     # the scheduled message for ever: refused by name, nothing published.
     js = FakeJS()
-    pub = events.NatsPublisher(FakeNC(legacy=True), js)
+    pub = events._NatsPublisher(FakeNC(legacy=True), js)
     with pytest.raises(events.NoMessageSchedulesError, match="2.12"):
         await pub.dispatch_at(Context(), "notes", "t", empty_pb2.Empty(), time.time_ns() + 10**12)
     assert js.published == []
@@ -261,16 +261,16 @@ class DispatchJS(FakeJS):
 
 async def test_a_past_due_time_dispatches_at_once():
     nc, js = FakeNC(), DispatchJS()
-    await events.NatsPublisher(nc, js).dispatch_at(Context(), "notes", "t", empty_pb2.Empty(), time.time_ns() - 1)
+    await events._NatsPublisher(nc, js).dispatch_at(Context(), "notes", "t", empty_pb2.Empty(), time.time_ns() - 1)
     assert [p[0] for p in js.published] == ["notes.t"] and nc.requests == []
-    mem = events.MemoryPublisher()
+    mem = events._MemoryPublisher()
     await mem.dispatch_at(Context(), "notes", "t", empty_pb2.Empty(), 0)
     assert mem.published == [("notes", "t", b"")] and mem.delayed == []
 
 
 async def test_delayed_names_are_validated():
     with pytest.raises(events.InvalidTopicError):
-        await events.NatsPublisher(FakeNC(), FakeJS()).dispatch_at(
+        await events._NatsPublisher(FakeNC(), FakeJS()).dispatch_at(
             Context(), "notes", "a.>", empty_pb2.Empty(), time.time_ns() + 10**12)
 
 
@@ -289,7 +289,7 @@ async def test_redis_adds_what_go_adds():
     r = FakeRedis()
     env = timestamp_pb2.Timestamp(seconds=5)
     at = time.time_ns() + 3_600_000_000_123
-    await events.RedisPublisher(r, domain="notes-domain").dispatch_at(Context(), "notes", "booking.remind", env, at)
+    await events._RedisPublisher(r, domain="notes-domain").dispatch_at(Context(), "notes", "booking.remind", env, at)
     [(key, mapping, kw)] = r.calls
     assert key == "_w17:delayed:{notes}" and kw == {}
     [(member, score)] = mapping.items()
@@ -302,7 +302,7 @@ async def test_redis_adds_what_go_adds():
     r = FakeRedis()
     env = timestamp_pb2.Timestamp(seconds=10)
     assert env.SerializeToString() == b"\x08\n"
-    await events.RedisPublisher(r).dispatch_at(Context(), "notes", "t", env, at)
+    await events._RedisPublisher(r).dispatch_at(Context(), "notes", "t", env, at)
     member = next(iter(r.calls[0][1]))
     id_ = member.split(b"\n")[1]
     assert member == b"w17d1\n" + id_ + b"\nt\n\n\x08\n"

@@ -8,7 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/wandering-compiler/sdk/go/core/grpcerr"
+	grpcerrgen "github.com/wandering-compiler/sdk/go/core/grpcerr/gen"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 )
 
@@ -18,7 +18,7 @@ import (
 // MCP proxy uses) names neither the constraint nor the table.
 func TestConstraintFailure_NamesNoConstraintOrTableToTheClient(t *testing.T) {
 	const constraint, table = "orders_org_sku_key", "billing_orders"
-	registry := &grpcerr.ConstraintRegistry{ByName: map[string]grpcerr.ConstraintInfo{
+	registry := &grpcerrgen.ConstraintRegistry{ByName: map[string]grpcerrgen.ConstraintInfo{
 		"orders_org_sku_key_mapped": {Field: "sku", Code: "UNIQUE_VIOLATION"},
 	}}
 	for name, pgErr := range map[string]*pgconn.PgError{
@@ -29,7 +29,7 @@ func TestConstraintFailure_NamesNoConstraintOrTableToTheClient(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()
-			err := grpcerr.Wrap(ctx, "OrderMutation.Create", pgErr, registry, grpcerr.DialectPostgres)
+			err := grpcerrgen.Wrap(ctx, "OrderMutation.Create", pgErr, registry, grpcerrgen.DialectPostgres)
 
 			rec := httptest.NewRecorder()
 			restgw.WriteGRPCErrorCtx(ctx, rec, err)

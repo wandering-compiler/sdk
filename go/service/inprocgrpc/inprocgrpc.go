@@ -52,7 +52,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/wandering-compiler/sdk/go/core/grpcerr"
+	grpcerrgen "github.com/wandering-compiler/sdk/go/core/grpcerr/gen"
 	"github.com/wandering-compiler/sdk/go/core/observx"
 	"github.com/wandering-compiler/sdk/go/lib/paging"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
@@ -314,7 +314,7 @@ func (c *Conn) invoke(ctx context.Context, method string, args, reply any, opts 
 	// route value+stack through observx, return a GENERIC Internal so
 	// the panic value never reaches the client. Reuses the same helper
 	// generated handlers emit.
-	defer grpcerr.RecoverPanic(ctx, method, &err)
+	defer grpcerrgen.RecoverPanic(ctx, method, &err)
 
 	ctx = serverContext(ctx)
 
@@ -575,7 +575,7 @@ func (c *Conn) NewStream(ctx context.Context, desc *grpc.StreamDesc, method stri
 				// the stream with a GENERIC Internal — the panic value
 				// never reaches the client (in a single-binary deploy the
 				// gateway relays this status to external callers). Mirrors
-				// grpcerr.RecoverStreamInterceptor; inline because we
+				// grpcerrgen.RecoverStreamInterceptor; inline because we
 				// report completion via p.finish, not a return value.
 				observx.ReportError(serverCtx, fmt.Errorf("PANIC %s: %v\n%s", method, r, debug.Stack()))
 				p.finish(status.Errorf(grpccodes.Internal, "%s: internal error", method))

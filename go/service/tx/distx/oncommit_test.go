@@ -197,3 +197,38 @@ func TestOnCommit_ACalleeAcrossAnInProcessHopIsOutsideTheCallersTransaction(t *t
 		t.Errorf("outcome = %v, want NoScope", out)
 	}
 }
+
+// OnCommitE: run at once, fn's error is the caller's; parked, it is reported
+// and the commit stands.
+func TestOnCommitE_AtOnceReturnsTheError(t *testing.T) {
+	boom := errors.New("mail refused")
+	out, err := distx.OnCommitE(context.Background(), func(context.Context) error { return boom })
+	if out != txscope.NoScope || !errors.Is(err, boom) {
+		t.Errorf("OnCommitE = (%v, %v), want (NoScope, %v)", out, err, boom)
+	}
+}
+
+func TestOnCommitE_ParkedFailureDoesNotFailTheCommit(t *testing.T) {
+	tx := &scriptedTx{}
+	var ran []string
+	err := distx.Run(context.Background(), tx, mainReq(), func(ctx context.Context) error {
+		out, err := distx.OnCommitE(ctx, func(hctx context.Context) error {
+			ran = append(ran, "first")
+			if hctx.Done() != nil {
+				t.Error("the hook's context can still be cancelled")
+			}
+			return errors.New("after the commit")
+		})
+		if out != txscope.Deferred || err != nil {
+			t.Errorf("OnCommitE = (%v, %v), want (Deferred, nil)", out, err)
+		}
+		distx.OnCommit(ctx, func() { ran = append(ran, "second") })
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("Run = %v, want the commit to stand", err)
+	}
+	if !slices.Equal(ran, []string{"first", "second"}) {
+		t.Errorf("ran = %v, want both hooks in order", ran)
+	}
+}

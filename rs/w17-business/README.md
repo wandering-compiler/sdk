@@ -103,7 +103,7 @@ fn register_business(cfg: &Config, registry: &mut Registry, clients: &Clients) -
     }))
 }
 
-struct Checkout { orders: OrderMutationClient<StorageChannel>, tx: distx::Coordinator }
+struct Checkout { orders: OrderMutationClient<StorageChannel>, tx: distx::TxCoordinator }
 
 #[tonic::async_trait]
 impl CheckoutService for Checkout {
@@ -115,7 +115,7 @@ impl CheckoutService for Checkout {
                 .create_order(tx_ctx.request(pb::shop::core::CreateOrderReq { user_id: uid, ..Default::default() }))
                 .await?.into_inner();
             let id = order.id.clone();
-            on_commit(&tx_ctx, async move { send_mail(id).await }).await.map_err(Status::internal)?;
+            on_commit(&tx_ctx, async move { send_mail(id).await }).await?;
             Ok::<_, Status>(order)
         }).await?;
         Ok(Response::new(pb::shop::core::PlaceOrderResp { order_id: order.id }))
@@ -161,21 +161,27 @@ exactly the Go rule.
 
 Return a `Status`:
 
-- `for_user(code, detail_code, message, field)` (or `for_user_dev` with the
-  operator's copy apart) refuses with a sentence for a person: the status
-  leaves as `Svc.Method: <dev>` with a `w17.ErrorDetail` whose message is the
-  sentence in the caller's language (see Translations);
-- `for_user_with(code, detail_code, msgid, &[("period", p)], field)` is the
-  same for a sentence that names a value: the msgid keeps a `{period}` hole,
-  the value fills it after translation;
+- `user_error(code, detail_code, msgid)` refuses with a sentence for a
+  person, a builder converted with `.into()` (or `?`): `.param("period", p)` /
+  `.params(&[…])` fill the msgid's `{period}` holes after translation,
+  `.field("period")` names the request field, `.dev("…")` sets the operator's
+  copy (default: the msgid with its params filled in). The status leaves as
+  `Svc.Method: <dev>` with a `w17.ErrorDetail` whose message is the sentence
+  in the caller's language (see Translations). The same shape as Go's
+  `grpcerr.User`, Python's `user_error` and TypeScript's `userError`;
+  `for_user`, `for_user_dev` and `for_user_with` are deprecated wrappers
+  (removed in 0.4);
+- `organization_required()` is the gate's `ORGANIZATION_REQUIRED` refusal, as
+  in Go;
 - a status a storage or companion call returned goes out unchanged;
-- the SDK's errors (`distx::Error`, `principal::NoPrincipal`, `ConfigError`)
-  convert with `?` into `UNKNOWN` with their message;
+- the SDK's errors (`distx::Error`, `principal::NoPrincipalError`, `ConfigError`)
+  convert with `?` into `UNKNOWN` with their message, an `on_commit`
+  failure (`HookError`) into `INTERNAL`;
 - a panic answers `INTERNAL` `"<method>: internal error"` and is reported.
 
 ### Translations
 
-A sentence is its English msgid. `for_user*` carry it in the
+A sentence is its English msgid. `user_error` carries it in the
 `w17.ErrorDetail` (`msgid`, `params`), and the runtime translates the detail's
 `message` into the caller's language (`w17-language`, a tag or an
 Accept-Language list) as the status leaves the handler; the status message,
@@ -187,7 +193,10 @@ in one pass.
 The catalogs are the project's gettext `.po` files: the runtime loads every
 `*.po` under `<PREFIX>_I18N_DIR` at boot (`cs.po`, `pt_BR.po` serves
 `pt-BR`). Without it every sentence renders as its msgid. Fuzzy, obsolete and
-untranslated entries are not served.
+untranslated entries are not served. `i18n::register_dir(dir)` (returning
+`RegisterDirResult { languages, problems }`), `register_catalog` (its
+problems a `CatalogError`), `register`, `set_default_language`,
+`default_language` and `reset` are the same calls as in the other SDKs.
 
 The sentences reach the catalogs through the extractor, which runs on your
 machine (`w17ctl` runs it; the `extract` feature of this crate builds it)
@@ -200,10 +209,10 @@ cargo install --locked --git https://github.com/wandering-compiler/sdk --tag rs/
 w17-business-extract --root business/shop-rs > sentences.json
 ```
 
-It reads the msgid of `for_user`, `for_user_dev`, `for_user_with` and `t`
+It reads the msgid of `user_error` (and the deprecated `for_user*`) and `t`
 imported from `w17_business` (or called through it), when it is a literal,
 `concat!` of literals or a `const X: &str` of the same directory; a
-`for_user*` sentence it cannot read is a warning on stderr (`path:line`),
+`user_error` sentence it cannot read is a warning on stderr (`path:line`),
 since no catalog can carry it. `tests/` is skipped.
 
 ### Events
@@ -259,21 +268,44 @@ A put streams 64 KiB chunks and commits only on its end marker: a body that
 fails (`files::Error::Body`, your own error), a cancelled call or one past its
 deadline stores nothing. `files::is_not_found(&status)` is Go's
 `errors.Is(err, kvfs.ErrNotFound)`; `egress::error_info(&status)` reads the
-`google.rpc.ErrorInfo` an egress failure carries. Egress hooks are Go
+`google.rpc.ErrorInfo` an egress failure carries, `egress::upstream_status`
+the upstream's HTTP status in it. Egress hooks are Go
 functions: a client that needs one stays on a Go tier.
+
+## Moving to 0.3
+
+0.3 is the one release where the Rust API breaks before 1.0:
+
+- `BootError` has a private field: `BootError::new("…")`, `e.message()`;
+  `ConfigError` likewise reads with `e.message()`;
+- `on_commit` fails with a `HookError` (`Failed` / `Panicked`, converting into
+  `INTERNAL` with `?`), `i18n::register_catalog` with a `CatalogError`,
+  `observability::init` with an `InitError`; `i18n::register_dir` returns a
+  `RegisterDirResult`;
+- public enums (`distx::Error`, `CtxError`, `Outcome`, `files::Error`,
+  `files::Body`, `HookError`) and the structs the SDK fills in (`ErrorInfo`,
+  `FileInfo`, …) are `#[non_exhaustive]`: a `match` needs a `_` arm;
+- the runtime's internals are no longer public (`txscope`, `events`,
+  `servicebus`, `tlsconfig`, `manifest`, `i18n::t_in`,
+  `errors::status_details`, the runtime's and the secrets resolver's helpers).
+
+Deprecated, removed in 0.4: `for_user`, `for_user_dev`, `for_user_with`
+(→ `user_error`), `distx::Coordinator` (→ `TxCoordinator`),
+`principal::NoPrincipal` (→ `NoPrincipalError`),
+`principal::set_auth_resp_type` (→ `set_auth_resp_types`).
 
 ## API
 
 | | |
 |---|---|
-| `ctx(&req)`, `Ctx::{request, incoming, outgoing, with_outgoing, with_timeout, without_cancel, err, done}` | the context |
+| `ctx(&req)`, `Ctx::{request, incoming, outgoing, with_outgoing, with_timeout, without_cancel, err, is_done, done}` | the context |
 | `principal::{user_id, envelope, scope, label, device_id, data_scope, act_as, forward_to_outgoing}` | the verified caller |
 | `paging::forward` | paging, by hand |
-| `distx::{run, begin, begin_request, TxHandle, Error}`, `on_commit` | transactions |
+| `distx::{run, begin, begin_request, TxCoordinator, TxHandle, Error, Isolation, Outcome}`, `BeginRequest::{with_tx_timeout, with_isolation}`, `on_commit` | transactions |
 | `Clients::{storage, distributed_transaction, egress, store}` | the channels |
 | `Registry::{register, self_channel, register_shutdown}` | serving |
-| `for_user`, `for_user_dev`, `for_user_with`, `error_detail` | errors |
-| `t`, `i18n::{t_in, language, register_catalog, register_dir}` | translations |
+| `user_error`, `UserError`, `organization_required`, `error_detail`, `egress::{error_info, upstream_status}` | errors |
+| `t`, `i18n::{language, register, register_catalog, register_dir, set_default_language, default_language, reset}` | translations |
 | `Config`, `Secret` | configuration |
 
 Health (`grpc.health.v1`), reflection (`<PREFIX>_GRPC_REFLECTION=1`), internal

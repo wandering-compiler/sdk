@@ -40,7 +40,7 @@ from grpclib.exceptions import GRPCError, StreamTerminatedError
 from grpclib.metadata import Deadline
 
 from . import observability, paging, principal, tlsconfig
-from .context import Context, Metadata
+from .context import Context, CtxError, Metadata
 from .descriptors import MethodInfo, Pool, default_pool
 from .errors import StatusDetailsCodec
 
@@ -139,9 +139,10 @@ class Conn:
         self._tokens = min(self.policy.throttle_max_tokens, self._tokens + self.policy.throttle_token_ratio)
 
     def _prepare(self, ctx: Context) -> tuple[list[tuple[str, str]], Deadline | None]:
-        if ctx.done():
-            st = Status.DEADLINE_EXCEEDED if ctx.err() == "context deadline exceeded" else Status.CANCELLED
-            raise GRPCError(st, ctx.err())
+        if ctx.is_done():
+            why = ctx.err()
+            st = Status.DEADLINE_EXCEEDED if why is CtxError.DEADLINE_EXCEEDED else Status.CANCELLED
+            raise GRPCError(st, str(why or CtxError.CANCELED))
         ctx = principal.forward_to_outgoing(ctx)
         pairs = observability.inject_trace(ctx.outgoing.pairs())
         # Public API only: grpclib measures a Deadline on time.monotonic(), as ctx does.
@@ -157,7 +158,7 @@ class Conn:
         # A call made with paging.forward relays the page position storage
         # reported onto the business method's response (Go's
         # paging.RelayPositionUnaryInterceptor).
-        paging.relay_position(ctx, header)
+        paging._relay_position(ctx, header)
         return reply, header
 
     async def _unary(self, ctx: Context, m: MethodInfo, req: Any) -> tuple[Any, Metadata]:
@@ -192,7 +193,7 @@ class Conn:
                 if committed or not _retryable(e):
                     raise _as_status(e) from e
                 allowed = self._on_failure()
-                if attempt >= self.policy.max_attempts or not allowed or ctx.done():
+                if attempt >= self.policy.max_attempts or not allowed or ctx.is_done():
                     raise _as_status(e) from e
                 await asyncio.sleep(self.policy.backoff(attempt))
 

@@ -45,7 +45,7 @@
 import { create, type Message } from "@bufbuild/protobuf";
 import { Context, type Metadata } from "./context.js";
 import { type AnyMessage, getDefaultPool } from "./descriptors.js";
-import { Status, StatusError, errorInfos } from "./errors.js";
+import { Code, StatusError, errorInfos } from "./errors.js";
 import { errorText, reportError } from "./observability.js";
 import * as txscope from "./txscope.js";
 
@@ -114,12 +114,25 @@ export interface BeginRequestInit {
 }
 
 /**
- * The `BeginRequest` for `begin` / `run`. `connectionName` is the
- * connection's name in the lock (`notes-postgres`): the storage tier's
+ * The `BeginRequest` for `begin` / `run`, from an options object:
+ *
+ *     distx.beginRequest({ connectionName: "notes-postgres" })
+ *     distx.beginRequest({ connectionName: "notes-postgres", txTimeoutMs: 5000, isolation: distx.Isolation.SERIALIZABLE })
+ *
+ * `connectionName` is the connection's name in the lock: the storage tier's
  * coordinator opens the transaction on it and refuses a name it does not
  * serve, the empty one included (`INVALID_ARGUMENT`, "unknown connection").
+ * `txTimeoutMs` 0 is the coordinator's default; `isolation` defaults to the
+ * connection's.
  */
-export function beginRequest(connectionName: string | BeginRequestInit = "", txTimeoutMs: number | bigint = 0, isolation: number = Isolation.UNSPECIFIED): AnyMessage {
+export function beginRequest(init?: BeginRequestInit): AnyMessage;
+/**
+ * The positional form of 0.2.
+ *
+ * @deprecated Pass an options object: `beginRequest({ connectionName, txTimeoutMs, isolation })`; w17 0.4 removes this form.
+ */
+export function beginRequest(connectionName: string, txTimeoutMs?: number | bigint, isolation?: number): AnyMessage;
+export function beginRequest(connectionName: string | BeginRequestInit = {}, txTimeoutMs: number | bigint = 0, isolation: number = Isolation.UNSPECIFIED): AnyMessage {
   const init: BeginRequestInit =
     typeof connectionName === "string" ? { connectionName, txTimeoutMs, isolation } : connectionName;
   return msg("BeginRequest", {
@@ -175,10 +188,15 @@ export class CommitOutcomeUnknownError extends DistxError {
   override name = "CommitOutcomeUnknownError";
 }
 
-/** Go's sentinel names, for code that reads like the Go guide. */
+// Go's sentinel names. A JavaScript error is told apart by its class
+// (`e instanceof RollbackOnlyError`), so these stay only until w17 0.4.
+/** @deprecated Use {@link RollbackOnlyError}; w17 0.4 removes this alias. */
 export const ErrRollbackOnly = RollbackOnlyError;
+/** @deprecated Use {@link NestedMismatchError}; w17 0.4 removes this alias. */
 export const ErrNestedMismatch = NestedMismatchError;
+/** @deprecated Use {@link HandleFinishedError}; w17 0.4 removes this alias. */
 export const ErrHandleFinished = HandleFinishedError;
+/** @deprecated Use {@link CommitOutcomeUnknownError}; w17 0.4 removes this alias. */
 export const ErrCommitOutcomeUnknown = CommitOutcomeUnknownError;
 
 // --- client protocol -------------------------------------------------------
@@ -464,7 +482,7 @@ function detachedRollbackCtx(ctx: Context): Context {
  * rolls back (`run` rolls back).
  */
 function leftOpen(e: unknown): boolean {
-  return e instanceof StatusError && e.code === Status.FAILED_PRECONDITION;
+  return e instanceof StatusError && e.code === Code.FAILED_PRECONDITION;
 }
 
 /**
@@ -473,7 +491,7 @@ function leftOpen(e: unknown): boolean {
  * "" for any other error or a NOT_FOUND without it.
  */
 function endedFrom(e: unknown): string {
-  if (!(e instanceof StatusError) || e.code !== Status.NOT_FOUND) return "";
+  if (!(e instanceof StatusError) || e.code !== Code.NOT_FOUND) return "";
   for (const info of errorInfos(e)) {
     if (info.domain !== ENDED_DOMAIN || info.reason !== ENDED_REASON) continue;
     const ended = info.metadata[ENDED_KEY] ?? "";
@@ -488,7 +506,7 @@ function endedFrom(e: unknown): string {
  */
 function outcomeUnknown(e: unknown): boolean {
   if (e instanceof StatusError) {
-    return e.code === Status.UNAVAILABLE || e.code === Status.DEADLINE_EXCEEDED || e.code === Status.CANCELLED;
+    return e.code === Code.UNAVAILABLE || e.code === Code.DEADLINE_EXCEEDED || e.code === Code.CANCELLED;
   }
   return false;
 }
@@ -513,7 +531,7 @@ export function markBidi(ctx: Context): Context {
 export async function begin(ctx: Context, client: TxClient, req?: Message): Promise<[TxHandle, Context]> {
   if (ctx.value(BIDI) === true) {
     throw new StatusError(
-      Status.FAILED_PRECONDITION,
+      Code.FAILED_PRECONDITION,
       "distx: a bidirectional-streaming method cannot run a transaction (as in Go): its messages " +
         "interleave with the caller's, and nothing would bound the transaction",
     );
@@ -586,7 +604,7 @@ export async function run<T>(
     }
     throw ferr;
   }
-  if (ctx.done()) {
+  if (ctx.isDone()) {
     // The refusal is what the caller acts on; a failed rollback is named in
     // it, as Go's Run does — the transaction may be left open until the
     // server times it out.
@@ -775,7 +793,7 @@ function closeWait(wctx: Context, it: AsyncIterator<AnyMessage> | undefined): vo
 
 /** A failure as a reason in a report: a status names its code. */
 function reasonOf(e: unknown): string {
-  if (e instanceof StatusError) return `${Status[e.code] ?? e.code}: ${e.message}`;
+  if (e instanceof StatusError) return `${Code[e.code] ?? e.code}: ${e.message}`;
   return errorText(e, "message");
 }
 
@@ -788,7 +806,7 @@ function stoppedAnswering(txId: string, reason: string): string {
 
 /** What to do with work whose wait could not be registered. */
 function settleUnwatched(ctx: Context, txId: string, err: unknown): RemoteOutcome {
-  if (err instanceof StatusError && err.code === Status.UNIMPLEMENTED) {
+  if (err instanceof StatusError && err.code === Code.UNIMPLEMENTED) {
     // A coordinator older than the outcome service: it cannot be asked.
     // Announced now, as before — said.
     reportError(
@@ -809,6 +827,9 @@ function settleUnwatched(ctx: Context, txId: string, err: unknown): RemoteOutcom
   );
   return RemoteOutcome.DROPPED;
 }
+
+/** What {@link onCommit} did with its work (re-exported from the runtime's transaction scope). */
+export { Outcome } from "./txscope.js";
 
 /**
  * Run `fn` once the transaction ctx belongs to commits; never if it rolls

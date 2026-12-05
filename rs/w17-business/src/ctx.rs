@@ -28,6 +28,7 @@ use crate::{distx::Root, metadata::Metadata};
 
 /// Why a context is done — Go's `ctx.Err()`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum CtxError {
     /// "context canceled"
     Canceled,

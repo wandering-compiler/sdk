@@ -4,7 +4,8 @@ import pytest
 from grpclib.const import Status
 from grpclib.exceptions import GRPCError
 
-from w17_business import distx, txscope
+from w17_business import _txscope as txscope
+from w17_business import distx
 from w17_business.context import Context, Metadata
 
 
@@ -23,7 +24,7 @@ class ScriptedTx:
         self.n = 0
 
     def _check(self, ctx):
-        if ctx.done():
+        if ctx.is_done():
             raise GRPCError(Status.CANCELLED, ctx.err())
 
     async def begin(self, ctx, req):
@@ -63,7 +64,7 @@ async def test_run_commits_and_returns_the_result():
         seen["tx"] = ctx.outgoing.get_all(distx.TX_ID_HEADER)
         return 42
 
-    assert await distx.run(Context(), tx, distx.begin_request("main"), fn) == 42
+    assert await distx.run(Context(), tx, distx.begin_request(connection_name="main"), fn) == 42
     assert tx.seq() == "begin,commit"
     assert seen["tx"] == ("tx-1",)
 
@@ -690,7 +691,7 @@ class StallingRollbackTx(ScriptedTx):
 async def test_a_detached_rollback_is_bounded(monkeypatch, path):
     # D3.3: detaching drops the caller's deadline; without a bound of its own
     # a stalled coordinator holds the caller forever.
-    monkeypatch.setattr(distx, "ROLLBACK_WAIT", 0.05, raising=False)
+    monkeypatch.setattr(distx, "_ROLLBACK_WAIT", 0.05, raising=False)
     tx = StallingRollbackTx()
 
     async def go():
@@ -714,7 +715,7 @@ async def test_a_detached_rollback_is_bounded(monkeypatch, path):
 def test_the_rollback_bound_is_the_finish_wait():
     # Go's rollbackWait = txregistry.DefaultFinishWait (the auto-rollback
     # interceptor's RollbackWait).
-    assert distx.ROLLBACK_WAIT == 30.0
+    assert distx._ROLLBACK_WAIT == 30.0
 
 
 async def test_cancel_mid_commit_settled_as_committed_still_runs_the_parked_work():
@@ -742,3 +743,22 @@ async def test_cancel_mid_commit_settled_as_committed_still_runs_the_parked_work
     assert ran == [1]
     with pytest.raises(distx.HandleFinishedError, match="committed"):
         await h.commit(Context())
+
+
+def test_begin_request_by_keyword_and_deprecated_positional():
+    import warnings
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        r = distx.begin_request(connection_name="main", tx_timeout_ms=5, isolation=distx.Isolation.SERIALIZABLE)
+    assert (r.connection_name, r.tx_timeout_ms, r.isolation) == ("main", 5, distx.Isolation.SERIALIZABLE)
+    with pytest.warns(DeprecationWarning, match="by keyword"):
+        r = distx.begin_request("main", 7)
+    assert (r.connection_name, r.tx_timeout_ms, r.isolation) == ("main", 7, distx.Isolation.UNSPECIFIED)
+
+
+def test_outcome_is_distx_and_the_package_s():
+    import w17_business
+
+    assert distx.Outcome is txscope.Outcome is w17_business.Outcome
+    assert not hasattr(w17_business, "txscope")

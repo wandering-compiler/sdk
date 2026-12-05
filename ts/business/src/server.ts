@@ -66,7 +66,7 @@ import { ConfigError } from "./config.js";
 import { Context, cancelCall } from "./context.js";
 import type { AnyMessage, MethodInfo, Pool } from "./descriptors.js";
 import { DistxError, RemoteOutcome, TX_ID_HEADER, type TxOutcomeClient, deferRemote, markBidi } from "./distx.js";
-import { ErrorDetail, STATUS_DETAILS_KEY, Status, StatusError, UserError, encodeRpcStatus, pack } from "./errors.js";
+import { ErrorDetail, STATUS_DETAILS_KEY, Code, StatusError, UserError, encodeRpcStatus, pack } from "./errors.js";
 import * as i18n from "./i18n.js";
 import * as events from "./events.js";
 import type { Emit, Invalidate } from "./manifest.js";
@@ -103,12 +103,12 @@ function checkedResult(info: MethodInfo, fn: Fn): Fn {
     const out = (fn as (...a: unknown[]) => unknown)(...args);
     if (info.serverStreaming) {
       if (out === null || typeof out !== "object" || typeof (out as Record<symbol, unknown>)[Symbol.asyncIterator] !== "function") {
-        throw new StatusError(Status.INTERNAL, `${info.path}: handler returned no async iterable — want an async generator (async *)`);
+        throw new StatusError(Code.INTERNAL, `${info.path}: handler returned no async iterable — want an async generator (async *)`);
       }
       return out;
     }
     if (out === null || (typeof out !== "object" && typeof out !== "function") || typeof (out as { then?: unknown }).then !== "function") {
-      return Promise.reject(new StatusError(Status.INTERNAL, `${info.path}: handler returned no promise — want an async function`));
+      return Promise.reject(new StatusError(Code.INTERNAL, `${info.path}: handler returned no promise — want an async function`));
     }
     return out;
   }) as Fn;
@@ -135,7 +135,7 @@ class MethodImpl {
   readonly invokeUnary = async (ctx: Context, req: Message): Promise<AnyMessage> => {
     const resp = (await this.fn(ctx, req)) as AnyMessage | undefined | null;
     if (resp === undefined || resp === null) {
-      throw new StatusError(Status.INTERNAL, `${this.info.path}: handler returned no response`);
+      throw new StatusError(Code.INTERNAL, `${this.info.path}: handler returned no response`);
     }
     if (this.builder !== undefined || this.invalidates.length) await this.#emit(ctx, req, resp);
     return resp;
@@ -490,8 +490,8 @@ function shortMethod(path: string): string {
 }
 
 /** The status an error thrown by a handler answers with. */
-export function toServiceError(e: unknown, path: string, ctx: Context | undefined): Partial<ServiceError> & { code: Status } {
-  const withDetails = (code: Status, message: string, details: Uint8Array | undefined) => {
+export function toServiceError(e: unknown, path: string, ctx: Context | undefined): Partial<ServiceError> & { code: Code } {
+  const withDetails = (code: Code, message: string, details: Uint8Array | undefined) => {
     const metadata = new GrpcMetadata();
     if (details !== undefined) metadata.set(STATUS_DETAILS_KEY, Buffer.from(details));
     return { code, details: message, metadata };
@@ -503,9 +503,9 @@ export function toServiceError(e: unknown, path: string, ctx: Context | undefine
     return withDetails(e.code, msg, encodeRpcStatus({ code: e.code, message: msg, details: [pack(translated(e.detail, ctx))] }));
   }
   if (e instanceof StatusError) return withDetails(e.code, e.message, e.statusDetails);
-  if (isReturned(e)) return { code: Status.UNKNOWN, details: e.message };
+  if (isReturned(e)) return { code: Code.UNKNOWN, details: e.message };
   observability.reportError(ctx, new Error(`PANIC ${path}: ${observability.errorText(e, "stack")}`, { cause: e }));
-  return { code: Status.INTERNAL, details: `${path}: internal error` };
+  return { code: Code.INTERNAL, details: `${path}: internal error` };
 }
 
 /**
@@ -558,7 +558,7 @@ async function guarded(
   if (reg.draining) {
     // Shutting down: refuse new work with the one code a client retries
     // elsewhere, rather than starting what the drain may cut off.
-    fail({ code: Status.UNAVAILABLE, details: "server is shutting down" });
+    fail({ code: Code.UNAVAILABLE, details: "server is shutting down" });
     return;
   }
   const root = contextFor(call, path);
@@ -593,7 +593,7 @@ export const ANSWERED_HEADER = "w17-answered";
  * grpc-js ignores it when headers already went out.
  */
 function markAnswered(call: AnyCall, se: Partial<ServiceError>): void {
-  if (se.code !== Status.UNAVAILABLE) return;
+  if (se.code !== Code.UNAVAILABLE) return;
   const md = new GrpcMetadata();
   md.set(ANSWERED_HEADER, "1");
   call.sendMetadata(md);
@@ -605,7 +605,7 @@ async function writeAll(
   gen: AsyncIterable<unknown>,
 ): Promise<void> {
   for await (const resp of gen) {
-    if (ctx.done()) break;
+    if (ctx.isDone()) break;
     if (!call.write(resp)) {
       await new Promise<void>((r) => {
         const off = ctx.onDone(r);
@@ -621,7 +621,7 @@ async function writeAll(
 /** The status a request stream cut short by the caller reads as (Go's Recv error). */
 function cutShort(ctx: Context, cause?: unknown): StatusError {
   const err = ctx.err() ?? "context canceled";
-  const code = err === "context deadline exceeded" ? Status.DEADLINE_EXCEEDED : Status.CANCELLED;
+  const code = err === "context deadline exceeded" ? Code.DEADLINE_EXCEEDED : Code.CANCELLED;
   const se = new StatusError(code, err);
   if (cause !== undefined) se.cause = cause;
   return se;
@@ -675,12 +675,12 @@ export async function* requests(
       } catch (e) {
         finished = true;
         await nextMacrotask();
-        throw ctx.done() ? cutShort(ctx, e) : e;
+        throw ctx.isDone() ? cutShort(ctx, e) : e;
       }
       if (n.done) {
         finished = true;
         await afterNextPoll();
-        if (ctx.done()) throw cutShort(ctx);
+        if (ctx.isDone()) throw cutShort(ctx);
         return;
       }
       yield n.value;
@@ -743,7 +743,7 @@ function handler(m: MethodImpl, reg: Registry): UntypedHandleCall {
         path,
         async (ctx) => {
           const resp = (await m.fn(ctx, requests(call, ctx))) as unknown;
-          if (resp === undefined || resp === null) throw new StatusError(Status.INTERNAL, `${path}: handler returned no response`);
+          if (resp === undefined || resp === null) throw new StatusError(Code.INTERNAL, `${path}: handler returned no response`);
           callback(null, resp);
         },
         (e) => callback(e, null),

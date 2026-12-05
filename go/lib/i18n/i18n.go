@@ -52,6 +52,7 @@ import (
 	"sync"
 
 	"github.com/leonelquinteros/gotext"
+	"github.com/wandering-compiler/sdk/go/internal/placeholder"
 	"golang.org/x/text/language"
 	"google.golang.org/grpc/metadata"
 )
@@ -216,6 +217,60 @@ func RegisterCatalog(lang string, poContents []byte) error {
 	return errors.Join(errs...)
 }
 
+// RegisterDirResult is what [RegisterDir] registered and what it found
+// wrong. The Python, TypeScript and Rust SDKs return the same pair from their
+// `register_dir`.
+type RegisterDirResult struct {
+	// Languages are the languages registered, in walk (lexical) order.
+	Languages []string
+	// Problems name each thing that went wrong, prefixed with the file:
+	// a catalog that did not read or parse (what parses is still served),
+	// conflicting translations (see [RegisterCatalog]), or a tree with no
+	// catalog at all ([ErrNoCatalogs]). None of them stops the walk.
+	Problems []string
+}
+
+// RegisterDir registers every `*.po` under fsys, at any depth, each under
+// the language tag its base file name gives (without `.po`):
+//
+//	i18n/en.po    → "en"
+//	i18n/pt_BR.po → "pt_BR", which serves "pt-BR"
+//
+// A problem with one file never keeps the others from registering, so a
+// boot that logs the problems names every broken file while still serving
+// the good ones:
+//
+//	for _, p := range i18n.RegisterDir(os.DirFS(dir)).Problems {
+//		log.Printf("i18n: %s", p)
+//	}
+func RegisterDir(fsys fs.FS) RegisterDirResult {
+	var out RegisterDirResult
+	_ = fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			out.Problems = append(out.Problems, walkErr.Error())
+			return nil
+		}
+		if d.IsDir() || !strings.HasSuffix(p, ".po") {
+			return nil
+		}
+		body, err := fs.ReadFile(fsys, p)
+		if err != nil {
+			out.Problems = append(out.Problems, err.Error())
+			return nil
+		}
+		lang := strings.TrimSuffix(path.Base(p), ".po")
+		if err := RegisterCatalog(lang, body); err != nil {
+			out.Problems = append(out.Problems, p+": "+err.Error())
+		}
+		out.Languages = append(out.Languages, lang)
+		return nil
+	})
+	if len(out.Languages) == 0 {
+		out.Problems = append(out.Problems, ErrNoCatalogs.Error())
+	}
+	return out
+}
+
 // RegisterFS walks `filesystem` looking for `*.po` files at
 // any depth + registers each one under the language tag
 // derived from the filename (without `.po`). Returns the list
@@ -236,6 +291,10 @@ func RegisterCatalog(lang string, poContents []byte) error {
 // the returned error after every catalog has been registered, so a boot
 // that logs the error names every broken file while still serving the
 // good ones.
+//
+// Deprecated: use [RegisterDir], which returns the languages and every
+// problem (a read error included) instead of stopping at a read error — the
+// shape every w17 SDK's register_dir has. Removed in 0.4.
 func RegisterFS(filesystem fs.FS) ([]string, error) {
 	var langs []string
 	var problems []error
@@ -493,35 +552,8 @@ func outgoingMD(ctx context.Context) metadata.MD {
 	return md
 }
 
-// substitute walks `msg` once, left to right, replacing each `{name}`
-// token with `params[name]`. Cheap early-out when the message has no `{`
-// or params is empty. Unknown placeholder names pass through verbatim — a
-// translation that referenced `{foo}` the caller didn't supply renders as
-// literal `{foo}` rather than crashing.
-//
-// Single pass: a substituted value is copied to the output and never
-// scanned again, so a parameter value that itself contains `{other}`
-// (user input, typically) stays literal. The result depends only on
-// `msg` and `params`, never on map iteration order.
+// substitute fills `{name}` placeholders (see placeholder.Fill, shared with
+// grpcerr's operator copy).
 func substitute(msg string, params map[string]string) string {
-	if len(params) == 0 || !strings.ContainsRune(msg, '{') {
-		return msg
-	}
-	var b strings.Builder
-	b.Grow(len(msg))
-	for i := 0; i < len(msg); {
-		if msg[i] == '{' {
-			if end := strings.IndexByte(msg[i+1:], '}'); end >= 0 {
-				name := msg[i+1 : i+1+end]
-				if v, ok := params[name]; ok && !strings.ContainsRune(name, '{') {
-					b.WriteString(v)
-					i += end + 2
-					continue
-				}
-			}
-		}
-		b.WriteByte(msg[i])
-		i++
-	}
-	return b.String()
+	return placeholder.Fill(msg, params)
 }

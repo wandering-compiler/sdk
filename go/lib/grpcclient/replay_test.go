@@ -13,6 +13,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/wandering-compiler/sdk/go/core/grpcerr"
+	grpcerrgen "github.com/wandering-compiler/sdk/go/core/grpcerr/gen"
 	"github.com/wandering-compiler/sdk/go/lib/grpcclient"
 )
 
@@ -63,7 +64,7 @@ func checkOnce(t *testing.T, addr string) error {
 func TestDial_AHandlersUnavailableIsNotReplayed(t *testing.T) {
 	h := &unavailableOnce{err: status.Error(codes.Unavailable, "database unavailable")}
 	addr := serveHealth(t, h,
-		grpc.ChainUnaryInterceptor(grpcerr.RecoverUnaryInterceptor))
+		grpc.ChainUnaryInterceptor(grpcerrgen.RecoverUnaryInterceptor))
 	err := checkOnce(t, addr)
 	if status.Code(err) != codes.Unavailable {
 		t.Fatalf("caller saw %v, want the handler's UNAVAILABLE", err)
@@ -83,7 +84,7 @@ func TestDial_AReplaySafeOrTransportUnavailableIsRetried(t *testing.T) {
 	}{
 		"replay-safe": {
 			err:  grpcerr.ReplaySafe(status.Error(codes.Unavailable, "database unavailable")),
-			opts: []grpc.ServerOption{grpc.ChainUnaryInterceptor(grpcerr.RecoverUnaryInterceptor)},
+			opts: []grpc.ServerOption{grpc.ChainUnaryInterceptor(grpcerrgen.RecoverUnaryInterceptor)},
 		},
 		"no w17 handler": {err: status.Error(codes.Unavailable, "refused")},
 	} {

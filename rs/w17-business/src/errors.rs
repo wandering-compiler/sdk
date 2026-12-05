@@ -1,6 +1,6 @@
 //! Errors that say one thing to an operator and another to a person.
 //!
-//! The Rust twin of `grpcerr.ForUser` (sdk/go/core/grpcerr): the gRPC status
+//! The Rust twin of `grpcerr.User` (sdk/go/core/grpcerr): the gRPC status
 //! carries the OPERATOR's copy, prefixed with the method (`Svc.Method:
 //! <dev>`) when it leaves the handler, and a `w17.ErrorDetail{code, message,
 //! field, msgid, params}` carries the caller's sentence — its msgid, and the
@@ -11,11 +11,11 @@
 //!
 //! How the runtime answers what a handler returns:
 //!
-//! - a `Status` goes out as it is, details included — [`for_user`]'s (with
+//! - a `Status` goes out as it is, details included — [`user_error`]'s (with
 //!   the method prefix), or one a storage or companion call returned that
 //!   the handler let through, as a Go handler returns `err` unchanged;
 //! - the SDK's own errors ([`crate::distx::Error`],
-//!   [`crate::principal::NoPrincipal`], [`crate::config::ConfigError`])
+//!   [`crate::principal::NoPrincipalError`], [`crate::config::ConfigError`])
 //!   convert into `UNKNOWN` with their message — a Go *returned* error;
 //! - a panic is a Go panic: reported, and answered `INTERNAL`
 //!   `"<method>: internal error"`; its text never reaches the caller.
@@ -28,7 +28,7 @@ use crate::pb::{google::protobuf::Any, w17::ErrorDetail};
 
 const TYPE_PREFIX: &str = "type.googleapis.com/";
 
-/// The status metadata key that marks a [`for_user`] status for the server
+/// The status metadata key that marks a [`user_error`] status for the server
 /// middleware, which prefixes its message with the method and drops the
 /// key. Never sent on the wire.
 pub(crate) const FOR_USER_MARKER: &str = "x-w17-sdk-for-user";
@@ -47,7 +47,7 @@ pub(crate) fn encode_rpc_status(code: Code, message: &str, details: Vec<Any>) ->
 /// The packed details a status carries, decoded from
 /// `grpc-status-details-bin`; empty when there are none or they do not
 /// decode.
-pub fn status_details(st: &Status) -> Vec<Any> {
+pub(crate) fn status_details(st: &Status) -> Vec<Any> {
     if st.details().is_empty() {
         return Vec::new();
     }
@@ -56,27 +56,152 @@ pub fn status_details(st: &Status) -> Vec<Any> {
         .unwrap_or_default()
 }
 
-/// The status a handler returns to refuse with a sentence for a person.
+/// The detail code of [`organization_required`]: the request names no
+/// organization while the permission it needs is held inside one (Go's
+/// `grpcerr.CodeOrganizationRequired`).
+pub const CODE_ORGANIZATION_REQUIRED: &str = "ORGANIZATION_REQUIRED";
+
+/// The sentence of [`organization_required`] (Go's
+/// `grpcerr.MsgidOrganizationRequired`, harvested into every project's
+/// catalogs with the rest of the SDK's vocabulary).
+pub const MSGID_ORGANIZATION_REQUIRED: &str = "Choose the organization to act in: name it in the W17-Org header (the organization's slug) and try again.";
+
+/// A refusal for a person, built by [`user_error`]: the status a handler
+/// returns, once converted (`.into()`, `?`, or [`UserError::into_status`]).
 ///
 /// ```ignore
-/// return Err(for_user(Code::FailedPrecondition, "SUBSCRIPTION_INACTIVE",
-///                     "This subscription is not active.", ""));
+/// return Err(user_error(Code::FailedPrecondition, "PERIOD_LOCKED",
+///                       "Period {period} is already locked.")
+///     .param("period", &period)
+///     .field("period")
+///     .into());
 /// ```
 ///
-/// `detail_code` is what a client dispatches on, `message` the sentence it
-/// shows — its msgid: the runtime translates it into the caller's language
+/// `detail_code` is what a client dispatches on; `msgid` the sentence it
+/// shows — the runtime translates it into the caller's language
 /// (`w17-language`) from the project's catalogs when the status leaves the
-/// handler, falling back to the sentence as written — and `field` the request
-/// field it is about ("" for none). The operator's copy (the status message)
-/// is `message`; [`for_user_dev`] gives it apart. Write the sentence as a
-/// literal or a `const`, so `w17-business-extract` can put it in the
-/// catalogs; a sentence that names a value is [`for_user_with`].
-pub fn for_user(code: Code, detail_code: &str, message: &str, field: &str) -> Status {
-    for_user_dev(code, detail_code, message, field, message)
+/// handler, falling back to the sentence as written. A value the sentence
+/// names goes in a `{placeholder}` filled by [`UserError::param`] /
+/// [`UserError::params`] after translation, so one catalog entry serves every
+/// value. [`UserError::field`] names the request field it is about;
+/// [`UserError::dev`] the operator's copy for logs and Sentry, which defaults
+/// to the msgid with its params filled in. Write the msgid as a literal or a
+/// `const`, so `w17-business-extract` can put it in the catalogs.
+///
+/// The same shape as Go's `grpcerr.User(ctx, code, detailCode, msgid,
+/// WithParams(…), WithField(…), WithDev(…))`, Python's
+/// `user_error(code, detail_code, msgid, params=, field=, dev=)` and
+/// TypeScript's `userError(code, detailCode, msgid, { params, field, dev })`.
+#[derive(Clone, Debug)]
+#[must_use = "a UserError does nothing until it is returned as a Status"]
+pub struct UserError {
+    code: Code,
+    detail_code: String,
+    msgid: String,
+    params: Vec<(String, String)>,
+    field: String,
+    dev: Option<String>,
 }
 
-/// [`for_user`] with the operator's copy for logs and Sentry, `dev`, apart
-/// from the sentence for the person.
+/// A refusal for a person: see [`UserError`].
+pub fn user_error(code: Code, detail_code: &str, msgid: &str) -> UserError {
+    UserError {
+        code,
+        detail_code: detail_code.to_string(),
+        msgid: msgid.to_string(),
+        params: Vec::new(),
+        field: String::new(),
+        dev: None,
+    }
+}
+
+/// The gate's refusal of a request that names no organization while the
+/// permission it needs is held inside one: `FAILED_PRECONDITION`,
+/// [`CODE_ORGANIZATION_REQUIRED`], [`MSGID_ORGANIZATION_REQUIRED`]. Go's
+/// `grpcerr.OrganizationRequired`; `.dev(…)` may name the permission for the
+/// operator.
+pub fn organization_required() -> UserError {
+    user_error(
+        Code::FailedPrecondition,
+        CODE_ORGANIZATION_REQUIRED,
+        MSGID_ORGANIZATION_REQUIRED,
+    )
+}
+
+impl UserError {
+    /// The value of the msgid's `{name}` placeholder.
+    pub fn param(mut self, name: &str, value: impl Into<String>) -> Self {
+        let value = value.into();
+        match self.params.iter_mut().find(|(k, _)| k == name) {
+            Some(p) => p.1 = value,
+            None => self.params.push((name.to_string(), value)),
+        }
+        self
+    }
+
+    /// Several placeholder values at once.
+    pub fn params(mut self, params: &[(&str, &str)]) -> Self {
+        for (k, v) in params {
+            self = self.param(k, *v);
+        }
+        self
+    }
+
+    /// The request field the refusal is about.
+    pub fn field(mut self, field: &str) -> Self {
+        self.field = field.to_string();
+        self
+    }
+
+    /// The operator's copy (the status message), apart from the sentence.
+    pub fn dev(mut self, dev: impl Into<String>) -> Self {
+        self.dev = Some(dev.into());
+        self
+    }
+
+    /// The status a handler returns.
+    pub fn into_status(self) -> Status {
+        let params: Vec<(&str, &str)> = self
+            .params
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect();
+        let dev = match &self.dev {
+            Some(d) => d.clone(),
+            None => crate::i18n::substitute(&self.msgid, &params),
+        };
+        for_caller(
+            self.code,
+            &self.detail_code,
+            &self.msgid,
+            &params,
+            &self.field,
+            &dev,
+        )
+    }
+}
+
+impl From<UserError> for Status {
+    fn from(e: UserError) -> Self {
+        e.into_status()
+    }
+}
+
+/// The status a handler returns to refuse with a sentence for a person;
+/// the operator's copy is `message`.
+#[deprecated(
+    since = "0.3.0",
+    note = "use user_error(code, detail_code, msgid).field(field).into()"
+)]
+pub fn for_user(code: Code, detail_code: &str, message: &str, field: &str) -> Status {
+    user_error(code, detail_code, message).field(field).into()
+}
+
+/// `for_user` with the operator's copy `dev`.
+#[deprecated(
+    since = "0.3.0",
+    note = "use user_error(code, detail_code, msgid).field(field).dev(dev).into()"
+)]
 pub fn for_user_dev(
     code: Code,
     detail_code: &str,
@@ -84,14 +209,17 @@ pub fn for_user_dev(
     field: &str,
     dev: &str,
 ) -> Status {
-    for_caller(code, detail_code, message, &[], field, dev)
+    user_error(code, detail_code, message)
+        .field(field)
+        .dev(dev)
+        .into()
 }
 
-/// [`for_user`] for a sentence that has to name a value: `msgid` keeps
-/// `{placeholder}` holes and `params` fills them after translation, so one
-/// catalog entry serves every value (`"Period {period} is already locked."`
-/// with `[("period", "2027-03")]`). The operator's copy is the sentence with
-/// its values, untranslated.
+/// `for_user` for a sentence with `{placeholder}` values.
+#[deprecated(
+    since = "0.3.0",
+    note = "use user_error(code, detail_code, msgid).params(params).field(field).into()"
+)]
 pub fn for_user_with(
     code: Code,
     detail_code: &str,
@@ -99,8 +227,10 @@ pub fn for_user_with(
     params: &[(&str, &str)],
     field: &str,
 ) -> Status {
-    let dev = crate::i18n::substitute(msgid, params);
-    for_caller(code, detail_code, msgid, params, field, &dev)
+    user_error(code, detail_code, msgid)
+        .params(params)
+        .field(field)
+        .into()
 }
 
 /// The status of a refusal for a person: `w17.ErrorDetail{code, message,
@@ -147,6 +277,7 @@ pub fn error_detail(st: &Status) -> Option<ErrorDetail> {
 /// A `google.rpc.ErrorInfo`: why a call failed, machine-readable. The
 /// companion's errors (egress, file storage) carry one.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ErrorInfo {
     pub domain: String,
     pub reason: String,
@@ -193,7 +324,7 @@ pub(crate) fn short_method(path: &str) -> String {
     }
 }
 
-/// A [`for_user`] status as it leaves `path`'s handler for a caller whose
+/// A [`user_error`] status as it leaves `path`'s handler for a caller whose
 /// language is `language` (a `w17-language` value): the message prefixed
 /// with the method (also inside its details), the `w17.ErrorDetail`'s
 /// message translated from its msgid, the marker dropped. `None` for any

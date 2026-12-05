@@ -10,7 +10,7 @@ import { Conn, ServiceClient, dial } from "../src/client.ts";
 import { Context, Metadata } from "../src/context.ts";
 import { getDefaultPool } from "../src/descriptors.ts";
 import * as distx from "../src/distx.ts";
-import { Status } from "../src/errors.ts";
+import { Code } from "../src/errors.ts";
 import * as health from "../src/health.ts";
 import * as i18n from "../src/i18n.ts";
 import { type Manifest, load } from "../src/manifest.ts";
@@ -64,12 +64,13 @@ describe("boot", () => {
       quiet();
       const app = new App(load(MANIFEST), { projectRoot: PROJECT, environ: env() });
       await app.boot();
-      expect(app.registry!.txOutcome).toBe(app.clients!.txOutcome());
+      expect(app.registry!.txOutcome).toBe(app.clients!.transactionOutcome());
       expect(app.registry!.txOutcome).toBeDefined();
       app.clients?.close();
       const m = load(MANIFEST);
       const none = new Clients(app.pool, { ...m, storage: { ...m.storage!, distributedTransactions: "" } }, env());
-      expect(none.txOutcome()).toBeUndefined();
+      expect(none.transactionOutcome()).toBeUndefined();
+      expect(none.txOutcome()).toBeUndefined(); // the deprecated name
       none.close();
     }));
 
@@ -182,7 +183,7 @@ describe("serving", () => {
           call.write(b);
         });
       // file_containing_symbol whose length runs past the message.
-      expect((await ask(Buffer.from([0x1a, 0x32, 0x61, 0x62]))).code).toBe(Status.INVALID_ARGUMENT);
+      expect((await ask(Buffer.from([0x1a, 0x32, 0x61, 0x62]))).code).toBe(Code.INVALID_ARGUMENT);
       // The server is still there and still answers.
       expect((await ask(Buffer.from([0x3a, 0x00]))).data).toContain("conformance.v1.NoteService");
       c.close();
@@ -216,7 +217,7 @@ describe("serving", () => {
         begin: async () => ({ reply: getM("BeginResponse")({ txId: "tx-1" }), header: new Metadata() }),
         commit: async () => getM("CommitResponse")(),
         rollback: async (ctx) => {
-          if (ctx.done()) throw new Error("rollback on a done context");
+          if (ctx.isDone()) throw new Error("rollback on a done context");
           await sleep(60); // a storage round trip, after the server closed
           order.push("rolled back");
           return getM("RollbackResponse")();
@@ -225,7 +226,7 @@ describe("serving", () => {
       // Sleep, made to hold a transaction until the drain cancels it.
       const impl = Served.implsOf(app.registry!.served[0]!).find((m) => m.info.name === "Sleep")!;
       (impl as { fn: unknown }).fn = (ctx: Context) =>
-        distx.run(ctx, tx, distx.beginRequest("main"), (txCtx) => new Promise((_, rej) => txCtx.onDone(() => rej(new Error(txCtx.err())))));
+        distx.run(ctx, tx, distx.beginRequest({ connectionName: "main" }), (txCtx) => new Promise((_, rej) => txCtx.onDone(() => rej(new Error(txCtx.err())))));
       app.dispatcher = { dispatch: async () => {}, close: async () => void order.push("bus closed") };
       const closeClients = app.clients!.close.bind(app.clients);
       app.clients!.close = () => {

@@ -30,9 +30,12 @@ use crate::ctx::Ctx;
 /// The metadata key carrying the caller's language.
 pub const LANGUAGE_METADATA_KEY: &str = "w17-language";
 
-/// The default language: the second step of every lookup, and the language
-/// of a request that names none.
+/// The language a process starts with as its default (Go's
+/// `CompileTimeDefaultLanguage`); [`set_default_language`] overrides it.
 pub const DEFAULT_LANGUAGE: &str = "en";
+
+/// The overridden default language, and whether it was set.
+static DEFAULT: RwLock<Option<String>> = RwLock::new(None);
 
 /// The part of a language value (an Accept-Language list) that is parsed.
 const MAX_LANGUAGE_VALUE: usize = 512;
@@ -54,7 +57,7 @@ pub fn t(ctx: &Ctx, msgid: &str, params: &[(&str, &str)]) -> String {
 
 /// [`t`] for a language value given directly (a tag such as `cs`, or an
 /// Accept-Language list).
-pub fn t_in(language: &str, msgid: &str, params: &[(&str, &str)]) -> String {
+pub(crate) fn t_in(language: &str, msgid: &str, params: &[(&str, &str)]) -> String {
     if msgid.is_empty() {
         return String::new();
     }
@@ -62,7 +65,8 @@ pub fn t_in(language: &str, msgid: &str, params: &[(&str, &str)]) -> String {
 }
 
 /// The caller's language: the last non-empty `w17-language` value of the
-/// incoming metadata, else of the outgoing, else [`DEFAULT_LANGUAGE`].
+/// incoming metadata, else of the outgoing, else the default language
+/// ([`default_language`]).
 pub fn language(ctx: &Ctx) -> String {
     for md in [ctx.incoming(), ctx.outgoing()] {
         if let Some(v) = md
@@ -74,14 +78,100 @@ pub fn language(ctx: &Ctx) -> String {
             return v.clone();
         }
     }
-    DEFAULT_LANGUAGE.to_string()
+    default_language()
+}
+
+/// The default language: the one a request that names none gets, and the
+/// second step of every lookup. [`DEFAULT_LANGUAGE`] unless
+/// [`set_default_language`] changed it.
+pub fn default_language() -> String {
+    DEFAULT
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+        .unwrap_or_else(|| DEFAULT_LANGUAGE.to_string())
+}
+
+/// Overrides the default language. Process-global: a second, different value
+/// still wins, and the conflict is logged as a warning (two surfaces in one
+/// process with different defaults cannot both be honoured). An empty
+/// `lang` is a no-op. Go's `i18n.SetDefaultLanguage`.
+pub fn set_default_language(lang: &str) {
+    if lang.is_empty() {
+        return;
+    }
+    let prev = DEFAULT
+        .write()
+        .unwrap_or_else(|e| e.into_inner())
+        .replace(lang.to_string());
+    if let Some(w) = second_default(prev.as_deref(), lang) {
+        crate::observability::warn(&w);
+    }
+}
+
+/// The warning a second, different default language earns.
+pub(crate) fn second_default(prev: Option<&str>, lang: &str) -> Option<String> {
+    let prev = prev?;
+    (normalize_tag(prev) != normalize_tag(lang)).then(|| {
+        format!(
+            "i18n: default language set twice with different values ({prev}, now {lang}); the last one wins for the whole process"
+        )
+    })
+}
+
+/// Forgets every catalog and restores the default language
+/// ([`DEFAULT_LANGUAGE`]). For tests.
+pub fn reset() {
+    catalogs()
+        .write()
+        .unwrap_or_else(|e| e.into_inner())
+        .clear();
+    *DEFAULT.write().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+/// What [`register_catalog`] found wrong with a catalog; whatever parsed is
+/// registered all the same.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct CatalogError {
+    /// The language the catalog was registered under.
+    pub lang: String,
+    /// Each problem: a line the reader does not understand, msgids an earlier
+    /// registration translates differently (that one is kept).
+    pub problems: Vec<String>,
+}
+
+impl std::fmt::Display for CatalogError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.lang, self.problems.join("; "))
+    }
+}
+
+impl std::error::Error for CatalogError {}
+
+/// The error's text, so code written while the error was a `String` keeps
+/// compiling.
+impl From<CatalogError> for String {
+    fn from(e: CatalogError) -> Self {
+        e.to_string()
+    }
+}
+
+/// What [`register_dir`] registered: the languages, in walk order, and the
+/// problems found (a file that cannot be read, a catalog's
+/// [`CatalogError`], a tree with no catalog).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct RegisterDirResult {
+    pub languages: Vec<String>,
+    pub problems: Vec<String>,
 }
 
 /// Adds the translations of a `.po` file under `lang`. Problems — lines the
 /// reader does not understand, a msgid an earlier registration translates
 /// differently (that one is kept) — are returned; whatever parses is
 /// registered anyway. An empty `lang` is a no-op.
-pub fn register_catalog(lang: &str, po: &str) -> Result<(), String> {
+pub fn register_catalog(lang: &str, po: &str) -> Result<(), CatalogError> {
     if lang.is_empty() {
         return Ok(());
     }
@@ -110,15 +200,27 @@ pub fn register_catalog(lang: &str, po: &str) -> Result<(), String> {
     if problems.is_empty() {
         Ok(())
     } else {
-        Err(format!("{lang}: {}", problems.join("; ")))
+        Err(CatalogError {
+            lang: lang.to_string(),
+            problems,
+        })
+    }
+}
+
+/// [`register_catalog`] with the problems logged as warnings instead of
+/// returned. Go's `i18n.Register`.
+pub fn register(lang: &str, po: &str) {
+    if let Err(e) = register_catalog(lang, po) {
+        crate::observability::warn(&format!("i18n: {e}"));
     }
 }
 
 /// Registers every `*.po` file under `dir`, at any depth, under the language
 /// its base name gives (`pt_BR.po` → `pt_BR`). Returns the languages
 /// registered and the problems found; a problem with one file never stops
-/// the others.
-pub fn register_dir(dir: &Path) -> (Vec<String>, Vec<String>) {
+/// the others. The same in every SDK: Go's `i18n.RegisterDir`, Python's
+/// `register_dir`, TypeScript's `registerDir`.
+pub fn register_dir(dir: &Path) -> RegisterDirResult {
     let mut langs = Vec::new();
     let mut problems = Vec::new();
     let mut stack = vec![dir.to_path_buf()];
@@ -160,7 +262,10 @@ pub fn register_dir(dir: &Path) -> (Vec<String>, Vec<String>) {
             dir.display()
         ));
     }
-    (langs, problems)
+    RegisterDirResult {
+        languages: langs,
+        problems,
+    }
 }
 
 /// The boot step: the catalogs under `<env_prefix>_I18N_DIR`, when it is
@@ -171,7 +276,10 @@ pub(crate) fn load_from_env(env_prefix: &str, env: &crate::secrets::Env) {
     let Some(dir) = env.get(&key).filter(|v| !v.is_empty()) else {
         return;
     };
-    let (langs, problems) = register_dir(Path::new(dir));
+    let RegisterDirResult {
+        languages: langs,
+        problems,
+    } = register_dir(Path::new(dir));
     for p in &problems {
         crate::observability::warn(&format!("i18n: {p}"));
     }
@@ -188,7 +296,7 @@ fn lookup(language: &str, msgid: &str) -> String {
         return s.clone();
     }
     if let Some(s) = all
-        .get(&normalize_tag(DEFAULT_LANGUAGE))
+        .get(&normalize_tag(&default_language()))
         .and_then(|c| c.get(msgid))
     {
         return s.clone();

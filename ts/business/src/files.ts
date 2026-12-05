@@ -26,7 +26,7 @@ import { create, type DescMessage, type Message } from "@bufbuild/protobuf";
 import type { CompanionConn } from "./client.js";
 import type { Context } from "./context.js";
 import { type AnyMessage, type MethodInfo, type Pool, getDefaultPool } from "./descriptors.js";
-import { Status, StatusError, errorInfo } from "./errors.js";
+import { Code, StatusError, errorInfo } from "./errors.js";
 import { FILES_SERVICE, type FileConnection, type FilePlacement } from "./manifest.js";
 
 export const SERVICE = FILES_SERVICE;
@@ -63,7 +63,7 @@ export function isNotFound(err: unknown): boolean {
 export class FileRefusedError extends StatusError {
   override name = "FileRefusedError";
   constructor(message: string) {
-    super(Status.FAILED_PRECONDITION, message);
+    super(Code.FAILED_PRECONDITION, message);
   }
 }
 

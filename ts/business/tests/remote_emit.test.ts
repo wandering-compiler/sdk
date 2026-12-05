@@ -12,7 +12,7 @@ import { Conn, ServiceClient, TxCoordinator, TxOutcome } from "../src/client.ts"
 import { Context, type Metadata } from "../src/context.ts";
 import type { AnyMessage } from "../src/descriptors.ts";
 import * as distx from "../src/distx.ts";
-import { Status, StatusError } from "../src/errors.ts";
+import { Code, StatusError } from "../src/errors.ts";
 import * as events from "../src/events.ts";
 import type { Emit } from "../src/manifest.ts";
 import { Registry } from "../src/server.ts";
@@ -75,7 +75,7 @@ class Coordinator {
   async Commit(_ctx: Context, req: AnyMessage) {
     if (this.busy > 0) {
       this.busy--;
-      throw new StatusError(Status.FAILED_PRECONDITION, "distx: commit refused: a call still holds it");
+      throw new StatusError(Code.FAILED_PRECONDITION, "distx: commit refused: a call still holds it");
     }
     this.#end(req.txId, "committed");
     return DM("CommitResponse");
@@ -89,7 +89,7 @@ class Coordinator {
   async *Await(ctx: Context, req: AnyMessage) {
     this.awaits.push(ctx.incoming);
     const t = this.txs.get(req.txId);
-    if (t === undefined) throw new StatusError(Status.NOT_FOUND, `await: unknown transaction id "${req.txId}"`);
+    if (t === undefined) throw new StatusError(Code.NOT_FOUND, `await: unknown transaction id "${req.txId}"`);
     if (t.state !== "open") {
       yield DM("AwaitResponse", { outcome: t.state === "committed" ? COMMITTED : NOT_COMMITTED });
       return;
@@ -100,7 +100,7 @@ class Coordinator {
     }
     const ended = new Promise<number>((r) => t.waiters.push(r));
     yield DM("AwaitResponse", { outcome: PENDING });
-    if (this.mode === "break") throw new StatusError(Status.INTERNAL, "the coordinator went away");
+    if (this.mode === "break") throw new StatusError(Code.INTERNAL, "the coordinator went away");
     yield DM("AwaitResponse", { outcome: await ended });
   }
 }
@@ -110,31 +110,31 @@ class Notes {
     return msg("Note")({ id: 7n, text: req.text });
   }
   async CreateNotes(): Promise<AnyMessage> {
-    throw new StatusError(Status.UNIMPLEMENTED, "not here");
+    throw new StatusError(Code.UNIMPLEMENTED, "not here");
   }
   async ListNotes(): Promise<AnyMessage> {
-    throw new StatusError(Status.UNIMPLEMENTED, "not here");
+    throw new StatusError(Code.UNIMPLEMENTED, "not here");
   }
   async Inspect(): Promise<AnyMessage> {
-    throw new StatusError(Status.UNIMPLEMENTED, "not here");
+    throw new StatusError(Code.UNIMPLEMENTED, "not here");
   }
   async Refuse(): Promise<AnyMessage> {
-    throw new StatusError(Status.UNIMPLEMENTED, "not here");
+    throw new StatusError(Code.UNIMPLEMENTED, "not here");
   }
   async Sleep(): Promise<AnyMessage> {
-    throw new StatusError(Status.UNIMPLEMENTED, "not here");
+    throw new StatusError(Code.UNIMPLEMENTED, "not here");
   }
   async TxErrors(): Promise<AnyMessage> {
-    throw new StatusError(Status.UNIMPLEMENTED, "not here");
+    throw new StatusError(Code.UNIMPLEMENTED, "not here");
   }
   async Whoami(): Promise<AnyMessage> {
-    throw new StatusError(Status.UNIMPLEMENTED, "not here");
+    throw new StatusError(Code.UNIMPLEMENTED, "not here");
   }
   async Echo(): Promise<AnyMessage> {
-    throw new StatusError(Status.UNIMPLEMENTED, "not here");
+    throw new StatusError(Code.UNIMPLEMENTED, "not here");
   }
   async AttachFile(): Promise<AnyMessage> {
-    throw new StatusError(Status.UNIMPLEMENTED, "not here");
+    throw new StatusError(Code.UNIMPLEMENTED, "not here");
   }
 }
 
@@ -203,7 +203,7 @@ const create = (ctx: Context, text = "remote") => biz.client.CreateNote(ctx, msg
 
 /** The caller's process: a transaction begun on the coordinator, its context carrying `w17-tx-id`. */
 async function callerTx(): Promise<[distx.TxHandle, Context]> {
-  return distx.begin(new Context(), caller, distx.beginRequest("main"));
+  return distx.begin(new Context(), caller, distx.beginRequest({ connectionName: "main" }));
 }
 
 describe("a method reached inside another process's transaction", () => {
@@ -238,7 +238,7 @@ describe("a method reached inside another process's transaction", () => {
     const [h, txCtx] = await callerTx();
     await create(txCtx);
     coord.busy = 1;
-    await expect(h.commit(new Context())).rejects.toMatchObject({ code: Status.FAILED_PRECONDITION });
+    await expect(h.commit(new Context())).rejects.toMatchObject({ code: Code.FAILED_PRECONDITION });
     await sleep(150);
     expect(biz.pub.published.length).toBe(0);
     await h.commit(new Context());

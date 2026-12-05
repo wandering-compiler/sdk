@@ -18,7 +18,7 @@ import {
   type sendUnaryData,
 } from "@grpc/grpc-js";
 import { BinaryReader, BinaryWriter, WireType } from "@bufbuild/protobuf/wire";
-import { Status } from "./errors.js";
+import { Code } from "./errors.js";
 
 export const SERVICE = "grpc.health.v1.Health";
 
@@ -107,7 +107,7 @@ export class HealthService {
           const service = decodeRequest(call.request);
           const s = this.#status.get(service);
           if (s === undefined) {
-            cb({ code: Status.NOT_FOUND, details: "unknown service" }, null);
+            cb({ code: Code.NOT_FOUND, details: "unknown service" }, null);
             return;
           }
           cb(null, encodeResponse(s));
@@ -154,7 +154,7 @@ export function check(
       new GrpcMetadata(),
       { deadline: new Date(Date.now() + timeoutMs) },
       (err, resp) => {
-        if (err) reject(new Error(`${Status[err.code] ?? err.code}: ${err.details}`));
+        if (err) reject(new Error(`${Code[err.code] ?? err.code}: ${err.details}`));
         else resolve(decodeResponse(resp ?? Buffer.alloc(0)));
       },
     );

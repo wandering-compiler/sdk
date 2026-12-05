@@ -8,14 +8,14 @@
 //! the code — a `w17-i18n-extract/1` catalog ([`marshal_catalog`]), the same
 //! bytes every language's extractor writes for the same sentences.
 //!
-//! Harvested: the msgid argument of `for_user`, `for_user_dev`,
-//! `for_user_with` (the third) and `t` (the second), called by a name
-//! imported from `w17_business` (renames included) or by a path through it
-//! (`w17_business::for_user`, `werr::for_user` after
+//! Harvested: the msgid argument of `user_error` (and the deprecated
+//! `for_user`, `for_user_dev`, `for_user_with`; the third) and `t` (the
+//! second), called by a name imported from `w17_business` (renames included)
+//! or by a path through it (`w17_business::user_error`, `werr::user_error` after
 //! `use w17_business::errors as werr`). A msgid is read when it is a
 //! constant: a string literal, `concat!` of literals, or a name whose last
 //! segment is a top-level `const X: &str` of a `.rs` file in the same
-//! directory. Any other msgid of a `for_user*` call is a warning (no catalog
+//! directory. Any other msgid of a `user_error` / `for_user*` call is a warning (no catalog
 //! can carry it); `t`, a generic helper, never warns. Files that do not
 //! parse, and anything under a `tests/` directory, are skipped.
 
@@ -48,6 +48,7 @@ pub struct File {
 
 /// One sentence and every place it is raised (`path:line`, sorted).
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Message {
     pub msgid: String,
     pub locations: Vec<String>,
@@ -56,6 +57,7 @@ pub struct Message {
 /// The harvest: sentences sorted by msgid, and `path:line: …` warnings,
 /// sorted.
 #[derive(Clone, Debug, Default)]
+#[non_exhaustive]
 pub struct Harvest {
     pub messages: Vec<Message>,
     pub warnings: Vec<String>,
@@ -65,7 +67,7 @@ pub struct Harvest {
 /// one is warned about.
 fn msgid_arg(name: &str) -> Option<(usize, bool)> {
     match name {
-        "for_user" | "for_user_dev" | "for_user_with" => Some((2, true)),
+        "user_error" | "for_user" | "for_user_dev" | "for_user_with" => Some((2, true)),
         "t" => Some((1, false)),
         _ => None,
     }
@@ -231,7 +233,13 @@ impl Imports {
             }
             UseTree::Glob(_) => {
                 if is_sdk_module(prefix) {
-                    for f in ["for_user", "for_user_dev", "for_user_with", "t"] {
+                    for f in [
+                        "user_error",
+                        "for_user",
+                        "for_user_dev",
+                        "for_user_with",
+                        "t",
+                    ] {
                         self.functions.insert(f.to_string(), f.to_string());
                     }
                 }
@@ -317,8 +325,8 @@ impl<'ast> Visit<'ast> for Calls<'_> {
                 }
                 None if warn => self.warnings.push(format!(
                     "{}:{line}: the sentence passed to {name} is not a constant, so no translation catalog can \
-                     carry it — pass the sentence as a string literal or a const (for_user_with carries a value \
-                     in a {{placeholder}})",
+                     carry it — pass the sentence as a string literal or a const (a value goes in a {{placeholder}} \
+                     filled by .param)",
                     self.path
                 )),
                 None => {}

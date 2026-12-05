@@ -3,7 +3,8 @@
 Serves a domain's business tier from what codegen wrote — ``descriptors.binpb``
 and ``w17-business.json`` — with sdk/go's semantics: header forwarding,
 distributed transactions, events after commit, ``w17.ErrorDetail`` errors
-whose sentences are translated into the caller's language (``i18n``).
+(``user_error``) whose sentences are translated into the caller's language
+(``i18n``).
 
 The project provides one function::
 
@@ -14,12 +15,23 @@ and the handler methods, named exactly as the RPCs, each taking the context
 first: ``async def CreateNote(self, ctx, req)``. Pass ``ctx`` on to every call.
 """
 
-from . import distx, egress, events, files, i18n, paging, principal, txscope
+import warnings as _warnings
+
+from . import distx, egress, events, files, i18n, paging, principal
 from .client import ServiceClient
 from .config import Config, ConfigError
-from .context import Context, Metadata, background
-from .distx import on_commit
-from .errors import ErrorInfo, Status, UserError, error_detail, for_user, for_user_with
+from .context import Context, CtxError, Metadata, background
+from .distx import Outcome, on_commit
+from .errors import (
+    Code,
+    ErrorInfo,
+    UserError,
+    error_detail,
+    for_user,
+    for_user_with,
+    organization_required,
+    user_error,
+)
 from .files import FileInfo, FileRefusedError, FileStore
 from .i18n import t
 from .runtime import App, Clients
@@ -29,20 +41,22 @@ from .server import Registry, RegistrationError, Served
 __all__ = [
     "App",
     "Clients",
+    "Code",
     "Config",
     "ConfigError",
     "Context",
+    "CtxError",
     "ErrorInfo",
     "FileInfo",
     "FileRefusedError",
     "FileStore",
     "Metadata",
+    "Outcome",
     "Registry",
     "RegistrationError",
     "Secret",
     "Served",
     "ServiceClient",
-    "Status",
     "UserError",
     "background",
     "distx",
@@ -54,8 +68,18 @@ __all__ = [
     "for_user_with",
     "i18n",
     "on_commit",
+    "organization_required",
     "paging",
     "principal",
     "t",
-    "txscope",
+    "user_error",
 ]
+
+
+def __getattr__(name: str):
+    # ``Status`` is ``Code``'s old name, kept until 0.4.
+    if name == "Status":
+        _warnings.warn("w17_business.Status is deprecated; use Code (removed in 0.4)",
+                       DeprecationWarning, stacklevel=2)
+        return Code
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

@@ -12,7 +12,7 @@ from grpclib.events import RecvRequest, listen
 from grpclib.exceptions import GRPCError
 from grpclib.server import Server
 
-from w17_business import distx, events, for_user, paging, principal
+from w17_business import distx, events, paging, principal, user_error
 from w17_business.client import Conn, ServiceClient, TxCoordinator
 from w17_business.context import Context
 from w17_business.errors import StatusDetailsCodec, error_detail
@@ -151,7 +151,7 @@ class NoteService:
         return await self.storage.Inspect(ctx, req)
 
     async def Refuse(self, ctx, req):
-        raise for_user(Status.FAILED_PRECONDITION, "NOTE_LOCKED", "This note is locked.", "text", dev="locked by export")
+        raise user_error(Status.FAILED_PRECONDITION, "NOTE_LOCKED", "This note is locked.", field="text", dev="locked by export")
 
     async def Sleep(self, ctx, req):
         await asyncio.sleep(req.ms / 1000)
@@ -185,7 +185,7 @@ async def stack(pool):
     sport = ssrv._server.sockets[0].getsockname()[1]
 
     conn = Conn(f"127.0.0.1:{sport}", tls=False)
-    pub = events.MemoryPublisher()
+    pub = events._MemoryPublisher()
     breg = Registry(pool, (EMIT,), pub)
     svc = NoteService(breg, ServiceClient(conn, "conformance.v1.NoteStorage", pool), TxCoordinator(conn))
     breg.register("NoteService", svc)
@@ -423,7 +423,7 @@ async def test_direct_call_skips_the_emit_self_does_not(pool, msg):
         async def CreateNote(self, ctx, req):
             return msg("Note")(id=1, text=req.text)
 
-    pub = events.MemoryPublisher()
+    pub = events._MemoryPublisher()
     reg = Registry(pool, (EMIT,), pub)
     impl = Local(reg, None, None)
     reg.register("conformance.v1.NoteService", impl)
@@ -440,7 +440,7 @@ async def test_a_delayed_emit_is_held_until_its_time(pool, msg):
         async def CreateNote(self, ctx, req):
             return msg("Note")(id=1, text=req.text)
 
-    pub = events.MemoryPublisher()
+    pub = events._MemoryPublisher()
     delayed = Emit(**{**EMIT.__dict__, "delivery": Delivery(kind="delay", delay_ms=900_000)})
     reg = Registry(pool, (delayed,), pub)
     reg.register("conformance.v1.NoteService", Local(reg, None, None))
@@ -555,7 +555,7 @@ async def test_self_hands_the_callee_the_callers_context_unchanged(pool, msg):
     # caller's incoming metadata (w17-language and custom headers included),
     # whatever the caller put on its outgoing side, and the open transaction,
     # which its own distx.run JOINS.
-    principal.set_auth_resp_type(msg("AuthResp"))
+    principal.set_auth_resp_types([msg("AuthResp")])
     try:
         seen = {}
 
@@ -593,13 +593,13 @@ async def test_self_hands_the_callee_the_callers_context_unchanged(pool, msg):
         assert seen["joined"] is True and seen["tx"] == ("tx-9",)
         assert tx.calls == ["begin"], "the callee joined; it began nothing"
     finally:
-        principal.set_auth_resp_type(None)
+        principal.set_auth_resp_types(None)
 
 
 async def test_act_as_on_a_ctx_given_to_self_is_not_the_callees_principal(pool, msg):
     # As in Go: act_as sets the OUTGOING side (and strips the incoming one), and
     # the callee's readers read INCOMING — so a direct call does not see it.
-    principal.set_auth_resp_type(msg("AuthResp"))
+    principal.set_auth_resp_types([msg("AuthResp")])
     try:
         seen = {}
 
@@ -618,7 +618,7 @@ async def test_act_as_on_a_ctx_given_to_self_is_not_the_callees_principal(pool, 
         await reg.self("NoteService").Whoami(acted, msg("WhoamiRequest")())
         assert seen["user"] is None
     finally:
-        principal.set_auth_resp_type(None)
+        principal.set_auth_resp_types(None)
 
 
 # --- an emit outlives the request that caused it ------------------------------
@@ -627,7 +627,7 @@ async def test_act_as_on_a_ctx_given_to_self_is_not_the_callees_principal(pool, 
 async def test_an_emit_outside_a_transaction_outlives_a_cancelled_caller(pool, msg):
     gate, started = asyncio.Event(), asyncio.Event()
 
-    class SlowPub(events.MemoryPublisher):
+    class SlowPub(events._MemoryPublisher):
         async def dispatch(self, ctx, channel, topic, envelope):
             started.set()
             await gate.wait()
@@ -658,7 +658,7 @@ async def test_a_hanging_broker_is_bounded_by_the_publish_timeout(pool, msg, mon
     reported = []
     monkeypatch.setattr(events, "report_error", lambda ctx, e: reported.append(str(e)))
 
-    class Hanging(events.MemoryPublisher):
+    class Hanging(events._MemoryPublisher):
         async def dispatch(self, ctx, channel, topic, envelope):
             await asyncio.Event().wait()
 
@@ -689,7 +689,7 @@ async def test_a_bidi_method_cannot_open_a_transaction(pool):
     class Reflection:
         async def ServerReflectionInfo(self, ctx, requests):
             async for _ in requests:
-                await distx.begin(ctx, NeverCalled(), distx.begin_request("main"))
+                await distx.begin(ctx, NeverCalled(), distx.begin_request(connection_name="main"))
                 yield pool.message("grpc.reflection.v1.ServerReflectionResponse")()
 
     reg = Registry(pool)

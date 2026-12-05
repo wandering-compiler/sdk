@@ -31,6 +31,7 @@ pub(crate) type Hook = Pin<Box<dyn Future<Output = Result<(), String>> + Send + 
 
 /// What [`crate::on_commit`] (and the event middleware) did with the work.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Outcome {
     /// The context belongs to no transaction: the work runs now.
     NoScope,
