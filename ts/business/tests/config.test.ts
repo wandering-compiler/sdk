@@ -2,7 +2,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { inspect } from "node:util";
 import { Encrypter, generateX25519Identity, identityToRecipient } from "age-encryption";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { Config, ConfigError } from "../src/config.ts";
 import { type ConfigKey, ManifestError, fromObject, load, parseJSON } from "../src/manifest.ts";
 import * as secrets from "../src/secrets.ts";
@@ -156,6 +156,30 @@ describe("secrets", () => {
       writeFileSync(join(dir, ".secrets"), "A=plain\n");
       const r = await secrets.newResolver({ W17_SECRETS_MODE: "plain", W17_SECRETS_AGE_KEY: k });
       expect(r.get("A")).toBe("plain");
+    }));
+
+  it("the age path warns its deprecation once, naming the console", () =>
+    inTmpDir(async (dir) => {
+      vi.resetModules();
+      const fresh = await import("../src/secrets.ts");
+      const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        await fresh.newResolver({});
+        expect(spy).not.toHaveBeenCalled();
+        const k = await ageFile(dir, "A=age\n");
+        await fresh.newResolver({ W17_SECRETS_MODE: "plain", W17_SECRETS_AGE_KEY: k });
+        expect(spy).not.toHaveBeenCalled();
+        expect((await fresh.newResolver({ W17_SECRETS_AGE_KEY: k })).get("A")).toBe("age");
+        await expect(fresh.newResolver({ W17_SECRETS_MODE: "age" })).rejects.toThrow("mode=age but no age key");
+        expect(spy).toHaveBeenCalledTimes(1);
+        const line = String(spy.mock.calls[0]?.[0]);
+        expect(line).toContain("WARN w17_business:");
+        expect(line).toContain(fresh.AGE_DEPRECATION);
+        expect(fresh.AGE_DEPRECATION).toContain("w17ctl secrets set");
+        expect(fresh.AGE_DEPRECATION).toContain("w17ctl secrets fetch");
+      } finally {
+        spy.mockRestore();
+      }
     }));
 
   it("an unknown mode is refused", () =>

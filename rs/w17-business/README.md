@@ -233,7 +233,10 @@ position it answers with comes back on your method's response headers.
 `cfg.str("greeting")?`, `cfg.int("limit")?` (`i64`), `cfg.bool("verbose")?`,
 `cfg.secret("api_token")?` (a `Secret` that prints `***`; `.reveal()` reads
 it). Secrets resolve through env, `.secrets.age`, `.secrets`
-(`W17_SECRETS_MODE`).
+(`W17_SECRETS_MODE`). The age path (`.secrets.age`, `W17_SECRETS_MODE=age`) is
+deprecated since w17 0.3 and logs a warning once at boot; w17 0.4 removes it —
+secret values come from the console (`w17ctl secrets set`), handed to the
+process as env by the deploy's `w17ctl secrets fetch`.
 
 ## Egress clients and files: the business companion
 

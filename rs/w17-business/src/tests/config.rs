@@ -3,7 +3,7 @@ use std::io::Write as _;
 use crate::{
     config::Config,
     manifest::ConfigKey,
-    secrets::{Env, Resolver, Secret, new_resolver, parse_dotenv},
+    secrets::{AGE_DEPRECATION, Env, Resolver, Secret, new_resolver, parse_dotenv},
 };
 
 fn key(name: &str, typ: &str, default: &str) -> ConfigKey {
@@ -164,4 +164,30 @@ fn the_secrets_chain() {
     assert!(e.contains("mode=age but no age key"), "{e}");
     let e = new_resolver(&env(&[("W17_SECRETS_MODE", "vault")])).unwrap_err();
     assert!(e.contains("unknown W17_SECRETS_MODE"), "{e}");
+}
+
+#[test]
+fn age_deprecation_names_the_console_flow() {
+    // The age path is deprecated in w17 0.3 (logged once, at boot, by
+    // new_resolver); the warning names what replaces it.
+    for want in [
+        "deprecated",
+        "0.4",
+        "w17ctl secrets set",
+        "w17ctl secrets fetch",
+    ] {
+        assert!(AGE_DEPRECATION.contains(want), "{want}: {AGE_DEPRECATION}");
+    }
+    assert!(!AGE_DEPRECATION.contains("  "), "{AGE_DEPRECATION}");
+
+    let dir = tempfile::tempdir().unwrap();
+    let present = dir.path().join(".secrets.age");
+    std::fs::write(&present, b"x").unwrap();
+    let present = present.to_string_lossy().to_string();
+    let absent = dir.path().join("absent.age").to_string_lossy().to_string();
+    use crate::secrets::takes_age_path;
+    assert!(!takes_age_path("auto", &absent));
+    assert!(!takes_age_path("plain", &present));
+    assert!(takes_age_path("auto", &present));
+    assert!(takes_age_path("age", &absent));
 }

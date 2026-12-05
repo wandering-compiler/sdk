@@ -16,14 +16,40 @@ resolving every secret to empty.
 
 The age file is the binary age format filippo.io/age reads (``age.Decrypt``,
 X25519 identities); pyrage implements the same format.
+
+The age path (``.secrets.age``, ``W17_SECRETS_MODE=age``) is deprecated since
+w17 0.3 — the console is the only source of secret values — and logs
+:data:`AGE_DEPRECATION` once per process; w17 0.4 removes it.
 """
 
 from __future__ import annotations
 
+import logging
 import os
 from collections.abc import Mapping
 
-__all__ = ["REDACTED", "Secret", "Resolver", "SecretsError", "parse_dotenv", "new_resolver"]
+__all__ = ["AGE_DEPRECATION", "REDACTED", "Secret", "Resolver", "SecretsError", "parse_dotenv", "new_resolver"]
+
+log = logging.getLogger("w17_business")
+
+AGE_DEPRECATION = (
+    "secrets: .secrets.age and W17_SECRETS_MODE=age (the age secrets path) are deprecated "
+    "and are no longer read from w17 0.4 — set the values on the console "
+    "(`w17ctl secrets set --env <env> <service> KEY`); the deploy's `w17ctl secrets fetch` "
+    "hands them to this process as environment variables"
+)
+
+_age_warned = False
+
+
+def _warn_age_deprecated() -> None:
+    """Log :data:`AGE_DEPRECATION` once per process (boot can build more than
+    one resolver)."""
+    global _age_warned
+    if _age_warned:
+        return
+    _age_warned = True
+    log.warning(AGE_DEPRECATION)
 
 REDACTED = "***"
 
@@ -140,6 +166,10 @@ def new_resolver(environ: Mapping[str, str] | None = None) -> Resolver:
     mode = (env_or("W17_SECRETS_MODE", "auto").strip().lower()) or "auto"
     secrets_file = env_or("W17_SECRETS_FILE", ".secrets")
     age_file = env_or("W17_SECRETS_AGE_FILE", ".secrets.age")
+    # Deprecated since 0.3, gone in 0.4: said before anything can fail, so a
+    # strict boot that refuses still names the replacement.
+    if mode == "age" or (mode == "auto" and _is_file(age_file)):
+        _warn_age_deprecated()
     age_key = env.get("W17_SECRETS_AGE_KEY", "") or env.get("SOPS_AGE_KEY", "")
     age_key_file = env.get("W17_SECRETS_AGE_KEY_FILE", "") or env.get("SOPS_AGE_KEY_FILE", "")
 

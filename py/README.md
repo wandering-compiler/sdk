@@ -175,7 +175,10 @@ label = t(ctx, "Monthly plan")
 Environment read by the runtime itself, as the Go runtime reads it:
 `W17_INTERNAL_TLS` (`_CERT`, `_KEY`, `_CA`, `_CLIENT_CA`), `W17_SENTRY_DSN`,
 `W17_OTEL_ENDPOINT`, `W17_OTEL_TLS`, `W17_ENV`, `W17_SERVICE_VERSION`,
-`W17_SECRETS_MODE`, `W17_SECRETS_AGE_KEY(_FILE)`.
+`W17_SECRETS_MODE`, `W17_SECRETS_AGE_KEY(_FILE)` (the age path — `.secrets.age`,
+`W17_SECRETS_MODE=age` — is deprecated since w17 0.3 and logs a warning once
+at boot; w17 0.4 removes it: secret values come from the console, set with
+`w17ctl secrets set` and handed to the process as env by `w17ctl secrets fetch`).
 
 Telemetry goes to one of two shapes of destination. w17's own is
 `W17_OTEL_ENDPOINT` (or an `OTEL_EXPORTER_OTLP_ENDPOINT` without a scheme):
