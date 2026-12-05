@@ -322,6 +322,14 @@ func (l *runLock) Check(ctx context.Context) error {
 	defer l.mu.Unlock()
 	var mine sql.NullInt64
 	err := l.conn.QueryRowContext(ctx, "SELECT IS_USED_LOCK(?) = CONNECTION_ID()", l.name).Scan(&mine)
+	if err != nil && ctx.Err() != nil {
+		// The caller's context ended (a run's deadline, a cancel): the
+		// question was never answered, which says nothing about the session.
+		// Lost stays open — a reader of it must not act on a loss that did
+		// not happen. A session the cancel did end mid-query is reported by
+		// the next beat and by Release.
+		return fmt.Errorf("mysql run lock: check %s: %w", l.name, err)
+	}
 	if err != nil {
 		l.markLost()
 		return fmt.Errorf("mysql run lock: %w: the lock session could not be asked whether it still holds %s: %w", migrate.ErrLockLost, l.name, err)
