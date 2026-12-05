@@ -406,6 +406,62 @@ func (SignRequest_Kind) EnumDescriptor() ([]byte, []int) {
 	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{62, 0}
 }
 
+type CatalogBake_Shape int32
+
+const (
+	CatalogBake_SHAPE_UNSPECIFIED CatalogBake_Shape = 0
+	// TS is the object literal of `i18n.ts`'s CATALOGS constant.
+	CatalogBake_SHAPE_TS CatalogBake_Shape = 1
+	// JS_VAR is the `var __W17_CATALOGS__ = …;` statement of `w17client.js`.
+	CatalogBake_SHAPE_JS_VAR CatalogBake_Shape = 2
+	// JSON_KEY is the `"catalogs": {…}` member of an admin's
+	// `schema/admin.json`; no translations removes the member.
+	CatalogBake_SHAPE_JSON_KEY CatalogBake_Shape = 3
+)
+
+// Enum value maps for CatalogBake_Shape.
+var (
+	CatalogBake_Shape_name = map[int32]string{
+		0: "SHAPE_UNSPECIFIED",
+		1: "SHAPE_TS",
+		2: "SHAPE_JS_VAR",
+		3: "SHAPE_JSON_KEY",
+	}
+	CatalogBake_Shape_value = map[string]int32{
+		"SHAPE_UNSPECIFIED": 0,
+		"SHAPE_TS":          1,
+		"SHAPE_JS_VAR":      2,
+		"SHAPE_JSON_KEY":    3,
+	}
+)
+
+func (x CatalogBake_Shape) Enum() *CatalogBake_Shape {
+	p := new(CatalogBake_Shape)
+	*p = x
+	return p
+}
+
+func (x CatalogBake_Shape) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (CatalogBake_Shape) Descriptor() protoreflect.EnumDescriptor {
+	return file_w17compiler_codegen_proto_enumTypes[6].Descriptor()
+}
+
+func (CatalogBake_Shape) Type() protoreflect.EnumType {
+	return &file_w17compiler_codegen_proto_enumTypes[6]
+}
+
+func (x CatalogBake_Shape) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use CatalogBake_Shape.Descriptor instead.
+func (CatalogBake_Shape) EnumDescriptor() ([]byte, []int) {
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{106, 0}
+}
+
 // GuideRequest carries no project input — the platform description is derived
 // entirely from the compiler's own vocabulary + version.
 type GuideRequest struct {
@@ -7193,7 +7249,28 @@ type GenerateClientRequest struct {
 	// catalog. The caller supplies the merged .po (GenerateProject merges the
 	// scaffold with the uploaded existing; the standalone path uploads the
 	// on-disk .po verbatim). Empty = no i18n catalogs (English-only client).
-	PoFiles       []*GeneratedFile `protobuf:"bytes,4,rep,name=po_files,json=poFiles,proto3" json:"po_files,omitempty"`
+	//
+	// Only an engine older than v0.3, or a client that did not set
+	// client_bakes_catalogs, is sent contents here: from v0.3 the catalogs stay
+	// on the developer's machine and the client bakes them itself (see
+	// client_bakes_catalogs). Removed in 0.4.
+	PoFiles []*GeneratedFile `protobuf:"bytes,4,rep,name=po_files,json=poFiles,proto3" json:"po_files,omitempty"`
+	// client_bakes_catalogs asks the engine to leave the catalog tables out of
+	// the generated client: `i18n.ts` and `w17client.js` carry a placeholder and
+	// a GeneratedFile.catalog_bake naming the `.po` files the client bakes from,
+	// and the translator's catalogs never leave the machine. po_files is then
+	// left empty and catalog_paths names the catalogs instead.
+	//
+	// An engine that honours it answers with a GeneratedFile whose only field is
+	// catalog_mode, BEFORE any file. A client that does not see it is talking to
+	// an older engine, which ignored the flag, and runs again without it.
+	ClientBakesCatalogs bool `protobuf:"varint,5,opt,name=client_bakes_catalogs,json=clientBakesCatalogs,proto3" json:"client_bakes_catalogs,omitempty"`
+	// catalog_paths are the project-root-relative paths of the `.po` files
+	// under `<languages_dir>/` on the developer's machine — names only, with
+	// client_bakes_catalogs. The engine keeps the per-domain ones (an admin
+	// bundle's catalog is a different translation space and never reaches the
+	// app client) and names them in catalog_bake.
+	CatalogPaths  []string `protobuf:"bytes,6,rep,name=catalog_paths,json=catalogPaths,proto3" json:"catalog_paths,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7252,6 +7329,20 @@ func (x *GenerateClientRequest) GetGoModule() string {
 func (x *GenerateClientRequest) GetPoFiles() []*GeneratedFile {
 	if x != nil {
 		return x.PoFiles
+	}
+	return nil
+}
+
+func (x *GenerateClientRequest) GetClientBakesCatalogs() bool {
+	if x != nil {
+		return x.ClientBakesCatalogs
+	}
+	return false
+}
+
+func (x *GenerateClientRequest) GetCatalogPaths() []string {
+	if x != nil {
+		return x.CatalogPaths
 	}
 	return nil
 }
@@ -8428,8 +8519,13 @@ type GenerateProjectRequest struct {
 	// harvested .po scaffolds (msgmerge-style: translator msgstrs survive, new
 	// msgids land empty), emits the MERGED .po as the write op, AND feeds the
 	// merged set to the FE generator so `i18n.ts` bakes the translated catalog.
-	// The .po merge thus runs fully server-side now. Empty on a first codegen
-	// (no existing catalogs yet) or a project with no languages.
+	// Empty on a first codegen (no existing catalogs yet) or a project with no
+	// languages.
+	//
+	// Sent only to an engine older than v0.3: from v0.3 the client sets
+	// client_merges_po and merges and bakes the catalogs on the developer's
+	// machine, so the translator's work never reaches the console. Removed in
+	// 0.4, when the last engine that needs it leaves the codegen window.
 	ExistingPo []*GeneratedFile `protobuf:"bytes,12,rep,name=existing_po,json=existingPo,proto3" json:"existing_po,omitempty"`
 	// E2eInputs is the project's CURRENT on-disk e2e tree (`<e2e_dir>/**`,
 	// project-root-relative paths + contents) — the hand-written stress presets +
@@ -8462,8 +8558,23 @@ type GenerateProjectRequest struct {
 	// sends neither, and the render then refuses rather than guess.
 	Dockerfiles       []string `protobuf:"bytes,16,rep,name=dockerfiles,proto3" json:"dockerfiles,omitempty"`
 	DockerfilesListed bool     `protobuf:"varint,17,opt,name=dockerfiles_listed,json=dockerfilesListed,proto3" json:"dockerfiles_listed,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// client_merges_po says the client merges and bakes the i18n catalogs
+	// itself, and existing_po is empty on purpose. The engine then:
+	//   - sends a GeneratedOp.catalog_mode FIRST, before any other op — the
+	//     confirmation; a client that does not get it is talking to an engine
+	//     that ignored the flag, discards the run and runs again with
+	//     existing_po;
+	//   - emits each `.po` (the per-domain catalogs and every admin bundle's) as
+	//     the freshly harvested SCAFFOLD marked GeneratedFile.po_merge, which the
+	//     client merges into the file on disk (i18n.MergePO; written as is when
+	//     there is none);
+	//   - leaves a placeholder where a catalog table is baked (the FE client's
+	//     `i18n.ts` and `w17client.js`, each admin's `schema/admin.json`) and
+	//     names the `.po` files to bake from in GeneratedFile.catalog_bake.
+	// The written tree is byte-identical to the one existing_po produces.
+	ClientMergesPo bool `protobuf:"varint,18,opt,name=client_merges_po,json=clientMergesPo,proto3" json:"client_merges_po,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *GenerateProjectRequest) Reset() {
@@ -8615,6 +8726,13 @@ func (x *GenerateProjectRequest) GetDockerfilesListed() bool {
 	return false
 }
 
+func (x *GenerateProjectRequest) GetClientMergesPo() bool {
+	if x != nil {
+		return x.ClientMergesPo
+	}
+	return false
+}
+
 // HandlerMsgids is one domain's share of the hand-written sentences.
 type HandlerMsgids struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -8686,6 +8804,7 @@ type GeneratedOp struct {
 	//	*GeneratedOp_Warning
 	//	*GeneratedOp_SdkRequirement
 	//	*GeneratedOp_Sign
+	//	*GeneratedOp_CatalogMode
 	Op            isGeneratedOp_Op `protobuf_oneof:"op"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -8773,6 +8892,15 @@ func (x *GeneratedOp) GetSign() *SignRequest {
 	return nil
 }
 
+func (x *GeneratedOp) GetCatalogMode() *CatalogMode {
+	if x != nil {
+		if x, ok := x.Op.(*GeneratedOp_CatalogMode); ok {
+			return x.CatalogMode
+		}
+	}
+	return nil
+}
+
 type isGeneratedOp_Op interface {
 	isGeneratedOp_Op()
 }
@@ -8811,6 +8939,12 @@ type GeneratedOp_Sign struct {
 	Sign *SignRequest `protobuf:"bytes,5,opt,name=sign,proto3,oneof"`
 }
 
+type GeneratedOp_CatalogMode struct {
+	// catalog_mode confirms GenerateProjectRequest.client_merges_po. Sent
+	// first, and only when the request set the flag.
+	CatalogMode *CatalogMode `protobuf:"bytes,6,opt,name=catalog_mode,json=catalogMode,proto3,oneof"`
+}
+
 func (*GeneratedOp_Write) isGeneratedOp_Op() {}
 
 func (*GeneratedOp_Delete) isGeneratedOp_Op() {}
@@ -8820,6 +8954,133 @@ func (*GeneratedOp_Warning) isGeneratedOp_Op() {}
 func (*GeneratedOp_SdkRequirement) isGeneratedOp_Op() {}
 
 func (*GeneratedOp_Sign) isGeneratedOp_Op() {}
+
+func (*GeneratedOp_CatalogMode) isGeneratedOp_Op() {}
+
+// CatalogMode is an engine's confirmation that it runs in the mode where the
+// client merges and bakes the i18n catalogs (GenerateProjectRequest.
+// client_merges_po, GenerateClientRequest.client_bakes_catalogs).
+type CatalogMode struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	ClientMergesPo bool                   `protobuf:"varint,1,opt,name=client_merges_po,json=clientMergesPo,proto3" json:"client_merges_po,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *CatalogMode) Reset() {
+	*x = CatalogMode{}
+	mi := &file_w17compiler_codegen_proto_msgTypes[105]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CatalogMode) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CatalogMode) ProtoMessage() {}
+
+func (x *CatalogMode) ProtoReflect() protoreflect.Message {
+	mi := &file_w17compiler_codegen_proto_msgTypes[105]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CatalogMode.ProtoReflect.Descriptor instead.
+func (*CatalogMode) Descriptor() ([]byte, []int) {
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{105}
+}
+
+func (x *CatalogMode) GetClientMergesPo() bool {
+	if x != nil {
+		return x.ClientMergesPo
+	}
+	return false
+}
+
+// CatalogBake tells the client to bake a catalog table into the file it rides
+// on: read po_paths (after this run's `.po` merges), build the table, render
+// it in `shape` and put it in place of `placeholder`, which occurs exactly once
+// in the file. The rendering is sdk/go/lib/i18n/catalogbake, the code the
+// engine bakes with when it holds the catalogs itself — the bytes are the same.
+type CatalogBake struct {
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	Placeholder string                 `protobuf:"bytes,1,opt,name=placeholder,proto3" json:"placeholder,omitempty"`
+	Shape       CatalogBake_Shape      `protobuf:"varint,2,opt,name=shape,proto3,enum=w17.storage.codegen.CatalogBake_Shape" json:"shape,omitempty"`
+	// po_paths are project-root-relative, in the order the tables are built in:
+	// a msgid two catalogs of one language both carry takes the LAST one's
+	// msgstr.
+	PoPaths []string `protobuf:"bytes,3,rep,name=po_paths,json=poPaths,proto3" json:"po_paths,omitempty"`
+	// admin builds the admin's table: entries that are untranslated, or whose
+	// msgstr is the msgid, are left out (catalogbake.AdminTable).
+	Admin         bool `protobuf:"varint,4,opt,name=admin,proto3" json:"admin,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CatalogBake) Reset() {
+	*x = CatalogBake{}
+	mi := &file_w17compiler_codegen_proto_msgTypes[106]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CatalogBake) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CatalogBake) ProtoMessage() {}
+
+func (x *CatalogBake) ProtoReflect() protoreflect.Message {
+	mi := &file_w17compiler_codegen_proto_msgTypes[106]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CatalogBake.ProtoReflect.Descriptor instead.
+func (*CatalogBake) Descriptor() ([]byte, []int) {
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{106}
+}
+
+func (x *CatalogBake) GetPlaceholder() string {
+	if x != nil {
+		return x.Placeholder
+	}
+	return ""
+}
+
+func (x *CatalogBake) GetShape() CatalogBake_Shape {
+	if x != nil {
+		return x.Shape
+	}
+	return CatalogBake_SHAPE_UNSPECIFIED
+}
+
+func (x *CatalogBake) GetPoPaths() []string {
+	if x != nil {
+		return x.PoPaths
+	}
+	return nil
+}
+
+func (x *CatalogBake) GetAdmin() bool {
+	if x != nil {
+		return x.Admin
+	}
+	return false
+}
 
 // SdkRequirement is one declared sdk/go floor and what declared it.
 type SdkRequirement struct {
@@ -8832,7 +9093,7 @@ type SdkRequirement struct {
 
 func (x *SdkRequirement) Reset() {
 	*x = SdkRequirement{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[105]
+	mi := &file_w17compiler_codegen_proto_msgTypes[107]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8844,7 +9105,7 @@ func (x *SdkRequirement) String() string {
 func (*SdkRequirement) ProtoMessage() {}
 
 func (x *SdkRequirement) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[105]
+	mi := &file_w17compiler_codegen_proto_msgTypes[107]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8857,7 +9118,7 @@ func (x *SdkRequirement) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SdkRequirement.ProtoReflect.Descriptor instead.
 func (*SdkRequirement) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{105}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{107}
 }
 
 func (x *SdkRequirement) GetVersion() string {
@@ -8920,7 +9181,7 @@ type GenerateCiRequest struct {
 
 func (x *GenerateCiRequest) Reset() {
 	*x = GenerateCiRequest{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[106]
+	mi := &file_w17compiler_codegen_proto_msgTypes[108]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8932,7 +9193,7 @@ func (x *GenerateCiRequest) String() string {
 func (*GenerateCiRequest) ProtoMessage() {}
 
 func (x *GenerateCiRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[106]
+	mi := &file_w17compiler_codegen_proto_msgTypes[108]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8945,7 +9206,7 @@ func (x *GenerateCiRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GenerateCiRequest.ProtoReflect.Descriptor instead.
 func (*GenerateCiRequest) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{106}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{108}
 }
 
 func (x *GenerateCiRequest) GetProviders() []string {
@@ -8995,7 +9256,7 @@ type GenerateCiResponse struct {
 
 func (x *GenerateCiResponse) Reset() {
 	*x = GenerateCiResponse{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[107]
+	mi := &file_w17compiler_codegen_proto_msgTypes[109]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9007,7 +9268,7 @@ func (x *GenerateCiResponse) String() string {
 func (*GenerateCiResponse) ProtoMessage() {}
 
 func (x *GenerateCiResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[107]
+	mi := &file_w17compiler_codegen_proto_msgTypes[109]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9020,7 +9281,7 @@ func (x *GenerateCiResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GenerateCiResponse.ProtoReflect.Descriptor instead.
 func (*GenerateCiResponse) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{107}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{109}
 }
 
 func (x *GenerateCiResponse) GetFiles() []*GeneratedFile {
@@ -9080,7 +9341,7 @@ type CompileIRRequest struct {
 
 func (x *CompileIRRequest) Reset() {
 	*x = CompileIRRequest{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[108]
+	mi := &file_w17compiler_codegen_proto_msgTypes[110]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9092,7 +9353,7 @@ func (x *CompileIRRequest) String() string {
 func (*CompileIRRequest) ProtoMessage() {}
 
 func (x *CompileIRRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[108]
+	mi := &file_w17compiler_codegen_proto_msgTypes[110]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9105,7 +9366,7 @@ func (x *CompileIRRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CompileIRRequest.ProtoReflect.Descriptor instead.
 func (*CompileIRRequest) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{108}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{110}
 }
 
 func (x *CompileIRRequest) GetFiles() []*ProtoFile {
@@ -9189,7 +9450,7 @@ type CompileIRResponse struct {
 
 func (x *CompileIRResponse) Reset() {
 	*x = CompileIRResponse{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[109]
+	mi := &file_w17compiler_codegen_proto_msgTypes[111]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9201,7 +9462,7 @@ func (x *CompileIRResponse) String() string {
 func (*CompileIRResponse) ProtoMessage() {}
 
 func (x *CompileIRResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[109]
+	mi := &file_w17compiler_codegen_proto_msgTypes[111]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9214,7 +9475,7 @@ func (x *CompileIRResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CompileIRResponse.ProtoReflect.Descriptor instead.
 func (*CompileIRResponse) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{109}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{111}
 }
 
 func (x *CompileIRResponse) GetSchema() []byte {
@@ -9252,7 +9513,7 @@ type ClassifyIRRequest struct {
 
 func (x *ClassifyIRRequest) Reset() {
 	*x = ClassifyIRRequest{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[110]
+	mi := &file_w17compiler_codegen_proto_msgTypes[112]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9264,7 +9525,7 @@ func (x *ClassifyIRRequest) String() string {
 func (*ClassifyIRRequest) ProtoMessage() {}
 
 func (x *ClassifyIRRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[110]
+	mi := &file_w17compiler_codegen_proto_msgTypes[112]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9277,7 +9538,7 @@ func (x *ClassifyIRRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ClassifyIRRequest.ProtoReflect.Descriptor instead.
 func (*ClassifyIRRequest) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{110}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{112}
 }
 
 func (x *ClassifyIRRequest) GetBase() []byte {
@@ -9318,7 +9579,7 @@ type ClassifyIRResponse struct {
 
 func (x *ClassifyIRResponse) Reset() {
 	*x = ClassifyIRResponse{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[111]
+	mi := &file_w17compiler_codegen_proto_msgTypes[113]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9330,7 +9591,7 @@ func (x *ClassifyIRResponse) String() string {
 func (*ClassifyIRResponse) ProtoMessage() {}
 
 func (x *ClassifyIRResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[111]
+	mi := &file_w17compiler_codegen_proto_msgTypes[113]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9343,7 +9604,7 @@ func (x *ClassifyIRResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ClassifyIRResponse.ProtoReflect.Descriptor instead.
 func (*ClassifyIRResponse) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{111}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{113}
 }
 
 func (x *ClassifyIRResponse) GetFindings() []*CompatFinding {
@@ -9390,7 +9651,7 @@ type CompatFinding struct {
 
 func (x *CompatFinding) Reset() {
 	*x = CompatFinding{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[112]
+	mi := &file_w17compiler_codegen_proto_msgTypes[114]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9402,7 +9663,7 @@ func (x *CompatFinding) String() string {
 func (*CompatFinding) ProtoMessage() {}
 
 func (x *CompatFinding) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[112]
+	mi := &file_w17compiler_codegen_proto_msgTypes[114]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9415,7 +9676,7 @@ func (x *CompatFinding) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CompatFinding.ProtoReflect.Descriptor instead.
 func (*CompatFinding) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{112}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{114}
 }
 
 func (x *CompatFinding) GetDomain() string {
@@ -9516,7 +9777,7 @@ type PlanIRRequest struct {
 
 func (x *PlanIRRequest) Reset() {
 	*x = PlanIRRequest{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[113]
+	mi := &file_w17compiler_codegen_proto_msgTypes[115]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9528,7 +9789,7 @@ func (x *PlanIRRequest) String() string {
 func (*PlanIRRequest) ProtoMessage() {}
 
 func (x *PlanIRRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[113]
+	mi := &file_w17compiler_codegen_proto_msgTypes[115]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9541,7 +9802,7 @@ func (x *PlanIRRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlanIRRequest.ProtoReflect.Descriptor instead.
 func (*PlanIRRequest) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{113}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{115}
 }
 
 func (x *PlanIRRequest) GetBase() []byte {
@@ -9591,7 +9852,7 @@ type PlanTargets struct {
 
 func (x *PlanTargets) Reset() {
 	*x = PlanTargets{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[114]
+	mi := &file_w17compiler_codegen_proto_msgTypes[116]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9603,7 +9864,7 @@ func (x *PlanTargets) String() string {
 func (*PlanTargets) ProtoMessage() {}
 
 func (x *PlanTargets) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[114]
+	mi := &file_w17compiler_codegen_proto_msgTypes[116]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9616,7 +9877,7 @@ func (x *PlanTargets) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlanTargets.ProtoReflect.Descriptor instead.
 func (*PlanTargets) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{114}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{116}
 }
 
 func (x *PlanTargets) GetConnections() []string {
@@ -9637,7 +9898,7 @@ type PlanCheckpoint struct {
 
 func (x *PlanCheckpoint) Reset() {
 	*x = PlanCheckpoint{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[115]
+	mi := &file_w17compiler_codegen_proto_msgTypes[117]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9649,7 +9910,7 @@ func (x *PlanCheckpoint) String() string {
 func (*PlanCheckpoint) ProtoMessage() {}
 
 func (x *PlanCheckpoint) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[115]
+	mi := &file_w17compiler_codegen_proto_msgTypes[117]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9662,7 +9923,7 @@ func (x *PlanCheckpoint) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlanCheckpoint.ProtoReflect.Descriptor instead.
 func (*PlanCheckpoint) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{115}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{117}
 }
 
 func (x *PlanCheckpoint) GetIr() []byte {
@@ -9693,7 +9954,7 @@ type DumpFixturesRequest struct {
 
 func (x *DumpFixturesRequest) Reset() {
 	*x = DumpFixturesRequest{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[116]
+	mi := &file_w17compiler_codegen_proto_msgTypes[118]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9705,7 +9966,7 @@ func (x *DumpFixturesRequest) String() string {
 func (*DumpFixturesRequest) ProtoMessage() {}
 
 func (x *DumpFixturesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[116]
+	mi := &file_w17compiler_codegen_proto_msgTypes[118]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9718,7 +9979,7 @@ func (x *DumpFixturesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DumpFixturesRequest.ProtoReflect.Descriptor instead.
 func (*DumpFixturesRequest) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{116}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{118}
 }
 
 func (x *DumpFixturesRequest) GetIr() []byte {
@@ -9760,7 +10021,7 @@ type DumpFixtureQuery struct {
 
 func (x *DumpFixtureQuery) Reset() {
 	*x = DumpFixtureQuery{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[117]
+	mi := &file_w17compiler_codegen_proto_msgTypes[119]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9772,7 +10033,7 @@ func (x *DumpFixtureQuery) String() string {
 func (*DumpFixtureQuery) ProtoMessage() {}
 
 func (x *DumpFixtureQuery) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[117]
+	mi := &file_w17compiler_codegen_proto_msgTypes[119]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9785,7 +10046,7 @@ func (x *DumpFixtureQuery) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DumpFixtureQuery.ProtoReflect.Descriptor instead.
 func (*DumpFixtureQuery) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{117}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{119}
 }
 
 func (x *DumpFixtureQuery) GetModel() string {
@@ -9827,7 +10088,7 @@ type DumpFixturesResponse struct {
 
 func (x *DumpFixturesResponse) Reset() {
 	*x = DumpFixturesResponse{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[118]
+	mi := &file_w17compiler_codegen_proto_msgTypes[120]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9839,7 +10100,7 @@ func (x *DumpFixturesResponse) String() string {
 func (*DumpFixturesResponse) ProtoMessage() {}
 
 func (x *DumpFixturesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[118]
+	mi := &file_w17compiler_codegen_proto_msgTypes[120]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9852,7 +10113,7 @@ func (x *DumpFixturesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DumpFixturesResponse.ProtoReflect.Descriptor instead.
 func (*DumpFixturesResponse) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{118}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{120}
 }
 
 func (x *DumpFixturesResponse) GetQueries() []*DumpFixtureQuery {
@@ -9893,7 +10154,7 @@ type ObservedStore struct {
 
 func (x *ObservedStore) Reset() {
 	*x = ObservedStore{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[119]
+	mi := &file_w17compiler_codegen_proto_msgTypes[121]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9905,7 +10166,7 @@ func (x *ObservedStore) String() string {
 func (*ObservedStore) ProtoMessage() {}
 
 func (x *ObservedStore) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[119]
+	mi := &file_w17compiler_codegen_proto_msgTypes[121]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9918,7 +10179,7 @@ func (x *ObservedStore) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ObservedStore.ProtoReflect.Descriptor instead.
 func (*ObservedStore) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{119}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{121}
 }
 
 func (x *ObservedStore) GetConnection() string {
@@ -9962,7 +10223,7 @@ type ObservedEnumType struct {
 
 func (x *ObservedEnumType) Reset() {
 	*x = ObservedEnumType{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[120]
+	mi := &file_w17compiler_codegen_proto_msgTypes[122]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9974,7 +10235,7 @@ func (x *ObservedEnumType) String() string {
 func (*ObservedEnumType) ProtoMessage() {}
 
 func (x *ObservedEnumType) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[120]
+	mi := &file_w17compiler_codegen_proto_msgTypes[122]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9987,7 +10248,7 @@ func (x *ObservedEnumType) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ObservedEnumType.ProtoReflect.Descriptor instead.
 func (*ObservedEnumType) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{120}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{122}
 }
 
 func (x *ObservedEnumType) GetSchema() string {
@@ -10034,7 +10295,7 @@ type ObservedIndex struct {
 
 func (x *ObservedIndex) Reset() {
 	*x = ObservedIndex{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[121]
+	mi := &file_w17compiler_codegen_proto_msgTypes[123]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10046,7 +10307,7 @@ func (x *ObservedIndex) String() string {
 func (*ObservedIndex) ProtoMessage() {}
 
 func (x *ObservedIndex) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[121]
+	mi := &file_w17compiler_codegen_proto_msgTypes[123]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10059,7 +10320,7 @@ func (x *ObservedIndex) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ObservedIndex.ProtoReflect.Descriptor instead.
 func (*ObservedIndex) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{121}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{123}
 }
 
 func (x *ObservedIndex) GetName() string {
@@ -10142,7 +10403,7 @@ type ObservedForeignKey struct {
 
 func (x *ObservedForeignKey) Reset() {
 	*x = ObservedForeignKey{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[122]
+	mi := &file_w17compiler_codegen_proto_msgTypes[124]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10154,7 +10415,7 @@ func (x *ObservedForeignKey) String() string {
 func (*ObservedForeignKey) ProtoMessage() {}
 
 func (x *ObservedForeignKey) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[122]
+	mi := &file_w17compiler_codegen_proto_msgTypes[124]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10167,7 +10428,7 @@ func (x *ObservedForeignKey) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ObservedForeignKey.ProtoReflect.Descriptor instead.
 func (*ObservedForeignKey) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{122}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{124}
 }
 
 func (x *ObservedForeignKey) GetName() string {
@@ -10323,7 +10584,7 @@ type ObservedTable struct {
 
 func (x *ObservedTable) Reset() {
 	*x = ObservedTable{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[123]
+	mi := &file_w17compiler_codegen_proto_msgTypes[125]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10335,7 +10596,7 @@ func (x *ObservedTable) String() string {
 func (*ObservedTable) ProtoMessage() {}
 
 func (x *ObservedTable) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[123]
+	mi := &file_w17compiler_codegen_proto_msgTypes[125]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10348,7 +10609,7 @@ func (x *ObservedTable) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ObservedTable.ProtoReflect.Descriptor instead.
 func (*ObservedTable) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{123}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{125}
 }
 
 func (x *ObservedTable) GetSchema() string {
@@ -10439,7 +10700,7 @@ type ObservedUniqueConstraints struct {
 
 func (x *ObservedUniqueConstraints) Reset() {
 	*x = ObservedUniqueConstraints{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[124]
+	mi := &file_w17compiler_codegen_proto_msgTypes[126]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10451,7 +10712,7 @@ func (x *ObservedUniqueConstraints) String() string {
 func (*ObservedUniqueConstraints) ProtoMessage() {}
 
 func (x *ObservedUniqueConstraints) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[124]
+	mi := &file_w17compiler_codegen_proto_msgTypes[126]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10464,7 +10725,7 @@ func (x *ObservedUniqueConstraints) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ObservedUniqueConstraints.ProtoReflect.Descriptor instead.
 func (*ObservedUniqueConstraints) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{124}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{126}
 }
 
 func (x *ObservedUniqueConstraints) GetItems() []*ObservedUniqueConstraint {
@@ -10486,7 +10747,7 @@ type ObservedUniqueConstraint struct {
 
 func (x *ObservedUniqueConstraint) Reset() {
 	*x = ObservedUniqueConstraint{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[125]
+	mi := &file_w17compiler_codegen_proto_msgTypes[127]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10498,7 +10759,7 @@ func (x *ObservedUniqueConstraint) String() string {
 func (*ObservedUniqueConstraint) ProtoMessage() {}
 
 func (x *ObservedUniqueConstraint) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[125]
+	mi := &file_w17compiler_codegen_proto_msgTypes[127]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10511,7 +10772,7 @@ func (x *ObservedUniqueConstraint) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ObservedUniqueConstraint.ProtoReflect.Descriptor instead.
 func (*ObservedUniqueConstraint) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{125}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{127}
 }
 
 func (x *ObservedUniqueConstraint) GetName() string {
@@ -10539,7 +10800,7 @@ type CheckMemberSet struct {
 
 func (x *CheckMemberSet) Reset() {
 	*x = CheckMemberSet{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[126]
+	mi := &file_w17compiler_codegen_proto_msgTypes[128]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10551,7 +10812,7 @@ func (x *CheckMemberSet) String() string {
 func (*CheckMemberSet) ProtoMessage() {}
 
 func (x *CheckMemberSet) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[126]
+	mi := &file_w17compiler_codegen_proto_msgTypes[128]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10564,7 +10825,7 @@ func (x *CheckMemberSet) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckMemberSet.ProtoReflect.Descriptor instead.
 func (*CheckMemberSet) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{126}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{128}
 }
 
 func (x *CheckMemberSet) GetMembers() []string {
@@ -10631,7 +10892,7 @@ type ObservedColumn struct {
 
 func (x *ObservedColumn) Reset() {
 	*x = ObservedColumn{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[127]
+	mi := &file_w17compiler_codegen_proto_msgTypes[129]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10643,7 +10904,7 @@ func (x *ObservedColumn) String() string {
 func (*ObservedColumn) ProtoMessage() {}
 
 func (x *ObservedColumn) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[127]
+	mi := &file_w17compiler_codegen_proto_msgTypes[129]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10656,7 +10917,7 @@ func (x *ObservedColumn) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ObservedColumn.ProtoReflect.Descriptor instead.
 func (*ObservedColumn) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{127}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{129}
 }
 
 func (x *ObservedColumn) GetName() string {
@@ -10744,7 +11005,7 @@ type PlanBaseline struct {
 
 func (x *PlanBaseline) Reset() {
 	*x = PlanBaseline{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[128]
+	mi := &file_w17compiler_codegen_proto_msgTypes[130]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10756,7 +11017,7 @@ func (x *PlanBaseline) String() string {
 func (*PlanBaseline) ProtoMessage() {}
 
 func (x *PlanBaseline) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[128]
+	mi := &file_w17compiler_codegen_proto_msgTypes[130]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10769,7 +11030,7 @@ func (x *PlanBaseline) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlanBaseline.ProtoReflect.Descriptor instead.
 func (*PlanBaseline) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{128}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{130}
 }
 
 func (x *PlanBaseline) GetConnection() string {
@@ -10829,7 +11090,7 @@ type PlanIRResponse struct {
 
 func (x *PlanIRResponse) Reset() {
 	*x = PlanIRResponse{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[129]
+	mi := &file_w17compiler_codegen_proto_msgTypes[131]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10841,7 +11102,7 @@ func (x *PlanIRResponse) String() string {
 func (*PlanIRResponse) ProtoMessage() {}
 
 func (x *PlanIRResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[129]
+	mi := &file_w17compiler_codegen_proto_msgTypes[131]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10854,7 +11115,7 @@ func (x *PlanIRResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlanIRResponse.ProtoReflect.Descriptor instead.
 func (*PlanIRResponse) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{129}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{131}
 }
 
 func (x *PlanIRResponse) GetPlan() []byte {
@@ -10897,7 +11158,7 @@ type LossyChange struct {
 
 func (x *LossyChange) Reset() {
 	*x = LossyChange{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[130]
+	mi := &file_w17compiler_codegen_proto_msgTypes[132]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10909,7 +11170,7 @@ func (x *LossyChange) String() string {
 func (*LossyChange) ProtoMessage() {}
 
 func (x *LossyChange) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[130]
+	mi := &file_w17compiler_codegen_proto_msgTypes[132]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10922,7 +11183,7 @@ func (x *LossyChange) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LossyChange.ProtoReflect.Descriptor instead.
 func (*LossyChange) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{130}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{132}
 }
 
 func (x *LossyChange) GetConnection() string {
@@ -11125,7 +11386,8 @@ type GenerateRequest struct {
 	// It rides the main Generate rather than only GenerateProject because
 	// the ADMIN spec has to carry translated strings, and the spec is
 	// written here — one layer below where the merge used to live. Empty
-	// on a first codegen, or for a project with no languages.
+	// on a first codegen, for a project with no languages, and always with
+	// client_merges_po (the catalogs then stay on the developer's machine).
 	ExistingPo []*GeneratedFile `protobuf:"bytes,19,rep,name=existing_po,json=existingPo,proto3" json:"existing_po,omitempty"`
 	// BusinessDomains lists the domains the project declares a
 	// `<domain>-business` bundle for (lock `business_bundles[]`).
@@ -11171,13 +11433,18 @@ type GenerateRequest struct {
 	// "untranslated": the .po merge drops every msgid the harvest does not
 	// know, so a translator who added one by hand lost it on the next codegen.
 	HandlerMsgids []*HandlerMsgids `protobuf:"bytes,23,rep,name=handler_msgids,json=handlerMsgids,proto3" json:"handler_msgids,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// client_merges_po is GenerateProjectRequest.client_merges_po carried into
+	// the main Generate: existing_po is empty, every `.po` is emitted as its
+	// scaffold marked po_merge, and each admin spec carries a catalog
+	// placeholder with a catalog_bake instead of the baked table.
+	ClientMergesPo bool `protobuf:"varint,24,opt,name=client_merges_po,json=clientMergesPo,proto3" json:"client_merges_po,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *GenerateRequest) Reset() {
 	*x = GenerateRequest{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[131]
+	mi := &file_w17compiler_codegen_proto_msgTypes[133]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11189,7 +11456,7 @@ func (x *GenerateRequest) String() string {
 func (*GenerateRequest) ProtoMessage() {}
 
 func (x *GenerateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[131]
+	mi := &file_w17compiler_codegen_proto_msgTypes[133]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11202,7 +11469,7 @@ func (x *GenerateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GenerateRequest.ProtoReflect.Descriptor instead.
 func (*GenerateRequest) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{131}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{133}
 }
 
 func (x *GenerateRequest) GetServiceId() string {
@@ -11359,6 +11626,13 @@ func (x *GenerateRequest) GetHandlerMsgids() []*HandlerMsgids {
 	return nil
 }
 
+func (x *GenerateRequest) GetClientMergesPo() bool {
+	if x != nil {
+		return x.ClientMergesPo
+	}
+	return false
+}
+
 // FormatOverrideEntry is one (language, kind) → locale remap, the
 // flattened form of a `Lock.formats` cell.
 type FormatOverrideEntry struct {
@@ -11378,7 +11652,7 @@ type FormatOverrideEntry struct {
 
 func (x *FormatOverrideEntry) Reset() {
 	*x = FormatOverrideEntry{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[132]
+	mi := &file_w17compiler_codegen_proto_msgTypes[134]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11390,7 +11664,7 @@ func (x *FormatOverrideEntry) String() string {
 func (*FormatOverrideEntry) ProtoMessage() {}
 
 func (x *FormatOverrideEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[132]
+	mi := &file_w17compiler_codegen_proto_msgTypes[134]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11403,7 +11677,7 @@ func (x *FormatOverrideEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FormatOverrideEntry.ProtoReflect.Descriptor instead.
 func (*FormatOverrideEntry) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{132}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{134}
 }
 
 func (x *FormatOverrideEntry) GetLanguage() string {
@@ -11471,7 +11745,7 @@ type ReplaceDirectives struct {
 
 func (x *ReplaceDirectives) Reset() {
 	*x = ReplaceDirectives{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[133]
+	mi := &file_w17compiler_codegen_proto_msgTypes[135]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11483,7 +11757,7 @@ func (x *ReplaceDirectives) String() string {
 func (*ReplaceDirectives) ProtoMessage() {}
 
 func (x *ReplaceDirectives) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[133]
+	mi := &file_w17compiler_codegen_proto_msgTypes[135]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11496,7 +11770,7 @@ func (x *ReplaceDirectives) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReplaceDirectives.ProtoReflect.Descriptor instead.
 func (*ReplaceDirectives) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{133}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{135}
 }
 
 func (x *ReplaceDirectives) GetParentTo() string {
@@ -11586,7 +11860,7 @@ type DepVersions struct {
 
 func (x *DepVersions) Reset() {
 	*x = DepVersions{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[134]
+	mi := &file_w17compiler_codegen_proto_msgTypes[136]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11598,7 +11872,7 @@ func (x *DepVersions) String() string {
 func (*DepVersions) ProtoMessage() {}
 
 func (x *DepVersions) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[134]
+	mi := &file_w17compiler_codegen_proto_msgTypes[136]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11611,7 +11885,7 @@ func (x *DepVersions) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DepVersions.ProtoReflect.Descriptor instead.
 func (*DepVersions) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{134}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{136}
 }
 
 func (x *DepVersions) GetGrpc() string {
@@ -11890,7 +12164,7 @@ type GatewayTarget struct {
 
 func (x *GatewayTarget) Reset() {
 	*x = GatewayTarget{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[135]
+	mi := &file_w17compiler_codegen_proto_msgTypes[137]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11902,7 +12176,7 @@ func (x *GatewayTarget) String() string {
 func (*GatewayTarget) ProtoMessage() {}
 
 func (x *GatewayTarget) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[135]
+	mi := &file_w17compiler_codegen_proto_msgTypes[137]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11915,7 +12189,7 @@ func (x *GatewayTarget) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GatewayTarget.ProtoReflect.Descriptor instead.
 func (*GatewayTarget) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{135}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{137}
 }
 
 func (x *GatewayTarget) GetGoModule() string {
@@ -12113,7 +12387,7 @@ type AbsorbedGateway struct {
 
 func (x *AbsorbedGateway) Reset() {
 	*x = AbsorbedGateway{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[136]
+	mi := &file_w17compiler_codegen_proto_msgTypes[138]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12125,7 +12399,7 @@ func (x *AbsorbedGateway) String() string {
 func (*AbsorbedGateway) ProtoMessage() {}
 
 func (x *AbsorbedGateway) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[136]
+	mi := &file_w17compiler_codegen_proto_msgTypes[138]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12138,7 +12412,7 @@ func (x *AbsorbedGateway) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AbsorbedGateway.ProtoReflect.Descriptor instead.
 func (*AbsorbedGateway) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{136}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{138}
 }
 
 func (x *AbsorbedGateway) GetAudience() string {
@@ -12276,7 +12550,7 @@ type AdminTarget struct {
 
 func (x *AdminTarget) Reset() {
 	*x = AdminTarget{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[137]
+	mi := &file_w17compiler_codegen_proto_msgTypes[139]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12288,7 +12562,7 @@ func (x *AdminTarget) String() string {
 func (*AdminTarget) ProtoMessage() {}
 
 func (x *AdminTarget) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[137]
+	mi := &file_w17compiler_codegen_proto_msgTypes[139]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12301,7 +12575,7 @@ func (x *AdminTarget) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AdminTarget.ProtoReflect.Descriptor instead.
 func (*AdminTarget) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{137}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{139}
 }
 
 func (x *AdminTarget) GetGoModule() string {
@@ -12442,7 +12716,7 @@ type StubTarget struct {
 
 func (x *StubTarget) Reset() {
 	*x = StubTarget{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[138]
+	mi := &file_w17compiler_codegen_proto_msgTypes[140]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12454,7 +12728,7 @@ func (x *StubTarget) String() string {
 func (*StubTarget) ProtoMessage() {}
 
 func (x *StubTarget) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[138]
+	mi := &file_w17compiler_codegen_proto_msgTypes[140]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12467,7 +12741,7 @@ func (x *StubTarget) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StubTarget.ProtoReflect.Descriptor instead.
 func (*StubTarget) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{138}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{140}
 }
 
 func (x *StubTarget) GetLanguage() string {
@@ -12511,7 +12785,7 @@ type ProtoFile struct {
 
 func (x *ProtoFile) Reset() {
 	*x = ProtoFile{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[139]
+	mi := &file_w17compiler_codegen_proto_msgTypes[141]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12523,7 +12797,7 @@ func (x *ProtoFile) String() string {
 func (*ProtoFile) ProtoMessage() {}
 
 func (x *ProtoFile) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[139]
+	mi := &file_w17compiler_codegen_proto_msgTypes[141]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12536,7 +12810,7 @@ func (x *ProtoFile) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProtoFile.ProtoReflect.Descriptor instead.
 func (*ProtoFile) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{139}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{141}
 }
 
 func (x *ProtoFile) GetFilename() string {
@@ -12573,7 +12847,7 @@ type GenerateResponse struct {
 
 func (x *GenerateResponse) Reset() {
 	*x = GenerateResponse{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[140]
+	mi := &file_w17compiler_codegen_proto_msgTypes[142]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12585,7 +12859,7 @@ func (x *GenerateResponse) String() string {
 func (*GenerateResponse) ProtoMessage() {}
 
 func (x *GenerateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[140]
+	mi := &file_w17compiler_codegen_proto_msgTypes[142]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12598,7 +12872,7 @@ func (x *GenerateResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GenerateResponse.ProtoReflect.Descriptor instead.
 func (*GenerateResponse) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{140}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{142}
 }
 
 func (x *GenerateResponse) GetFiles() []*GeneratedFile {
@@ -12627,7 +12901,7 @@ type ListPluginCatalogRequest struct {
 
 func (x *ListPluginCatalogRequest) Reset() {
 	*x = ListPluginCatalogRequest{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[141]
+	mi := &file_w17compiler_codegen_proto_msgTypes[143]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12639,7 +12913,7 @@ func (x *ListPluginCatalogRequest) String() string {
 func (*ListPluginCatalogRequest) ProtoMessage() {}
 
 func (x *ListPluginCatalogRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[141]
+	mi := &file_w17compiler_codegen_proto_msgTypes[143]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12652,7 +12926,7 @@ func (x *ListPluginCatalogRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListPluginCatalogRequest.ProtoReflect.Descriptor instead.
 func (*ListPluginCatalogRequest) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{141}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{143}
 }
 
 // PluginCatalog is what the console can serve. `version` comes from each
@@ -12667,7 +12941,7 @@ type PluginCatalog struct {
 
 func (x *PluginCatalog) Reset() {
 	*x = PluginCatalog{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[142]
+	mi := &file_w17compiler_codegen_proto_msgTypes[144]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12679,7 +12953,7 @@ func (x *PluginCatalog) String() string {
 func (*PluginCatalog) ProtoMessage() {}
 
 func (x *PluginCatalog) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[142]
+	mi := &file_w17compiler_codegen_proto_msgTypes[144]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12692,7 +12966,7 @@ func (x *PluginCatalog) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PluginCatalog.ProtoReflect.Descriptor instead.
 func (*PluginCatalog) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{142}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{144}
 }
 
 func (x *PluginCatalog) GetPlugins() []*CataloguePlugin {
@@ -12713,7 +12987,7 @@ type CataloguePlugin struct {
 
 func (x *CataloguePlugin) Reset() {
 	*x = CataloguePlugin{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[143]
+	mi := &file_w17compiler_codegen_proto_msgTypes[145]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12725,7 +12999,7 @@ func (x *CataloguePlugin) String() string {
 func (*CataloguePlugin) ProtoMessage() {}
 
 func (x *CataloguePlugin) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[143]
+	mi := &file_w17compiler_codegen_proto_msgTypes[145]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12738,7 +13012,7 @@ func (x *CataloguePlugin) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CataloguePlugin.ProtoReflect.Descriptor instead.
 func (*CataloguePlugin) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{143}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{145}
 }
 
 func (x *CataloguePlugin) GetName() string {
@@ -12777,7 +13051,7 @@ type FetchPluginRequest struct {
 
 func (x *FetchPluginRequest) Reset() {
 	*x = FetchPluginRequest{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[144]
+	mi := &file_w17compiler_codegen_proto_msgTypes[146]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12789,7 +13063,7 @@ func (x *FetchPluginRequest) String() string {
 func (*FetchPluginRequest) ProtoMessage() {}
 
 func (x *FetchPluginRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[144]
+	mi := &file_w17compiler_codegen_proto_msgTypes[146]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12802,7 +13076,7 @@ func (x *FetchPluginRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FetchPluginRequest.ProtoReflect.Descriptor instead.
 func (*FetchPluginRequest) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{144}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{146}
 }
 
 func (x *FetchPluginRequest) GetName() string {
@@ -12830,14 +13104,28 @@ type GeneratedFile struct {
 	// gen/pb). Not checked per run: W17_FASTTMPL_VERIFY checks it over the
 	// benchmark and the examples, and a release is checked by regenerating
 	// the adopters' projects and comparing.
-	Formatted     bool `protobuf:"varint,4,opt,name=formatted,proto3" json:"formatted,omitempty"`
+	Formatted bool `protobuf:"varint,4,opt,name=formatted,proto3" json:"formatted,omitempty"`
+	// po_merge says contents is a freshly harvested `.po` SCAFFOLD: the client
+	// merges it into the catalog on disk (i18n.MergePO, the translator's
+	// msgstrs survive) and writes the result; with no catalog on disk it writes
+	// the scaffold as is. Only in the client-merges mode
+	// (GenerateProjectRequest.client_merges_po).
+	PoMerge bool `protobuf:"varint,5,opt,name=po_merge,json=poMerge,proto3" json:"po_merge,omitempty"`
+	// catalog_bake says contents carries a catalog placeholder the client
+	// replaces with the table baked from the named `.po` files. Only in the
+	// client-merges mode.
+	CatalogBake *CatalogBake `protobuf:"bytes,6,opt,name=catalog_bake,json=catalogBake,proto3" json:"catalog_bake,omitempty"`
+	// catalog_mode is set, alone, on the first message of a GenerateClient
+	// stream that honours GenerateClientRequest.client_bakes_catalogs. It is not
+	// a file and is never written.
+	CatalogMode   *CatalogMode `protobuf:"bytes,7,opt,name=catalog_mode,json=catalogMode,proto3" json:"catalog_mode,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *GeneratedFile) Reset() {
 	*x = GeneratedFile{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[145]
+	mi := &file_w17compiler_codegen_proto_msgTypes[147]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12849,7 +13137,7 @@ func (x *GeneratedFile) String() string {
 func (*GeneratedFile) ProtoMessage() {}
 
 func (x *GeneratedFile) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[145]
+	mi := &file_w17compiler_codegen_proto_msgTypes[147]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12862,7 +13150,7 @@ func (x *GeneratedFile) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GeneratedFile.ProtoReflect.Descriptor instead.
 func (*GeneratedFile) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{145}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{147}
 }
 
 func (x *GeneratedFile) GetRelativePath() string {
@@ -12891,6 +13179,27 @@ func (x *GeneratedFile) GetFormatted() bool {
 		return x.Formatted
 	}
 	return false
+}
+
+func (x *GeneratedFile) GetPoMerge() bool {
+	if x != nil {
+		return x.PoMerge
+	}
+	return false
+}
+
+func (x *GeneratedFile) GetCatalogBake() *CatalogBake {
+	if x != nil {
+		return x.CatalogBake
+	}
+	return nil
+}
+
+func (x *GeneratedFile) GetCatalogMode() *CatalogMode {
+	if x != nil {
+		return x.CatalogMode
+	}
+	return nil
 }
 
 // CodegenError is the typed status detail for gRPC error
@@ -12923,7 +13232,7 @@ type CodegenError struct {
 
 func (x *CodegenError) Reset() {
 	*x = CodegenError{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[146]
+	mi := &file_w17compiler_codegen_proto_msgTypes[148]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12935,7 +13244,7 @@ func (x *CodegenError) String() string {
 func (*CodegenError) ProtoMessage() {}
 
 func (x *CodegenError) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[146]
+	mi := &file_w17compiler_codegen_proto_msgTypes[148]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12948,7 +13257,7 @@ func (x *CodegenError) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CodegenError.ProtoReflect.Descriptor instead.
 func (*CodegenError) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{146}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{148}
 }
 
 func (x *CodegenError) GetStage() Stage {
@@ -12999,7 +13308,7 @@ type Diagnostic struct {
 
 func (x *Diagnostic) Reset() {
 	*x = Diagnostic{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[147]
+	mi := &file_w17compiler_codegen_proto_msgTypes[149]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13011,7 +13320,7 @@ func (x *Diagnostic) String() string {
 func (*Diagnostic) ProtoMessage() {}
 
 func (x *Diagnostic) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[147]
+	mi := &file_w17compiler_codegen_proto_msgTypes[149]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13024,7 +13333,7 @@ func (x *Diagnostic) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Diagnostic.ProtoReflect.Descriptor instead.
 func (*Diagnostic) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{147}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{149}
 }
 
 func (x *Diagnostic) GetMessage() string {
@@ -13566,12 +13875,14 @@ const file_w17compiler_codegen_proto_rawDesc = "" +
 	"\n" +
 	"SandboxEnv\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value\"\xbd\x01\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value\"\x96\x02\n" +
 	"\x15GenerateClientRequest\x124\n" +
 	"\x05files\x18\x01 \x03(\v2\x1e.w17.storage.codegen.ProtoFileR\x05files\x12\x12\n" +
 	"\x04lock\x18\x02 \x01(\fR\x04lock\x12\x1b\n" +
 	"\tgo_module\x18\x03 \x01(\tR\bgoModule\x12=\n" +
-	"\bpo_files\x18\x04 \x03(\v2\".w17.storage.codegen.GeneratedFileR\apoFiles\"b\n" +
+	"\bpo_files\x18\x04 \x03(\v2\".w17.storage.codegen.GeneratedFileR\apoFiles\x122\n" +
+	"\x15client_bakes_catalogs\x18\x05 \x01(\bR\x13clientBakesCatalogs\x12#\n" +
+	"\rcatalog_paths\x18\x06 \x03(\tR\fcatalogPaths\"b\n" +
 	"\rVerifyRequest\x124\n" +
 	"\x05files\x18\x01 \x03(\v2\x1e.w17.storage.codegen.ProtoFileR\x05files\x12\x1b\n" +
 	"\tgo_module\x18\x02 \x01(\tR\bgoModule\"8\n" +
@@ -13656,7 +13967,7 @@ const file_w17compiler_codegen_proto_rawDesc = "" +
 	"\rper_bundle_pb\x18\x05 \x01(\bR\vperBundlePb\x12!\n" +
 	"\fservices_dir\x18\x06 \x01(\tR\vservicesDir\x12\x19\n" +
 	"\bw17_path\x18\a \x01(\tR\aw17Path\x12%\n" +
-	"\x0edeploy_targets\x18\b \x03(\tR\rdeployTargets\"\xbb\x05\n" +
+	"\x0edeploy_targets\x18\b \x03(\tR\rdeployTargets\"\xe5\x05\n" +
 	"\x16GenerateProjectRequest\x124\n" +
 	"\x05files\x18\x01 \x03(\v2\x1e.w17.storage.codegen.ProtoFileR\x05files\x12\x12\n" +
 	"\x04lock\x18\x02 \x01(\fR\x04lock\x12\x1b\n" +
@@ -13678,17 +13989,31 @@ const file_w17compiler_codegen_proto_rawDesc = "" +
 	"\x0ew17ctl_version\x18\x0e \x01(\tR\rw17ctlVersion\x12\x14\n" +
 	"\x05infra\x18\x0f \x01(\fR\x05infra\x12 \n" +
 	"\vdockerfiles\x18\x10 \x03(\tR\vdockerfiles\x12-\n" +
-	"\x12dockerfiles_listed\x18\x11 \x01(\bR\x11dockerfilesListed\"?\n" +
+	"\x12dockerfiles_listed\x18\x11 \x01(\bR\x11dockerfilesListed\x12(\n" +
+	"\x10client_merges_po\x18\x12 \x01(\bR\x0eclientMergesPo\"?\n" +
 	"\rHandlerMsgids\x12\x16\n" +
 	"\x06domain\x18\x01 \x01(\tR\x06domain\x12\x16\n" +
-	"\x06msgids\x18\x02 \x03(\tR\x06msgids\"\x8d\x02\n" +
+	"\x06msgids\x18\x02 \x03(\tR\x06msgids\"\xd4\x02\n" +
 	"\vGeneratedOp\x12:\n" +
 	"\x05write\x18\x01 \x01(\v2\".w17.storage.codegen.GeneratedFileH\x00R\x05write\x12\x18\n" +
 	"\x06delete\x18\x02 \x01(\tH\x00R\x06delete\x12\x1a\n" +
 	"\awarning\x18\x03 \x01(\tH\x00R\awarning\x12N\n" +
 	"\x0fsdk_requirement\x18\x04 \x01(\v2#.w17.storage.codegen.SdkRequirementH\x00R\x0esdkRequirement\x126\n" +
-	"\x04sign\x18\x05 \x01(\v2 .w17.storage.codegen.SignRequestH\x00R\x04signB\x04\n" +
-	"\x02op\"B\n" +
+	"\x04sign\x18\x05 \x01(\v2 .w17.storage.codegen.SignRequestH\x00R\x04sign\x12E\n" +
+	"\fcatalog_mode\x18\x06 \x01(\v2 .w17.storage.codegen.CatalogModeH\x00R\vcatalogModeB\x04\n" +
+	"\x02op\"7\n" +
+	"\vCatalogMode\x12(\n" +
+	"\x10client_merges_po\x18\x01 \x01(\bR\x0eclientMergesPo\"\xf2\x01\n" +
+	"\vCatalogBake\x12 \n" +
+	"\vplaceholder\x18\x01 \x01(\tR\vplaceholder\x12<\n" +
+	"\x05shape\x18\x02 \x01(\x0e2&.w17.storage.codegen.CatalogBake.ShapeR\x05shape\x12\x19\n" +
+	"\bpo_paths\x18\x03 \x03(\tR\apoPaths\x12\x14\n" +
+	"\x05admin\x18\x04 \x01(\bR\x05admin\"R\n" +
+	"\x05Shape\x12\x15\n" +
+	"\x11SHAPE_UNSPECIFIED\x10\x00\x12\f\n" +
+	"\bSHAPE_TS\x10\x01\x12\x10\n" +
+	"\fSHAPE_JS_VAR\x10\x02\x12\x12\n" +
+	"\x0eSHAPE_JSON_KEY\x10\x03\"B\n" +
 	"\x0eSdkRequirement\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\tR\aversion\x12\x16\n" +
 	"\x06source\x18\x02 \x01(\tR\x06source\"\xc6\x01\n" +
@@ -13841,7 +14166,8 @@ const file_w17compiler_codegen_proto_rawDesc = "" +
 	"connection\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x16\n" +
 	"\x06object\x18\x03 \x01(\tR\x06object\x12\x16\n" +
-	"\x06detail\x18\x04 \x01(\tR\x06detail\"\xd8\t\n" +
+	"\x06detail\x18\x04 \x01(\tR\x06detail\"\x82\n" +
+	"\n" +
 	"\x0fGenerateRequest\x12\x1d\n" +
 	"\n" +
 	"service_id\x18\x01 \x01(\tR\tserviceId\x124\n" +
@@ -13867,7 +14193,8 @@ const file_w17compiler_codegen_proto_rawDesc = "" +
 	"\x10business_domains\x18\x14 \x03(\tR\x0fbusinessDomains\x12\x1b\n" +
 	"\tproto_dir\x18\x15 \x01(\tR\bprotoDir\x12%\n" +
 	"\x0edeploy_targets\x18\x16 \x03(\tR\rdeployTargets\x12I\n" +
-	"\x0ehandler_msgids\x18\x17 \x03(\v2\".w17.storage.codegen.HandlerMsgidsR\rhandlerMsgids\x1a;\n" +
+	"\x0ehandler_msgids\x18\x17 \x03(\v2\".w17.storage.codegen.HandlerMsgidsR\rhandlerMsgids\x12(\n" +
+	"\x10client_merges_po\x18\x18 \x01(\bR\x0eclientMergesPo\x1a;\n" +
 	"\rReplicasEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\x05R\x05value:\x028\x01\"]\n" +
@@ -13972,13 +14299,16 @@ const file_w17compiler_codegen_proto_rawDesc = "" +
 	"\aversion\x18\x02 \x01(\tR\aversion\x12 \n" +
 	"\vdescription\x18\x03 \x01(\tR\vdescription\"(\n" +
 	"\x12FetchPluginRequest\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name\"\x8d\x01\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\"\xb2\x02\n" +
 	"\rGeneratedFile\x12#\n" +
 	"\rrelative_path\x18\x01 \x01(\tR\frelativePath\x12\x1a\n" +
 	"\bcontents\x18\x02 \x01(\fR\bcontents\x12\x1d\n" +
 	"\n" +
 	"if_missing\x18\x03 \x01(\bR\tifMissing\x12\x1c\n" +
-	"\tformatted\x18\x04 \x01(\bR\tformatted\"\xe3\x01\n" +
+	"\tformatted\x18\x04 \x01(\bR\tformatted\x12\x19\n" +
+	"\bpo_merge\x18\x05 \x01(\bR\apoMerge\x12C\n" +
+	"\fcatalog_bake\x18\x06 \x01(\v2 .w17.storage.codegen.CatalogBakeR\vcatalogBake\x12C\n" +
+	"\fcatalog_mode\x18\a \x01(\v2 .w17.storage.codegen.CatalogModeR\vcatalogMode\"\xe3\x01\n" +
 	"\fCodegenError\x120\n" +
 	"\x05stage\x18\x01 \x01(\x0e2\x1a.w17.storage.codegen.StageR\x05stage\x12\x1a\n" +
 	"\bfilename\x18\x02 \x01(\tR\bfilename\x12!\n" +
@@ -14062,8 +14392,8 @@ func file_w17compiler_codegen_proto_rawDescGZIP() []byte {
 	return file_w17compiler_codegen_proto_rawDescData
 }
 
-var file_w17compiler_codegen_proto_enumTypes = make([]protoimpl.EnumInfo, 6)
-var file_w17compiler_codegen_proto_msgTypes = make([]protoimpl.MessageInfo, 156)
+var file_w17compiler_codegen_proto_enumTypes = make([]protoimpl.EnumInfo, 7)
+var file_w17compiler_codegen_proto_msgTypes = make([]protoimpl.MessageInfo, 158)
 var file_w17compiler_codegen_proto_goTypes = []any{
 	(PlacementOp)(0),                       // 0: w17.storage.codegen.PlacementOp
 	(Dialect)(0),                           // 1: w17.storage.codegen.Dialect
@@ -14071,378 +14401,385 @@ var file_w17compiler_codegen_proto_goTypes = []any{
 	(SignatureVerdict_State)(0),            // 3: w17.storage.codegen.SignatureVerdict.State
 	(CodegenNotice_Kind)(0),                // 4: w17.storage.codegen.CodegenNotice.Kind
 	(SignRequest_Kind)(0),                  // 5: w17.storage.codegen.SignRequest.Kind
-	(*GuideRequest)(nil),                   // 6: w17.storage.codegen.GuideRequest
-	(*AdmissionStatusRequest)(nil),         // 7: w17.storage.codegen.AdmissionStatusRequest
-	(*AdmissionStatusResponse)(nil),        // 8: w17.storage.codegen.AdmissionStatusResponse
-	(*InspectPluginManifestRequest)(nil),   // 9: w17.storage.codegen.InspectPluginManifestRequest
-	(*InstalledPlugin)(nil),                // 10: w17.storage.codegen.InstalledPlugin
-	(*InspectPluginManifestResponse)(nil),  // 11: w17.storage.codegen.InspectPluginManifestResponse
-	(*SignPluginReleaseRequest)(nil),       // 12: w17.storage.codegen.SignPluginReleaseRequest
-	(*SignPluginReleaseResponse)(nil),      // 13: w17.storage.codegen.SignPluginReleaseResponse
-	(*SignatureVerdict)(nil),               // 14: w17.storage.codegen.SignatureVerdict
-	(*LockEditIntent)(nil),                 // 15: w17.storage.codegen.LockEditIntent
-	(*SetCodegenVersionIntent)(nil),        // 16: w17.storage.codegen.SetCodegenVersionIntent
-	(*SetInfraIntent)(nil),                 // 17: w17.storage.codegen.SetInfraIntent
-	(*EditInfraIntent)(nil),                // 18: w17.storage.codegen.EditInfraIntent
-	(*InfraValue)(nil),                     // 19: w17.storage.codegen.InfraValue
-	(*LockInfra)(nil),                      // 20: w17.storage.codegen.LockInfra
-	(*LockInfraCI)(nil),                    // 21: w17.storage.codegen.LockInfraCI
-	(*LockInfraEnvironment)(nil),           // 22: w17.storage.codegen.LockInfraEnvironment
-	(*LockInfraPluginDeploy)(nil),          // 23: w17.storage.codegen.LockInfraPluginDeploy
-	(*LockInfraAdopterService)(nil),        // 24: w17.storage.codegen.LockInfraAdopterService
-	(*LockInfraBackups)(nil),               // 25: w17.storage.codegen.LockInfraBackups
-	(*LockInfraHost)(nil),                  // 26: w17.storage.codegen.LockInfraHost
-	(*LockInfraCloud)(nil),                 // 27: w17.storage.codegen.LockInfraCloud
-	(*AdoptProjectIntent)(nil),             // 28: w17.storage.codegen.AdoptProjectIntent
-	(*InstallPluginIntent)(nil),            // 29: w17.storage.codegen.InstallPluginIntent
-	(*PluginGitPin)(nil),                   // 30: w17.storage.codegen.PluginGitPin
-	(*SetSdkVersionIntent)(nil),            // 31: w17.storage.codegen.SetSdkVersionIntent
-	(*SetPluginVersionsIntent)(nil),        // 32: w17.storage.codegen.SetPluginVersionsIntent
-	(*PluginVersion)(nil),                  // 33: w17.storage.codegen.PluginVersion
-	(*PinTargetsIntent)(nil),               // 34: w17.storage.codegen.PinTargetsIntent
-	(*PinTarget)(nil),                      // 35: w17.storage.codegen.PinTarget
-	(*AddConnectionIntent)(nil),            // 36: w17.storage.codegen.AddConnectionIntent
-	(*SetDefaultConnectionIntent)(nil),     // 37: w17.storage.codegen.SetDefaultConnectionIntent
-	(*SetSecretsBackendIntent)(nil),        // 38: w17.storage.codegen.SetSecretsBackendIntent
-	(*InitSecretsAgeIntent)(nil),           // 39: w17.storage.codegen.InitSecretsAgeIntent
-	(*SetReplicasIntent)(nil),              // 40: w17.storage.codegen.SetReplicasIntent
-	(*UnsetReplicasIntent)(nil),            // 41: w17.storage.codegen.UnsetReplicasIntent
-	(*AddGrpcClientIntent)(nil),            // 42: w17.storage.codegen.AddGrpcClientIntent
-	(*RemoveGrpcClientIntent)(nil),         // 43: w17.storage.codegen.RemoveGrpcClientIntent
-	(*RemoveBusinessBundleIntent)(nil),     // 44: w17.storage.codegen.RemoveBusinessBundleIntent
-	(*ComposeBinaryIntent)(nil),            // 45: w17.storage.codegen.ComposeBinaryIntent
-	(*DecomposeBinaryIntent)(nil),          // 46: w17.storage.codegen.DecomposeBinaryIntent
-	(*AddBusinessBundleIntent)(nil),        // 47: w17.storage.codegen.AddBusinessBundleIntent
-	(*AddCiConfigIntent)(nil),              // 48: w17.storage.codegen.AddCiConfigIntent
-	(*RemoveCiConfigIntent)(nil),           // 49: w17.storage.codegen.RemoveCiConfigIntent
-	(*AddDeployTargetIntent)(nil),          // 50: w17.storage.codegen.AddDeployTargetIntent
-	(*RemoveDeployTargetIntent)(nil),       // 51: w17.storage.codegen.RemoveDeployTargetIntent
-	(*AddClientStubIntent)(nil),            // 52: w17.storage.codegen.AddClientStubIntent
-	(*RemoveClientStubIntent)(nil),         // 53: w17.storage.codegen.RemoveClientStubIntent
-	(*SetClientStubIntent)(nil),            // 54: w17.storage.codegen.SetClientStubIntent
-	(*SetPbStubIntent)(nil),                // 55: w17.storage.codegen.SetPbStubIntent
-	(*SetDirLayoutIntent)(nil),             // 56: w17.storage.codegen.SetDirLayoutIntent
-	(*SetBusinessBundleIntent)(nil),        // 57: w17.storage.codegen.SetBusinessBundleIntent
-	(*BootstrapLockIntent)(nil),            // 58: w17.storage.codegen.BootstrapLockIntent
-	(*EditLockRequest)(nil),                // 59: w17.storage.codegen.EditLockRequest
-	(*EditLockResponse)(nil),               // 60: w17.storage.codegen.EditLockResponse
-	(*PlaceGenerateRequest)(nil),           // 61: w17.storage.codegen.PlaceGenerateRequest
-	(*PlaceGenerateStart)(nil),             // 62: w17.storage.codegen.PlaceGenerateStart
-	(*CodegenEnvelope)(nil),                // 63: w17.storage.codegen.CodegenEnvelope
-	(*CodegenNotice)(nil),                  // 64: w17.storage.codegen.CodegenNotice
-	(*PlaceGeneratePoll)(nil),              // 65: w17.storage.codegen.PlaceGeneratePoll
-	(*PlaceGenerateResponse)(nil),          // 66: w17.storage.codegen.PlaceGenerateResponse
-	(*PlaceGenerateQueued)(nil),            // 67: w17.storage.codegen.PlaceGenerateQueued
-	(*SignRequest)(nil),                    // 68: w17.storage.codegen.SignRequest
-	(*SignAclLockRequest)(nil),             // 69: w17.storage.codegen.SignAclLockRequest
-	(*SignAclLockResponse)(nil),            // 70: w17.storage.codegen.SignAclLockResponse
-	(*GenerateEgressClientRequest)(nil),    // 71: w17.storage.codegen.GenerateEgressClientRequest
-	(*GenerateEgressClientResponse)(nil),   // 72: w17.storage.codegen.GenerateEgressClientResponse
-	(*VerifyEgressClientRequest)(nil),      // 73: w17.storage.codegen.VerifyEgressClientRequest
-	(*PlaceGenerateGranted)(nil),           // 74: w17.storage.codegen.PlaceGenerateGranted
-	(*DescribeLockRequest)(nil),            // 75: w17.storage.codegen.DescribeLockRequest
-	(*LockView)(nil),                       // 76: w17.storage.codegen.LockView
-	(*LockReplica)(nil),                    // 77: w17.storage.codegen.LockReplica
-	(*LockGrpcClient)(nil),                 // 78: w17.storage.codegen.LockGrpcClient
-	(*LockComposedBinary)(nil),             // 79: w17.storage.codegen.LockComposedBinary
-	(*LockBusinessBundle)(nil),             // 80: w17.storage.codegen.LockBusinessBundle
-	(*LockClientStub)(nil),                 // 81: w17.storage.codegen.LockClientStub
-	(*LockConnection)(nil),                 // 82: w17.storage.codegen.LockConnection
-	(*LockSecrets)(nil),                    // 83: w17.storage.codegen.LockSecrets
-	(*ConnectionExtensions)(nil),           // 84: w17.storage.codegen.ConnectionExtensions
-	(*RenderProjectScaffoldRequest)(nil),   // 85: w17.storage.codegen.RenderProjectScaffoldRequest
-	(*MergePoRequest)(nil),                 // 86: w17.storage.codegen.MergePoRequest
-	(*MergePoResponse)(nil),                // 87: w17.storage.codegen.MergePoResponse
-	(*GeneratePluginPbRequest)(nil),        // 88: w17.storage.codegen.GeneratePluginPbRequest
-	(*DiscoverPluginSandboxesRequest)(nil), // 89: w17.storage.codegen.DiscoverPluginSandboxesRequest
-	(*PluginSandboxes)(nil),                // 90: w17.storage.codegen.PluginSandboxes
-	(*PluginSandbox)(nil),                  // 91: w17.storage.codegen.PluginSandbox
-	(*SandboxEnv)(nil),                     // 92: w17.storage.codegen.SandboxEnv
-	(*GenerateClientRequest)(nil),          // 93: w17.storage.codegen.GenerateClientRequest
-	(*VerifyRequest)(nil),                  // 94: w17.storage.codegen.VerifyRequest
-	(*VerifyResult)(nil),                   // 95: w17.storage.codegen.VerifyResult
-	(*VerifyTreeRequest)(nil),              // 96: w17.storage.codegen.VerifyTreeRequest
-	(*VerifyTreeResult)(nil),               // 97: w17.storage.codegen.VerifyTreeResult
-	(*VerifyLockRequest)(nil),              // 98: w17.storage.codegen.VerifyLockRequest
-	(*GenerateE2ERequest)(nil),             // 99: w17.storage.codegen.GenerateE2eRequest
-	(*GenerateProjectMapRequest)(nil),      // 100: w17.storage.codegen.GenerateProjectMapRequest
-	(*GenerateBusinessRequest)(nil),        // 101: w17.storage.codegen.GenerateBusinessRequest
-	(*BusinessBundle)(nil),                 // 102: w17.storage.codegen.BusinessBundle
-	(*BusinessEnv)(nil),                    // 103: w17.storage.codegen.BusinessEnv
-	(*GenerateAclRequest)(nil),             // 104: w17.storage.codegen.GenerateAclRequest
-	(*GenerateMcpRequest)(nil),             // 105: w17.storage.codegen.GenerateMcpRequest
-	(*GenerateGrpcClientsRequest)(nil),     // 106: w17.storage.codegen.GenerateGrpcClientsRequest
-	(*GenerateEventbusRequest)(nil),        // 107: w17.storage.codegen.GenerateEventbusRequest
-	(*GenerateProjectRequest)(nil),         // 108: w17.storage.codegen.GenerateProjectRequest
-	(*HandlerMsgids)(nil),                  // 109: w17.storage.codegen.HandlerMsgids
-	(*GeneratedOp)(nil),                    // 110: w17.storage.codegen.GeneratedOp
-	(*SdkRequirement)(nil),                 // 111: w17.storage.codegen.SdkRequirement
-	(*GenerateCiRequest)(nil),              // 112: w17.storage.codegen.GenerateCiRequest
-	(*GenerateCiResponse)(nil),             // 113: w17.storage.codegen.GenerateCiResponse
-	(*CompileIRRequest)(nil),               // 114: w17.storage.codegen.CompileIRRequest
-	(*CompileIRResponse)(nil),              // 115: w17.storage.codegen.CompileIRResponse
-	(*ClassifyIRRequest)(nil),              // 116: w17.storage.codegen.ClassifyIRRequest
-	(*ClassifyIRResponse)(nil),             // 117: w17.storage.codegen.ClassifyIRResponse
-	(*CompatFinding)(nil),                  // 118: w17.storage.codegen.CompatFinding
-	(*PlanIRRequest)(nil),                  // 119: w17.storage.codegen.PlanIRRequest
-	(*PlanTargets)(nil),                    // 120: w17.storage.codegen.PlanTargets
-	(*PlanCheckpoint)(nil),                 // 121: w17.storage.codegen.PlanCheckpoint
-	(*DumpFixturesRequest)(nil),            // 122: w17.storage.codegen.DumpFixturesRequest
-	(*DumpFixtureQuery)(nil),               // 123: w17.storage.codegen.DumpFixtureQuery
-	(*DumpFixturesResponse)(nil),           // 124: w17.storage.codegen.DumpFixturesResponse
-	(*ObservedStore)(nil),                  // 125: w17.storage.codegen.ObservedStore
-	(*ObservedEnumType)(nil),               // 126: w17.storage.codegen.ObservedEnumType
-	(*ObservedIndex)(nil),                  // 127: w17.storage.codegen.ObservedIndex
-	(*ObservedForeignKey)(nil),             // 128: w17.storage.codegen.ObservedForeignKey
-	(*ObservedTable)(nil),                  // 129: w17.storage.codegen.ObservedTable
-	(*ObservedUniqueConstraints)(nil),      // 130: w17.storage.codegen.ObservedUniqueConstraints
-	(*ObservedUniqueConstraint)(nil),       // 131: w17.storage.codegen.ObservedUniqueConstraint
-	(*CheckMemberSet)(nil),                 // 132: w17.storage.codegen.CheckMemberSet
-	(*ObservedColumn)(nil),                 // 133: w17.storage.codegen.ObservedColumn
-	(*PlanBaseline)(nil),                   // 134: w17.storage.codegen.PlanBaseline
-	(*PlanIRResponse)(nil),                 // 135: w17.storage.codegen.PlanIRResponse
-	(*LossyChange)(nil),                    // 136: w17.storage.codegen.LossyChange
-	(*GenerateRequest)(nil),                // 137: w17.storage.codegen.GenerateRequest
-	(*FormatOverrideEntry)(nil),            // 138: w17.storage.codegen.FormatOverrideEntry
-	(*ReplaceDirectives)(nil),              // 139: w17.storage.codegen.ReplaceDirectives
-	(*DepVersions)(nil),                    // 140: w17.storage.codegen.DepVersions
-	(*GatewayTarget)(nil),                  // 141: w17.storage.codegen.GatewayTarget
-	(*AbsorbedGateway)(nil),                // 142: w17.storage.codegen.AbsorbedGateway
-	(*AdminTarget)(nil),                    // 143: w17.storage.codegen.AdminTarget
-	(*StubTarget)(nil),                     // 144: w17.storage.codegen.StubTarget
-	(*ProtoFile)(nil),                      // 145: w17.storage.codegen.ProtoFile
-	(*GenerateResponse)(nil),               // 146: w17.storage.codegen.GenerateResponse
-	(*ListPluginCatalogRequest)(nil),       // 147: w17.storage.codegen.ListPluginCatalogRequest
-	(*PluginCatalog)(nil),                  // 148: w17.storage.codegen.PluginCatalog
-	(*CataloguePlugin)(nil),                // 149: w17.storage.codegen.CataloguePlugin
-	(*FetchPluginRequest)(nil),             // 150: w17.storage.codegen.FetchPluginRequest
-	(*GeneratedFile)(nil),                  // 151: w17.storage.codegen.GeneratedFile
-	(*CodegenError)(nil),                   // 152: w17.storage.codegen.CodegenError
-	(*Diagnostic)(nil),                     // 153: w17.storage.codegen.Diagnostic
-	nil,                                    // 154: w17.storage.codegen.AdmissionStatusResponse.DecisionsEntry
-	nil,                                    // 155: w17.storage.codegen.LockInfraEnvironment.HostsEntry
-	nil,                                    // 156: w17.storage.codegen.LockInfraPluginDeploy.ServicesEntry
-	nil,                                    // 157: w17.storage.codegen.PlaceGenerateStart.MetadataEntry
-	nil,                                    // 158: w17.storage.codegen.GenerateEgressClientRequest.ImportsEntry
-	nil,                                    // 159: w17.storage.codegen.ObservedTable.CheckMembersEntry
-	nil,                                    // 160: w17.storage.codegen.ObservedTable.CheckDefsEntry
-	nil,                                    // 161: w17.storage.codegen.GenerateRequest.ReplicasEntry
+	(CatalogBake_Shape)(0),                 // 6: w17.storage.codegen.CatalogBake.Shape
+	(*GuideRequest)(nil),                   // 7: w17.storage.codegen.GuideRequest
+	(*AdmissionStatusRequest)(nil),         // 8: w17.storage.codegen.AdmissionStatusRequest
+	(*AdmissionStatusResponse)(nil),        // 9: w17.storage.codegen.AdmissionStatusResponse
+	(*InspectPluginManifestRequest)(nil),   // 10: w17.storage.codegen.InspectPluginManifestRequest
+	(*InstalledPlugin)(nil),                // 11: w17.storage.codegen.InstalledPlugin
+	(*InspectPluginManifestResponse)(nil),  // 12: w17.storage.codegen.InspectPluginManifestResponse
+	(*SignPluginReleaseRequest)(nil),       // 13: w17.storage.codegen.SignPluginReleaseRequest
+	(*SignPluginReleaseResponse)(nil),      // 14: w17.storage.codegen.SignPluginReleaseResponse
+	(*SignatureVerdict)(nil),               // 15: w17.storage.codegen.SignatureVerdict
+	(*LockEditIntent)(nil),                 // 16: w17.storage.codegen.LockEditIntent
+	(*SetCodegenVersionIntent)(nil),        // 17: w17.storage.codegen.SetCodegenVersionIntent
+	(*SetInfraIntent)(nil),                 // 18: w17.storage.codegen.SetInfraIntent
+	(*EditInfraIntent)(nil),                // 19: w17.storage.codegen.EditInfraIntent
+	(*InfraValue)(nil),                     // 20: w17.storage.codegen.InfraValue
+	(*LockInfra)(nil),                      // 21: w17.storage.codegen.LockInfra
+	(*LockInfraCI)(nil),                    // 22: w17.storage.codegen.LockInfraCI
+	(*LockInfraEnvironment)(nil),           // 23: w17.storage.codegen.LockInfraEnvironment
+	(*LockInfraPluginDeploy)(nil),          // 24: w17.storage.codegen.LockInfraPluginDeploy
+	(*LockInfraAdopterService)(nil),        // 25: w17.storage.codegen.LockInfraAdopterService
+	(*LockInfraBackups)(nil),               // 26: w17.storage.codegen.LockInfraBackups
+	(*LockInfraHost)(nil),                  // 27: w17.storage.codegen.LockInfraHost
+	(*LockInfraCloud)(nil),                 // 28: w17.storage.codegen.LockInfraCloud
+	(*AdoptProjectIntent)(nil),             // 29: w17.storage.codegen.AdoptProjectIntent
+	(*InstallPluginIntent)(nil),            // 30: w17.storage.codegen.InstallPluginIntent
+	(*PluginGitPin)(nil),                   // 31: w17.storage.codegen.PluginGitPin
+	(*SetSdkVersionIntent)(nil),            // 32: w17.storage.codegen.SetSdkVersionIntent
+	(*SetPluginVersionsIntent)(nil),        // 33: w17.storage.codegen.SetPluginVersionsIntent
+	(*PluginVersion)(nil),                  // 34: w17.storage.codegen.PluginVersion
+	(*PinTargetsIntent)(nil),               // 35: w17.storage.codegen.PinTargetsIntent
+	(*PinTarget)(nil),                      // 36: w17.storage.codegen.PinTarget
+	(*AddConnectionIntent)(nil),            // 37: w17.storage.codegen.AddConnectionIntent
+	(*SetDefaultConnectionIntent)(nil),     // 38: w17.storage.codegen.SetDefaultConnectionIntent
+	(*SetSecretsBackendIntent)(nil),        // 39: w17.storage.codegen.SetSecretsBackendIntent
+	(*InitSecretsAgeIntent)(nil),           // 40: w17.storage.codegen.InitSecretsAgeIntent
+	(*SetReplicasIntent)(nil),              // 41: w17.storage.codegen.SetReplicasIntent
+	(*UnsetReplicasIntent)(nil),            // 42: w17.storage.codegen.UnsetReplicasIntent
+	(*AddGrpcClientIntent)(nil),            // 43: w17.storage.codegen.AddGrpcClientIntent
+	(*RemoveGrpcClientIntent)(nil),         // 44: w17.storage.codegen.RemoveGrpcClientIntent
+	(*RemoveBusinessBundleIntent)(nil),     // 45: w17.storage.codegen.RemoveBusinessBundleIntent
+	(*ComposeBinaryIntent)(nil),            // 46: w17.storage.codegen.ComposeBinaryIntent
+	(*DecomposeBinaryIntent)(nil),          // 47: w17.storage.codegen.DecomposeBinaryIntent
+	(*AddBusinessBundleIntent)(nil),        // 48: w17.storage.codegen.AddBusinessBundleIntent
+	(*AddCiConfigIntent)(nil),              // 49: w17.storage.codegen.AddCiConfigIntent
+	(*RemoveCiConfigIntent)(nil),           // 50: w17.storage.codegen.RemoveCiConfigIntent
+	(*AddDeployTargetIntent)(nil),          // 51: w17.storage.codegen.AddDeployTargetIntent
+	(*RemoveDeployTargetIntent)(nil),       // 52: w17.storage.codegen.RemoveDeployTargetIntent
+	(*AddClientStubIntent)(nil),            // 53: w17.storage.codegen.AddClientStubIntent
+	(*RemoveClientStubIntent)(nil),         // 54: w17.storage.codegen.RemoveClientStubIntent
+	(*SetClientStubIntent)(nil),            // 55: w17.storage.codegen.SetClientStubIntent
+	(*SetPbStubIntent)(nil),                // 56: w17.storage.codegen.SetPbStubIntent
+	(*SetDirLayoutIntent)(nil),             // 57: w17.storage.codegen.SetDirLayoutIntent
+	(*SetBusinessBundleIntent)(nil),        // 58: w17.storage.codegen.SetBusinessBundleIntent
+	(*BootstrapLockIntent)(nil),            // 59: w17.storage.codegen.BootstrapLockIntent
+	(*EditLockRequest)(nil),                // 60: w17.storage.codegen.EditLockRequest
+	(*EditLockResponse)(nil),               // 61: w17.storage.codegen.EditLockResponse
+	(*PlaceGenerateRequest)(nil),           // 62: w17.storage.codegen.PlaceGenerateRequest
+	(*PlaceGenerateStart)(nil),             // 63: w17.storage.codegen.PlaceGenerateStart
+	(*CodegenEnvelope)(nil),                // 64: w17.storage.codegen.CodegenEnvelope
+	(*CodegenNotice)(nil),                  // 65: w17.storage.codegen.CodegenNotice
+	(*PlaceGeneratePoll)(nil),              // 66: w17.storage.codegen.PlaceGeneratePoll
+	(*PlaceGenerateResponse)(nil),          // 67: w17.storage.codegen.PlaceGenerateResponse
+	(*PlaceGenerateQueued)(nil),            // 68: w17.storage.codegen.PlaceGenerateQueued
+	(*SignRequest)(nil),                    // 69: w17.storage.codegen.SignRequest
+	(*SignAclLockRequest)(nil),             // 70: w17.storage.codegen.SignAclLockRequest
+	(*SignAclLockResponse)(nil),            // 71: w17.storage.codegen.SignAclLockResponse
+	(*GenerateEgressClientRequest)(nil),    // 72: w17.storage.codegen.GenerateEgressClientRequest
+	(*GenerateEgressClientResponse)(nil),   // 73: w17.storage.codegen.GenerateEgressClientResponse
+	(*VerifyEgressClientRequest)(nil),      // 74: w17.storage.codegen.VerifyEgressClientRequest
+	(*PlaceGenerateGranted)(nil),           // 75: w17.storage.codegen.PlaceGenerateGranted
+	(*DescribeLockRequest)(nil),            // 76: w17.storage.codegen.DescribeLockRequest
+	(*LockView)(nil),                       // 77: w17.storage.codegen.LockView
+	(*LockReplica)(nil),                    // 78: w17.storage.codegen.LockReplica
+	(*LockGrpcClient)(nil),                 // 79: w17.storage.codegen.LockGrpcClient
+	(*LockComposedBinary)(nil),             // 80: w17.storage.codegen.LockComposedBinary
+	(*LockBusinessBundle)(nil),             // 81: w17.storage.codegen.LockBusinessBundle
+	(*LockClientStub)(nil),                 // 82: w17.storage.codegen.LockClientStub
+	(*LockConnection)(nil),                 // 83: w17.storage.codegen.LockConnection
+	(*LockSecrets)(nil),                    // 84: w17.storage.codegen.LockSecrets
+	(*ConnectionExtensions)(nil),           // 85: w17.storage.codegen.ConnectionExtensions
+	(*RenderProjectScaffoldRequest)(nil),   // 86: w17.storage.codegen.RenderProjectScaffoldRequest
+	(*MergePoRequest)(nil),                 // 87: w17.storage.codegen.MergePoRequest
+	(*MergePoResponse)(nil),                // 88: w17.storage.codegen.MergePoResponse
+	(*GeneratePluginPbRequest)(nil),        // 89: w17.storage.codegen.GeneratePluginPbRequest
+	(*DiscoverPluginSandboxesRequest)(nil), // 90: w17.storage.codegen.DiscoverPluginSandboxesRequest
+	(*PluginSandboxes)(nil),                // 91: w17.storage.codegen.PluginSandboxes
+	(*PluginSandbox)(nil),                  // 92: w17.storage.codegen.PluginSandbox
+	(*SandboxEnv)(nil),                     // 93: w17.storage.codegen.SandboxEnv
+	(*GenerateClientRequest)(nil),          // 94: w17.storage.codegen.GenerateClientRequest
+	(*VerifyRequest)(nil),                  // 95: w17.storage.codegen.VerifyRequest
+	(*VerifyResult)(nil),                   // 96: w17.storage.codegen.VerifyResult
+	(*VerifyTreeRequest)(nil),              // 97: w17.storage.codegen.VerifyTreeRequest
+	(*VerifyTreeResult)(nil),               // 98: w17.storage.codegen.VerifyTreeResult
+	(*VerifyLockRequest)(nil),              // 99: w17.storage.codegen.VerifyLockRequest
+	(*GenerateE2ERequest)(nil),             // 100: w17.storage.codegen.GenerateE2eRequest
+	(*GenerateProjectMapRequest)(nil),      // 101: w17.storage.codegen.GenerateProjectMapRequest
+	(*GenerateBusinessRequest)(nil),        // 102: w17.storage.codegen.GenerateBusinessRequest
+	(*BusinessBundle)(nil),                 // 103: w17.storage.codegen.BusinessBundle
+	(*BusinessEnv)(nil),                    // 104: w17.storage.codegen.BusinessEnv
+	(*GenerateAclRequest)(nil),             // 105: w17.storage.codegen.GenerateAclRequest
+	(*GenerateMcpRequest)(nil),             // 106: w17.storage.codegen.GenerateMcpRequest
+	(*GenerateGrpcClientsRequest)(nil),     // 107: w17.storage.codegen.GenerateGrpcClientsRequest
+	(*GenerateEventbusRequest)(nil),        // 108: w17.storage.codegen.GenerateEventbusRequest
+	(*GenerateProjectRequest)(nil),         // 109: w17.storage.codegen.GenerateProjectRequest
+	(*HandlerMsgids)(nil),                  // 110: w17.storage.codegen.HandlerMsgids
+	(*GeneratedOp)(nil),                    // 111: w17.storage.codegen.GeneratedOp
+	(*CatalogMode)(nil),                    // 112: w17.storage.codegen.CatalogMode
+	(*CatalogBake)(nil),                    // 113: w17.storage.codegen.CatalogBake
+	(*SdkRequirement)(nil),                 // 114: w17.storage.codegen.SdkRequirement
+	(*GenerateCiRequest)(nil),              // 115: w17.storage.codegen.GenerateCiRequest
+	(*GenerateCiResponse)(nil),             // 116: w17.storage.codegen.GenerateCiResponse
+	(*CompileIRRequest)(nil),               // 117: w17.storage.codegen.CompileIRRequest
+	(*CompileIRResponse)(nil),              // 118: w17.storage.codegen.CompileIRResponse
+	(*ClassifyIRRequest)(nil),              // 119: w17.storage.codegen.ClassifyIRRequest
+	(*ClassifyIRResponse)(nil),             // 120: w17.storage.codegen.ClassifyIRResponse
+	(*CompatFinding)(nil),                  // 121: w17.storage.codegen.CompatFinding
+	(*PlanIRRequest)(nil),                  // 122: w17.storage.codegen.PlanIRRequest
+	(*PlanTargets)(nil),                    // 123: w17.storage.codegen.PlanTargets
+	(*PlanCheckpoint)(nil),                 // 124: w17.storage.codegen.PlanCheckpoint
+	(*DumpFixturesRequest)(nil),            // 125: w17.storage.codegen.DumpFixturesRequest
+	(*DumpFixtureQuery)(nil),               // 126: w17.storage.codegen.DumpFixtureQuery
+	(*DumpFixturesResponse)(nil),           // 127: w17.storage.codegen.DumpFixturesResponse
+	(*ObservedStore)(nil),                  // 128: w17.storage.codegen.ObservedStore
+	(*ObservedEnumType)(nil),               // 129: w17.storage.codegen.ObservedEnumType
+	(*ObservedIndex)(nil),                  // 130: w17.storage.codegen.ObservedIndex
+	(*ObservedForeignKey)(nil),             // 131: w17.storage.codegen.ObservedForeignKey
+	(*ObservedTable)(nil),                  // 132: w17.storage.codegen.ObservedTable
+	(*ObservedUniqueConstraints)(nil),      // 133: w17.storage.codegen.ObservedUniqueConstraints
+	(*ObservedUniqueConstraint)(nil),       // 134: w17.storage.codegen.ObservedUniqueConstraint
+	(*CheckMemberSet)(nil),                 // 135: w17.storage.codegen.CheckMemberSet
+	(*ObservedColumn)(nil),                 // 136: w17.storage.codegen.ObservedColumn
+	(*PlanBaseline)(nil),                   // 137: w17.storage.codegen.PlanBaseline
+	(*PlanIRResponse)(nil),                 // 138: w17.storage.codegen.PlanIRResponse
+	(*LossyChange)(nil),                    // 139: w17.storage.codegen.LossyChange
+	(*GenerateRequest)(nil),                // 140: w17.storage.codegen.GenerateRequest
+	(*FormatOverrideEntry)(nil),            // 141: w17.storage.codegen.FormatOverrideEntry
+	(*ReplaceDirectives)(nil),              // 142: w17.storage.codegen.ReplaceDirectives
+	(*DepVersions)(nil),                    // 143: w17.storage.codegen.DepVersions
+	(*GatewayTarget)(nil),                  // 144: w17.storage.codegen.GatewayTarget
+	(*AbsorbedGateway)(nil),                // 145: w17.storage.codegen.AbsorbedGateway
+	(*AdminTarget)(nil),                    // 146: w17.storage.codegen.AdminTarget
+	(*StubTarget)(nil),                     // 147: w17.storage.codegen.StubTarget
+	(*ProtoFile)(nil),                      // 148: w17.storage.codegen.ProtoFile
+	(*GenerateResponse)(nil),               // 149: w17.storage.codegen.GenerateResponse
+	(*ListPluginCatalogRequest)(nil),       // 150: w17.storage.codegen.ListPluginCatalogRequest
+	(*PluginCatalog)(nil),                  // 151: w17.storage.codegen.PluginCatalog
+	(*CataloguePlugin)(nil),                // 152: w17.storage.codegen.CataloguePlugin
+	(*FetchPluginRequest)(nil),             // 153: w17.storage.codegen.FetchPluginRequest
+	(*GeneratedFile)(nil),                  // 154: w17.storage.codegen.GeneratedFile
+	(*CodegenError)(nil),                   // 155: w17.storage.codegen.CodegenError
+	(*Diagnostic)(nil),                     // 156: w17.storage.codegen.Diagnostic
+	nil,                                    // 157: w17.storage.codegen.AdmissionStatusResponse.DecisionsEntry
+	nil,                                    // 158: w17.storage.codegen.LockInfraEnvironment.HostsEntry
+	nil,                                    // 159: w17.storage.codegen.LockInfraPluginDeploy.ServicesEntry
+	nil,                                    // 160: w17.storage.codegen.PlaceGenerateStart.MetadataEntry
+	nil,                                    // 161: w17.storage.codegen.GenerateEgressClientRequest.ImportsEntry
+	nil,                                    // 162: w17.storage.codegen.ObservedTable.CheckMembersEntry
+	nil,                                    // 163: w17.storage.codegen.ObservedTable.CheckDefsEntry
+	nil,                                    // 164: w17.storage.codegen.GenerateRequest.ReplicasEntry
 }
 var file_w17compiler_codegen_proto_depIdxs = []int32{
-	154, // 0: w17.storage.codegen.AdmissionStatusResponse.decisions:type_name -> w17.storage.codegen.AdmissionStatusResponse.DecisionsEntry
-	10,  // 1: w17.storage.codegen.InspectPluginManifestRequest.installed:type_name -> w17.storage.codegen.InstalledPlugin
-	14,  // 2: w17.storage.codegen.InspectPluginManifestResponse.signature:type_name -> w17.storage.codegen.SignatureVerdict
+	157, // 0: w17.storage.codegen.AdmissionStatusResponse.decisions:type_name -> w17.storage.codegen.AdmissionStatusResponse.DecisionsEntry
+	11,  // 1: w17.storage.codegen.InspectPluginManifestRequest.installed:type_name -> w17.storage.codegen.InstalledPlugin
+	15,  // 2: w17.storage.codegen.InspectPluginManifestResponse.signature:type_name -> w17.storage.codegen.SignatureVerdict
 	3,   // 3: w17.storage.codegen.SignatureVerdict.state:type_name -> w17.storage.codegen.SignatureVerdict.State
-	36,  // 4: w17.storage.codegen.LockEditIntent.add_connection:type_name -> w17.storage.codegen.AddConnectionIntent
-	37,  // 5: w17.storage.codegen.LockEditIntent.set_default_connection:type_name -> w17.storage.codegen.SetDefaultConnectionIntent
-	38,  // 6: w17.storage.codegen.LockEditIntent.set_secrets_backend:type_name -> w17.storage.codegen.SetSecretsBackendIntent
-	39,  // 7: w17.storage.codegen.LockEditIntent.init_secrets_age:type_name -> w17.storage.codegen.InitSecretsAgeIntent
-	40,  // 8: w17.storage.codegen.LockEditIntent.set_replicas:type_name -> w17.storage.codegen.SetReplicasIntent
-	41,  // 9: w17.storage.codegen.LockEditIntent.unset_replicas:type_name -> w17.storage.codegen.UnsetReplicasIntent
-	42,  // 10: w17.storage.codegen.LockEditIntent.add_grpc_client:type_name -> w17.storage.codegen.AddGrpcClientIntent
-	45,  // 11: w17.storage.codegen.LockEditIntent.compose_binary:type_name -> w17.storage.codegen.ComposeBinaryIntent
-	46,  // 12: w17.storage.codegen.LockEditIntent.decompose_binary:type_name -> w17.storage.codegen.DecomposeBinaryIntent
-	47,  // 13: w17.storage.codegen.LockEditIntent.add_business_bundle:type_name -> w17.storage.codegen.AddBusinessBundleIntent
-	48,  // 14: w17.storage.codegen.LockEditIntent.add_ci_config:type_name -> w17.storage.codegen.AddCiConfigIntent
-	49,  // 15: w17.storage.codegen.LockEditIntent.remove_ci_config:type_name -> w17.storage.codegen.RemoveCiConfigIntent
-	52,  // 16: w17.storage.codegen.LockEditIntent.add_client_stub:type_name -> w17.storage.codegen.AddClientStubIntent
-	58,  // 17: w17.storage.codegen.LockEditIntent.bootstrap_lock:type_name -> w17.storage.codegen.BootstrapLockIntent
-	34,  // 18: w17.storage.codegen.LockEditIntent.pin_targets:type_name -> w17.storage.codegen.PinTargetsIntent
-	29,  // 19: w17.storage.codegen.LockEditIntent.install_plugin:type_name -> w17.storage.codegen.InstallPluginIntent
-	32,  // 20: w17.storage.codegen.LockEditIntent.set_plugin_versions:type_name -> w17.storage.codegen.SetPluginVersionsIntent
-	28,  // 21: w17.storage.codegen.LockEditIntent.adopt_project:type_name -> w17.storage.codegen.AdoptProjectIntent
-	31,  // 22: w17.storage.codegen.LockEditIntent.set_sdk_version:type_name -> w17.storage.codegen.SetSdkVersionIntent
-	55,  // 23: w17.storage.codegen.LockEditIntent.set_pb_stub:type_name -> w17.storage.codegen.SetPbStubIntent
-	57,  // 24: w17.storage.codegen.LockEditIntent.set_business_bundle:type_name -> w17.storage.codegen.SetBusinessBundleIntent
-	56,  // 25: w17.storage.codegen.LockEditIntent.set_dir_layout:type_name -> w17.storage.codegen.SetDirLayoutIntent
-	50,  // 26: w17.storage.codegen.LockEditIntent.add_deploy_target:type_name -> w17.storage.codegen.AddDeployTargetIntent
-	51,  // 27: w17.storage.codegen.LockEditIntent.remove_deploy_target:type_name -> w17.storage.codegen.RemoveDeployTargetIntent
-	53,  // 28: w17.storage.codegen.LockEditIntent.remove_client_stub:type_name -> w17.storage.codegen.RemoveClientStubIntent
-	54,  // 29: w17.storage.codegen.LockEditIntent.set_client_stub:type_name -> w17.storage.codegen.SetClientStubIntent
-	17,  // 30: w17.storage.codegen.LockEditIntent.set_infra:type_name -> w17.storage.codegen.SetInfraIntent
-	18,  // 31: w17.storage.codegen.LockEditIntent.edit_infra:type_name -> w17.storage.codegen.EditInfraIntent
-	43,  // 32: w17.storage.codegen.LockEditIntent.remove_grpc_client:type_name -> w17.storage.codegen.RemoveGrpcClientIntent
-	44,  // 33: w17.storage.codegen.LockEditIntent.remove_business_bundle:type_name -> w17.storage.codegen.RemoveBusinessBundleIntent
-	16,  // 34: w17.storage.codegen.LockEditIntent.set_codegen_version:type_name -> w17.storage.codegen.SetCodegenVersionIntent
-	20,  // 35: w17.storage.codegen.SetInfraIntent.infra:type_name -> w17.storage.codegen.LockInfra
-	19,  // 36: w17.storage.codegen.EditInfraIntent.set:type_name -> w17.storage.codegen.InfraValue
-	22,  // 37: w17.storage.codegen.LockInfra.environments:type_name -> w17.storage.codegen.LockInfraEnvironment
-	21,  // 38: w17.storage.codegen.LockInfra.ci:type_name -> w17.storage.codegen.LockInfraCI
-	155, // 39: w17.storage.codegen.LockInfraEnvironment.hosts:type_name -> w17.storage.codegen.LockInfraEnvironment.HostsEntry
-	25,  // 40: w17.storage.codegen.LockInfraEnvironment.backups:type_name -> w17.storage.codegen.LockInfraBackups
-	26,  // 41: w17.storage.codegen.LockInfraEnvironment.host:type_name -> w17.storage.codegen.LockInfraHost
-	27,  // 42: w17.storage.codegen.LockInfraEnvironment.cloud:type_name -> w17.storage.codegen.LockInfraCloud
-	23,  // 43: w17.storage.codegen.LockInfraEnvironment.plugins:type_name -> w17.storage.codegen.LockInfraPluginDeploy
-	156, // 44: w17.storage.codegen.LockInfraPluginDeploy.services:type_name -> w17.storage.codegen.LockInfraPluginDeploy.ServicesEntry
-	30,  // 45: w17.storage.codegen.InstallPluginIntent.git:type_name -> w17.storage.codegen.PluginGitPin
-	33,  // 46: w17.storage.codegen.SetPluginVersionsIntent.plugins:type_name -> w17.storage.codegen.PluginVersion
-	30,  // 47: w17.storage.codegen.PluginVersion.git:type_name -> w17.storage.codegen.PluginGitPin
-	35,  // 48: w17.storage.codegen.PinTargetsIntent.targets:type_name -> w17.storage.codegen.PinTarget
-	145, // 49: w17.storage.codegen.ComposeBinaryIntent.files:type_name -> w17.storage.codegen.ProtoFile
-	82,  // 50: w17.storage.codegen.BootstrapLockIntent.connections:type_name -> w17.storage.codegen.LockConnection
-	15,  // 51: w17.storage.codegen.EditLockRequest.intent:type_name -> w17.storage.codegen.LockEditIntent
-	62,  // 52: w17.storage.codegen.PlaceGenerateRequest.start:type_name -> w17.storage.codegen.PlaceGenerateStart
-	65,  // 53: w17.storage.codegen.PlaceGenerateRequest.poll:type_name -> w17.storage.codegen.PlaceGeneratePoll
+	37,  // 4: w17.storage.codegen.LockEditIntent.add_connection:type_name -> w17.storage.codegen.AddConnectionIntent
+	38,  // 5: w17.storage.codegen.LockEditIntent.set_default_connection:type_name -> w17.storage.codegen.SetDefaultConnectionIntent
+	39,  // 6: w17.storage.codegen.LockEditIntent.set_secrets_backend:type_name -> w17.storage.codegen.SetSecretsBackendIntent
+	40,  // 7: w17.storage.codegen.LockEditIntent.init_secrets_age:type_name -> w17.storage.codegen.InitSecretsAgeIntent
+	41,  // 8: w17.storage.codegen.LockEditIntent.set_replicas:type_name -> w17.storage.codegen.SetReplicasIntent
+	42,  // 9: w17.storage.codegen.LockEditIntent.unset_replicas:type_name -> w17.storage.codegen.UnsetReplicasIntent
+	43,  // 10: w17.storage.codegen.LockEditIntent.add_grpc_client:type_name -> w17.storage.codegen.AddGrpcClientIntent
+	46,  // 11: w17.storage.codegen.LockEditIntent.compose_binary:type_name -> w17.storage.codegen.ComposeBinaryIntent
+	47,  // 12: w17.storage.codegen.LockEditIntent.decompose_binary:type_name -> w17.storage.codegen.DecomposeBinaryIntent
+	48,  // 13: w17.storage.codegen.LockEditIntent.add_business_bundle:type_name -> w17.storage.codegen.AddBusinessBundleIntent
+	49,  // 14: w17.storage.codegen.LockEditIntent.add_ci_config:type_name -> w17.storage.codegen.AddCiConfigIntent
+	50,  // 15: w17.storage.codegen.LockEditIntent.remove_ci_config:type_name -> w17.storage.codegen.RemoveCiConfigIntent
+	53,  // 16: w17.storage.codegen.LockEditIntent.add_client_stub:type_name -> w17.storage.codegen.AddClientStubIntent
+	59,  // 17: w17.storage.codegen.LockEditIntent.bootstrap_lock:type_name -> w17.storage.codegen.BootstrapLockIntent
+	35,  // 18: w17.storage.codegen.LockEditIntent.pin_targets:type_name -> w17.storage.codegen.PinTargetsIntent
+	30,  // 19: w17.storage.codegen.LockEditIntent.install_plugin:type_name -> w17.storage.codegen.InstallPluginIntent
+	33,  // 20: w17.storage.codegen.LockEditIntent.set_plugin_versions:type_name -> w17.storage.codegen.SetPluginVersionsIntent
+	29,  // 21: w17.storage.codegen.LockEditIntent.adopt_project:type_name -> w17.storage.codegen.AdoptProjectIntent
+	32,  // 22: w17.storage.codegen.LockEditIntent.set_sdk_version:type_name -> w17.storage.codegen.SetSdkVersionIntent
+	56,  // 23: w17.storage.codegen.LockEditIntent.set_pb_stub:type_name -> w17.storage.codegen.SetPbStubIntent
+	58,  // 24: w17.storage.codegen.LockEditIntent.set_business_bundle:type_name -> w17.storage.codegen.SetBusinessBundleIntent
+	57,  // 25: w17.storage.codegen.LockEditIntent.set_dir_layout:type_name -> w17.storage.codegen.SetDirLayoutIntent
+	51,  // 26: w17.storage.codegen.LockEditIntent.add_deploy_target:type_name -> w17.storage.codegen.AddDeployTargetIntent
+	52,  // 27: w17.storage.codegen.LockEditIntent.remove_deploy_target:type_name -> w17.storage.codegen.RemoveDeployTargetIntent
+	54,  // 28: w17.storage.codegen.LockEditIntent.remove_client_stub:type_name -> w17.storage.codegen.RemoveClientStubIntent
+	55,  // 29: w17.storage.codegen.LockEditIntent.set_client_stub:type_name -> w17.storage.codegen.SetClientStubIntent
+	18,  // 30: w17.storage.codegen.LockEditIntent.set_infra:type_name -> w17.storage.codegen.SetInfraIntent
+	19,  // 31: w17.storage.codegen.LockEditIntent.edit_infra:type_name -> w17.storage.codegen.EditInfraIntent
+	44,  // 32: w17.storage.codegen.LockEditIntent.remove_grpc_client:type_name -> w17.storage.codegen.RemoveGrpcClientIntent
+	45,  // 33: w17.storage.codegen.LockEditIntent.remove_business_bundle:type_name -> w17.storage.codegen.RemoveBusinessBundleIntent
+	17,  // 34: w17.storage.codegen.LockEditIntent.set_codegen_version:type_name -> w17.storage.codegen.SetCodegenVersionIntent
+	21,  // 35: w17.storage.codegen.SetInfraIntent.infra:type_name -> w17.storage.codegen.LockInfra
+	20,  // 36: w17.storage.codegen.EditInfraIntent.set:type_name -> w17.storage.codegen.InfraValue
+	23,  // 37: w17.storage.codegen.LockInfra.environments:type_name -> w17.storage.codegen.LockInfraEnvironment
+	22,  // 38: w17.storage.codegen.LockInfra.ci:type_name -> w17.storage.codegen.LockInfraCI
+	158, // 39: w17.storage.codegen.LockInfraEnvironment.hosts:type_name -> w17.storage.codegen.LockInfraEnvironment.HostsEntry
+	26,  // 40: w17.storage.codegen.LockInfraEnvironment.backups:type_name -> w17.storage.codegen.LockInfraBackups
+	27,  // 41: w17.storage.codegen.LockInfraEnvironment.host:type_name -> w17.storage.codegen.LockInfraHost
+	28,  // 42: w17.storage.codegen.LockInfraEnvironment.cloud:type_name -> w17.storage.codegen.LockInfraCloud
+	24,  // 43: w17.storage.codegen.LockInfraEnvironment.plugins:type_name -> w17.storage.codegen.LockInfraPluginDeploy
+	159, // 44: w17.storage.codegen.LockInfraPluginDeploy.services:type_name -> w17.storage.codegen.LockInfraPluginDeploy.ServicesEntry
+	31,  // 45: w17.storage.codegen.InstallPluginIntent.git:type_name -> w17.storage.codegen.PluginGitPin
+	34,  // 46: w17.storage.codegen.SetPluginVersionsIntent.plugins:type_name -> w17.storage.codegen.PluginVersion
+	31,  // 47: w17.storage.codegen.PluginVersion.git:type_name -> w17.storage.codegen.PluginGitPin
+	36,  // 48: w17.storage.codegen.PinTargetsIntent.targets:type_name -> w17.storage.codegen.PinTarget
+	148, // 49: w17.storage.codegen.ComposeBinaryIntent.files:type_name -> w17.storage.codegen.ProtoFile
+	83,  // 50: w17.storage.codegen.BootstrapLockIntent.connections:type_name -> w17.storage.codegen.LockConnection
+	16,  // 51: w17.storage.codegen.EditLockRequest.intent:type_name -> w17.storage.codegen.LockEditIntent
+	63,  // 52: w17.storage.codegen.PlaceGenerateRequest.start:type_name -> w17.storage.codegen.PlaceGenerateStart
+	66,  // 53: w17.storage.codegen.PlaceGenerateRequest.poll:type_name -> w17.storage.codegen.PlaceGeneratePoll
 	0,   // 54: w17.storage.codegen.PlaceGenerateStart.op:type_name -> w17.storage.codegen.PlacementOp
-	157, // 55: w17.storage.codegen.PlaceGenerateStart.metadata:type_name -> w17.storage.codegen.PlaceGenerateStart.MetadataEntry
-	64,  // 56: w17.storage.codegen.CodegenEnvelope.notices:type_name -> w17.storage.codegen.CodegenNotice
+	160, // 55: w17.storage.codegen.PlaceGenerateStart.metadata:type_name -> w17.storage.codegen.PlaceGenerateStart.MetadataEntry
+	65,  // 56: w17.storage.codegen.CodegenEnvelope.notices:type_name -> w17.storage.codegen.CodegenNotice
 	4,   // 57: w17.storage.codegen.CodegenNotice.kind:type_name -> w17.storage.codegen.CodegenNotice.Kind
-	67,  // 58: w17.storage.codegen.PlaceGenerateResponse.queued:type_name -> w17.storage.codegen.PlaceGenerateQueued
-	74,  // 59: w17.storage.codegen.PlaceGenerateResponse.granted:type_name -> w17.storage.codegen.PlaceGenerateGranted
-	63,  // 60: w17.storage.codegen.PlaceGenerateResponse.envelope:type_name -> w17.storage.codegen.CodegenEnvelope
+	68,  // 58: w17.storage.codegen.PlaceGenerateResponse.queued:type_name -> w17.storage.codegen.PlaceGenerateQueued
+	75,  // 59: w17.storage.codegen.PlaceGenerateResponse.granted:type_name -> w17.storage.codegen.PlaceGenerateGranted
+	64,  // 60: w17.storage.codegen.PlaceGenerateResponse.envelope:type_name -> w17.storage.codegen.CodegenEnvelope
 	5,   // 61: w17.storage.codegen.SignRequest.kind:type_name -> w17.storage.codegen.SignRequest.Kind
-	158, // 62: w17.storage.codegen.GenerateEgressClientRequest.imports:type_name -> w17.storage.codegen.GenerateEgressClientRequest.ImportsEntry
-	151, // 63: w17.storage.codegen.GenerateEgressClientResponse.files:type_name -> w17.storage.codegen.GeneratedFile
-	82,  // 64: w17.storage.codegen.LockView.connections:type_name -> w17.storage.codegen.LockConnection
-	83,  // 65: w17.storage.codegen.LockView.secrets:type_name -> w17.storage.codegen.LockSecrets
-	77,  // 66: w17.storage.codegen.LockView.replicas:type_name -> w17.storage.codegen.LockReplica
-	78,  // 67: w17.storage.codegen.LockView.grpc_clients:type_name -> w17.storage.codegen.LockGrpcClient
-	79,  // 68: w17.storage.codegen.LockView.binaries:type_name -> w17.storage.codegen.LockComposedBinary
-	80,  // 69: w17.storage.codegen.LockView.business_bundles:type_name -> w17.storage.codegen.LockBusinessBundle
-	81,  // 70: w17.storage.codegen.LockView.clients:type_name -> w17.storage.codegen.LockClientStub
-	140, // 71: w17.storage.codegen.LockView.compiler_pins:type_name -> w17.storage.codegen.DepVersions
-	20,  // 72: w17.storage.codegen.LockView.infra:type_name -> w17.storage.codegen.LockInfra
-	145, // 73: w17.storage.codegen.RenderProjectScaffoldRequest.files:type_name -> w17.storage.codegen.ProtoFile
-	84,  // 74: w17.storage.codegen.RenderProjectScaffoldRequest.connection_extensions:type_name -> w17.storage.codegen.ConnectionExtensions
-	145, // 75: w17.storage.codegen.GeneratePluginPbRequest.files:type_name -> w17.storage.codegen.ProtoFile
-	145, // 76: w17.storage.codegen.DiscoverPluginSandboxesRequest.files:type_name -> w17.storage.codegen.ProtoFile
-	91,  // 77: w17.storage.codegen.PluginSandboxes.sandboxes:type_name -> w17.storage.codegen.PluginSandbox
-	92,  // 78: w17.storage.codegen.PluginSandbox.env:type_name -> w17.storage.codegen.SandboxEnv
-	145, // 79: w17.storage.codegen.GenerateClientRequest.files:type_name -> w17.storage.codegen.ProtoFile
-	151, // 80: w17.storage.codegen.GenerateClientRequest.po_files:type_name -> w17.storage.codegen.GeneratedFile
-	145, // 81: w17.storage.codegen.VerifyRequest.files:type_name -> w17.storage.codegen.ProtoFile
-	145, // 82: w17.storage.codegen.VerifyTreeRequest.files:type_name -> w17.storage.codegen.ProtoFile
-	95,  // 83: w17.storage.codegen.VerifyTreeResult.acl:type_name -> w17.storage.codegen.VerifyResult
-	95,  // 84: w17.storage.codegen.VerifyTreeResult.eventbus:type_name -> w17.storage.codegen.VerifyResult
-	145, // 85: w17.storage.codegen.GenerateE2eRequest.files:type_name -> w17.storage.codegen.ProtoFile
-	145, // 86: w17.storage.codegen.GenerateE2eRequest.e2e_inputs:type_name -> w17.storage.codegen.ProtoFile
-	145, // 87: w17.storage.codegen.GenerateProjectMapRequest.files:type_name -> w17.storage.codegen.ProtoFile
-	145, // 88: w17.storage.codegen.GenerateProjectMapRequest.gen_files:type_name -> w17.storage.codegen.ProtoFile
-	145, // 89: w17.storage.codegen.GenerateBusinessRequest.files:type_name -> w17.storage.codegen.ProtoFile
-	102, // 90: w17.storage.codegen.GenerateBusinessRequest.bundles:type_name -> w17.storage.codegen.BusinessBundle
-	103, // 91: w17.storage.codegen.BusinessBundle.env:type_name -> w17.storage.codegen.BusinessEnv
-	145, // 92: w17.storage.codegen.GenerateAclRequest.files:type_name -> w17.storage.codegen.ProtoFile
-	145, // 93: w17.storage.codegen.GenerateMcpRequest.files:type_name -> w17.storage.codegen.ProtoFile
-	145, // 94: w17.storage.codegen.GenerateGrpcClientsRequest.files:type_name -> w17.storage.codegen.ProtoFile
-	145, // 95: w17.storage.codegen.GenerateEventbusRequest.files:type_name -> w17.storage.codegen.ProtoFile
-	145, // 96: w17.storage.codegen.GenerateProjectRequest.files:type_name -> w17.storage.codegen.ProtoFile
-	140, // 97: w17.storage.codegen.GenerateProjectRequest.dep_versions:type_name -> w17.storage.codegen.DepVersions
-	145, // 98: w17.storage.codegen.GenerateProjectRequest.gen_files:type_name -> w17.storage.codegen.ProtoFile
-	151, // 99: w17.storage.codegen.GenerateProjectRequest.existing_po:type_name -> w17.storage.codegen.GeneratedFile
-	145, // 100: w17.storage.codegen.GenerateProjectRequest.e2e_inputs:type_name -> w17.storage.codegen.ProtoFile
-	151, // 101: w17.storage.codegen.GeneratedOp.write:type_name -> w17.storage.codegen.GeneratedFile
-	111, // 102: w17.storage.codegen.GeneratedOp.sdk_requirement:type_name -> w17.storage.codegen.SdkRequirement
-	68,  // 103: w17.storage.codegen.GeneratedOp.sign:type_name -> w17.storage.codegen.SignRequest
-	151, // 104: w17.storage.codegen.GenerateCiResponse.files:type_name -> w17.storage.codegen.GeneratedFile
-	145, // 105: w17.storage.codegen.CompileIRRequest.files:type_name -> w17.storage.codegen.ProtoFile
-	144, // 106: w17.storage.codegen.CompileIRRequest.stub_targets:type_name -> w17.storage.codegen.StubTarget
-	118, // 107: w17.storage.codegen.ClassifyIRResponse.findings:type_name -> w17.storage.codegen.CompatFinding
-	134, // 108: w17.storage.codegen.PlanIRRequest.baselines:type_name -> w17.storage.codegen.PlanBaseline
-	125, // 109: w17.storage.codegen.PlanIRRequest.observed:type_name -> w17.storage.codegen.ObservedStore
-	120, // 110: w17.storage.codegen.PlanIRRequest.targets:type_name -> w17.storage.codegen.PlanTargets
-	123, // 111: w17.storage.codegen.DumpFixturesResponse.queries:type_name -> w17.storage.codegen.DumpFixtureQuery
-	129, // 112: w17.storage.codegen.ObservedStore.tables:type_name -> w17.storage.codegen.ObservedTable
-	126, // 113: w17.storage.codegen.ObservedStore.enum_types:type_name -> w17.storage.codegen.ObservedEnumType
-	133, // 114: w17.storage.codegen.ObservedTable.columns:type_name -> w17.storage.codegen.ObservedColumn
-	127, // 115: w17.storage.codegen.ObservedTable.indexes:type_name -> w17.storage.codegen.ObservedIndex
-	128, // 116: w17.storage.codegen.ObservedTable.foreign_keys:type_name -> w17.storage.codegen.ObservedForeignKey
-	159, // 117: w17.storage.codegen.ObservedTable.check_members:type_name -> w17.storage.codegen.ObservedTable.CheckMembersEntry
-	160, // 118: w17.storage.codegen.ObservedTable.check_defs:type_name -> w17.storage.codegen.ObservedTable.CheckDefsEntry
-	130, // 119: w17.storage.codegen.ObservedTable.unique_constraints:type_name -> w17.storage.codegen.ObservedUniqueConstraints
-	131, // 120: w17.storage.codegen.ObservedUniqueConstraints.items:type_name -> w17.storage.codegen.ObservedUniqueConstraint
-	136, // 121: w17.storage.codegen.PlanIRResponse.lossy:type_name -> w17.storage.codegen.LossyChange
-	121, // 122: w17.storage.codegen.PlanIRResponse.checkpoint:type_name -> w17.storage.codegen.PlanCheckpoint
-	145, // 123: w17.storage.codegen.GenerateRequest.files:type_name -> w17.storage.codegen.ProtoFile
-	144, // 124: w17.storage.codegen.GenerateRequest.stub_targets:type_name -> w17.storage.codegen.StubTarget
-	141, // 125: w17.storage.codegen.GenerateRequest.gateway_targets:type_name -> w17.storage.codegen.GatewayTarget
-	143, // 126: w17.storage.codegen.GenerateRequest.admin_targets:type_name -> w17.storage.codegen.AdminTarget
-	140, // 127: w17.storage.codegen.GenerateRequest.dep_versions:type_name -> w17.storage.codegen.DepVersions
-	139, // 128: w17.storage.codegen.GenerateRequest.replace_directives:type_name -> w17.storage.codegen.ReplaceDirectives
-	161, // 129: w17.storage.codegen.GenerateRequest.replicas:type_name -> w17.storage.codegen.GenerateRequest.ReplicasEntry
-	138, // 130: w17.storage.codegen.GenerateRequest.format_overrides:type_name -> w17.storage.codegen.FormatOverrideEntry
-	151, // 131: w17.storage.codegen.GenerateRequest.existing_po:type_name -> w17.storage.codegen.GeneratedFile
-	109, // 132: w17.storage.codegen.GenerateRequest.handler_msgids:type_name -> w17.storage.codegen.HandlerMsgids
-	142, // 133: w17.storage.codegen.GatewayTarget.absorbed_gateways:type_name -> w17.storage.codegen.AbsorbedGateway
-	103, // 134: w17.storage.codegen.GatewayTarget.absorbed_business_env:type_name -> w17.storage.codegen.BusinessEnv
-	151, // 135: w17.storage.codegen.GenerateResponse.files:type_name -> w17.storage.codegen.GeneratedFile
-	149, // 136: w17.storage.codegen.PluginCatalog.plugins:type_name -> w17.storage.codegen.CataloguePlugin
-	2,   // 137: w17.storage.codegen.CodegenError.stage:type_name -> w17.storage.codegen.Stage
-	153, // 138: w17.storage.codegen.CodegenError.diagnostics:type_name -> w17.storage.codegen.Diagnostic
-	24,  // 139: w17.storage.codegen.LockInfraPluginDeploy.ServicesEntry.value:type_name -> w17.storage.codegen.LockInfraAdopterService
-	132, // 140: w17.storage.codegen.ObservedTable.CheckMembersEntry.value:type_name -> w17.storage.codegen.CheckMemberSet
-	137, // 141: w17.storage.codegen.CodegenService.Generate:input_type -> w17.storage.codegen.GenerateRequest
-	114, // 142: w17.storage.codegen.CodegenService.CompileIR:input_type -> w17.storage.codegen.CompileIRRequest
-	112, // 143: w17.storage.codegen.CodegenService.GenerateCi:input_type -> w17.storage.codegen.GenerateCiRequest
-	107, // 144: w17.storage.codegen.CodegenService.GenerateEventbus:input_type -> w17.storage.codegen.GenerateEventbusRequest
-	106, // 145: w17.storage.codegen.CodegenService.GenerateGrpcClients:input_type -> w17.storage.codegen.GenerateGrpcClientsRequest
-	105, // 146: w17.storage.codegen.CodegenService.GenerateMcp:input_type -> w17.storage.codegen.GenerateMcpRequest
-	104, // 147: w17.storage.codegen.CodegenService.GenerateAcl:input_type -> w17.storage.codegen.GenerateAclRequest
-	101, // 148: w17.storage.codegen.CodegenService.GenerateBusiness:input_type -> w17.storage.codegen.GenerateBusinessRequest
-	100, // 149: w17.storage.codegen.CodegenService.GenerateProjectMap:input_type -> w17.storage.codegen.GenerateProjectMapRequest
-	99,  // 150: w17.storage.codegen.CodegenService.GenerateE2e:input_type -> w17.storage.codegen.GenerateE2eRequest
-	108, // 151: w17.storage.codegen.CodegenService.GenerateProject:input_type -> w17.storage.codegen.GenerateProjectRequest
-	69,  // 152: w17.storage.codegen.CodegenService.SignAclLock:input_type -> w17.storage.codegen.SignAclLockRequest
-	94,  // 153: w17.storage.codegen.CodegenService.VerifyAcl:input_type -> w17.storage.codegen.VerifyRequest
-	94,  // 154: w17.storage.codegen.CodegenService.VerifyEventbus:input_type -> w17.storage.codegen.VerifyRequest
-	96,  // 155: w17.storage.codegen.CodegenService.VerifyTree:input_type -> w17.storage.codegen.VerifyTreeRequest
-	71,  // 156: w17.storage.codegen.CodegenService.GenerateEgressClient:input_type -> w17.storage.codegen.GenerateEgressClientRequest
-	73,  // 157: w17.storage.codegen.CodegenService.VerifyEgressClient:input_type -> w17.storage.codegen.VerifyEgressClientRequest
-	98,  // 158: w17.storage.codegen.CodegenService.VerifyLock:input_type -> w17.storage.codegen.VerifyLockRequest
-	116, // 159: w17.storage.codegen.CodegenService.Classify:input_type -> w17.storage.codegen.ClassifyIRRequest
-	119, // 160: w17.storage.codegen.CodegenService.Plan:input_type -> w17.storage.codegen.PlanIRRequest
-	122, // 161: w17.storage.codegen.CodegenService.DumpFixtures:input_type -> w17.storage.codegen.DumpFixturesRequest
-	93,  // 162: w17.storage.codegen.CodegenService.GenerateClient:input_type -> w17.storage.codegen.GenerateClientRequest
-	89,  // 163: w17.storage.codegen.CodegenService.DiscoverPluginSandboxes:input_type -> w17.storage.codegen.DiscoverPluginSandboxesRequest
-	88,  // 164: w17.storage.codegen.CodegenService.GeneratePluginPb:input_type -> w17.storage.codegen.GeneratePluginPbRequest
-	86,  // 165: w17.storage.codegen.CodegenService.MergePo:input_type -> w17.storage.codegen.MergePoRequest
-	85,  // 166: w17.storage.codegen.CodegenService.RenderProjectScaffold:input_type -> w17.storage.codegen.RenderProjectScaffoldRequest
-	59,  // 167: w17.storage.codegen.CodegenService.EditLock:input_type -> w17.storage.codegen.EditLockRequest
-	75,  // 168: w17.storage.codegen.CodegenService.DescribeLock:input_type -> w17.storage.codegen.DescribeLockRequest
-	9,   // 169: w17.storage.codegen.CodegenService.InspectPluginManifest:input_type -> w17.storage.codegen.InspectPluginManifestRequest
-	12,  // 170: w17.storage.codegen.CodegenService.SignPluginRelease:input_type -> w17.storage.codegen.SignPluginReleaseRequest
-	147, // 171: w17.storage.codegen.CodegenService.ListPluginCatalog:input_type -> w17.storage.codegen.ListPluginCatalogRequest
-	150, // 172: w17.storage.codegen.CodegenService.FetchPlugin:input_type -> w17.storage.codegen.FetchPluginRequest
-	6,   // 173: w17.storage.codegen.CodegenService.Guide:input_type -> w17.storage.codegen.GuideRequest
-	7,   // 174: w17.storage.codegen.CodegenService.AdmissionStatus:input_type -> w17.storage.codegen.AdmissionStatusRequest
-	146, // 175: w17.storage.codegen.CodegenService.Generate:output_type -> w17.storage.codegen.GenerateResponse
-	115, // 176: w17.storage.codegen.CodegenService.CompileIR:output_type -> w17.storage.codegen.CompileIRResponse
-	113, // 177: w17.storage.codegen.CodegenService.GenerateCi:output_type -> w17.storage.codegen.GenerateCiResponse
-	151, // 178: w17.storage.codegen.CodegenService.GenerateEventbus:output_type -> w17.storage.codegen.GeneratedFile
-	151, // 179: w17.storage.codegen.CodegenService.GenerateGrpcClients:output_type -> w17.storage.codegen.GeneratedFile
-	151, // 180: w17.storage.codegen.CodegenService.GenerateMcp:output_type -> w17.storage.codegen.GeneratedFile
-	151, // 181: w17.storage.codegen.CodegenService.GenerateAcl:output_type -> w17.storage.codegen.GeneratedFile
-	151, // 182: w17.storage.codegen.CodegenService.GenerateBusiness:output_type -> w17.storage.codegen.GeneratedFile
-	151, // 183: w17.storage.codegen.CodegenService.GenerateProjectMap:output_type -> w17.storage.codegen.GeneratedFile
-	151, // 184: w17.storage.codegen.CodegenService.GenerateE2e:output_type -> w17.storage.codegen.GeneratedFile
-	110, // 185: w17.storage.codegen.CodegenService.GenerateProject:output_type -> w17.storage.codegen.GeneratedOp
-	70,  // 186: w17.storage.codegen.CodegenService.SignAclLock:output_type -> w17.storage.codegen.SignAclLockResponse
-	95,  // 187: w17.storage.codegen.CodegenService.VerifyAcl:output_type -> w17.storage.codegen.VerifyResult
-	95,  // 188: w17.storage.codegen.CodegenService.VerifyEventbus:output_type -> w17.storage.codegen.VerifyResult
-	97,  // 189: w17.storage.codegen.CodegenService.VerifyTree:output_type -> w17.storage.codegen.VerifyTreeResult
-	72,  // 190: w17.storage.codegen.CodegenService.GenerateEgressClient:output_type -> w17.storage.codegen.GenerateEgressClientResponse
-	95,  // 191: w17.storage.codegen.CodegenService.VerifyEgressClient:output_type -> w17.storage.codegen.VerifyResult
-	95,  // 192: w17.storage.codegen.CodegenService.VerifyLock:output_type -> w17.storage.codegen.VerifyResult
-	117, // 193: w17.storage.codegen.CodegenService.Classify:output_type -> w17.storage.codegen.ClassifyIRResponse
-	135, // 194: w17.storage.codegen.CodegenService.Plan:output_type -> w17.storage.codegen.PlanIRResponse
-	124, // 195: w17.storage.codegen.CodegenService.DumpFixtures:output_type -> w17.storage.codegen.DumpFixturesResponse
-	151, // 196: w17.storage.codegen.CodegenService.GenerateClient:output_type -> w17.storage.codegen.GeneratedFile
-	90,  // 197: w17.storage.codegen.CodegenService.DiscoverPluginSandboxes:output_type -> w17.storage.codegen.PluginSandboxes
-	151, // 198: w17.storage.codegen.CodegenService.GeneratePluginPb:output_type -> w17.storage.codegen.GeneratedFile
-	87,  // 199: w17.storage.codegen.CodegenService.MergePo:output_type -> w17.storage.codegen.MergePoResponse
-	151, // 200: w17.storage.codegen.CodegenService.RenderProjectScaffold:output_type -> w17.storage.codegen.GeneratedFile
-	60,  // 201: w17.storage.codegen.CodegenService.EditLock:output_type -> w17.storage.codegen.EditLockResponse
-	76,  // 202: w17.storage.codegen.CodegenService.DescribeLock:output_type -> w17.storage.codegen.LockView
-	11,  // 203: w17.storage.codegen.CodegenService.InspectPluginManifest:output_type -> w17.storage.codegen.InspectPluginManifestResponse
-	13,  // 204: w17.storage.codegen.CodegenService.SignPluginRelease:output_type -> w17.storage.codegen.SignPluginReleaseResponse
-	148, // 205: w17.storage.codegen.CodegenService.ListPluginCatalog:output_type -> w17.storage.codegen.PluginCatalog
-	151, // 206: w17.storage.codegen.CodegenService.FetchPlugin:output_type -> w17.storage.codegen.GeneratedFile
-	151, // 207: w17.storage.codegen.CodegenService.Guide:output_type -> w17.storage.codegen.GeneratedFile
-	8,   // 208: w17.storage.codegen.CodegenService.AdmissionStatus:output_type -> w17.storage.codegen.AdmissionStatusResponse
-	175, // [175:209] is the sub-list for method output_type
-	141, // [141:175] is the sub-list for method input_type
-	141, // [141:141] is the sub-list for extension type_name
-	141, // [141:141] is the sub-list for extension extendee
-	0,   // [0:141] is the sub-list for field type_name
+	161, // 62: w17.storage.codegen.GenerateEgressClientRequest.imports:type_name -> w17.storage.codegen.GenerateEgressClientRequest.ImportsEntry
+	154, // 63: w17.storage.codegen.GenerateEgressClientResponse.files:type_name -> w17.storage.codegen.GeneratedFile
+	83,  // 64: w17.storage.codegen.LockView.connections:type_name -> w17.storage.codegen.LockConnection
+	84,  // 65: w17.storage.codegen.LockView.secrets:type_name -> w17.storage.codegen.LockSecrets
+	78,  // 66: w17.storage.codegen.LockView.replicas:type_name -> w17.storage.codegen.LockReplica
+	79,  // 67: w17.storage.codegen.LockView.grpc_clients:type_name -> w17.storage.codegen.LockGrpcClient
+	80,  // 68: w17.storage.codegen.LockView.binaries:type_name -> w17.storage.codegen.LockComposedBinary
+	81,  // 69: w17.storage.codegen.LockView.business_bundles:type_name -> w17.storage.codegen.LockBusinessBundle
+	82,  // 70: w17.storage.codegen.LockView.clients:type_name -> w17.storage.codegen.LockClientStub
+	143, // 71: w17.storage.codegen.LockView.compiler_pins:type_name -> w17.storage.codegen.DepVersions
+	21,  // 72: w17.storage.codegen.LockView.infra:type_name -> w17.storage.codegen.LockInfra
+	148, // 73: w17.storage.codegen.RenderProjectScaffoldRequest.files:type_name -> w17.storage.codegen.ProtoFile
+	85,  // 74: w17.storage.codegen.RenderProjectScaffoldRequest.connection_extensions:type_name -> w17.storage.codegen.ConnectionExtensions
+	148, // 75: w17.storage.codegen.GeneratePluginPbRequest.files:type_name -> w17.storage.codegen.ProtoFile
+	148, // 76: w17.storage.codegen.DiscoverPluginSandboxesRequest.files:type_name -> w17.storage.codegen.ProtoFile
+	92,  // 77: w17.storage.codegen.PluginSandboxes.sandboxes:type_name -> w17.storage.codegen.PluginSandbox
+	93,  // 78: w17.storage.codegen.PluginSandbox.env:type_name -> w17.storage.codegen.SandboxEnv
+	148, // 79: w17.storage.codegen.GenerateClientRequest.files:type_name -> w17.storage.codegen.ProtoFile
+	154, // 80: w17.storage.codegen.GenerateClientRequest.po_files:type_name -> w17.storage.codegen.GeneratedFile
+	148, // 81: w17.storage.codegen.VerifyRequest.files:type_name -> w17.storage.codegen.ProtoFile
+	148, // 82: w17.storage.codegen.VerifyTreeRequest.files:type_name -> w17.storage.codegen.ProtoFile
+	96,  // 83: w17.storage.codegen.VerifyTreeResult.acl:type_name -> w17.storage.codegen.VerifyResult
+	96,  // 84: w17.storage.codegen.VerifyTreeResult.eventbus:type_name -> w17.storage.codegen.VerifyResult
+	148, // 85: w17.storage.codegen.GenerateE2eRequest.files:type_name -> w17.storage.codegen.ProtoFile
+	148, // 86: w17.storage.codegen.GenerateE2eRequest.e2e_inputs:type_name -> w17.storage.codegen.ProtoFile
+	148, // 87: w17.storage.codegen.GenerateProjectMapRequest.files:type_name -> w17.storage.codegen.ProtoFile
+	148, // 88: w17.storage.codegen.GenerateProjectMapRequest.gen_files:type_name -> w17.storage.codegen.ProtoFile
+	148, // 89: w17.storage.codegen.GenerateBusinessRequest.files:type_name -> w17.storage.codegen.ProtoFile
+	103, // 90: w17.storage.codegen.GenerateBusinessRequest.bundles:type_name -> w17.storage.codegen.BusinessBundle
+	104, // 91: w17.storage.codegen.BusinessBundle.env:type_name -> w17.storage.codegen.BusinessEnv
+	148, // 92: w17.storage.codegen.GenerateAclRequest.files:type_name -> w17.storage.codegen.ProtoFile
+	148, // 93: w17.storage.codegen.GenerateMcpRequest.files:type_name -> w17.storage.codegen.ProtoFile
+	148, // 94: w17.storage.codegen.GenerateGrpcClientsRequest.files:type_name -> w17.storage.codegen.ProtoFile
+	148, // 95: w17.storage.codegen.GenerateEventbusRequest.files:type_name -> w17.storage.codegen.ProtoFile
+	148, // 96: w17.storage.codegen.GenerateProjectRequest.files:type_name -> w17.storage.codegen.ProtoFile
+	143, // 97: w17.storage.codegen.GenerateProjectRequest.dep_versions:type_name -> w17.storage.codegen.DepVersions
+	148, // 98: w17.storage.codegen.GenerateProjectRequest.gen_files:type_name -> w17.storage.codegen.ProtoFile
+	154, // 99: w17.storage.codegen.GenerateProjectRequest.existing_po:type_name -> w17.storage.codegen.GeneratedFile
+	148, // 100: w17.storage.codegen.GenerateProjectRequest.e2e_inputs:type_name -> w17.storage.codegen.ProtoFile
+	154, // 101: w17.storage.codegen.GeneratedOp.write:type_name -> w17.storage.codegen.GeneratedFile
+	114, // 102: w17.storage.codegen.GeneratedOp.sdk_requirement:type_name -> w17.storage.codegen.SdkRequirement
+	69,  // 103: w17.storage.codegen.GeneratedOp.sign:type_name -> w17.storage.codegen.SignRequest
+	112, // 104: w17.storage.codegen.GeneratedOp.catalog_mode:type_name -> w17.storage.codegen.CatalogMode
+	6,   // 105: w17.storage.codegen.CatalogBake.shape:type_name -> w17.storage.codegen.CatalogBake.Shape
+	154, // 106: w17.storage.codegen.GenerateCiResponse.files:type_name -> w17.storage.codegen.GeneratedFile
+	148, // 107: w17.storage.codegen.CompileIRRequest.files:type_name -> w17.storage.codegen.ProtoFile
+	147, // 108: w17.storage.codegen.CompileIRRequest.stub_targets:type_name -> w17.storage.codegen.StubTarget
+	121, // 109: w17.storage.codegen.ClassifyIRResponse.findings:type_name -> w17.storage.codegen.CompatFinding
+	137, // 110: w17.storage.codegen.PlanIRRequest.baselines:type_name -> w17.storage.codegen.PlanBaseline
+	128, // 111: w17.storage.codegen.PlanIRRequest.observed:type_name -> w17.storage.codegen.ObservedStore
+	123, // 112: w17.storage.codegen.PlanIRRequest.targets:type_name -> w17.storage.codegen.PlanTargets
+	126, // 113: w17.storage.codegen.DumpFixturesResponse.queries:type_name -> w17.storage.codegen.DumpFixtureQuery
+	132, // 114: w17.storage.codegen.ObservedStore.tables:type_name -> w17.storage.codegen.ObservedTable
+	129, // 115: w17.storage.codegen.ObservedStore.enum_types:type_name -> w17.storage.codegen.ObservedEnumType
+	136, // 116: w17.storage.codegen.ObservedTable.columns:type_name -> w17.storage.codegen.ObservedColumn
+	130, // 117: w17.storage.codegen.ObservedTable.indexes:type_name -> w17.storage.codegen.ObservedIndex
+	131, // 118: w17.storage.codegen.ObservedTable.foreign_keys:type_name -> w17.storage.codegen.ObservedForeignKey
+	162, // 119: w17.storage.codegen.ObservedTable.check_members:type_name -> w17.storage.codegen.ObservedTable.CheckMembersEntry
+	163, // 120: w17.storage.codegen.ObservedTable.check_defs:type_name -> w17.storage.codegen.ObservedTable.CheckDefsEntry
+	133, // 121: w17.storage.codegen.ObservedTable.unique_constraints:type_name -> w17.storage.codegen.ObservedUniqueConstraints
+	134, // 122: w17.storage.codegen.ObservedUniqueConstraints.items:type_name -> w17.storage.codegen.ObservedUniqueConstraint
+	139, // 123: w17.storage.codegen.PlanIRResponse.lossy:type_name -> w17.storage.codegen.LossyChange
+	124, // 124: w17.storage.codegen.PlanIRResponse.checkpoint:type_name -> w17.storage.codegen.PlanCheckpoint
+	148, // 125: w17.storage.codegen.GenerateRequest.files:type_name -> w17.storage.codegen.ProtoFile
+	147, // 126: w17.storage.codegen.GenerateRequest.stub_targets:type_name -> w17.storage.codegen.StubTarget
+	144, // 127: w17.storage.codegen.GenerateRequest.gateway_targets:type_name -> w17.storage.codegen.GatewayTarget
+	146, // 128: w17.storage.codegen.GenerateRequest.admin_targets:type_name -> w17.storage.codegen.AdminTarget
+	143, // 129: w17.storage.codegen.GenerateRequest.dep_versions:type_name -> w17.storage.codegen.DepVersions
+	142, // 130: w17.storage.codegen.GenerateRequest.replace_directives:type_name -> w17.storage.codegen.ReplaceDirectives
+	164, // 131: w17.storage.codegen.GenerateRequest.replicas:type_name -> w17.storage.codegen.GenerateRequest.ReplicasEntry
+	141, // 132: w17.storage.codegen.GenerateRequest.format_overrides:type_name -> w17.storage.codegen.FormatOverrideEntry
+	154, // 133: w17.storage.codegen.GenerateRequest.existing_po:type_name -> w17.storage.codegen.GeneratedFile
+	110, // 134: w17.storage.codegen.GenerateRequest.handler_msgids:type_name -> w17.storage.codegen.HandlerMsgids
+	145, // 135: w17.storage.codegen.GatewayTarget.absorbed_gateways:type_name -> w17.storage.codegen.AbsorbedGateway
+	104, // 136: w17.storage.codegen.GatewayTarget.absorbed_business_env:type_name -> w17.storage.codegen.BusinessEnv
+	154, // 137: w17.storage.codegen.GenerateResponse.files:type_name -> w17.storage.codegen.GeneratedFile
+	152, // 138: w17.storage.codegen.PluginCatalog.plugins:type_name -> w17.storage.codegen.CataloguePlugin
+	113, // 139: w17.storage.codegen.GeneratedFile.catalog_bake:type_name -> w17.storage.codegen.CatalogBake
+	112, // 140: w17.storage.codegen.GeneratedFile.catalog_mode:type_name -> w17.storage.codegen.CatalogMode
+	2,   // 141: w17.storage.codegen.CodegenError.stage:type_name -> w17.storage.codegen.Stage
+	156, // 142: w17.storage.codegen.CodegenError.diagnostics:type_name -> w17.storage.codegen.Diagnostic
+	25,  // 143: w17.storage.codegen.LockInfraPluginDeploy.ServicesEntry.value:type_name -> w17.storage.codegen.LockInfraAdopterService
+	135, // 144: w17.storage.codegen.ObservedTable.CheckMembersEntry.value:type_name -> w17.storage.codegen.CheckMemberSet
+	140, // 145: w17.storage.codegen.CodegenService.Generate:input_type -> w17.storage.codegen.GenerateRequest
+	117, // 146: w17.storage.codegen.CodegenService.CompileIR:input_type -> w17.storage.codegen.CompileIRRequest
+	115, // 147: w17.storage.codegen.CodegenService.GenerateCi:input_type -> w17.storage.codegen.GenerateCiRequest
+	108, // 148: w17.storage.codegen.CodegenService.GenerateEventbus:input_type -> w17.storage.codegen.GenerateEventbusRequest
+	107, // 149: w17.storage.codegen.CodegenService.GenerateGrpcClients:input_type -> w17.storage.codegen.GenerateGrpcClientsRequest
+	106, // 150: w17.storage.codegen.CodegenService.GenerateMcp:input_type -> w17.storage.codegen.GenerateMcpRequest
+	105, // 151: w17.storage.codegen.CodegenService.GenerateAcl:input_type -> w17.storage.codegen.GenerateAclRequest
+	102, // 152: w17.storage.codegen.CodegenService.GenerateBusiness:input_type -> w17.storage.codegen.GenerateBusinessRequest
+	101, // 153: w17.storage.codegen.CodegenService.GenerateProjectMap:input_type -> w17.storage.codegen.GenerateProjectMapRequest
+	100, // 154: w17.storage.codegen.CodegenService.GenerateE2e:input_type -> w17.storage.codegen.GenerateE2eRequest
+	109, // 155: w17.storage.codegen.CodegenService.GenerateProject:input_type -> w17.storage.codegen.GenerateProjectRequest
+	70,  // 156: w17.storage.codegen.CodegenService.SignAclLock:input_type -> w17.storage.codegen.SignAclLockRequest
+	95,  // 157: w17.storage.codegen.CodegenService.VerifyAcl:input_type -> w17.storage.codegen.VerifyRequest
+	95,  // 158: w17.storage.codegen.CodegenService.VerifyEventbus:input_type -> w17.storage.codegen.VerifyRequest
+	97,  // 159: w17.storage.codegen.CodegenService.VerifyTree:input_type -> w17.storage.codegen.VerifyTreeRequest
+	72,  // 160: w17.storage.codegen.CodegenService.GenerateEgressClient:input_type -> w17.storage.codegen.GenerateEgressClientRequest
+	74,  // 161: w17.storage.codegen.CodegenService.VerifyEgressClient:input_type -> w17.storage.codegen.VerifyEgressClientRequest
+	99,  // 162: w17.storage.codegen.CodegenService.VerifyLock:input_type -> w17.storage.codegen.VerifyLockRequest
+	119, // 163: w17.storage.codegen.CodegenService.Classify:input_type -> w17.storage.codegen.ClassifyIRRequest
+	122, // 164: w17.storage.codegen.CodegenService.Plan:input_type -> w17.storage.codegen.PlanIRRequest
+	125, // 165: w17.storage.codegen.CodegenService.DumpFixtures:input_type -> w17.storage.codegen.DumpFixturesRequest
+	94,  // 166: w17.storage.codegen.CodegenService.GenerateClient:input_type -> w17.storage.codegen.GenerateClientRequest
+	90,  // 167: w17.storage.codegen.CodegenService.DiscoverPluginSandboxes:input_type -> w17.storage.codegen.DiscoverPluginSandboxesRequest
+	89,  // 168: w17.storage.codegen.CodegenService.GeneratePluginPb:input_type -> w17.storage.codegen.GeneratePluginPbRequest
+	87,  // 169: w17.storage.codegen.CodegenService.MergePo:input_type -> w17.storage.codegen.MergePoRequest
+	86,  // 170: w17.storage.codegen.CodegenService.RenderProjectScaffold:input_type -> w17.storage.codegen.RenderProjectScaffoldRequest
+	60,  // 171: w17.storage.codegen.CodegenService.EditLock:input_type -> w17.storage.codegen.EditLockRequest
+	76,  // 172: w17.storage.codegen.CodegenService.DescribeLock:input_type -> w17.storage.codegen.DescribeLockRequest
+	10,  // 173: w17.storage.codegen.CodegenService.InspectPluginManifest:input_type -> w17.storage.codegen.InspectPluginManifestRequest
+	13,  // 174: w17.storage.codegen.CodegenService.SignPluginRelease:input_type -> w17.storage.codegen.SignPluginReleaseRequest
+	150, // 175: w17.storage.codegen.CodegenService.ListPluginCatalog:input_type -> w17.storage.codegen.ListPluginCatalogRequest
+	153, // 176: w17.storage.codegen.CodegenService.FetchPlugin:input_type -> w17.storage.codegen.FetchPluginRequest
+	7,   // 177: w17.storage.codegen.CodegenService.Guide:input_type -> w17.storage.codegen.GuideRequest
+	8,   // 178: w17.storage.codegen.CodegenService.AdmissionStatus:input_type -> w17.storage.codegen.AdmissionStatusRequest
+	149, // 179: w17.storage.codegen.CodegenService.Generate:output_type -> w17.storage.codegen.GenerateResponse
+	118, // 180: w17.storage.codegen.CodegenService.CompileIR:output_type -> w17.storage.codegen.CompileIRResponse
+	116, // 181: w17.storage.codegen.CodegenService.GenerateCi:output_type -> w17.storage.codegen.GenerateCiResponse
+	154, // 182: w17.storage.codegen.CodegenService.GenerateEventbus:output_type -> w17.storage.codegen.GeneratedFile
+	154, // 183: w17.storage.codegen.CodegenService.GenerateGrpcClients:output_type -> w17.storage.codegen.GeneratedFile
+	154, // 184: w17.storage.codegen.CodegenService.GenerateMcp:output_type -> w17.storage.codegen.GeneratedFile
+	154, // 185: w17.storage.codegen.CodegenService.GenerateAcl:output_type -> w17.storage.codegen.GeneratedFile
+	154, // 186: w17.storage.codegen.CodegenService.GenerateBusiness:output_type -> w17.storage.codegen.GeneratedFile
+	154, // 187: w17.storage.codegen.CodegenService.GenerateProjectMap:output_type -> w17.storage.codegen.GeneratedFile
+	154, // 188: w17.storage.codegen.CodegenService.GenerateE2e:output_type -> w17.storage.codegen.GeneratedFile
+	111, // 189: w17.storage.codegen.CodegenService.GenerateProject:output_type -> w17.storage.codegen.GeneratedOp
+	71,  // 190: w17.storage.codegen.CodegenService.SignAclLock:output_type -> w17.storage.codegen.SignAclLockResponse
+	96,  // 191: w17.storage.codegen.CodegenService.VerifyAcl:output_type -> w17.storage.codegen.VerifyResult
+	96,  // 192: w17.storage.codegen.CodegenService.VerifyEventbus:output_type -> w17.storage.codegen.VerifyResult
+	98,  // 193: w17.storage.codegen.CodegenService.VerifyTree:output_type -> w17.storage.codegen.VerifyTreeResult
+	73,  // 194: w17.storage.codegen.CodegenService.GenerateEgressClient:output_type -> w17.storage.codegen.GenerateEgressClientResponse
+	96,  // 195: w17.storage.codegen.CodegenService.VerifyEgressClient:output_type -> w17.storage.codegen.VerifyResult
+	96,  // 196: w17.storage.codegen.CodegenService.VerifyLock:output_type -> w17.storage.codegen.VerifyResult
+	120, // 197: w17.storage.codegen.CodegenService.Classify:output_type -> w17.storage.codegen.ClassifyIRResponse
+	138, // 198: w17.storage.codegen.CodegenService.Plan:output_type -> w17.storage.codegen.PlanIRResponse
+	127, // 199: w17.storage.codegen.CodegenService.DumpFixtures:output_type -> w17.storage.codegen.DumpFixturesResponse
+	154, // 200: w17.storage.codegen.CodegenService.GenerateClient:output_type -> w17.storage.codegen.GeneratedFile
+	91,  // 201: w17.storage.codegen.CodegenService.DiscoverPluginSandboxes:output_type -> w17.storage.codegen.PluginSandboxes
+	154, // 202: w17.storage.codegen.CodegenService.GeneratePluginPb:output_type -> w17.storage.codegen.GeneratedFile
+	88,  // 203: w17.storage.codegen.CodegenService.MergePo:output_type -> w17.storage.codegen.MergePoResponse
+	154, // 204: w17.storage.codegen.CodegenService.RenderProjectScaffold:output_type -> w17.storage.codegen.GeneratedFile
+	61,  // 205: w17.storage.codegen.CodegenService.EditLock:output_type -> w17.storage.codegen.EditLockResponse
+	77,  // 206: w17.storage.codegen.CodegenService.DescribeLock:output_type -> w17.storage.codegen.LockView
+	12,  // 207: w17.storage.codegen.CodegenService.InspectPluginManifest:output_type -> w17.storage.codegen.InspectPluginManifestResponse
+	14,  // 208: w17.storage.codegen.CodegenService.SignPluginRelease:output_type -> w17.storage.codegen.SignPluginReleaseResponse
+	151, // 209: w17.storage.codegen.CodegenService.ListPluginCatalog:output_type -> w17.storage.codegen.PluginCatalog
+	154, // 210: w17.storage.codegen.CodegenService.FetchPlugin:output_type -> w17.storage.codegen.GeneratedFile
+	154, // 211: w17.storage.codegen.CodegenService.Guide:output_type -> w17.storage.codegen.GeneratedFile
+	9,   // 212: w17.storage.codegen.CodegenService.AdmissionStatus:output_type -> w17.storage.codegen.AdmissionStatusResponse
+	179, // [179:213] is the sub-list for method output_type
+	145, // [145:179] is the sub-list for method input_type
+	145, // [145:145] is the sub-list for extension type_name
+	145, // [145:145] is the sub-list for extension extendee
+	0,   // [0:145] is the sub-list for field type_name
 }
 
 func init() { file_w17compiler_codegen_proto_init() }
@@ -14498,15 +14835,16 @@ func file_w17compiler_codegen_proto_init() {
 		(*GeneratedOp_Warning)(nil),
 		(*GeneratedOp_SdkRequirement)(nil),
 		(*GeneratedOp_Sign)(nil),
+		(*GeneratedOp_CatalogMode)(nil),
 	}
-	file_w17compiler_codegen_proto_msgTypes[127].OneofWrappers = []any{}
+	file_w17compiler_codegen_proto_msgTypes[129].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_w17compiler_codegen_proto_rawDesc), len(file_w17compiler_codegen_proto_rawDesc)),
-			NumEnums:      6,
-			NumMessages:   156,
+			NumEnums:      7,
+			NumMessages:   158,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
