@@ -85,7 +85,9 @@ later.
 
 **Configuration.** Each key's variable is `<ENV_PREFIX>_<NAME>` unless the manifest names one;
 a secret resolves through the environment, then the age-encrypted file, then the plain file
-(`W17_SECRETS_MODE`).
+(`W17_SECRETS_MODE`). The age file and `W17_SECRETS_MODE=age` are deprecated since w17 0.3
+(the console is the only source of secret values) and log a warning once at boot; 0.4 removes
+them.
 
 **Guarantees.**
 

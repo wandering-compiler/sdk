@@ -12,8 +12,9 @@ import (
 // GenerateAgeKey mints a fresh X25519 age keypair. identity is the
 // private key ("AGE-SECRET-KEY-1…", kept secret, never committed);
 // recipient is the public key ("age1…", committed to the lock + used
-// to encrypt). Tooling (`w17ctl secrets init`) writes identity to a
-// gitignored key file and records recipient in the lock.
+// to encrypt). `w17ctl secrets pull --seal-to` seals a console read to
+// such a recipient. (`w17ctl secrets init`, which recorded one in the lock
+// for `.secrets.age`, is refused since w17 0.3 — see [AgeDeprecation].)
 func GenerateAgeKey() (identity, recipient string, err error) {
 	id, err := age.GenerateX25519Identity()
 	if err != nil {

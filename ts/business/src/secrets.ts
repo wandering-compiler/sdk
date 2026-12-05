@@ -17,12 +17,33 @@
  *
  * The age file is the binary age format filippo.io/age reads (`age.Decrypt`,
  * X25519 identities); `age-encryption` (by the same author) implements it.
+ *
+ * The age path (`.secrets.age`, `W17_SECRETS_MODE=age`) is deprecated since
+ * w17 0.3 — the console is the only source of secret values — and logs
+ * {@link AGE_DEPRECATION} once per process; w17 0.4 removes it.
  */
 
 import { readFileSync, statSync } from "node:fs";
 import { inspect } from "node:util";
 
+import { logger } from "./observability.js";
+
 export const REDACTED = "***";
+
+export const AGE_DEPRECATION =
+  "secrets: .secrets.age and W17_SECRETS_MODE=age (the age secrets path) are deprecated " +
+  "and are no longer read from w17 0.4 — set the values on the console " +
+  "(`w17ctl secrets set --env <env> <service> KEY`); the deploy's `w17ctl secrets fetch` " +
+  "hands them to this process as environment variables";
+
+let ageWarned = false;
+
+/** Logs {@link AGE_DEPRECATION} once per process (boot can build more than one resolver). */
+function warnAgeDeprecated(): void {
+  if (ageWarned) return;
+  ageWarned = true;
+  logger.warn(AGE_DEPRECATION);
+}
 
 export class SecretsError extends Error {
   override name = "SecretsError";
@@ -160,6 +181,9 @@ export async function newResolver(environ: Env = process.env): Promise<Resolver>
   const ageFile = envOr("W17_SECRETS_AGE_FILE", ".secrets.age");
   const ageKey = env.W17_SECRETS_AGE_KEY || env.SOPS_AGE_KEY || "";
   const ageKeyFile = env.W17_SECRETS_AGE_KEY_FILE || env.SOPS_AGE_KEY_FILE || "";
+  // Deprecated since 0.3, gone in 0.4: said before anything can fail, so a
+  // strict boot that refuses still names the replacement.
+  if (mode === "age" || (mode === "auto" && isFile(ageFile))) warnAgeDeprecated();
 
   let keyData = "";
   let haveKey = false;

@@ -13,6 +13,10 @@
 //! only), `age` (strict: a key is required, the age file must decrypt). A
 //! corrupt or undecryptable age file, or `age` with no key, fails the boot
 //! rather than resolving every secret to empty.
+//!
+//! The age path (`.secrets.age`, `W17_SECRETS_MODE=age`) is deprecated since
+//! w17 0.3 — the console is the only source of secret values — and logs
+//! [`AGE_DEPRECATION`] once per process; w17 0.4 removes it.
 
 use std::{collections::HashMap, fmt, io::Read as _, path::Path, str::FromStr as _};
 
@@ -144,6 +148,20 @@ fn is_file(p: &str) -> bool {
     !p.is_empty() && Path::new(p).is_file()
 }
 
+/// The warning a process logs, once, when it reads `.secrets.age` or runs
+/// with `W17_SECRETS_MODE=age`.
+pub const AGE_DEPRECATION: &str = "secrets: .secrets.age and W17_SECRETS_MODE=age (the age secrets path) are deprecated \
+and are no longer read from w17 0.4 — set the values on the console \
+(`w17ctl secrets set --env <env> <service> KEY`); the deploy's `w17ctl secrets fetch` \
+hands them to this process as environment variables";
+
+static AGE_WARNED: std::sync::Once = std::sync::Once::new();
+
+/// Whether this resolver's inputs take the deprecated age path.
+pub(crate) fn takes_age_path(mode: &str, age_file: &str) -> bool {
+    mode == "age" || (mode == "auto" && is_file(age_file))
+}
+
 /// The resolver for `env`, per `W17_SECRETS_MODE`.
 pub fn new_resolver(env: &Env) -> Result<Resolver, String> {
     let get = |k: &str| env.get(k).cloned().unwrap_or_default();
@@ -157,6 +175,11 @@ pub fn new_resolver(env: &Env) -> Result<Resolver, String> {
         .unwrap_or_else(|| "auto".into());
     let secrets_file = or("W17_SECRETS_FILE", ".secrets");
     let age_file = or("W17_SECRETS_AGE_FILE", ".secrets.age");
+    // Deprecated since 0.3, gone in 0.4: said before anything can fail, so a
+    // strict boot that refuses still names the replacement.
+    if takes_age_path(&mode, &age_file) {
+        AGE_WARNED.call_once(|| crate::observability::warn(AGE_DEPRECATION));
+    }
     let age_key = Some(get("W17_SECRETS_AGE_KEY"))
         .filter(|v| !v.is_empty())
         .unwrap_or_else(|| get("SOPS_AGE_KEY"));

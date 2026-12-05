@@ -259,3 +259,29 @@ def test_int_out_of_int64_range_is_refused_like_go_atoi(chdir_tmp, raw):
         Config.load(KEYS, {"N_LIMIT": raw})
     assert Config.load(KEYS, {"N_LIMIT": "9223372036854775807"}).int("limit") == 2**63 - 1
     assert Config.load(KEYS, {"N_LIMIT": "-9223372036854775808"}).int("limit") == -(2**63)
+
+
+def test_age_path_warns_deprecation_once(chdir_tmp, caplog, monkeypatch):
+    # The age path is deprecated in w17 0.3: a present .secrets.age is still
+    # read but warns, once per process, naming the console flow; a project
+    # that never used age hears nothing.
+    monkeypatch.setattr(secrets, "_age_warned", False)
+    caplog.set_level("WARNING", logger="w17_business")
+    secrets.new_resolver({})
+    assert not caplog.records
+    key = _age(chdir_tmp, "A=age\n")
+    secrets.new_resolver({"W17_SECRETS_MODE": "plain", "W17_SECRETS_AGE_KEY": key})
+    assert not caplog.records
+    assert secrets.new_resolver({"W17_SECRETS_AGE_KEY": key}).get("A") == "age"
+    secrets.new_resolver({"W17_SECRETS_AGE_KEY": key})
+    assert [r.getMessage() for r in caplog.records] == [secrets.AGE_DEPRECATION]
+    assert "w17ctl secrets set" in secrets.AGE_DEPRECATION
+    assert "w17ctl secrets fetch" in secrets.AGE_DEPRECATION
+
+
+def test_strict_age_mode_warns_before_it_refuses(chdir_tmp, caplog, monkeypatch):
+    monkeypatch.setattr(secrets, "_age_warned", False)
+    caplog.set_level("WARNING", logger="w17_business")
+    with pytest.raises(secrets.SecretsError, match="mode=age but no age key"):
+        secrets.new_resolver({"W17_SECRETS_MODE": "age"})
+    assert [r.getMessage() for r in caplog.records] == [secrets.AGE_DEPRECATION]

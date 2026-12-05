@@ -578,6 +578,12 @@ nonce from an HMAC of the plaintext, truncated to 96 bits. Stored form: `w17c.<v
 
 Precedence: environment, then age file, then plain file.
 
+Deprecated since w17 0.3, removed in 0.4: the age file and `W17_SECRETS_MODE=age`. The console
+is the only source of secret values (`w17ctl secrets set`; the deploy's `w17ctl secrets fetch`
+hands them to the process as environment variables). A process that finds an age file (mode
+`auto`) or runs in mode `age` logs `secret.AgeDeprecation` once, before anything can fail, and
+otherwise behaves as before.
+
 **Guarantees.**
 
 | ID | Guarantee | Test |
@@ -591,6 +597,7 @@ Precedence: environment, then age file, then plain file.
 | D17.7 | `sopsenv` MUST be byte-compatible with the sops dotenv format, bind each value to its key name as associated data, and verify the whole-file MAC before returning values. | `TestRoundTrip`, `TestDecrypt_RefusesTampering` |
 | D17.8 | `Rekey` MUST refuse a tampered file and open the result for the new key only. | `TestRekey_KeepsValuesOpensForTheNewKeyOnly` |
 | D17.9 | `Reveal`, `IsZero` and the unmarshalling methods MUST return the held value regardless of how it is stored. | `TestPointerRepresentationKeepsSemantics` |
+| D17.10 | An age file found in mode `auto`, or mode `age`, MUST log the deprecation (naming `w17ctl secrets set` / `secrets fetch`) once per process, before a construction-time failure; a process that takes no age path MUST log nothing. | `TestResolver_AgePathWarnsDeprecation`, `TestAgeDeprecation_OnceAndNamesTheConsole` |
 | D17.10 | The plain and age file sources MUST parse every line of the file whatever its length: a value longer than a line buffer neither ends the parse nor makes the keys after it resolve as absent. | `TestParseDotenv_ALongLineDoesNotDropTheKeysAfterIt` |
 | D17.11 | `secret.Seal` MUST produce randomised base64 ciphertext to one age X25519 recipient that carries no part of the credential; `OpenSealed` MUST open it with the recipient's identity (a key file's content, comments and several identities included) and refuse another identity, an altered or non-base64 value, and a plaintext over 64 KiB. `CheckRecipient` refuses anything but an `age1…` recipient, so a configured recipient fails the boot rather than the first seal. | `TestSealOpen`, `TestOpenSealed_RefusesAValueOverTheCap`, `TestCheckRecipient` |
 | D17.12 | `secretseal.Seal` MUST bind each value to its address — the grant id, the service and the key, with a version prefix, as the HPKE info — so it opens only with the grant's private key for the same address; every failure to open (wrong key, another address or grant, a tampered ciphertext) is the one `ErrOpen`. Two seals of one value differ, and a malformed public key is refused. | `TestSeal_OpensOnlyWithTheGrantAndTheAddress`, `TestSeal_IsRandomized`, `TestSeal_RefusesABadPublicKey` |
