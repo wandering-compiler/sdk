@@ -661,8 +661,8 @@ message Field {
   // The required carrier is per-VARIANT, and the pairing is enforced
   // at IR build time (either mismatch is a hard diag):
   //
-  //   ACL_PERMISSIONS     — string carrier (CHECK over value NAMES)
-  //   ACL_PERMISSION_IDS  — int32 / int64 carrier (CHECK over numbers)
+  //   AUTO_CHOICES_ACL_PERMISSIONS     — string carrier (CHECK over value NAMES)
+  //   AUTO_CHOICES_ACL_PERMISSION_IDS  — int32 / int64 carrier (CHECK over numbers)
   AutoChoices auto_choices = 31;
 
   // Locale-aware display format for this field's value — a template
@@ -747,6 +747,12 @@ message Field {
 // non-breaking; renaming or renumbering breaks every existing
 // project that consumes that lock.
 enum AutoChoices {
+  // Prefixed values since 0.3 (an unprefixed value name is scoped to the
+  // whole package and blocks that name for every future enum). The old
+  // spellings stay as aliases, so an existing .proto keeps compiling;
+  // codegen warns on them in 0.3 and 0.4 refuses them.
+  option allow_alias = true;
+
   AUTO_CHOICES_UNSPECIFIED = 0;
 
   // Choices = every permission value-name allocated in the
@@ -754,7 +760,7 @@ enum AutoChoices {
   // `AclPermission` enum's value names). Source of truth is
   // the per-domain ACL cascade + monotonic allocator. Carrier must be
   // STRING. Empty lock → CHECK (false) + diag.Warn.
-  ACL_PERMISSIONS = 1;
+  AUTO_CHOICES_ACL_PERMISSIONS = 1;
 
   // Choices = every permission NUMERIC ID allocated in the
   // activating domain's `acl.lock.proto` enum (the
@@ -765,6 +771,10 @@ enum AutoChoices {
   // dialect) for repeated carriers. Pre-launch the only
   // consumer is `Role.permission_ids` in the auth plugin
   // (replaces the dropped Permission + RolePermission tables).
+  AUTO_CHOICES_ACL_PERMISSION_IDS = 2;
+
+  // The spellings before 0.3.
+  ACL_PERMISSIONS = 1;
   ACL_PERMISSION_IDS = 2;
 }
 
@@ -968,6 +978,11 @@ message Upload {
   // Range, Cache-Control, signed URLs — so a generated file is fetched by a
   // plain link.
   enum Writer {
+    // Prefixed values since 0.3; the old spellings GATEWAY and BUSINESS
+    // stay as aliases (codegen warns on them; 0.4 refuses them).
+    option allow_alias = true;
+    WRITER_GATEWAY = 0;
+    WRITER_BUSINESS = 1;
     GATEWAY = 0;
     BUSINESS = 1;
   }
@@ -1072,7 +1087,7 @@ enum Type {
   // is READ-ONLY on purpose: the gateway derives keys and is the
   // connection's only writer, so a second writer would be a second key
   // layout. A file the business tier MAKES goes on a connection of its
-  // own, declared by `upload.writer: BUSINESS` (see Upload.Writer).
+  // own, declared by `upload.writer: WRITER_BUSINESS` (see Upload.Writer).
   //
   // Required companion config: `(w17.field).upload` submessage with
   // connection / bucket_path / sub-bucketing knobs. The parser

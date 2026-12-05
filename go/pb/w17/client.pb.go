@@ -191,6 +191,10 @@ var (
 	//     option (w17.returns_entities) = "User";
 	//   }
 	//
+	// Each name must resolve: to a message in the response, or to a
+	// message of the method's package. Codegen refuses one that does
+	// not, rather than tag the cache off a guessed top-level `id`.
+	//
 	// repeated string returns_entities = 50140;
 	E_ReturnsEntities = &file_w17_client_proto_extTypes[0]
 	// (w17.touches_entities) — mutation method annotation

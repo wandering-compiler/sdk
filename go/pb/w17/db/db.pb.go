@@ -1240,6 +1240,10 @@ type Method struct {
 	// projectconfig.default_method_timeout_ms can supply the
 	// implicit default for unset fields; today unset == 0 ==
 	// pass-through.
+	//
+	// Superseded by `timeout` (field 9), the duration-string form every
+	// w17 duration takes. 0.3 still reads this one (setting both is
+	// refused); 0.4 refuses it.
 	TimeoutMs int32 `protobuf:"varint,4,opt,name=timeout_ms,json=timeoutMs,proto3" json:"timeout_ms,omitempty"`
 	// tx_isolation — per-method SQL transaction isolation
 	// level. When set, the storage handler's
@@ -1331,7 +1335,13 @@ type Method struct {
 	// materialization for a fan-out JOIN this method decomposes
 	// (LateMaterialize / Pipeline). Pure override surface over the
 	// budget/dialect-derived defaults; unset = defaults.
-	Materialize   *Materialize `protobuf:"bytes,7,opt,name=materialize,proto3" json:"materialize,omitempty"`
+	Materialize *Materialize `protobuf:"bytes,7,opt,name=materialize,proto3" json:"materialize,omitempty"`
+	// timeout — per-method execution deadline as a duration string
+	// ("500ms", "5s", "2m"): `timeout_ms` above, same semantics, in the
+	// form every w17 duration takes. Empty = no deadline (the caller's
+	// context untouched). Millisecond precision; a negative or
+	// unparseable value is refused.
+	Timeout       string `protobuf:"bytes,9,opt,name=timeout,proto3" json:"timeout,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1406,6 +1416,13 @@ func (x *Method) GetMaterialize() *Materialize {
 		return x.Materialize
 	}
 	return nil
+}
+
+func (x *Method) GetTimeout() string {
+	if x != nil {
+		return x.Timeout
+	}
+	return ""
 }
 
 // Materialize — override knobs for the bounded-materialization
@@ -3507,7 +3524,7 @@ const file_w17_db_proto_rawDesc = "" +
 	"\x05locks\x18\x01 \x03(\v2\x11.w17.db.LockEntryR\x05locks\"M\n" +
 	"\tLockEntry\x12\x1a\n" +
 	"\bresource\x18\x01 \x01(\tR\bresource\x12$\n" +
-	"\x04kind\x18\x02 \x01(\x0e2\x10.w17.db.LockKindR\x04kind\"\x9c\x02\n" +
+	"\x04kind\x18\x02 \x01(\x0e2\x10.w17.db.LockKindR\x04kind\"\xb6\x02\n" +
 	"\x06Method\x12#\n" +
 	"\x03ops\x18\b \x03(\v2\x11.w17.db.OperationR\x03ops\x12%\n" +
 	"\x0eexecution_plan\x18\x03 \x03(\x05R\rexecutionPlan\x12\x1d\n" +
@@ -3515,7 +3532,8 @@ const file_w17_db_proto_rawDesc = "" +
 	"timeout_ms\x18\x04 \x01(\x05R\ttimeoutMs\x126\n" +
 	"\ftx_isolation\x18\x05 \x01(\x0e2\x13.w17.db.TxIsolationR\vtxIsolation\x12\x1b\n" +
 	"\tkv_atomic\x18\x06 \x01(\bR\bkvAtomic\x125\n" +
-	"\vmaterialize\x18\a \x01(\v2\x13.w17.db.MaterializeR\vmaterializeJ\x04\b\x01\x10\x02J\x04\b\x02\x10\x03R\x05queryR\bmutation\"\x9d\x02\n" +
+	"\vmaterialize\x18\a \x01(\v2\x13.w17.db.MaterializeR\vmaterialize\x12\x18\n" +
+	"\atimeout\x18\t \x01(\tR\atimeoutJ\x04\b\x01\x10\x02J\x04\b\x02\x10\x03R\x05queryR\bmutation\"\x9d\x02\n" +
 	"\vMaterialize\x12\x1d\n" +
 	"\n" +
 	"batch_size\x18\x01 \x01(\rR\tbatchSize\x122\n" +

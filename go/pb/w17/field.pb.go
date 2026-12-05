@@ -124,7 +124,7 @@ const (
 	// `AclPermission` enum's value names). Source of truth is
 	// the per-domain ACL cascade + monotonic allocator. Carrier must be
 	// STRING. Empty lock → CHECK (false) + diag.Warn.
-	AutoChoices_ACL_PERMISSIONS AutoChoices = 1
+	AutoChoices_AUTO_CHOICES_ACL_PERMISSIONS AutoChoices = 1
 	// Choices = every permission NUMERIC ID allocated in the
 	// activating domain's `acl.lock.proto` enum (the
 	// `AclPermission` enum's numeric values). Same source as
@@ -134,6 +134,9 @@ const (
 	// dialect) for repeated carriers. Pre-launch the only
 	// consumer is `Role.permission_ids` in the auth plugin
 	// (replaces the dropped Permission + RolePermission tables).
+	AutoChoices_AUTO_CHOICES_ACL_PERMISSION_IDS AutoChoices = 2
+	// The spellings before 0.3.
+	AutoChoices_ACL_PERMISSIONS    AutoChoices = 1
 	AutoChoices_ACL_PERMISSION_IDS AutoChoices = 2
 )
 
@@ -141,13 +144,17 @@ const (
 var (
 	AutoChoices_name = map[int32]string{
 		0: "AUTO_CHOICES_UNSPECIFIED",
-		1: "ACL_PERMISSIONS",
-		2: "ACL_PERMISSION_IDS",
+		1: "AUTO_CHOICES_ACL_PERMISSIONS",
+		2: "AUTO_CHOICES_ACL_PERMISSION_IDS",
+		// Duplicate value: 1: "ACL_PERMISSIONS",
+		// Duplicate value: 2: "ACL_PERMISSION_IDS",
 	}
 	AutoChoices_value = map[string]int32{
-		"AUTO_CHOICES_UNSPECIFIED": 0,
-		"ACL_PERMISSIONS":          1,
-		"ACL_PERMISSION_IDS":       2,
+		"AUTO_CHOICES_UNSPECIFIED":        0,
+		"AUTO_CHOICES_ACL_PERMISSIONS":    1,
+		"AUTO_CHOICES_ACL_PERMISSION_IDS": 2,
+		"ACL_PERMISSIONS":                 1,
+		"ACL_PERMISSION_IDS":              2,
 	}
 )
 
@@ -418,7 +425,7 @@ const (
 	// is READ-ONLY on purpose: the gateway derives keys and is the
 	// connection's only writer, so a second writer would be a second key
 	// layout. A file the business tier MAKES goes on a connection of its
-	// own, declared by `upload.writer: BUSINESS` (see Upload.Writer).
+	// own, declared by `upload.writer: WRITER_BUSINESS` (see Upload.Writer).
 	//
 	// Required companion config: `(w17.field).upload` submessage with
 	// connection / bucket_path / sub-bucketing knobs. The parser
@@ -915,19 +922,25 @@ func (ImageFormat) EnumDescriptor() ([]byte, []int) {
 type Upload_Writer int32
 
 const (
-	Upload_GATEWAY  Upload_Writer = 0
-	Upload_BUSINESS Upload_Writer = 1
+	Upload_WRITER_GATEWAY  Upload_Writer = 0
+	Upload_WRITER_BUSINESS Upload_Writer = 1
+	Upload_GATEWAY         Upload_Writer = 0
+	Upload_BUSINESS        Upload_Writer = 1
 )
 
 // Enum value maps for Upload_Writer.
 var (
 	Upload_Writer_name = map[int32]string{
-		0: "GATEWAY",
-		1: "BUSINESS",
+		0: "WRITER_GATEWAY",
+		1: "WRITER_BUSINESS",
+		// Duplicate value: 0: "GATEWAY",
+		// Duplicate value: 1: "BUSINESS",
 	}
 	Upload_Writer_value = map[string]int32{
-		"GATEWAY":  0,
-		"BUSINESS": 1,
+		"WRITER_GATEWAY":  0,
+		"WRITER_BUSINESS": 1,
+		"GATEWAY":         0,
+		"BUSINESS":        1,
 	}
 )
 
@@ -1644,8 +1657,8 @@ type Field struct {
 	// The required carrier is per-VARIANT, and the pairing is enforced
 	// at IR build time (either mismatch is a hard diag):
 	//
-	//   ACL_PERMISSIONS     — string carrier (CHECK over value NAMES)
-	//   ACL_PERMISSION_IDS  — int32 / int64 carrier (CHECK over numbers)
+	//   AUTO_CHOICES_ACL_PERMISSIONS     — string carrier (CHECK over value NAMES)
+	//   AUTO_CHOICES_ACL_PERMISSION_IDS  — int32 / int64 carrier (CHECK over numbers)
 	AutoChoices AutoChoices `protobuf:"varint,31,opt,name=auto_choices,json=autoChoices,proto3,enum=w17.AutoChoices" json:"auto_choices,omitempty"`
 	// Locale-aware display format for this field's value — a template
 	// the COMPILER parses and lowers to a (msgid, slots) pair; the
@@ -2316,7 +2329,7 @@ func (x *Upload) GetWriter() Upload_Writer {
 	if x != nil {
 		return x.Writer
 	}
-	return Upload_GATEWAY
+	return Upload_WRITER_GATEWAY
 }
 
 // EnumValueDisplay is the body of `(w17.value_display)`. Pure
@@ -2682,7 +2695,7 @@ const file_w17_field_proto_rawDesc = "" +
 	"orphanable\"V\n" +
 	"\x11ValidationMessage\x12'\n" +
 	"\x04type\x18\x01 \x01(\x0e2\x13.w17.ValidationTypeR\x04type\x12\x18\n" +
-	"\amessage\x18\x02 \x01(\tR\amessage\"\xf7\x02\n" +
+	"\amessage\x18\x02 \x01(\tR\amessage\"\xa4\x03\n" +
 	"\x06Upload\x12\x1e\n" +
 	"\n" +
 	"connection\x18\x01 \x01(\tR\n" +
@@ -2694,10 +2707,12 @@ const file_w17_field_proto_rawDesc = "" +
 	"\x0emax_size_bytes\x18\x05 \x01(\x04R\fmaxSizeBytes\x12-\n" +
 	"\bvariants\x18\x06 \x03(\v2\x11.w17.ImageVariantR\bvariants\x12%\n" +
 	"\vpregenerate\x18\a \x01(\bH\x00R\vpregenerate\x88\x01\x01\x12*\n" +
-	"\x06writer\x18\b \x01(\x0e2\x12.w17.Upload.WriterR\x06writer\"#\n" +
-	"\x06Writer\x12\v\n" +
+	"\x06writer\x18\b \x01(\x0e2\x12.w17.Upload.WriterR\x06writer\"P\n" +
+	"\x06Writer\x12\x12\n" +
+	"\x0eWRITER_GATEWAY\x10\x00\x12\x13\n" +
+	"\x0fWRITER_BUSINESS\x10\x01\x12\v\n" +
 	"\aGATEWAY\x10\x00\x12\f\n" +
-	"\bBUSINESS\x10\x01B\x0e\n" +
+	"\bBUSINESS\x10\x01\x1a\x02\x10\x01B\x0e\n" +
 	"\f_pregenerate\"j\n" +
 	"\x10EnumValueDisplay\x12\x14\n" +
 	"\x05label\x18\x01 \x01(\tR\x05label\x12 \n" +
@@ -2720,11 +2735,13 @@ const file_w17_field_proto_rawDesc = "" +
 	"\vEXACTLY_ONE\x10\x04\x12\r\n" +
 	"\tLESS_THAN\x10\x05\x12\x10\n" +
 	"\fNOT_CONTAINS\x10\x06\x12\v\n" +
-	"\aMATCHES\x10\a*X\n" +
+	"\aMATCHES\x10\a*\xa3\x01\n" +
 	"\vAutoChoices\x12\x1c\n" +
-	"\x18AUTO_CHOICES_UNSPECIFIED\x10\x00\x12\x13\n" +
+	"\x18AUTO_CHOICES_UNSPECIFIED\x10\x00\x12 \n" +
+	"\x1cAUTO_CHOICES_ACL_PERMISSIONS\x10\x01\x12#\n" +
+	"\x1fAUTO_CHOICES_ACL_PERMISSION_IDS\x10\x02\x12\x13\n" +
 	"\x0fACL_PERMISSIONS\x10\x01\x12\x16\n" +
-	"\x12ACL_PERMISSION_IDS\x10\x02*\xde\x05\n" +
+	"\x12ACL_PERMISSION_IDS\x10\x02\x1a\x02\x10\x01*\xde\x05\n" +
 	"\x0eValidationType\x12\x1f\n" +
 	"\x1bVALIDATION_TYPE_UNSPECIFIED\x10\x00\x12\x17\n" +
 	"\x13VALIDATION_REQUIRED\x10\x01\x12\x14\n" +

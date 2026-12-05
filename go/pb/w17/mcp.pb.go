@@ -22,28 +22,14 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// ⚠ PERMISSION GATING DIFFERS BY HOW A TOOL IS PUBLISHED, and the
-// difference is not cosmetic:
-//
-//	include: [ "<plugin>" ]  and  (w17.mcp) on a method
-//	    → served by the GATEWAY, gated per tool. Codegen emits
-//	      `SetToolPerms(name, endpointPerm[, modelPerm])` and a
-//	      resolver that reads the caller's permission ids, and it
-//	      hard-errors rather than emit a tool whose perm resolves to 0.
-//
-//	tools: [ { ref: ... } ]
-//	    → served by the STANDALONE `<domain>-mcp-server` bundle, which
-//	      is emitted with NO permission gate at all: any authenticated
-//	      session may call those tools regardless of ACL. Codegen warns
-//	      on every such bundle.
-//
-// Wiring the standalone gate needs an auth-realm decision that has not
-// been made. Until it is, publish anything ACL-sensitive via `include[]`
-// or `(w17.mcp)`, and treat a `tools[]` bundle as trusted-callers-only.
-//
-// McpApi declares one MCP proxy — the in-container tool surface
-// the LLM reaches into during a session. One McpApi → one
-// generated proxy bundle at `<out>/<domain>-mcp-server/`.
+// McpApi declares one MCP surface — the tools an LLM client reaches
+// over the MCP protocol. Every tool, whether listed in `tools` or
+// brought in by `includes`, is served by the domain's GATEWAY and
+// gated per tool like a REST endpoint: codegen emits
+// `SetToolPerms(name, endpointPerm[, modelPerm])` and a resolver that
+// reads the caller's permission ids, and hard-errors rather than emit a
+// tool whose permission resolves to 0. No separate MCP server binary is
+// generated.
 //
 // Several `mcp_<audience>.proto` sentinels in the same domain
 // publish one MCP surface per audience, each on its own gateway
@@ -55,40 +41,27 @@ type McpApi struct {
 	// diagnostics. Must be a snake_case identifier.
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	// Version of this surface — "v1" / "0.0.0". Free-form
-	// string; becomes the generated MCP server's advertised
-	// version, which a client reads on initialize.
-	//
-	// It does NOT surface in a static `mcp-tools.json` or an
-	// OpenRPC document: this comment promised both for a long
-	// time and neither is emitted. The tool list an MCP client
-	// consumes is served by the generated bundle over the
-	// protocol itself (`tools/list`), so there was never a file
-	// to read.
+	// string; the version the gateway's MCP endpoint advertises,
+	// which a client reads on initialize. The tool list itself is
+	// served over the protocol (`tools/list`); no static manifest
+	// file is written.
 	Version string `protobuf:"bytes,2,opt,name=version,proto3" json:"version,omitempty"`
-	// Human-readable description of the MCP surface. Surfaces
-	// verbatim in the generated bundle, which serves it to a
-	// client over the protocol — not in a static manifest file;
-	// see the note on `version`. Empty = no description block.
+	// Human-readable description of the MCP surface, served to a
+	// client over the protocol — not in a static manifest file; see
+	// the note on `version`. Empty = no description block.
 	Description string `protobuf:"bytes,3,opt,name=description,proto3" json:"description,omitempty"`
 	// Tools exposed via this MCP surface. Each entry references
 	// one gRPC RPC by `<module>.<Service>.<Method>` (same ref
 	// shape as REST + subscribers). Streaming RPCs are a
 	// parse-time error (MCP has no streaming primitive yet).
 	Tools []*McpTool `protobuf:"bytes,4,rep,name=tools,proto3" json:"tools,omitempty"`
-	// Plugin MCP presets opted into this surface. A plugin's
-	// `presets.mcp.tools` are OFF by default: activating a plugin
-	// never auto-publishes MCP tools (nor drags their transitive
-	// deps, e.g. mcp-go) into a project that never referenced them.
-	// List the plugin's ACTIVATION name (its `registered_as`, e.g.
-	// "auth") here to opt its tools in. MCP has no path to remount,
-	// so — unlike REST — this is a bare name, not a PluginInclude.
-	// Empty = no plugin tools (the default).
+	// SUPERSEDED by `includes` (0.3 reads both, warns, and refuses a
+	// plugin named in both; 0.4 refuses this field): a bare name cannot
+	// grow a setting, which `includes` can.
 	//
-	// An included plugin's tools are published on the GATEWAY-embedded
-	// MCP (the codegen stamps the methods). To serve them from a
-	// STANDALONE `<domain>-mcp-server` bundle instead, list them
-	// explicitly in `tools` by ref; an include-only surface generates
-	// no standalone bundle.
+	// Plugin MCP presets opted into this surface, by the plugin's
+	// ACTIVATION name (its `registered_as`, e.g. "auth"). Same meaning
+	// as `includes[].plugin`.
 	Include []string `protobuf:"bytes,5,rep,name=include,proto3" json:"include,omitempty"`
 	// The request event stream for this surface (request_events.proto):
 	// which purposes its records serve. Absent = no records.
@@ -131,7 +104,17 @@ type McpApi struct {
 	// geo — which countries may reach this MCP surface: `RestApi.geo`, with
 	// the same rules, checked for every request to the endpoint. A refused
 	// caller gets 403.
-	Geo           *GeoPolicy `protobuf:"bytes,11,opt,name=geo,proto3" json:"geo,omitempty"`
+	Geo *GeoPolicy `protobuf:"bytes,11,opt,name=geo,proto3" json:"geo,omitempty"`
+	// Plugin MCP presets opted into this surface. A plugin's
+	// `presets.mcp.tools` are OFF by default: activating a plugin
+	// never auto-publishes MCP tools (nor drags their transitive
+	// deps, e.g. mcp-go) into a project that never referenced them.
+	// Name the plugin's ACTIVATION (its `registered_as`, e.g. "auth")
+	// to opt its tools in: `includes: [{ plugin: "auth" }]`. A message
+	// like REST's `PluginInclude` and the private surface's
+	// `PrivateInclude`, so a per-plugin setting can be added later.
+	// Empty = no plugin tools (the default).
+	Includes      []*McpInclude `protobuf:"bytes,12,rep,name=includes,proto3" json:"includes,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -243,6 +226,59 @@ func (x *McpApi) GetGeo() *GeoPolicy {
 	return nil
 }
 
+func (x *McpApi) GetIncludes() []*McpInclude {
+	if x != nil {
+		return x.Includes
+	}
+	return nil
+}
+
+// McpInclude opts one plugin activation's MCP preset tools into a surface.
+type McpInclude struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The activation's registered name (`auth`, `agent`, …).
+	Plugin        string `protobuf:"bytes,1,opt,name=plugin,proto3" json:"plugin,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *McpInclude) Reset() {
+	*x = McpInclude{}
+	mi := &file_w17_mcp_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *McpInclude) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*McpInclude) ProtoMessage() {}
+
+func (x *McpInclude) ProtoReflect() protoreflect.Message {
+	mi := &file_w17_mcp_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use McpInclude.ProtoReflect.Descriptor instead.
+func (*McpInclude) Descriptor() ([]byte, []int) {
+	return file_w17_mcp_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *McpInclude) GetPlugin() string {
+	if x != nil {
+		return x.Plugin
+	}
+	return ""
+}
+
 // McpOAuth names where the surface's tokens come from. The public URLs are
 // the deployment's (`<P>_MCP_PUBLIC_URL`, `<P>_MCP_AUTHORIZATION_SERVER`);
 // this names the domain whose auth plugin issues them, which codegen checks
@@ -258,7 +294,7 @@ type McpOAuth struct {
 
 func (x *McpOAuth) Reset() {
 	*x = McpOAuth{}
-	mi := &file_w17_mcp_proto_msgTypes[1]
+	mi := &file_w17_mcp_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -270,7 +306,7 @@ func (x *McpOAuth) String() string {
 func (*McpOAuth) ProtoMessage() {}
 
 func (x *McpOAuth) ProtoReflect() protoreflect.Message {
-	mi := &file_w17_mcp_proto_msgTypes[1]
+	mi := &file_w17_mcp_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -283,7 +319,7 @@ func (x *McpOAuth) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use McpOAuth.ProtoReflect.Descriptor instead.
 func (*McpOAuth) Descriptor() ([]byte, []int) {
-	return file_w17_mcp_proto_rawDescGZIP(), []int{1}
+	return file_w17_mcp_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *McpOAuth) GetAuthDomain() string {
@@ -304,7 +340,7 @@ type McpTool struct {
 	// Resolution rule mirrors REST: domain-scoped, cross-domain
 	// refs are a parse-time error.
 	Ref string `protobuf:"bytes,1,opt,name=ref,proto3" json:"ref,omitempty"`
-	// Tool name override. Defaults to snake_case of the method
+	// Tool name override (stamped onto the method as `(w17.mcp_name)`). Defaults to snake_case of the method
 	// name (e.g. ListOpenTasks → list_open_tasks). Set this
 	// when the auto-derived name collides with another tool or
 	// when the MCP client expects a canonical name distinct
@@ -315,7 +351,7 @@ type McpTool struct {
 	// prose unsuitable for an LLM (e.g. "Internal use only" →
 	// an explicit usage hint the LLM can actually act on).
 	DescriptionOverride string `protobuf:"bytes,3,opt,name=description_override,json=descriptionOverride,proto3" json:"description_override,omitempty"`
-	// Scope hint. Appended to the description as
+	// Scope hint (stamped as `(w17.mcp_scope)`). Appended to the description as
 	// "Available in: <scope>" so the LLM knows which session
 	// types may invoke the tool. Example: "any session" /
 	// "chat sessions only" / "background worker sessions only".
@@ -327,7 +363,7 @@ type McpTool struct {
 
 func (x *McpTool) Reset() {
 	*x = McpTool{}
-	mi := &file_w17_mcp_proto_msgTypes[2]
+	mi := &file_w17_mcp_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -339,7 +375,7 @@ func (x *McpTool) String() string {
 func (*McpTool) ProtoMessage() {}
 
 func (x *McpTool) ProtoReflect() protoreflect.Message {
-	mi := &file_w17_mcp_proto_msgTypes[2]
+	mi := &file_w17_mcp_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -352,7 +388,7 @@ func (x *McpTool) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use McpTool.ProtoReflect.Descriptor instead.
 func (*McpTool) Descriptor() ([]byte, []int) {
-	return file_w17_mcp_proto_rawDescGZIP(), []int{2}
+	return file_w17_mcp_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *McpTool) GetRef() string {
@@ -428,8 +464,9 @@ var file_w17_mcp_proto_extTypes = []protoimpl.ExtensionInfo{
 
 // Extension fields to descriptorpb.MethodOptions.
 var (
-	// (w17.mcp) — expose this RPC as an MCP tool in the
-	// generated MCP proxy. Tool name defaults to
+	// (w17.mcp) — SUPERSEDED by a `(w17.mcp_api).tools` entry (0.3
+	// reads it with a warning, 0.4 refuses it). Exposes this RPC as an
+	// MCP tool on the domain's gateway. Tool name defaults to
 	// snake_case of the method name; description from the
 	// proto leading comment (or `mcp_description` override).
 	// Streaming RPCs are rejected at parse time — MCP doesn't
@@ -444,24 +481,19 @@ var (
 	//
 	// optional string mcp_description = 50108;
 	E_McpDescription = &file_w17_mcp_proto_extTypes[1]
-	// (w17.mcp_name) — override for the MCP tool name. Empty =
-	// snake_case of the method name. Set it when the derived
-	// name collides or when the MCP client expects a canonical
-	// name distinct from the RPC's.
-	//
-	// Authors write this through `McpTool.name_override` on a
-	// `(w17.mcp_api)` registry entry, which the compiler stamps
-	// onto the method before the gateway renders it — the two
-	// ways of publishing a method must not disagree about what
-	// it is CALLED, and the registry path used to lose the
-	// override because the gateway only ever read the method.
+	// (w17.mcp_name) — COMPILER-STAMPED, never written by hand: codegen
+	// refuses a .proto that sets it. The tool name an author chooses is
+	// `McpTool.name_override` on the `(w17.mcp_api)` registry entry,
+	// which the compiler stamps here before the gateway renders the
+	// tool, so whichever way a tool was published, one renderer reads
+	// its name from one place. Empty = snake_case of the method name.
 	//
 	// optional string mcp_name = 50109;
 	E_McpName = &file_w17_mcp_proto_extTypes[2]
-	// (w17.mcp_scope) — session-scope hint, appended to the
-	// description as "Available in: <scope>". Empty = no scope
-	// line. Same provenance as `mcp_name`: written as
-	// `McpTool.scope`, stamped onto the method by the compiler.
+	// (w17.mcp_scope) — COMPILER-STAMPED like `mcp_name`, refused when
+	// written by hand: the author writes `McpTool.scope`. A
+	// session-scope hint, appended to the description as
+	// "Available in: <scope>". Empty = no scope line.
 	//
 	// optional string mcp_scope = 50110;
 	E_McpScope = &file_w17_mcp_proto_extTypes[3]
@@ -478,7 +510,7 @@ var (
 	//
 	// Driven by the compiler's MCP parser: every loaded
 	// `.proto` carrying `option (w17.mcp_api) = { ... }`
-	// produces one MCP proxy binary at codegen time.
+	// declares one MCP surface, served by the domain's gateway.
 	//
 	// Discovery is by THIS OPTION, anywhere under
 	// `proto/domains/<domain>/` — the module subdirectory a
@@ -504,7 +536,7 @@ var File_w17_mcp_proto protoreflect.FileDescriptor
 
 const file_w17_mcp_proto_rawDesc = "" +
 	"\n" +
-	"\rw17/mcp.proto\x12\x03w17\x1a google/protobuf/descriptor.proto\x1a\x12w17/audience.proto\x1a\x18w17/request_events.proto\x1a\x0ew17/rest.proto\"\xa1\x03\n" +
+	"\rw17/mcp.proto\x12\x03w17\x1a google/protobuf/descriptor.proto\x1a\x12w17/audience.proto\x1a\x18w17/request_events.proto\x1a\x0ew17/rest.proto\"\xce\x03\n" +
 	"\x06McpApi\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\tR\aversion\x12 \n" +
@@ -517,7 +549,11 @@ const file_w17_mcp_proto_rawDesc = "" +
 	"\fauth_methods\x18\t \x03(\v2\x0f.w17.AuthMethodR\vauthMethods\x12(\n" +
 	"\x0funauthenticated\x18\n" +
 	" \x01(\bR\x0funauthenticated\x12 \n" +
-	"\x03geo\x18\v \x01(\v2\x0e.w17.GeoPolicyR\x03geo\"+\n" +
+	"\x03geo\x18\v \x01(\v2\x0e.w17.GeoPolicyR\x03geo\x12+\n" +
+	"\bincludes\x18\f \x03(\v2\x0f.w17.McpIncludeR\bincludes\"$\n" +
+	"\n" +
+	"McpInclude\x12\x16\n" +
+	"\x06plugin\x18\x01 \x01(\tR\x06plugin\"+\n" +
 	"\bMcpOAuth\x12\x1f\n" +
 	"\vauth_domain\x18\x01 \x01(\tR\n" +
 	"authDomain\"\x89\x01\n" +
@@ -544,36 +580,38 @@ func file_w17_mcp_proto_rawDescGZIP() []byte {
 	return file_w17_mcp_proto_rawDescData
 }
 
-var file_w17_mcp_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
+var file_w17_mcp_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
 var file_w17_mcp_proto_goTypes = []any{
 	(*McpApi)(nil),                     // 0: w17.McpApi
-	(*McpOAuth)(nil),                   // 1: w17.McpOAuth
-	(*McpTool)(nil),                    // 2: w17.McpTool
-	(*RequestEvents)(nil),              // 3: w17.RequestEvents
-	(*Audience)(nil),                   // 4: w17.Audience
-	(*AuthMethod)(nil),                 // 5: w17.AuthMethod
-	(*GeoPolicy)(nil),                  // 6: w17.GeoPolicy
-	(*descriptorpb.MethodOptions)(nil), // 7: google.protobuf.MethodOptions
-	(*descriptorpb.FileOptions)(nil),   // 8: google.protobuf.FileOptions
+	(*McpInclude)(nil),                 // 1: w17.McpInclude
+	(*McpOAuth)(nil),                   // 2: w17.McpOAuth
+	(*McpTool)(nil),                    // 3: w17.McpTool
+	(*RequestEvents)(nil),              // 4: w17.RequestEvents
+	(*Audience)(nil),                   // 5: w17.Audience
+	(*AuthMethod)(nil),                 // 6: w17.AuthMethod
+	(*GeoPolicy)(nil),                  // 7: w17.GeoPolicy
+	(*descriptorpb.MethodOptions)(nil), // 8: google.protobuf.MethodOptions
+	(*descriptorpb.FileOptions)(nil),   // 9: google.protobuf.FileOptions
 }
 var file_w17_mcp_proto_depIdxs = []int32{
-	2,  // 0: w17.McpApi.tools:type_name -> w17.McpTool
-	3,  // 1: w17.McpApi.request_events:type_name -> w17.RequestEvents
-	1,  // 2: w17.McpApi.oauth:type_name -> w17.McpOAuth
-	4,  // 3: w17.McpApi.audience:type_name -> w17.Audience
-	5,  // 4: w17.McpApi.auth_methods:type_name -> w17.AuthMethod
-	6,  // 5: w17.McpApi.geo:type_name -> w17.GeoPolicy
-	7,  // 6: w17.mcp:extendee -> google.protobuf.MethodOptions
-	7,  // 7: w17.mcp_description:extendee -> google.protobuf.MethodOptions
-	7,  // 8: w17.mcp_name:extendee -> google.protobuf.MethodOptions
-	7,  // 9: w17.mcp_scope:extendee -> google.protobuf.MethodOptions
-	8,  // 10: w17.mcp_api:extendee -> google.protobuf.FileOptions
-	0,  // 11: w17.mcp_api:type_name -> w17.McpApi
-	12, // [12:12] is the sub-list for method output_type
-	12, // [12:12] is the sub-list for method input_type
-	11, // [11:12] is the sub-list for extension type_name
-	6,  // [6:11] is the sub-list for extension extendee
-	0,  // [0:6] is the sub-list for field type_name
+	3,  // 0: w17.McpApi.tools:type_name -> w17.McpTool
+	4,  // 1: w17.McpApi.request_events:type_name -> w17.RequestEvents
+	2,  // 2: w17.McpApi.oauth:type_name -> w17.McpOAuth
+	5,  // 3: w17.McpApi.audience:type_name -> w17.Audience
+	6,  // 4: w17.McpApi.auth_methods:type_name -> w17.AuthMethod
+	7,  // 5: w17.McpApi.geo:type_name -> w17.GeoPolicy
+	1,  // 6: w17.McpApi.includes:type_name -> w17.McpInclude
+	8,  // 7: w17.mcp:extendee -> google.protobuf.MethodOptions
+	8,  // 8: w17.mcp_description:extendee -> google.protobuf.MethodOptions
+	8,  // 9: w17.mcp_name:extendee -> google.protobuf.MethodOptions
+	8,  // 10: w17.mcp_scope:extendee -> google.protobuf.MethodOptions
+	9,  // 11: w17.mcp_api:extendee -> google.protobuf.FileOptions
+	0,  // 12: w17.mcp_api:type_name -> w17.McpApi
+	13, // [13:13] is the sub-list for method output_type
+	13, // [13:13] is the sub-list for method input_type
+	12, // [12:13] is the sub-list for extension type_name
+	7,  // [7:12] is the sub-list for extension extendee
+	0,  // [0:7] is the sub-list for field type_name
 }
 
 func init() { file_w17_mcp_proto_init() }
@@ -590,7 +628,7 @@ func file_w17_mcp_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_w17_mcp_proto_rawDesc), len(file_w17_mcp_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   3,
+			NumMessages:   4,
 			NumExtensions: 5,
 			NumServices:   0,
 		},

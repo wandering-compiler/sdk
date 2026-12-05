@@ -9,19 +9,24 @@ import "w17/rest.proto";
 
 option go_package = "github.com/wandering-compiler/sdk/go/pb/w17;w17pb";
 
-// MCP exposure annotations, split from the now-removed
-// `proto/w17/http.proto`.
+// MCP exposure annotations.
 //
-// The domain-level `(w17.mcp_api)` registry is defined
-// added below, mirroring `(w17.rest_api)`. The per-method
-// `(w17.mcp)` flag stays as a sibling path: small services with
-// a few MCP tools can still mark methods inline, while large
-// services with many tools prefer the registry pattern so the
-// entire MCP surface lives in one sentinel file.
+// A domain publishes MCP tools in ONE place: its `(w17.mcp_api)`
+// registry (`mcp.proto`, or `mcp_<audience>.proto`), mirroring
+// `(w17.rest_api)` and `(w17.rpc_api)`. The tools are served by the
+// domain's GATEWAY — the same process that serves its REST and gRPC
+// surfaces — next to them, behind the same auth step, and each tool is
+// gated on the project's ACL axis like a REST endpoint. There is no
+// separate MCP server binary.
+//
+// The per-method `(w17.mcp)` flag is the older, superseded way to
+// publish a tool: 0.3 still reads it and warns, naming the `tools[]`
+// entry to write instead; 0.4 refuses it.
 
 extend google.protobuf.MethodOptions {
-  // (w17.mcp) — expose this RPC as an MCP tool in the
-  // generated MCP proxy. Tool name defaults to
+  // (w17.mcp) — SUPERSEDED by a `(w17.mcp_api).tools` entry (0.3
+  // reads it with a warning, 0.4 refuses it). Exposes this RPC as an
+  // MCP tool on the domain's gateway. Tool name defaults to
   // snake_case of the method name; description from the
   // proto leading comment (or `mcp_description` override).
   // Streaming RPCs are rejected at parse time — MCP doesn't
@@ -34,23 +39,18 @@ extend google.protobuf.MethodOptions {
   // LLM). Empty = leading comment via SourceCodeInfo.
   string mcp_description = 50108;
 
-  // (w17.mcp_name) — override for the MCP tool name. Empty =
-  // snake_case of the method name. Set it when the derived
-  // name collides or when the MCP client expects a canonical
-  // name distinct from the RPC's.
-  //
-  // Authors write this through `McpTool.name_override` on a
-  // `(w17.mcp_api)` registry entry, which the compiler stamps
-  // onto the method before the gateway renders it — the two
-  // ways of publishing a method must not disagree about what
-  // it is CALLED, and the registry path used to lose the
-  // override because the gateway only ever read the method.
+  // (w17.mcp_name) — COMPILER-STAMPED, never written by hand: codegen
+  // refuses a .proto that sets it. The tool name an author chooses is
+  // `McpTool.name_override` on the `(w17.mcp_api)` registry entry,
+  // which the compiler stamps here before the gateway renders the
+  // tool, so whichever way a tool was published, one renderer reads
+  // its name from one place. Empty = snake_case of the method name.
   string mcp_name = 50109;
 
-  // (w17.mcp_scope) — session-scope hint, appended to the
-  // description as "Available in: <scope>". Empty = no scope
-  // line. Same provenance as `mcp_name`: written as
-  // `McpTool.scope`, stamped onto the method by the compiler.
+  // (w17.mcp_scope) — COMPILER-STAMPED like `mcp_name`, refused when
+  // written by hand: the author writes `McpTool.scope`. A
+  // session-scope hint, appended to the description as
+  // "Available in: <scope>". Empty = no scope line.
   string mcp_scope = 50110;
 }
 
@@ -64,7 +64,7 @@ extend google.protobuf.FileOptions {
   //
   // Driven by the compiler's MCP parser: every loaded
   // `.proto` carrying `option (w17.mcp_api) = { ... }`
-  // produces one MCP proxy binary at codegen time.
+  // declares one MCP surface, served by the domain's gateway.
   //
   // Discovery is by THIS OPTION, anywhere under
   // `proto/domains/<domain>/` — the module subdirectory a
@@ -84,28 +84,14 @@ extend google.protobuf.FileOptions {
   McpApi mcp_api = 50109;
 }
 
-// ⚠ PERMISSION GATING DIFFERS BY HOW A TOOL IS PUBLISHED, and the
-// difference is not cosmetic:
-//
-//   include: [ "<plugin>" ]  and  (w17.mcp) on a method
-//       → served by the GATEWAY, gated per tool. Codegen emits
-//         `SetToolPerms(name, endpointPerm[, modelPerm])` and a
-//         resolver that reads the caller's permission ids, and it
-//         hard-errors rather than emit a tool whose perm resolves to 0.
-//
-//   tools: [ { ref: ... } ]
-//       → served by the STANDALONE `<domain>-mcp-server` bundle, which
-//         is emitted with NO permission gate at all: any authenticated
-//         session may call those tools regardless of ACL. Codegen warns
-//         on every such bundle.
-//
-// Wiring the standalone gate needs an auth-realm decision that has not
-// been made. Until it is, publish anything ACL-sensitive via `include[]`
-// or `(w17.mcp)`, and treat a `tools[]` bundle as trusted-callers-only.
-//
-// McpApi declares one MCP proxy — the in-container tool surface
-// the LLM reaches into during a session. One McpApi → one
-// generated proxy bundle at `<out>/<domain>-mcp-server/`.
+// McpApi declares one MCP surface — the tools an LLM client reaches
+// over the MCP protocol. Every tool, whether listed in `tools` or
+// brought in by `includes`, is served by the domain's GATEWAY and
+// gated per tool like a REST endpoint: codegen emits
+// `SetToolPerms(name, endpointPerm[, modelPerm])` and a resolver that
+// reads the caller's permission ids, and hard-errors rather than emit a
+// tool whose permission resolves to 0. No separate MCP server binary is
+// generated.
 //
 // Several `mcp_<audience>.proto` sentinels in the same domain
 // publish one MCP surface per audience, each on its own gateway
@@ -117,21 +103,15 @@ message McpApi {
   string name = 1;
 
   // Version of this surface — "v1" / "0.0.0". Free-form
-  // string; becomes the generated MCP server's advertised
-  // version, which a client reads on initialize.
-  //
-  // It does NOT surface in a static `mcp-tools.json` or an
-  // OpenRPC document: this comment promised both for a long
-  // time and neither is emitted. The tool list an MCP client
-  // consumes is served by the generated bundle over the
-  // protocol itself (`tools/list`), so there was never a file
-  // to read.
+  // string; the version the gateway's MCP endpoint advertises,
+  // which a client reads on initialize. The tool list itself is
+  // served over the protocol (`tools/list`); no static manifest
+  // file is written.
   string version = 2;
 
-  // Human-readable description of the MCP surface. Surfaces
-  // verbatim in the generated bundle, which serves it to a
-  // client over the protocol — not in a static manifest file;
-  // see the note on `version`. Empty = no description block.
+  // Human-readable description of the MCP surface, served to a
+  // client over the protocol — not in a static manifest file; see
+  // the note on `version`. Empty = no description block.
   string description = 3;
 
   // Tools exposed via this MCP surface. Each entry references
@@ -140,20 +120,13 @@ message McpApi {
   // parse-time error (MCP has no streaming primitive yet).
   repeated McpTool tools = 4;
 
-  // Plugin MCP presets opted into this surface. A plugin's
-  // `presets.mcp.tools` are OFF by default: activating a plugin
-  // never auto-publishes MCP tools (nor drags their transitive
-  // deps, e.g. mcp-go) into a project that never referenced them.
-  // List the plugin's ACTIVATION name (its `registered_as`, e.g.
-  // "auth") here to opt its tools in. MCP has no path to remount,
-  // so — unlike REST — this is a bare name, not a PluginInclude.
-  // Empty = no plugin tools (the default).
+  // SUPERSEDED by `includes` (0.3 reads both, warns, and refuses a
+  // plugin named in both; 0.4 refuses this field): a bare name cannot
+  // grow a setting, which `includes` can.
   //
-  // An included plugin's tools are published on the GATEWAY-embedded
-  // MCP (the codegen stamps the methods). To serve them from a
-  // STANDALONE `<domain>-mcp-server` bundle instead, list them
-  // explicitly in `tools` by ref; an include-only surface generates
-  // no standalone bundle.
+  // Plugin MCP presets opted into this surface, by the plugin's
+  // ACTIVATION name (its `registered_as`, e.g. "auth"). Same meaning
+  // as `includes[].plugin`.
   repeated string include = 5;
 
   // The request event stream for this surface (request_events.proto):
@@ -203,6 +176,23 @@ message McpApi {
   // the same rules, checked for every request to the endpoint. A refused
   // caller gets 403.
   GeoPolicy geo = 11;
+
+  // Plugin MCP presets opted into this surface. A plugin's
+  // `presets.mcp.tools` are OFF by default: activating a plugin
+  // never auto-publishes MCP tools (nor drags their transitive
+  // deps, e.g. mcp-go) into a project that never referenced them.
+  // Name the plugin's ACTIVATION (its `registered_as`, e.g. "auth")
+  // to opt its tools in: `includes: [{ plugin: "auth" }]`. A message
+  // like REST's `PluginInclude` and the private surface's
+  // `PrivateInclude`, so a per-plugin setting can be added later.
+  // Empty = no plugin tools (the default).
+  repeated McpInclude includes = 12;
+}
+
+// McpInclude opts one plugin activation's MCP preset tools into a surface.
+message McpInclude {
+  // The activation's registered name (`auth`, `agent`, …).
+  string plugin = 1;
 }
 
 // McpOAuth names where the surface's tokens come from. The public URLs are
@@ -226,7 +216,7 @@ message McpTool {
   // refs are a parse-time error.
   string ref = 1;
 
-  // Tool name override. Defaults to snake_case of the method
+  // Tool name override (stamped onto the method as `(w17.mcp_name)`). Defaults to snake_case of the method
   // name (e.g. ListOpenTasks → list_open_tasks). Set this
   // when the auto-derived name collides with another tool or
   // when the MCP client expects a canonical name distinct
@@ -239,7 +229,7 @@ message McpTool {
   // an explicit usage hint the LLM can actually act on).
   string description_override = 3;
 
-  // Scope hint. Appended to the description as
+  // Scope hint (stamped as `(w17.mcp_scope)`). Appended to the description as
   // "Available in: <scope>" so the LLM knows which session
   // types may invoke the tool. Example: "any session" /
   // "chat sessions only" / "background worker sessions only".

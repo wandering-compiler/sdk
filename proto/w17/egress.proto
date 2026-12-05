@@ -86,7 +86,8 @@ message EgressClient {
   string server_url = 5;
 
   // SOAP clients (generated from a WSDL): the SOAP version of the binding,
-  // "1.1" or "1.2". Empty for an OpenAPI client.
+  // "1.1" or "1.2". Empty for an OpenAPI client. Says WHICH SOAP; whether
+  // the client is SOAP at all is `kind`.
   string soap_version = 6;
 
   // The credential comes with each CALL, not with the deployment: a
@@ -98,6 +99,10 @@ message EgressClient {
   // that carries a real one for this client, or `per_call` for a client
   // that does not declare it, is refused at boot. `w17ctl client generate
   // --per-call-credential`.
+  //
+  // SUPERSEDED by `per_call` (0.3 reads both; 0.4 refuses this field).
+  // `w17ctl client generate` writes the new form, so regenerating the
+  // client rewrites it.
   bool per_call_credential = 7;
 
   // The destination comes with each call: a customer's webhook URL, a row of
@@ -118,6 +123,9 @@ message EgressClient {
   // SMTP server or a transactional-mail API instead of a base URL. It has
   // no OpenAPI document and no per-call credential or destination.
   // `w17ctl client generate --mail`.
+  //
+  // SUPERSEDED by `kind: EGRESS_KIND_MAIL` (0.3 reads both; 0.4 refuses
+  // this field).
   bool mail = 9;
 
   // The per-call credential travels in the URL PATH, as this path
@@ -128,7 +136,44 @@ message EgressClient {
   // DSN says the same: `auth=api_key&key=per_call&in=path&key_name=<name>`;
   // one that does not is refused at boot. Implies per_call_credential.
   // `w17ctl client generate --per-call-credential-in-path <name>`.
+  //
+  // SUPERSEDED by `per_call.path_param` (0.3 reads both; 0.4 refuses this
+  // field).
   string credential_path_param = 10;
+
+  // What the client speaks, stated rather than inferred from which other
+  // field happens to be set. `w17ctl client generate` writes it.
+  // UNSPECIFIED is the form written before 0.3: the kind is then inferred
+  // (`mail: true` = MAIL, a `soap_version` = SOAP, otherwise OPENAPI);
+  // 0.4 refuses it.
+  EgressKind kind = 11;
+
+  // The credential comes with each call (see `per_call_credential` above
+  // for what that means at the getter, in the DSN and at boot). Present =
+  // a per-call credential; absent = the DSN carries it. One message
+  // instead of two fields that stated one fact twice.
+  PerCallCredential per_call = 12;
+}
+
+// EgressKind — what an egress client speaks.
+enum EgressKind {
+  // Written before 0.3: inferred from the other fields.
+  EGRESS_KIND_UNSPECIFIED = 0;
+  // A REST API described by an OpenAPI document.
+  EGRESS_KIND_OPENAPI = 1;
+  // A SOAP service described by a WSDL; `soap_version` says which SOAP.
+  EGRESS_KIND_SOAP = 2;
+  // A mail client (w17/mail.proto): SMTP or a transactional-mail API.
+  EGRESS_KIND_MAIL = 3;
+}
+
+// PerCallCredential — a client whose credential comes with each call.
+message PerCallCredential {
+  // The credential travels in the URL PATH as this path parameter, filled
+  // by the runtime from the call's credential (`egress.APIKey(tok)`); see
+  // `credential_path_param` above. Empty = it travels where the DSN says
+  // (a header, by default).
+  string path_param = 1;
 }
 
 // EgressCall — one HTTP operation.

@@ -903,7 +903,7 @@ message RestEndpoint {
   // returns it in one gRPC message, so it is bounded by the transport's
   // message limit (4 MiB by default). A file that is large, or that should
   // be rendered once and served many times, belongs in a store: a field
-  // declared `upload.writer: BUSINESS`, put by the handler, served by a
+  // declared `upload.writer: WRITER_BUSINESS`, put by the handler, served by a
   // download endpoint (ETag, Range, Cache-Control, any size).
   //
   // Mutually exclusive with `browser_redirect` and `paged`, and only on a
@@ -1070,10 +1070,16 @@ message FieldBinding {
 // auth-required endpoint, with the user_id arriving via gRPC
 // metadata (set by the gateway's auth middleware).
 enum FieldSource {
+  // Prefixed values since 0.3 (an unprefixed value name is scoped to the
+  // whole package and blocks that name for every future enum). The old
+  // spellings stay as aliases, so an existing .proto keeps compiling;
+  // codegen warns on them in 0.3 and 0.4 refuses them.
+  option allow_alias = true;
+
   FIELD_SOURCE_UNSPECIFIED = 0;
-  PATH_VAR    = 1;
-  QUERY_PARAM = 2;
-  HEADER      = 3;
+  FIELD_SOURCE_PATH_VAR    = 1;
+  FIELD_SOURCE_QUERY_PARAM = 2;
+  FIELD_SOURCE_HEADER      = 3;
   // FILE_PART — Slice B of the upload feature. The binding
   // pulls bytes from a `multipart/form-data` part of the
   // configured name and routes them through the gateway's
@@ -1083,6 +1089,12 @@ enum FieldSource {
   // rejects FILE_PART on non-multipart endpoints).
   // `http_name` defaults to the leaf segment of `ref` —
   // the form-part name the gateway looks for.
+  FIELD_SOURCE_FILE_PART   = 4;
+
+  // The spellings before 0.3.
+  PATH_VAR    = 1;
+  QUERY_PARAM = 2;
+  HEADER      = 3;
   FILE_PART   = 4;
 }
 

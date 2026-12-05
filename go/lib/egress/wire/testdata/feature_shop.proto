@@ -19,6 +19,7 @@ option (w17.egress_client) = {
   api_version: "2026-10-07"
   openapi_version: "3.1.0"
   server_url: "https://api.feature-shop.example/v2"
+  kind: EGRESS_KIND_OPENAPI
 };
 
 // Feature Shop

@@ -99,10 +99,17 @@ extend google.protobuf.MessageOptions {
 }
 
 extend google.protobuf.ServiceOptions {
-  // (w17.contrib.plugin_feature_svc) on `service` — opt the
+  // (w17.contrib.plugin_feature_service) on `service` — opt the
   // whole service into a plugin feature tag. Methods inherit
   // the service-level tag unless they declare their own
-  // method-level override.
+  // method-level override. Named like `(w17.acl_service)` and
+  // `(w17.db.bypass_scope_service)`.
+  string plugin_feature_service = 51029;
+
+  // (w17.contrib.plugin_feature_svc) — the name before 0.3 of
+  // `plugin_feature_service`, same meaning. Both are read through
+  // 0.3, so a plugin release can move on its own schedule; a service
+  // carrying both is refused. 0.4 refuses this one.
   string plugin_feature_svc = 51024;
 }
 

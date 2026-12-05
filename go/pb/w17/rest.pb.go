@@ -144,9 +144,9 @@ type FieldSource int32
 
 const (
 	FieldSource_FIELD_SOURCE_UNSPECIFIED FieldSource = 0
-	FieldSource_PATH_VAR                 FieldSource = 1
-	FieldSource_QUERY_PARAM              FieldSource = 2
-	FieldSource_HEADER                   FieldSource = 3
+	FieldSource_FIELD_SOURCE_PATH_VAR    FieldSource = 1
+	FieldSource_FIELD_SOURCE_QUERY_PARAM FieldSource = 2
+	FieldSource_FIELD_SOURCE_HEADER      FieldSource = 3
 	// FILE_PART — Slice B of the upload feature. The binding
 	// pulls bytes from a `multipart/form-data` part of the
 	// configured name and routes them through the gateway's
@@ -156,20 +156,33 @@ const (
 	// rejects FILE_PART on non-multipart endpoints).
 	// `http_name` defaults to the leaf segment of `ref` —
 	// the form-part name the gateway looks for.
-	FieldSource_FILE_PART FieldSource = 4
+	FieldSource_FIELD_SOURCE_FILE_PART FieldSource = 4
+	// The spellings before 0.3.
+	FieldSource_PATH_VAR    FieldSource = 1
+	FieldSource_QUERY_PARAM FieldSource = 2
+	FieldSource_HEADER      FieldSource = 3
+	FieldSource_FILE_PART   FieldSource = 4
 )
 
 // Enum value maps for FieldSource.
 var (
 	FieldSource_name = map[int32]string{
 		0: "FIELD_SOURCE_UNSPECIFIED",
-		1: "PATH_VAR",
-		2: "QUERY_PARAM",
-		3: "HEADER",
-		4: "FILE_PART",
+		1: "FIELD_SOURCE_PATH_VAR",
+		2: "FIELD_SOURCE_QUERY_PARAM",
+		3: "FIELD_SOURCE_HEADER",
+		4: "FIELD_SOURCE_FILE_PART",
+		// Duplicate value: 1: "PATH_VAR",
+		// Duplicate value: 2: "QUERY_PARAM",
+		// Duplicate value: 3: "HEADER",
+		// Duplicate value: 4: "FILE_PART",
 	}
 	FieldSource_value = map[string]int32{
 		"FIELD_SOURCE_UNSPECIFIED": 0,
+		"FIELD_SOURCE_PATH_VAR":    1,
+		"FIELD_SOURCE_QUERY_PARAM": 2,
+		"FIELD_SOURCE_HEADER":      3,
+		"FIELD_SOURCE_FILE_PART":   4,
 		"PATH_VAR":                 1,
 		"QUERY_PARAM":              2,
 		"HEADER":                   3,
@@ -1800,7 +1813,7 @@ type RestEndpoint struct {
 	// returns it in one gRPC message, so it is bounded by the transport's
 	// message limit (4 MiB by default). A file that is large, or that should
 	// be rendered once and served many times, belongs in a store: a field
-	// declared `upload.writer: BUSINESS`, put by the handler, served by a
+	// declared `upload.writer: WRITER_BUSINESS`, put by the handler, served by a
 	// download endpoint (ETag, Range, Cache-Control, any size).
 	//
 	// Mutually exclusive with `browser_redirect` and `paged`, and only on a
@@ -3194,14 +3207,18 @@ const file_w17_rest_proto_rawDesc = "" +
 	"\x11TOKEN_TYPE_BEARER\x10\x01\x12\x14\n" +
 	"\x10TOKEN_TYPE_BASIC\x10\x02\x12\x12\n" +
 	"\x0eTOKEN_TYPE_ANY\x10\x03\x12\x18\n" +
-	"\x14TOKEN_TYPE_URL_TOKEN\x10\x04*e\n" +
+	"\x14TOKEN_TYPE_URL_TOKEN\x10\x04*\xd7\x01\n" +
 	"\vFieldSource\x12\x1c\n" +
-	"\x18FIELD_SOURCE_UNSPECIFIED\x10\x00\x12\f\n" +
+	"\x18FIELD_SOURCE_UNSPECIFIED\x10\x00\x12\x19\n" +
+	"\x15FIELD_SOURCE_PATH_VAR\x10\x01\x12\x1c\n" +
+	"\x18FIELD_SOURCE_QUERY_PARAM\x10\x02\x12\x17\n" +
+	"\x13FIELD_SOURCE_HEADER\x10\x03\x12\x1a\n" +
+	"\x16FIELD_SOURCE_FILE_PART\x10\x04\x12\f\n" +
 	"\bPATH_VAR\x10\x01\x12\x0f\n" +
 	"\vQUERY_PARAM\x10\x02\x12\n" +
 	"\n" +
 	"\x06HEADER\x10\x03\x12\r\n" +
-	"\tFILE_PART\x10\x04*Q\n" +
+	"\tFILE_PART\x10\x04\x1a\x02\x10\x01*Q\n" +
 	"\aURLForm\x12\x18\n" +
 	"\x14URL_FORM_UNSPECIFIED\x10\x00\x12\x15\n" +
 	"\x11URL_FORM_RELATIVE\x10\x01\x12\x15\n" +

@@ -2407,13 +2407,13 @@ var (
 	//
 	// optional bool admin_search = 50163;
 	E_AdminSearch = &file_w17_admin_proto_extTypes[3]
-	// (w17.admin_sortable) — DEPRECATED / no longer consulted.
-	// Sortability is now derived from the list method's DQL SELECT
+	// (w17.admin_sortable) — RETIRED: codegen refuses a .proto that sets
+	// it. Sortability is derived from the list method's DQL SELECT
 	// projection (a plain-column projection on a NOT NULL column is
 	// auto-sortable), with a per-column `AdminColumn.sortable` /
-	// `sort_key` override. The tag is retained only so existing
-	// descriptors that still carry it keep parsing; the codegen ignores
-	// its value. Do not add new uses.
+	// `sort_key` override — set that instead. The definition stays only
+	// so the refusal can name the replacement rather than report an
+	// unknown option; 50164 is never reused.
 	//
 	// optional bool admin_sortable = 50164;
 	//

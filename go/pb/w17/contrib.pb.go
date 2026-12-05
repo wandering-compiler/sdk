@@ -151,6 +151,14 @@ var file_w17_contrib_proto_extTypes = []protoimpl.ExtensionInfo{
 	{
 		ExtendedType:  (*descriptorpb.ServiceOptions)(nil),
 		ExtensionType: (*string)(nil),
+		Field:         51029,
+		Name:          "w17.contrib.plugin_feature_service",
+		Tag:           "bytes,51029,opt,name=plugin_feature_service",
+		Filename:      "w17/contrib.proto",
+	},
+	{
+		ExtendedType:  (*descriptorpb.ServiceOptions)(nil),
+		ExtensionType: (*string)(nil),
 		Field:         51024,
 		Name:          "w17.contrib.plugin_feature_svc",
 		Tag:           "bytes,51024,opt,name=plugin_feature_svc",
@@ -234,13 +242,21 @@ var (
 
 // Extension fields to descriptorpb.ServiceOptions.
 var (
-	// (w17.contrib.plugin_feature_svc) on `service` — opt the
+	// (w17.contrib.plugin_feature_service) on `service` — opt the
 	// whole service into a plugin feature tag. Methods inherit
 	// the service-level tag unless they declare their own
-	// method-level override.
+	// method-level override. Named like `(w17.acl_service)` and
+	// `(w17.db.bypass_scope_service)`.
+	//
+	// optional string plugin_feature_service = 51029;
+	E_PluginFeatureService = &file_w17_contrib_proto_extTypes[2]
+	// (w17.contrib.plugin_feature_svc) — the name before 0.3 of
+	// `plugin_feature_service`, same meaning. Both are read through
+	// 0.3, so a plugin release can move on its own schedule; a service
+	// carrying both is refused. 0.4 refuses this one.
 	//
 	// optional string plugin_feature_svc = 51024;
-	E_PluginFeatureSvc = &file_w17_contrib_proto_extTypes[2]
+	E_PluginFeatureSvc = &file_w17_contrib_proto_extTypes[3]
 )
 
 // Extension fields to descriptorpb.MethodOptions.
@@ -252,7 +268,7 @@ var (
 	// always emitted (untagged baseline).
 	//
 	// optional string plugin_feature_rpc = 51025;
-	E_PluginFeatureRpc = &file_w17_contrib_proto_extTypes[3]
+	E_PluginFeatureRpc = &file_w17_contrib_proto_extTypes[4]
 	// (w17.contrib.plugin_internal_rpc) on an `rpc` — the method serves its
 	// activating domain's OWN code and nothing else: no surface may put it on
 	// the network. A REST endpoint or auth method, an `rpc_api` or private
@@ -268,7 +284,7 @@ var (
 	// reach every staged method.
 	//
 	// optional bool plugin_internal_rpc = 51028;
-	E_PluginInternalRpc = &file_w17_contrib_proto_extTypes[4]
+	E_PluginInternalRpc = &file_w17_contrib_proto_extTypes[5]
 )
 
 // Extension fields to descriptorpb.FieldOptions.
@@ -290,7 +306,7 @@ var (
 	// declaration dangles a reference to a dropped type.
 	//
 	// optional string plugin_feature_field = 51026;
-	E_PluginFeatureField = &file_w17_contrib_proto_extTypes[5]
+	E_PluginFeatureField = &file_w17_contrib_proto_extTypes[6]
 )
 
 var File_w17_contrib_proto protoreflect.FileDescriptor
@@ -301,7 +317,8 @@ const file_w17_contrib_proto_rawDesc = "" +
 	"\aExtends\x12\x16\n" +
 	"\x06target\x18\x01 \x01(\tR\x06target:Q\n" +
 	"\aextends\x12\x1f.google.protobuf.MessageOptions\x18Ύ\x03 \x01(\v2\x14.w17.contrib.ExtendsR\aextends:H\n" +
-	"\x0eplugin_feature\x12\x1f.google.protobuf.MessageOptions\x18ώ\x03 \x01(\tR\rpluginFeature:O\n" +
+	"\x0eplugin_feature\x12\x1f.google.protobuf.MessageOptions\x18ώ\x03 \x01(\tR\rpluginFeature:W\n" +
+	"\x16plugin_feature_service\x12\x1f.google.protobuf.ServiceOptions\x18Վ\x03 \x01(\tR\x14pluginFeatureService:O\n" +
 	"\x12plugin_feature_svc\x12\x1f.google.protobuf.ServiceOptions\x18Ў\x03 \x01(\tR\x10pluginFeatureSvc:N\n" +
 	"\x12plugin_feature_rpc\x12\x1e.google.protobuf.MethodOptions\x18ю\x03 \x01(\tR\x10pluginFeatureRpc:P\n" +
 	"\x13plugin_internal_rpc\x12\x1e.google.protobuf.MethodOptions\x18Ԏ\x03 \x01(\bR\x11pluginInternalRpc:Q\n" +
@@ -330,15 +347,16 @@ var file_w17_contrib_proto_goTypes = []any{
 var file_w17_contrib_proto_depIdxs = []int32{
 	1, // 0: w17.contrib.extends:extendee -> google.protobuf.MessageOptions
 	1, // 1: w17.contrib.plugin_feature:extendee -> google.protobuf.MessageOptions
-	2, // 2: w17.contrib.plugin_feature_svc:extendee -> google.protobuf.ServiceOptions
-	3, // 3: w17.contrib.plugin_feature_rpc:extendee -> google.protobuf.MethodOptions
-	3, // 4: w17.contrib.plugin_internal_rpc:extendee -> google.protobuf.MethodOptions
-	4, // 5: w17.contrib.plugin_feature_field:extendee -> google.protobuf.FieldOptions
-	0, // 6: w17.contrib.extends:type_name -> w17.contrib.Extends
-	7, // [7:7] is the sub-list for method output_type
-	7, // [7:7] is the sub-list for method input_type
-	6, // [6:7] is the sub-list for extension type_name
-	0, // [0:6] is the sub-list for extension extendee
+	2, // 2: w17.contrib.plugin_feature_service:extendee -> google.protobuf.ServiceOptions
+	2, // 3: w17.contrib.plugin_feature_svc:extendee -> google.protobuf.ServiceOptions
+	3, // 4: w17.contrib.plugin_feature_rpc:extendee -> google.protobuf.MethodOptions
+	3, // 5: w17.contrib.plugin_internal_rpc:extendee -> google.protobuf.MethodOptions
+	4, // 6: w17.contrib.plugin_feature_field:extendee -> google.protobuf.FieldOptions
+	0, // 7: w17.contrib.extends:type_name -> w17.contrib.Extends
+	8, // [8:8] is the sub-list for method output_type
+	8, // [8:8] is the sub-list for method input_type
+	7, // [7:8] is the sub-list for extension type_name
+	0, // [0:7] is the sub-list for extension extendee
 	0, // [0:0] is the sub-list for field type_name
 }
 
@@ -354,7 +372,7 @@ func file_w17_contrib_proto_init() {
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_w17_contrib_proto_rawDesc), len(file_w17_contrib_proto_rawDesc)),
 			NumEnums:      0,
 			NumMessages:   1,
-			NumExtensions: 6,
+			NumExtensions: 7,
 			NumServices:   0,
 		},
 		GoTypes:           file_w17_contrib_proto_goTypes,

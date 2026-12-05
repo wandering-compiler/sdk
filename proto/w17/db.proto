@@ -540,6 +540,10 @@ message Method {
   // projectconfig.default_method_timeout_ms can supply the
   // implicit default for unset fields; today unset == 0 ==
   // pass-through.
+  //
+  // Superseded by `timeout` (field 9), the duration-string form every
+  // w17 duration takes. 0.3 still reads this one (setting both is
+  // refused); 0.4 refuses it.
   int32 timeout_ms = 4;
 
   // tx_isolation — per-method SQL transaction isolation
@@ -635,6 +639,13 @@ message Method {
   // (LateMaterialize / Pipeline). Pure override surface over the
   // budget/dialect-derived defaults; unset = defaults.
   Materialize materialize = 7;
+
+  // timeout — per-method execution deadline as a duration string
+  // ("500ms", "5s", "2m"): `timeout_ms` above, same semantics, in the
+  // form every w17 duration takes. Empty = no deadline (the caller's
+  // context untouched). Millisecond precision; a negative or
+  // unparseable value is refused.
+  string timeout = 9;
 }
 
 // Materialize — override knobs for the bounded-materialization

@@ -41,6 +41,7 @@ import (
 
 	"github.com/wandering-compiler/sdk/go/lib/egress/mail"
 	"github.com/wandering-compiler/sdk/go/lib/egress/wire"
+	w17pb "github.com/wandering-compiler/sdk/go/pb/w17"
 )
 
 // Option configures [Register].
@@ -74,6 +75,9 @@ func Register(reg grpc.ServiceRegistrar, svc protoreflect.ServiceDescriptor, dsn
 		opt(&o)
 	}
 	client := Name(svc)
+	if err := wire.CheckClient(wire.Client(svc.ParentFile())); err != nil {
+		return fmt.Errorf("egress client %s: %w", client, err)
+	}
 	if IsMail(svc) {
 		return fmt.Errorf("egress client %s is a mail client: its DSN is a mail one — RegisterFromEnv, or mail.Register", client)
 	}
@@ -91,10 +95,12 @@ func Register(reg grpc.ServiceRegistrar, svc protoreflect.ServiceDescriptor, dsn
 	return nil
 }
 
-// IsMail reports a mail client (`(w17.egress_client) = { mail: true }`):
-// its one method sends a w17.MailMessage, served by package mail.
+// IsMail reports a mail client (`(w17.egress_client) = { kind:
+// EGRESS_KIND_MAIL }`, or `mail: true` as written before 0.3): its one method
+// sends a w17.MailMessage, served by package mail.
 func IsMail(svc protoreflect.ServiceDescriptor) bool {
-	return wire.Client(svc.ParentFile()).GetMail()
+	c := wire.Client(svc.ParentFile())
+	return c != nil && wire.Kind(c) == w17pb.EgressKind_EGRESS_KIND_MAIL
 }
 
 // RegisterUnconfigured serves svc refusing every call with
@@ -124,6 +130,9 @@ func RegisterUnconfigured(reg grpc.ServiceRegistrar, svc protoreflect.ServiceDes
 // parse is an error — a misconfiguration, reported at boot; the message
 // names the variable and never its value.
 func RegisterFromEnv(reg grpc.ServiceRegistrar, svc protoreflect.ServiceDescriptor, env string, lookup func(string) (string, bool), opts ...Option) error {
+	if err := wire.CheckClient(wire.Client(svc.ParentFile())); err != nil {
+		return fmt.Errorf("egress client %s: %w", Name(svc), err)
+	}
 	if IsMail(svc) {
 		var o options
 		for _, opt := range opts {
@@ -213,7 +222,8 @@ func messageType(md protoreflect.MessageDescriptor) protoreflect.MessageType {
 // too, because the project's getter would then supply nothing the DSN expects.
 func matchesClient(svc protoreflect.ServiceDescriptor, dsn *DSN) error {
 	c := wire.Client(svc.ParentFile())
-	switch perCall := c.GetPerCallCredential(); {
+	perCall, inPath := wire.PerCall(c)
+	switch {
 	case perCall && dsn.Auth == AuthNone:
 		return fmt.Errorf("the client takes its credential with each call; its DSN names no auth scheme (auth=bearer&token=per_call, say)")
 	case perCall && !dsn.PerCall:
@@ -221,7 +231,7 @@ func matchesClient(svc protoreflect.ServiceDescriptor, dsn *DSN) error {
 	case !perCall && dsn.PerCall:
 		return fmt.Errorf("the DSN says the credential comes with the call (per_call), but the client does not take one — regenerate it with --per-call-credential, or put the credential in the DSN")
 	}
-	switch inPath := c.GetCredentialPathParam(); {
+	switch {
 	case inPath != "" && !(dsn.Auth == AuthAPIKey && dsn.KeyInPath && dsn.KeyName == inPath):
 		return fmt.Errorf("the client takes its credential in the path parameter {%s}; its DSN must say auth=api_key&key=per_call&in=path&key_name=%s", inPath, inPath)
 	case inPath == "" && dsn.KeyInPath:

@@ -79,27 +79,35 @@ message RequestEventsMethod {
 // AuditMode is how an audit record holds its request. Marketing records are
 // always asynchronous.
 enum AuditMode {
+  // Not stated: the surface's default, which is ASYNC. Kept apart from an
+  // explicit ASYNC so a surface-level default can be added later.
+  AUDIT_MODE_UNSPECIFIED = 0;
+
   // The record is queued and the response returns at once. The loss window
   // is a crash between the response and the publish.
-  AUDIT_MODE_ASYNC = 0;
+  AUDIT_MODE_ASYNC = 1;
 
   // The request waits until the stream acknowledges its record's batch —
   // a bounded wait (<PREFIX>_REQUEST_EVENTS_SYNC_WAIT, 2s by default). A wait
   // that runs out is reported and the request completes with its own
   // response, never failed by the audit. In normal operation the client is
   // answered only after the ack.
-  AUDIT_MODE_SYNC = 1;
+  AUDIT_MODE_SYNC = 2;
 }
 
 // Backpressure is what a request does when the stream has no room.
 enum Backpressure {
+  // Not stated: the default, which is BLOCK. Kept apart from an explicit
+  // BLOCK so a surface-level default can be added later.
+  BACKPRESSURE_UNSPECIFIED = 0;
+
   // Wait for room, for a bounded time; after it the record takes the
   // failure path (reported, never silent) and the request goes on.
-  BACKPRESSURE_BLOCK = 0;
+  BACKPRESSURE_BLOCK = 1;
 
   // Do not wait: the record takes the failure path at once. Marketing
   // only — refused on a surface that records audit.
-  BACKPRESSURE_DROP = 1;
+  BACKPRESSURE_DROP = 2;
 }
 
 // RequestEventMeta is the fixed part of every record: what a consumer
