@@ -6,11 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -31,6 +33,7 @@ import (
 	"google.golang.org/protobuf/types/descriptorpb"
 	"google.golang.org/protobuf/types/dynamicpb"
 
+	"github.com/wandering-compiler/sdk/go/core/envcompat"
 	filespb "github.com/wandering-compiler/sdk/go/pb/common/files"
 )
 
@@ -110,6 +113,12 @@ func companionSection() map[string]any {
 // descriptor set into a temp dir and returns the manifest's path.
 func writeManifest(t *testing.T, format any, companion any) string {
 	t.Helper()
+	return writeManifestWith(t, format, companion, nil)
+}
+
+// writeManifestWith is writeManifest with more top-level keys.
+func writeManifestWith(t *testing.T, format any, companion any, more map[string]any) string {
+	t.Helper()
 	dir := t.TempDir()
 	descriptorSet(t, dir)
 	m := map[string]any{
@@ -117,6 +126,7 @@ func writeManifest(t *testing.T, format any, companion any) string {
 		"env_prefix": "NOTES", "descriptor_set": "descriptors.binpb", "plugin_hooks": []any{},
 		"companion": companion,
 	}
+	maps.Copy(m, more)
 	raw, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
 		t.Fatal(err)
@@ -226,7 +236,7 @@ func TestLoadRefusals(t *testing.T) {
 		companion any
 		want      string
 	}{
-		"format 3":              {3, companionSection(), "format 3 is not one this companion reads"},
+		"format 3":              {3, companionSection(), "format 3 is a newer manifest schema than this companion reads (it reads 1 to 2)"},
 		"format 0":              {0, nil, "format 0 is not one"},
 		"no format":             {nil, nil, "format none is not one"},
 		"format 1 with section": {1, companionSection(), "format 1 has no companion section"},
@@ -638,6 +648,84 @@ func TestMainServesAndProbes(t *testing.T) {
 	defer stop()
 	if _, err := s.getEcho(c, "7"); err != nil {
 		t.Fatalf("egress through the standalone companion: %v", err)
+	}
+}
+
+func TestLoadRequires(t *testing.T) {
+	for _, req := range []any{nil, []any{}, []any{"companion"}} {
+		cfg, err := Load(writeManifestWith(t, 2, companionSection(), map[string]any{"requires": req}))
+		if err != nil {
+			t.Fatalf("requires %v: %v", req, err)
+		}
+		if req != nil && len(cfg.Requires) != len(req.([]any)) {
+			t.Errorf("requires %v: read %v", req, cfg.Requires)
+		}
+	}
+	for name, tc := range map[string]struct {
+		companion any
+		requires  any
+		want      string
+	}{
+		"unknown feature":   {companionSection(), []any{"telepathy"}, `requires "telepathy", which this companion does not have — use the companion of the project's sdk_version`},
+		"not a list":        {companionSection(), "companion", "cannot unmarshal string"},
+		"not strings":       {companionSection(), []any{1}, "cannot unmarshal number"},
+		"empty feature":     {companionSection(), []any{""}, "requires must be a list of feature names"},
+		"twice":             {companionSection(), []any{"companion", "companion"}, "feature companion is listed twice"},
+		"companion missing": {nil, []any{"companion"}, `requires "companion" but has no companion section`},
+	} {
+		_, err := Load(writeManifestWith(t, 2, tc.companion, map[string]any{"requires": tc.requires}))
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: got %v, want %q", name, err, tc.want)
+		}
+	}
+}
+
+func TestLoadEnvLegacy(t *testing.T) {
+	cfg, err := Load(writeManifestWith(t, 2, companionSection(), map[string]any{"env_legacy": []any{
+		map[string]any{"env": "NOTES_BUSINESS_COMPANION_ADDR", "legacy": []any{"NOTES_COMPANION_ADDR", "COMPANION_ADDR"}},
+	}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []envcompat.Rename{{New: "NOTES_BUSINESS_COMPANION_ADDR", Old: []string{"NOTES_COMPANION_ADDR", "COMPANION_ADDR"}}}
+	if !reflect.DeepEqual(cfg.EnvLegacy, want) {
+		t.Errorf("env_legacy: %+v, want %+v", cfg.EnvLegacy, want)
+	}
+	for name, tc := range map[string]struct {
+		envLegacy any
+		want      string
+	}{
+		"not a list":    {map[string]any{}, "cannot unmarshal object"},
+		"not an object": {[]any{"X"}, "cannot unmarshal string"},
+		"no env":        {[]any{map[string]any{"legacy": []any{"A"}}}, "env_legacy[].env must be a variable name"},
+		"no legacy":     {[]any{map[string]any{"env": "N"}}, "env_legacy[].legacy of N must be a list"},
+		"empty legacy":  {[]any{map[string]any{"env": "N", "legacy": []any{""}}}, "env_legacy[].legacy of N must be a list"},
+		"legacy string": {[]any{map[string]any{"env": "N", "legacy": "A"}}, "cannot unmarshal string"},
+		"env twice":     {[]any{map[string]any{"env": "N", "legacy": []any{"A"}}, map[string]any{"env": "N", "legacy": []any{"B"}}}, "env N is listed twice"},
+	} {
+		_, err := Load(writeManifestWith(t, 2, companionSection(), map[string]any{"env_legacy": tc.envLegacy}))
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: got %v, want %q", name, err, tc.want)
+		}
+	}
+}
+
+// The companion's boot fills a renamed variable from its 0.2 name in the
+// process environment before it reads anything.
+func TestMainAppliesEnvLegacy(t *testing.T) {
+	path := writeManifestWith(t, 1, nil, map[string]any{"env_legacy": []any{
+		map[string]any{"env": "W17_TEST_BIZCOMPANION_NEW", "legacy": []any{"W17_TEST_BIZCOMPANION_OLD"}},
+	}})
+	t.Setenv("W17_TEST_BIZCOMPANION_OLD", "from-0.2")
+	t.Setenv("W17_TEST_BIZCOMPANION_NEW", "") // restored after the test
+	_ = run(context.Background(), nil, func(k string) string {
+		if k == ManifestEnv {
+			return path
+		}
+		return ""
+	})
+	if got := os.Getenv("W17_TEST_BIZCOMPANION_NEW"); got != "from-0.2" {
+		t.Errorf("W17_TEST_BIZCOMPANION_NEW = %q, want the 0.2 name's value", got)
 	}
 }
 

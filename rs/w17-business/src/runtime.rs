@@ -337,10 +337,13 @@ impl App {
     /// Steps 2–6 of the boot.
     pub(crate) async fn boot(
         manifest: Manifest,
-        env: Env,
+        mut env: Env,
         digest: &str,
         register: RegisterFn,
     ) -> Result<Self, BootError> {
+        // The renamed variables (manifest env_legacy) are filled from their
+        // 0.2 names before anything reads the environment.
+        manifest::apply_env_legacy(&manifest, &mut env);
         if manifest.language != manifest::LANGUAGE {
             return Err(BootError::new(format!(
                 "manifest: language {:?} is not rust",
@@ -959,6 +962,9 @@ pub fn run(digest: &str, register: RegisterFn) -> ExitCode {
                 return ExitCode::FAILURE;
             }
         };
+        // The listen address under its 0.2 name too.
+        let mut env = env;
+        manifest::apply_env_legacy(&m, &mut env);
         let listen = env
             .get(&m.listen_env)
             .filter(|v| !v.is_empty())

@@ -22,7 +22,7 @@ import ssl
 import sys
 
 from . import tlsconfig
-from .manifest import ManifestError, load
+from .manifest import ManifestError, apply_env_legacy, load
 from .runtime import BootError, manifest_path, serve
 
 DEFAULT_HEALTH_TIMEOUT = 3.0
@@ -137,9 +137,11 @@ async def probe(listen: str, env: dict[str, str], timeout: float) -> None:
 
 def health(manifest: str | None, timeout: float) -> int:
     m = load(manifest_path(manifest))
-    listen = os.environ.get(m.listen_env) or m.default_listen_addr
+    env = dict(os.environ)
+    apply_env_legacy(m, env)  # the listen address under its 0.2 name too
+    listen = env.get(m.listen_env) or m.default_listen_addr
     try:
-        asyncio.run(probe(listen, dict(os.environ), timeout))
+        asyncio.run(probe(listen, env, timeout))
     except Exception as e:  # noqa: BLE001
         print(f"FAIL grpc {listen}: {e}")
         print("health: grpc not answering", file=sys.stderr)

@@ -45,6 +45,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoregistry"
 	"google.golang.org/protobuf/types/descriptorpb"
 
+	"github.com/wandering-compiler/sdk/go/core/envcompat"
 	"github.com/wandering-compiler/sdk/go/lib/egress"
 	"github.com/wandering-compiler/sdk/go/lib/kvfs"
 	"github.com/wandering-compiler/sdk/go/lib/kvfs/kvfsgrpc"
@@ -52,12 +53,19 @@ import (
 	filespb "github.com/wandering-compiler/sdk/go/pb/common/files"
 )
 
-// The manifest formats this package reads. Format 1 has no companion
-// section; format 2 is the first with one.
+// The manifest formats this package reads. The format is the schema MAJOR:
+// format 1 has no companion section, format 2 is the first with one, and
+// codegen 0.3 on writes 2 always — what a manifest needs beyond it is
+// listed in its `requires`.
 const (
 	ManifestFormatMin = 1
 	ManifestFormatMax = 2
 )
+
+// KnownFeatures are the features a manifest's `requires` may name: the ones
+// this companion has. A manifest requiring another is refused, as the SDKs
+// refuse it.
+var KnownFeatures = []string{"companion"}
 
 // FilesService is the only file service a manifest may name.
 const FilesService = "w17.common.files.W17Files"
@@ -77,6 +85,12 @@ type Config struct {
 	Companion *Companion
 	// Files is the descriptor set, as a registry.
 	Files *protoregistry.Files
+	// Requires is the manifest's `requires`: the features it needs.
+	Requires []string
+	// EnvLegacy is the manifest's `env_legacy`: each env variable the 0.3
+	// contract renamed, with its 0.2 names. [Main] applies it
+	// ([envcompat.Apply]) before it reads the environment.
+	EnvLegacy []envcompat.Rename
 }
 
 // Companion is the manifest's `companion` section.
@@ -139,6 +153,56 @@ type manifest struct {
 	EnvPrefix     string          `json:"env_prefix"`
 	DescriptorSet string          `json:"descriptor_set"`
 	Companion     json.RawMessage `json:"companion"`
+	Requires      []string        `json:"requires"`
+	EnvLegacy     []envLegacy     `json:"env_legacy"`
+}
+
+// envLegacy is one entry of the manifest's `env_legacy`.
+type envLegacy struct {
+	Env    string   `json:"env"`
+	Legacy []string `json:"legacy"`
+}
+
+// checkRequires refuses a feature this companion does not have, an empty
+// or duplicate entry, and a manifest requiring "companion" without one.
+func checkRequires(requires []string, hasCompanion bool) error {
+	seen := make(map[string]bool, len(requires))
+	for _, f := range requires {
+		if f == "" {
+			return errors.New("companion manifest: requires must be a list of feature names, not an empty one")
+		}
+		if seen[f] {
+			return fmt.Errorf("companion manifest: requires: feature %s is listed twice", f)
+		}
+		seen[f] = true
+		if !slices.Contains(KnownFeatures, f) {
+			return fmt.Errorf("companion manifest: requires %q, which this companion does not have — use the companion of the project's sdk_version", f)
+		}
+	}
+	if seen["companion"] && !hasCompanion {
+		return errors.New(`companion manifest: requires "companion" but has no companion section`)
+	}
+	return nil
+}
+
+// envRenames checks the manifest's `env_legacy` and converts it.
+func envRenames(entries []envLegacy) ([]envcompat.Rename, error) {
+	out := make([]envcompat.Rename, 0, len(entries))
+	seen := make(map[string]bool, len(entries))
+	for _, e := range entries {
+		if e.Env == "" {
+			return nil, errors.New("companion manifest: env_legacy[].env must be a variable name")
+		}
+		if e.Legacy == nil || slices.Contains(e.Legacy, "") {
+			return nil, fmt.Errorf("companion manifest: env_legacy[].legacy of %s must be a list of variable names", e.Env)
+		}
+		if seen[e.Env] {
+			return nil, fmt.Errorf("companion manifest: env_legacy: env %s is listed twice", e.Env)
+		}
+		seen[e.Env] = true
+		out = append(out, envcompat.Rename{New: e.Env, Old: slices.Clone(e.Legacy)})
+	}
+	return out, nil
 }
 
 // Load reads the manifest at path and the descriptor set it names, and
@@ -160,8 +224,20 @@ func Load(path string) (*Config, error) {
 		if m.Format != nil {
 			got = fmt.Sprint(*m.Format)
 		}
-		return nil, fmt.Errorf("companion manifest: format %s is not one this companion reads (it reads %d to %d) — use the companion of the project's sdk_version",
-			got, ManifestFormatMin, ManifestFormatMax)
+		what := "is not one this companion reads"
+		if m.Format != nil && *m.Format > ManifestFormatMax {
+			what = "is a newer manifest schema than this companion reads"
+		}
+		return nil, fmt.Errorf("companion manifest: format %s %s (it reads %d to %d) — use the companion of the project's sdk_version",
+			got, what, ManifestFormatMin, ManifestFormatMax)
+	}
+	hasCompanion := len(m.Companion) > 0 && string(m.Companion) != "null"
+	if err := checkRequires(m.Requires, hasCompanion); err != nil {
+		return nil, err
+	}
+	renames, err := envRenames(m.EnvLegacy)
+	if err != nil {
+		return nil, err
 	}
 	if m.Domain == "" {
 		return nil, errors.New("companion manifest: domain is required")
@@ -172,6 +248,8 @@ func Load(path string) (*Config, error) {
 		Bundle:        m.Bundle,
 		EnvPrefix:     m.EnvPrefix,
 		DescriptorSet: m.DescriptorSet,
+		Requires:      m.Requires,
+		EnvLegacy:     renames,
 	}
 	if cfg.Bundle == "" {
 		cfg.Bundle = m.Domain + "-business"
@@ -185,7 +263,7 @@ func Load(path string) (*Config, error) {
 	if !filepath.IsAbs(cfg.DescriptorSet) {
 		cfg.DescriptorSet = filepath.Join(filepath.Dir(path), cfg.DescriptorSet)
 	}
-	if len(m.Companion) > 0 && string(m.Companion) != "null" {
+	if hasCompanion {
 		if cfg.Format < 2 {
 			return nil, fmt.Errorf("companion manifest: format %d has no companion section; a manifest with one is format 2", cfg.Format)
 		}

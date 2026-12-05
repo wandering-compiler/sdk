@@ -10,6 +10,7 @@ import (
 
 	"google.golang.org/grpc"
 
+	"github.com/wandering-compiler/sdk/go/core/envcompat"
 	"github.com/wandering-compiler/sdk/go/core/observx"
 	"github.com/wandering-compiler/sdk/go/service/bootstrap"
 	"github.com/wandering-compiler/sdk/go/service/healthcheck"
@@ -70,6 +71,9 @@ func run(ctx context.Context, args []string, getenv func(string) string) error {
 	if err != nil {
 		return err
 	}
+	// The renamed variables (manifest env_legacy) are filled from their 0.2
+	// names in the process environment before anything reads it.
+	envcompat.Apply(cfg.EnvLegacy)
 	addr := ListenAddr(cfg, getenv)
 	if handled, err := healthcheck.Dispatch(ctx, args, healthcheck.Options{
 		Probes: []healthcheck.Probe{healthcheck.GRPC("grpc", addr)},

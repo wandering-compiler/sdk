@@ -41,7 +41,7 @@ import * as events from "./events.js";
 import { FileStore } from "./files.js";
 import { HealthService } from "./health.js";
 import * as i18n from "./i18n.js";
-import { type Manifest, emitsOf, invalidatesOf, load, manifestPath } from "./manifest.js";
+import { type Manifest, applyEnvLegacy, emitsOf, invalidatesOf, load, manifestPath } from "./manifest.js";
 import * as observability from "./observability.js";
 import * as principal from "./principal.js";
 import * as reflection from "./reflection.js";
@@ -251,7 +251,17 @@ export class App {
   constructor(manifest: Manifest, opts: { environ?: Env; projectRoot?: string; drainTimeoutMs?: number } = {}) {
     this.manifest = manifest;
     this.drainTimeoutMs = opts.drainTimeoutMs ?? DRAIN_TIMEOUT_MS;
-    this.env = { ...(opts.environ ?? process.env) };
+    // The renamed variables (manifest env_legacy) are filled from their 0.2
+    // names before anything reads the environment: the process's own when it
+    // is the one read, so a library reading process.env sees the 0.3 names.
+    if (opts.environ === undefined) {
+      applyEnvLegacy(manifest);
+      this.env = { ...process.env };
+    } else {
+      const env: Record<string, string | undefined> = { ...opts.environ };
+      applyEnvLegacy(manifest, env);
+      this.env = env;
+    }
     this.projectRoot = opts.projectRoot || this.env[ENV_PROJECT_ROOT] || process.cwd();
     this.pool = getDefaultPool();
   }

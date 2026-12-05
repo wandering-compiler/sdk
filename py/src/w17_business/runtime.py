@@ -58,7 +58,7 @@ from .context import Context
 from .descriptors import Pool, default_pool
 from .errors import StatusDetailsCodec
 from .files import FileStore
-from .manifest import Manifest, load
+from .manifest import Manifest, apply_env_legacy, load
 from .secrets import new_resolver
 from .server import Registry, RegistrationError, served_service
 
@@ -234,7 +234,14 @@ class App:
         self.manifest = manifest
         # The drain's budget (DRAIN_TIMEOUT); tests shorten it.
         self.drain_timeout = drain_timeout
-        self.env = dict(os.environ if environ is None else environ)
+        # The renamed variables (manifest env_legacy) are filled from their
+        # 0.2 names before anything reads the environment.
+        if environ is None:
+            apply_env_legacy(manifest)
+            self.env = dict(os.environ)
+        else:
+            self.env = dict(environ)
+            apply_env_legacy(manifest, self.env)
         self.project_root = project_root or self.env.get(ENV_PROJECT_ROOT) or os.getcwd()
         self.pool = default_pool()
         self.obs: observability.Observability | None = None
