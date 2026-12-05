@@ -576,7 +576,12 @@ func TestCall_RedirectIsNotFollowed(t *testing.T) {
 	if err == nil {
 		t.Fatal("a redirect answered as a success")
 	}
-	if i := info(t, err); i.Reason != "UPSTREAM_HTTP_302" || i.Metadata["attempts"] != "1" {
+	i := info(t, err)
+	if i.Reason != "UPSTREAM_HTTP_302" || i.Metadata["attempts"] != "1" {
 		t.Errorf("ErrorInfo = %+v, want UPSTREAM_HTTP_302 after 1 attempt", i)
+	}
+	// Not followed, but not lost either: the caller learns where it pointed.
+	if got, want := i.Metadata["location"], other.URL+"/collect"; got != want {
+		t.Errorf("ErrorInfo location = %q, want %q", got, want)
 	}
 }
