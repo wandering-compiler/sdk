@@ -71,7 +71,7 @@ message PgField {
   // Mandatory rule: no dialect is allowed to infer column type from
   // another dialect's `custom_type`. Every dialect namespace ships its own
   // escape hatch, and at most one may be set per field.
-  string custom_type = 10;
+  string custom_type = 1;
 
   // --- Extension prerequisites ---
   // Postgres extensions this COLUMN needs on top of whatever its registered
@@ -86,12 +86,5 @@ message PgField {
   // codegen writes the union to `db/init/<domain>/00_extensions.sql`, which
   // sorts ahead of the schema in docker-entrypoint-initdb.d's file order,
   // because nothing else runs before a fresh database's init.
-  repeated string required_extensions = 11;
-
-  // Field numbers 1 (jsonb), 2 (inet), 3 (tsvector), 4 (hstore) were curated
-  // flags that moved into core Types (JSON / IP / TSEARCH) and the
-  // map-carrier AUTO dispatch (hstore). Reserved to prevent
-  // accidental reuse with a different semantic.
-  reserved 1, 2, 3, 4;
-  reserved "jsonb", "inet", "tsvector", "hstore";
+  repeated string required_extensions = 2;
 }

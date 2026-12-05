@@ -51,9 +51,7 @@ message SqliteField {
   // PG / MySQL emitters refuse if this field is set on a column they're
   // emitting.
   //
-  // Field number 10 matches PgField.custom_type / MysqlField.custom_type
+  // Field number 1 matches PgField.custom_type / MysqlField.custom_type
   // for symmetry.
-  string custom_type = 10;
-
-  reserved 1, 2, 3, 4;
+  string custom_type = 1;
 }
