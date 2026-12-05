@@ -7,14 +7,14 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { BinaryWriter, WireType } from "@bufbuild/protobuf/wire";
 import { Metadata as GrpcMetadata, Server, ServerCredentials } from "@grpc/grpc-js";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { CompanionConn, stripCompanionMetadata } from "../src/client.ts";
 import { Context } from "../src/context.ts";
 import type { AnyMessage } from "../src/descriptors.ts";
 import * as egress from "../src/egress.ts";
 import { Code, StatusError, encodeRpcStatus, errorInfo } from "../src/errors.ts";
 import * as files from "../src/files.ts";
-import { ManifestError, fromObject, load, parseJSON } from "../src/manifest.ts";
+import { ManifestError, applyEnvLegacy, fromObject, load, parseJSON, resetEnvLegacyWarnings } from "../src/manifest.ts";
 import { BootError, Clients } from "../src/runtime.ts";
 import { Registry, toServiceError } from "../src/server.ts";
 import { MANIFEST, pool } from "./helpers.ts";
@@ -77,7 +77,7 @@ describe("manifest format 2", () => {
   it("refuses what it does not read", () => {
     let d = conformance();
     d.format = 3;
-    expect(() => fromObject(d)).toThrow(/reads formats 1 and 2/);
+    expect(() => fromObject(d)).toThrow(/format 3 is a newer manifest schema .*reads formats 1 and 2/);
     d.format = 1;
     expect(() => fromObject(d)).toThrow(/format 1 has no companion section/);
     d.companion = null;
@@ -88,6 +88,86 @@ describe("manifest format 2", () => {
     d = conformance();
     delete d.companion.egress[0].dsn_env;
     expect(() => fromObject(d)).toThrow(ManifestError);
+  });
+
+  it("reads requires", () => {
+    const d = conformance();
+    expect(fromObject(d).requires).toEqual([]);
+    d.requires = null;
+    expect(fromObject(d).requires).toEqual([]);
+    d.requires = ["companion"];
+    expect(fromObject(d).requires).toEqual(["companion"]);
+    expect("requires" in fromObject(d).extra).toBe(false);
+    const bad: [unknown, RegExp][] = [
+      [["telepathy"], /requires "telepathy", which this SDK does not have — install the @w17\/business release/],
+      ["companion", /requires must be a list/],
+      [[""], /requires must be a list/],
+      [[1], /requires must be a list/],
+      [["companion", "companion"], /companion is listed twice/],
+    ];
+    for (const [v, want] of bad) {
+      d.requires = v;
+      expect(() => fromObject(d)).toThrow(want);
+    }
+    d.requires = ["companion"];
+    d.companion = null;
+    expect(() => fromObject(d)).toThrow('manifest: requires "companion" but has no companion section');
+  });
+
+  it("reads env_legacy", () => {
+    const d = conformance();
+    expect(fromObject(d).envLegacy).toEqual([]);
+    d.env_legacy = [{ env: "NOTES_BUSINESS_LISTEN_ADDR", legacy: ["NOTES_LISTEN_ADDR"] }];
+    expect(fromObject(d).envLegacy).toEqual([{ env: "NOTES_BUSINESS_LISTEN_ADDR", legacy: ["NOTES_LISTEN_ADDR"] }]);
+    expect("env_legacy" in fromObject(d).extra).toBe(false);
+    const bad: [unknown, RegExp][] = [
+      [{}, /env_legacy must be a list/],
+      [["X"], /env_legacy\[\] must be an object/],
+      [[{ legacy: ["A"] }], /env_legacy\[\]\.env must be a variable name/],
+      [[{ env: "", legacy: ["A"] }], /env_legacy\[\]\.env must be a variable name/],
+      [[{ env: "N", legacy: "A" }], /env_legacy\[\]\.legacy of N must be a list/],
+      [[{ env: "N" }], /env_legacy\[\]\.legacy of N must be a list/],
+      [[{ env: "N", legacy: [""] }], /env_legacy\[\]\.legacy of N must be a list/],
+      [[{ env: "N", legacy: ["A"] }, { env: "N", legacy: ["B"] }], /N is listed twice/],
+    ];
+    for (const [v, want] of bad) {
+      d.env_legacy = v;
+      expect(() => fromObject(d)).toThrow(want);
+    }
+  });
+
+  it("applyEnvLegacy fills the new names from the 0.2 ones, saying so once", () => {
+    resetEnvLegacyWarnings();
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const m = {
+        envLegacy: [
+          { env: "NEW_A", legacy: ["OLD_A1", "OLD_A2"] },
+          { env: "NEW_B", legacy: ["OLD_B"] },
+          { env: "NEW_C", legacy: ["OLD_C"] },
+        ],
+      };
+      for (let i = 0; i < 2; i++) {
+        // a second environment like it: each warning once per process
+        const env: Record<string, string | undefined> = { OLD_A1: "", OLD_A2: "a2", NEW_B: "b", OLD_B: "old-b" };
+        applyEnvLegacy(m, env);
+        expect([env.NEW_A, env.NEW_B, "NEW_C" in env]).toEqual(["a2", "b", false]);
+      }
+      const msgs = spy.mock.calls.map((c) => String(c[0]).replace(/^.* w17_business: /, ""));
+      expect(msgs).toEqual([
+        "env: OLD_A2 is the 0.2 name of NEW_A — rename it to NEW_A (w17 0.4 reads only NEW_A)",
+        "env: OLD_B is ignored: it is the 0.2 name of NEW_B, which is set — remove OLD_B",
+      ]);
+      // The process environment by default.
+      process.env.OLD_C = "c";
+      delete process.env.NEW_C;
+      applyEnvLegacy(m);
+      expect(process.env.NEW_C).toBe("c");
+    } finally {
+      delete process.env.OLD_C;
+      delete process.env.NEW_C;
+      spy.mockRestore();
+    }
   });
 
   it("refuses what the Go companion refuses", () => {

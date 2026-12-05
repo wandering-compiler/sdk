@@ -14,7 +14,7 @@
  *   exit 0). Runs on the developer's machine; see extract.ts.
  */
 
-import { ManifestError, load } from "./manifest.js";
+import { ManifestError, applyEnvLegacy, load } from "./manifest.js";
 import { BootError, resolveManifestPath, serve } from "./runtime.js";
 import * as health from "./health.js";
 import type { Env } from "./secrets.js";
@@ -73,8 +73,11 @@ export async function probe(listen: string, env: Env, timeoutMs: number): Promis
   if (status !== health.ServingStatus.SERVING) throw new Error(`grpc.health.v1 status ${health.servingStatusName(status)}`);
 }
 
-export async function runHealth(manifest: string | undefined, timeoutMs: number, env: Env = process.env): Promise<number> {
-  const m = load(resolveManifestPath(manifest, env));
+export async function runHealth(manifest: string | undefined, timeoutMs: number, environ: Env = process.env): Promise<number> {
+  const m = load(resolveManifestPath(manifest, environ));
+  // The listen address under its 0.2 name too.
+  const env: Record<string, string | undefined> = { ...environ };
+  applyEnvLegacy(m, env);
   const listen = env[m.listenEnv] || m.defaultListenAddr;
   try {
     await probe(listen, env, timeoutMs);

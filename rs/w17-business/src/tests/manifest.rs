@@ -2,7 +2,11 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use crate::manifest::{from_value, load};
+use std::collections::HashMap;
+
+use crate::manifest::{
+    EnvLegacy, apply_env_legacy, env_legacy_warnings, from_value, load, reset_env_legacy_warnings,
+};
 
 fn conformance() -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/conformance/service/w17-business.json")
@@ -83,7 +87,12 @@ fn the_specs_example_reads_as_specified() {
 
 #[test]
 fn format_and_language_are_checked() {
-    assert!(refused(min(json!({"format": 3}))).contains("reads formats 1 and 2"));
+    let three = refused(min(json!({"format": 3})));
+    assert!(
+        three.contains("format 3 is a newer manifest schema")
+            && three.contains("reads formats 1 and 2"),
+        "{three}"
+    );
     assert!(
         from_value(&min(json!({"format": 2})), Path::new("."))
             .unwrap()
@@ -320,4 +329,128 @@ fn an_emits_delivery_is_read() {
         let msg = refused(with_delivery(bad.clone()));
         assert!(msg.contains(want), "{bad}: {msg}");
     }
+}
+
+#[test]
+fn requires_is_read() {
+    let ok = |v: Value| from_value(&v, Path::new(".")).unwrap().requires;
+    assert!(ok(companion(json!({"address_env": "A"}))).is_empty());
+    let mut d = companion(json!({"address_env": "A"}));
+    d["requires"] = Value::Null;
+    assert!(ok(d.clone()).is_empty());
+    d["requires"] = json!(["companion"]);
+    assert_eq!(ok(d.clone()), ["companion"]);
+    let cases: Vec<(Value, &str)> = vec![
+        (
+            json!(["telepathy"]),
+            r#"requires "telepathy", which this SDK does not have — build against the w17-business release"#,
+        ),
+        (json!("companion"), "requires must be a list"),
+        (json!([""]), "requires must be a list"),
+        (json!([1]), "requires must be a list"),
+        (
+            json!(["companion", "companion"]),
+            "companion is listed twice",
+        ),
+    ];
+    for (v, want) in cases {
+        d["requires"] = v.clone();
+        let msg = refused(d.clone());
+        assert!(msg.contains(want), "{v}: {msg}");
+    }
+    d["requires"] = json!(["companion"]);
+    d["companion"] = Value::Null;
+    assert_eq!(
+        refused(d),
+        r#"manifest: requires "companion" but has no companion section"#
+    );
+}
+
+#[test]
+fn env_legacy_is_read() {
+    let mut d = min(json!({}));
+    assert!(
+        from_value(&d, Path::new("."))
+            .unwrap()
+            .env_legacy
+            .is_empty()
+    );
+    d["env_legacy"] = json!([{"env": "D_BUSINESS_LISTEN_ADDR", "legacy": ["D_LISTEN_ADDR"]}]);
+    assert_eq!(
+        from_value(&d, Path::new(".")).unwrap().env_legacy,
+        [EnvLegacy {
+            env: "D_BUSINESS_LISTEN_ADDR".into(),
+            legacy: vec!["D_LISTEN_ADDR".into()]
+        }]
+    );
+    let cases: Vec<(Value, &str)> = vec![
+        (json!({}), "env_legacy must be a list"),
+        (json!(["X"]), "env_legacy[] must be an object"),
+        (
+            json!([{"legacy": ["A"]}]),
+            "env_legacy[].env must be a variable name",
+        ),
+        (
+            json!([{"env": "", "legacy": ["A"]}]),
+            "env_legacy[].env must be a variable name",
+        ),
+        (
+            json!([{"env": "N", "legacy": "A"}]),
+            "env_legacy[].legacy of N must be a list",
+        ),
+        (
+            json!([{"env": "N"}]),
+            "env_legacy[].legacy of N must be a list",
+        ),
+        (
+            json!([{"env": "N", "legacy": [""]}]),
+            "env_legacy[].legacy of N must be a list",
+        ),
+        (
+            json!([{"env": "N", "legacy": ["A"]}, {"env": "N", "legacy": ["B"]}]),
+            "N is listed twice",
+        ),
+    ];
+    for (v, want) in cases {
+        d["env_legacy"] = v.clone();
+        let msg = refused(d.clone());
+        assert!(msg.contains(want), "{v}: {msg}");
+    }
+}
+
+#[test]
+fn apply_env_legacy_fills_the_new_names_saying_so_once() {
+    reset_env_legacy_warnings();
+    let m = from_value(
+        &min(json!({"env_legacy": [
+            {"env": "NEW_A", "legacy": ["OLD_A1", "OLD_A2"]},
+            {"env": "NEW_B", "legacy": ["OLD_B"]},
+            {"env": "NEW_C", "legacy": ["OLD_C"]},
+        ]})),
+        Path::new("."),
+    )
+    .unwrap();
+    // A second environment like it: each warning once per process.
+    for _ in 0..2 {
+        let mut env: HashMap<String, String> = [
+            ("OLD_A1", ""),
+            ("OLD_A2", "a2"),
+            ("NEW_B", "b"),
+            ("OLD_B", "old-b"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+        apply_env_legacy(&m, &mut env);
+        assert_eq!(env["NEW_A"], "a2");
+        assert_eq!(env["NEW_B"], "b");
+        assert!(!env.contains_key("NEW_C"));
+    }
+    assert_eq!(
+        env_legacy_warnings(),
+        [
+            "env: OLD_A2 is the 0.2 name of NEW_A — rename it to NEW_A (w17 0.4 reads only NEW_A)",
+            "env: OLD_B is ignored: it is the 0.2 name of NEW_B, which is set — remove OLD_B",
+        ]
+    );
 }

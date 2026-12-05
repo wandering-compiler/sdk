@@ -1,15 +1,21 @@
 /**
- * The business tier's manifest (`w17-business.json`), formats 1 and 2.
+ * The business tier's manifest (`w17-business.json`).
  *
  * Codegen writes it beside `descriptors.binpb` in
  * `w17/services/<domain>-business/`; the SDK reads it at boot. The platform's
  * spec `bundles/business-manifest` is the contract; this module is its reader:
  *
- * - `format` is checked first, and a format this SDK does not know is refused
- *   naming the ones it reads;
- * - format 2 is format 1 plus the `companion` section (egress clients and file
- *   storage served by the business companion); a manifest whose `companion`
- *   is null stays format 1, and a format-1 manifest carrying one is refused;
+ * - `format` is the schema MAJOR, checked first: this SDK reads 1 and 2, and
+ *   a higher one (a newer schema) is refused naming the ones it reads. Format
+ *   2 is format 1 plus the `companion` section (egress clients and file
+ *   storage served by the business companion); a format-1 manifest carrying
+ *   one is refused. From codegen 0.3 on the format stays 2;
+ * - `requires` lists the features the manifest needs (`"companion"` when it
+ *   has a companion section); a feature this SDK does not have is refused, so
+ *   a newer manifest never boots half-understood;
+ * - `env_legacy` lists the env variables the 0.3 contract renamed, each with
+ *   its 0.2 names: {@link applyEnvLegacy} fills the new name from an old one
+ *   at boot (saying once to rename it), before anything reads the environment;
  * - a field is never repurposed, so unknown keys are ignored (kept in `extra`);
  * - `null` (or an empty list) means "this domain has none".
  *
@@ -20,10 +26,14 @@
 import { readFileSync } from "node:fs";
 import { dirname, isAbsolute, join, normalize, basename } from "node:path";
 
+import { logger } from "./observability.js";
+
 export const SUPPORTED_FORMATS: readonly number[] = [1, 2];
 /** The highest format this SDK reads. */
 export const SUPPORTED_FORMAT = 2;
 export const LANGUAGE = "typescript";
+/** The features a manifest's `requires` may name: the ones this SDK has. */
+export const KNOWN_FEATURES: ReadonlySet<string> = new Set(["companion"]);
 
 export class ManifestError extends Error {
   override name = "ManifestError";
@@ -205,6 +215,15 @@ export interface Companion {
   readonly files: FileStorage | null;
 }
 
+/**
+ * One env variable the 0.3 contract renamed: `env` is the name read, `legacy`
+ * the names 0.2 read it under, in the order 0.2 preferred them.
+ */
+export interface EnvLegacy {
+  readonly env: string;
+  readonly legacy: readonly string[];
+}
+
 export interface Manifest {
   readonly format: number;
   readonly domain: string;
@@ -226,6 +245,10 @@ export interface Manifest {
   readonly events: Events | null;
   readonly pluginHooks: readonly PluginHook[];
   readonly companion: Companion | null;
+  /** The features the manifest needs (`requires`). */
+  readonly requires: readonly string[];
+  /** The renamed env variables with their 0.2 names (`env_legacy`). */
+  readonly envLegacy: readonly EnvLegacy[];
   readonly baseDir: string;
   readonly extra: Readonly<Record<string, unknown>>;
 }
@@ -246,7 +269,7 @@ export function invalidatesOf(m: Manifest): readonly Invalidate[] {
 const TOP = new Set([
   "format", "domain", "bundle", "language", "sdk_version", "env_prefix", "listen", "reflection_env",
   "shutdown_timeout_seconds", "descriptor_set", "register", "services", "config", "storage", "events",
-  "plugin_hooks", "companion",
+  "plugin_hooks", "companion", "requires", "env_legacy",
 ]);
 
 type Obj = Record<string, unknown>;
@@ -546,6 +569,96 @@ function deliveryOf(e: Obj): { delivery?: Delivery } {
   return { delivery: { kind, delayMs, source, path, offsetMs } };
 }
 
+const isName = (x: unknown): x is string => typeof x === "string" && x !== "";
+
+/** `requires`: the features the manifest needs; one this SDK does not have is refused. */
+function requiresOf(d: Obj): string[] {
+  const v = d.requires;
+  if (v === undefined || v === null) return [];
+  if (!Array.isArray(v) || !v.every(isName)) {
+    throw new ManifestError(`manifest: requires must be a list of feature names, not ${show(v)}`);
+  }
+  unique(v, "requires: feature");
+  for (const x of v) {
+    if (!KNOWN_FEATURES.has(x)) {
+      throw new ManifestError(
+        `manifest: requires ${JSON.stringify(x)}, which this SDK does not have — ` +
+          "install the @w17/business release of the project's sdk_version",
+      );
+    }
+  }
+  return v;
+}
+
+/** `env_legacy`: the renamed env variables, each with its 0.2 names. */
+function envLegacyOf(d: Obj): EnvLegacy[] {
+  const v = d.env_legacy;
+  if (v === undefined || v === null) return [];
+  if (!Array.isArray(v)) throw new ManifestError(`manifest: env_legacy must be a list or null, not ${show(v)}`);
+  const out = v.map((x: unknown): EnvLegacy => {
+    if (!isObj(x)) throw new ManifestError(`manifest: env_legacy[] must be an object, not ${show(x)}`);
+    const env = x.env;
+    if (!isName(env)) {
+      throw new ManifestError(`manifest: env_legacy[].env must be a variable name, not ${show(env ?? null)}`);
+    }
+    const legacy = x.legacy;
+    if (!Array.isArray(legacy) || !legacy.every(isName)) {
+      throw new ManifestError(
+        `manifest: env_legacy[].legacy of ${env} must be a list of variable names, not ${show(legacy ?? null)}`,
+      );
+    }
+    return { env, legacy: [...legacy] };
+  });
+  unique(out.map((x) => x.env), "env_legacy: env");
+  return out;
+}
+
+/** The messages {@link applyEnvLegacy} already logged: each is said once per process (as envcompat in Go). */
+const envWarned = new Set<string>();
+
+function envWarn(msg: string): void {
+  if (envWarned.has(msg)) return;
+  envWarned.add(msg);
+  logger.warn(msg);
+}
+
+/** @internal Forget the warnings already given; tests call it. */
+export function resetEnvLegacyWarnings(): void {
+  envWarned.clear();
+}
+
+/**
+ * Fill each renamed variable of `manifest.envLegacy` that is unset (or empty)
+ * in `environ` (default `process.env`) from the first of its 0.2 names that is
+ * set, warning once to rename it; an old name set beside a set new one is
+ * ignored, with a warning. Go's `envcompat.Apply`: call it before anything
+ * reads the environment.
+ */
+export function applyEnvLegacy(
+  manifest: Pick<Manifest, "envLegacy">,
+  environ: Record<string, string | undefined> = process.env,
+): void {
+  for (const r of manifest.envLegacy) {
+    if (environ[r.env]) {
+      for (const old of r.legacy) {
+        if (old !== r.env && environ[old]) {
+          envWarn(`env: ${old} is ignored: it is the 0.2 name of ${r.env}, which is set — remove ${old}`);
+        }
+      }
+      continue;
+    }
+    for (const old of r.legacy) {
+      if (old === r.env) continue;
+      const v = environ[old];
+      if (v) {
+        envWarn(`env: ${old} is the 0.2 name of ${r.env} — rename it to ${r.env} (w17 0.4 reads only ${r.env})`);
+        environ[r.env] = v;
+        break;
+      }
+    }
+  }
+}
+
 export function fromObject(d: Obj, baseDir = "."): Manifest {
   const fmt = d.format;
   const formats = SUPPORTED_FORMATS.join(" and ");
@@ -556,7 +669,7 @@ export function fromObject(d: Obj, baseDir = "."): Manifest {
   }
   if (!SUPPORTED_FORMATS.includes(fmt)) {
     throw new ManifestError(
-      `manifest: format ${fmt} is not one this SDK reads (it reads formats ${formats}) — ` +
+      `manifest: format ${fmt} is a newer manifest schema than this SDK reads (it reads formats ${formats}) — ` +
         "install the @w17/business release of the project's sdk_version",
     );
   }
@@ -567,6 +680,8 @@ export function fromObject(d: Obj, baseDir = "."): Manifest {
       `manifest: language ${JSON.stringify(language)} is not typescript — this is the TypeScript business SDK`,
     );
   }
+  const requires = requiresOf(d);
+  const envLegacy = envLegacyOf(d);
   // The keys the Go companion decodes (bizcompanion.Load) are read with its
   // rules, so the two agree on which manifests boot: a string key takes a
   // string (null is ""), domain and env_prefix are required — codegen always
@@ -673,6 +788,9 @@ export function fromObject(d: Obj, baseDir = "."): Manifest {
   if (companion !== null && fmt < 2) {
     throw new ManifestError(`manifest: format ${fmt} has no companion section; a manifest with one is format 2`);
   }
+  if (requires.includes("companion") && companion === null) {
+    throw new ManifestError('manifest: requires "companion" but has no companion section');
+  }
   const pluginHooks: PluginHook[] = objects(d, "plugin_hooks", "").map((h) => ({
     plugin: str(h.plugin),
     registeredAs: str(h.registered_as),
@@ -703,6 +821,8 @@ export function fromObject(d: Obj, baseDir = "."): Manifest {
     events,
     pluginHooks,
     companion,
+    requires,
+    envLegacy,
     baseDir,
     extra,
   };

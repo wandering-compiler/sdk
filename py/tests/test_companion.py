@@ -8,6 +8,7 @@ import base64
 import copy
 import hashlib
 import json
+import os
 
 import pytest
 from google.protobuf import any_pb2
@@ -20,7 +21,8 @@ from w17_business import egress, files
 from w17_business.client import CompanionConn, companion_pairs
 from w17_business.context import Context
 from w17_business.errors import ErrorInfo, StatusDetailsCodec, error_info
-from w17_business.manifest import FilePlacement, ManifestError, from_dict, load
+from w17_business import manifest as manifest_mod
+from w17_business.manifest import EnvLegacy, FilePlacement, ManifestError, apply_env_legacy, from_dict, load
 from w17_business.runtime import BootError, Clients
 from w17_business.server import Registry
 
@@ -57,6 +59,77 @@ def test_format_2_reads_the_companion():
     assert (p.expected_objects, p.max_per_bucket, p.max_size_bytes) == (100000, 100, 262144)
 
 
+def test_requires():
+    d = _conformance()
+    assert from_dict(d).requires == ()
+    d["requires"] = None
+    assert from_dict(d).requires == ()
+    d["requires"] = ["companion"]
+    assert from_dict(d).requires == ("companion",)
+    for bad, want in [
+        (["telepathy"], 'requires "telepathy", which this SDK does not have — install the w17-business release'),
+        ("companion", "requires must be a list"),
+        ([""], "requires must be a list"),
+        ([1], "requires must be a list"),
+        (["companion", "companion"], "companion is listed twice"),
+    ]:
+        d["requires"] = bad
+        with pytest.raises(ManifestError, match=want):
+            from_dict(d)
+    d["requires"] = ["companion"]
+    d["companion"] = None
+    with pytest.raises(ManifestError, match='requires "companion" but has no companion section'):
+        from_dict(d)
+
+
+def test_env_legacy_is_read():
+    d = _conformance()
+    assert from_dict(d).env_legacy == ()
+    d["env_legacy"] = [{"env": "NOTES_BUSINESS_LISTEN_ADDR", "legacy": ["NOTES_LISTEN_ADDR"]}]
+    assert from_dict(d).env_legacy == (EnvLegacy("NOTES_BUSINESS_LISTEN_ADDR", ("NOTES_LISTEN_ADDR",)),)
+    assert "env_legacy" not in from_dict(d).extra
+    for bad, want in [
+        ({}, "env_legacy must be a list"),
+        (["X"], r"env_legacy\[\] must be an object"),
+        ([{"legacy": ["A"]}], r"env_legacy\[\]\.env must be a variable name"),
+        ([{"env": "", "legacy": ["A"]}], r"env_legacy\[\]\.env must be a variable name"),
+        ([{"env": "N", "legacy": "A"}], r"env_legacy\[\]\.legacy of N must be a list"),
+        ([{"env": "N"}], r"env_legacy\[\]\.legacy of N must be a list"),
+        ([{"env": "N", "legacy": [""]}], r"env_legacy\[\]\.legacy of N must be a list"),
+        ([{"env": "N", "legacy": ["A"]}, {"env": "N", "legacy": ["B"]}], "N is listed twice"),
+    ]:
+        d["env_legacy"] = bad
+        with pytest.raises(ManifestError, match=want):
+            from_dict(d)
+
+
+def test_apply_env_legacy(caplog, monkeypatch):
+    monkeypatch.setattr(manifest_mod, "_env_warned", set())
+    caplog.set_level("WARNING", logger="w17_business")
+    d = _conformance()
+    d["env_legacy"] = [
+        {"env": "NEW_A", "legacy": ["OLD_A1", "OLD_A2"]},
+        {"env": "NEW_B", "legacy": ["OLD_B"]},
+        {"env": "NEW_C", "legacy": ["OLD_C"]},
+    ]
+    m = from_dict(d)
+    for _ in range(2):  # a second environment like it: each warning once per process
+        env = {"OLD_A1": "", "OLD_A2": "a2", "NEW_B": "b", "OLD_B": "old-b"}
+        apply_env_legacy(m, env)
+        assert env["NEW_A"] == "a2" and env["NEW_B"] == "b" and "NEW_C" not in env
+    msgs = [r.getMessage() for r in caplog.records]
+    assert msgs == [
+        "env: OLD_A2 is the 0.2 name of NEW_A — rename it to NEW_A (w17 0.4 reads only NEW_A)",
+        "env: OLD_B is ignored: it is the 0.2 name of NEW_B, which is set — remove OLD_B",
+    ]
+    # The process environment by default.
+    monkeypatch.setenv("OLD_C", "c")
+    monkeypatch.delenv("NEW_C", raising=False)
+    apply_env_legacy(m)
+    assert os.environ["NEW_C"] == "c"
+    monkeypatch.delenv("NEW_C")
+
+
 def test_a_64_bit_count_is_read_exactly():
     d = _conformance()
     d["companion"]["files"]["placements"][0]["expected_objects"] = 18446744073709551615
@@ -66,7 +139,7 @@ def test_a_64_bit_count_is_read_exactly():
 def test_format_refusals():
     d = _conformance()
     d["format"] = 3
-    with pytest.raises(ManifestError, match="reads formats 1 and 2"):
+    with pytest.raises(ManifestError, match="format 3 is a newer manifest schema .*reads formats 1 and 2"):
         from_dict(d)
     d["format"] = 1
     with pytest.raises(ManifestError, match="format 1 has no companion section"):

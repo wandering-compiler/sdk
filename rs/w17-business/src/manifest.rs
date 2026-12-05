@@ -1,12 +1,20 @@
-//! The business tier's manifest (`w17-business.json`), formats 1 and 2.
+//! The business tier's manifest (`w17-business.json`).
 //!
 //! Codegen writes it beside `descriptors.binpb` in
 //! `w17/services/<domain>-business/`; the SDK reads it at boot. The
 //! platform's spec `bundles/business-manifest` is the contract; this module
 //! is its reader, with the rules of the Python and TypeScript readers:
 //!
-//! - `format` is checked first, and a format this SDK does not know is
-//!   refused naming the ones it reads;
+//! - `format` is the schema MAJOR, checked first: this SDK reads 1 and 2,
+//!   and a higher one (a newer schema) is refused naming the ones it reads;
+//!   from codegen 0.3 on the format stays 2;
+//! - `requires` lists the features the manifest needs (`"companion"` when it
+//!   has a companion section); a feature this SDK does not have is refused,
+//!   so a newer manifest never boots half-understood;
+//! - `env_legacy` lists the env variables the 0.3 contract renamed, each
+//!   with its 0.2 names: [`apply_env_legacy`] fills the new name from an old
+//!   one at boot (saying once to rename it), before anything reads the
+//!   environment;
 //! - the keys the Go companion decodes (`bizcompanion.Load`) are read with
 //!   its rules: `domain` and `env_prefix` are required strings, `bundle` and
 //!   `descriptor_set` strings that default as Go defaults them;
@@ -17,9 +25,10 @@
 //! - `null` (or an empty list) means "this domain has none".
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     fmt,
     path::{Path, PathBuf},
+    sync::Mutex,
     time::Duration,
 };
 
@@ -27,6 +36,8 @@ use serde_json::{Map, Value};
 
 pub const SUPPORTED_FORMATS: &[i64] = &[1, 2];
 pub const LANGUAGE: &str = "rust";
+/// The features a manifest's `requires` may name: the ones this SDK has.
+pub const KNOWN_FEATURES: &[&str] = &["companion"];
 /// The only file service a manifest may name (bizcompanion.FilesService).
 pub const FILES_SERVICE: &str = "w17.common.files.W17Files";
 
@@ -233,6 +244,14 @@ pub struct Companion {
     pub files: Option<FileStorage>,
 }
 
+/// One env variable the 0.3 contract renamed: `env` is the name read,
+/// `legacy` the names 0.2 read it under, in the order 0.2 preferred them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EnvLegacy {
+    pub env: String,
+    pub legacy: Vec<String>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Manifest {
     pub format: i64,
@@ -254,6 +273,10 @@ pub struct Manifest {
     pub events: Option<Events>,
     pub plugin_hooks: Vec<PluginHook>,
     pub companion: Option<Companion>,
+    /// The features the manifest needs (`requires`).
+    pub requires: Vec<String>,
+    /// The renamed env variables with their 0.2 names (`env_legacy`).
+    pub env_legacy: Vec<EnvLegacy>,
     pub base_dir: PathBuf,
 }
 
@@ -638,6 +661,143 @@ fn companion_of(d: &Obj) -> Result<Option<Companion>, ManifestError> {
     }))
 }
 
+/// A list of non-empty strings, or None.
+fn names(v: &Value) -> Option<Vec<String>> {
+    v.as_array()?
+        .iter()
+        .map(|x| x.as_str().filter(|s| !s.is_empty()).map(str::to_string))
+        .collect()
+}
+
+/// `requires`: the features the manifest needs; one this SDK does not have
+/// is refused.
+fn requires_of(d: &Obj) -> Result<Vec<String>, ManifestError> {
+    let v = match d.get("requires") {
+        None | Some(Value::Null) => return Ok(Vec::new()),
+        Some(v) => v,
+    };
+    let Some(features) = names(v) else {
+        return err(format!(
+            "manifest: requires must be a list of feature names, not {}",
+            show(v)
+        ));
+    };
+    unique(features.iter().map(String::as_str), "requires: feature")?;
+    for x in &features {
+        if !KNOWN_FEATURES.contains(&x.as_str()) {
+            return err(format!(
+                "manifest: requires {}, which this SDK does not have — build against the w17-business release of \
+                 the project's sdk_version",
+                Value::String(x.clone())
+            ));
+        }
+    }
+    Ok(features)
+}
+
+/// `env_legacy`: the renamed env variables, each with its 0.2 names.
+fn env_legacy_of(d: &Obj) -> Result<Vec<EnvLegacy>, ManifestError> {
+    let list = match d.get("env_legacy") {
+        None | Some(Value::Null) => return Ok(Vec::new()),
+        Some(Value::Array(a)) => a,
+        Some(v) => {
+            return err(format!(
+                "manifest: env_legacy must be a list or null, not {}",
+                show(v)
+            ));
+        }
+    };
+    let mut out = Vec::with_capacity(list.len());
+    for x in list {
+        let Some(x) = x.as_object() else {
+            return err(format!(
+                "manifest: env_legacy[] must be an object, not {}",
+                show(x)
+            ));
+        };
+        let env = match x.get("env") {
+            Some(Value::String(s)) if !s.is_empty() => s.clone(),
+            other => {
+                return err(format!(
+                    "manifest: env_legacy[].env must be a variable name, not {}",
+                    other.map(show).unwrap_or_else(|| "null".into())
+                ));
+            }
+        };
+        let Some(legacy) = x.get("legacy").and_then(names) else {
+            return err(format!(
+                "manifest: env_legacy[].legacy of {env} must be a list of variable names, not {}",
+                x.get("legacy").map(show).unwrap_or_else(|| "null".into())
+            ));
+        };
+        out.push(EnvLegacy { env, legacy });
+    }
+    unique(out.iter().map(|e| e.env.as_str()), "env_legacy: env")?;
+    Ok(out)
+}
+
+/// The messages [`apply_env_legacy`] already logged: each is said once per
+/// process (as envcompat in Go).
+static ENV_WARNED: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+
+fn env_warn(msg: String) {
+    let mut warned = ENV_WARNED.lock().unwrap_or_else(|e| e.into_inner());
+    if warned.get_or_insert_with(HashSet::new).insert(msg.clone()) {
+        crate::observability::warn(&msg);
+    }
+}
+
+/// Forget the warnings already given; tests call it.
+#[cfg(test)]
+pub(crate) fn reset_env_legacy_warnings() {
+    *ENV_WARNED.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+/// The warnings given so far, sorted; tests read them.
+#[cfg(test)]
+pub(crate) fn env_legacy_warnings() -> Vec<String> {
+    let warned = ENV_WARNED.lock().unwrap_or_else(|e| e.into_inner());
+    let mut out: Vec<String> = warned.iter().flatten().cloned().collect();
+    out.sort();
+    out
+}
+
+/// Fill each renamed variable of `manifest.env_legacy` that is unset (or
+/// empty) in `env` from the first of its 0.2 names that is set, warning once
+/// to rename it; an old name set beside a set new one is ignored, with a
+/// warning. Go's `envcompat.Apply`, on the environment snapshot the tier
+/// reads (the process's, taken at boot): call it before anything reads it.
+pub fn apply_env_legacy(manifest: &Manifest, env: &mut HashMap<String, String>) {
+    let set =
+        |env: &HashMap<String, String>, k: &str| env.get(k).filter(|v| !v.is_empty()).cloned();
+    for r in &manifest.env_legacy {
+        if set(env, &r.env).is_some() {
+            for old in &r.legacy {
+                if *old != r.env && set(env, old).is_some() {
+                    env_warn(format!(
+                        "env: {old} is ignored: it is the 0.2 name of {new}, which is set — remove {old}",
+                        new = r.env
+                    ));
+                }
+            }
+            continue;
+        }
+        for old in &r.legacy {
+            if *old == r.env {
+                continue;
+            }
+            if let Some(v) = set(env, old) {
+                env_warn(format!(
+                    "env: {old} is the 0.2 name of {new} — rename it to {new} (w17 0.4 reads only {new})",
+                    new = r.env
+                ));
+                env.insert(r.env.clone(), v);
+                break;
+            }
+        }
+    }
+}
+
 fn formats() -> String {
     SUPPORTED_FORMATS
         .iter()
@@ -666,8 +826,8 @@ pub fn from_value(v: &Value, base_dir: &Path) -> Result<Manifest, ManifestError>
     };
     if !SUPPORTED_FORMATS.contains(&fmt) {
         return err(format!(
-            "manifest: format {fmt} is not one this SDK reads (it reads formats {}) — build against the w17-business \
-             release of the project's sdk_version",
+            "manifest: format {fmt} is a newer manifest schema than this SDK reads (it reads formats {}) — build \
+             against the w17-business release of the project's sdk_version",
             formats()
         ));
     }
@@ -678,6 +838,8 @@ pub fn from_value(v: &Value, base_dir: &Path) -> Result<Manifest, ManifestError>
             "manifest: language {language:?} is not rust — this is the Rust business SDK"
         ));
     }
+    let requires = requires_of(d)?;
+    let env_legacy = env_legacy_of(d)?;
     let domain = creq(d, "domain", "")?;
     let prefix = creq(d, "env_prefix", "")?;
     let bundle = Some(cstr(d, "bundle", "")?)
@@ -832,6 +994,9 @@ pub fn from_value(v: &Value, base_dir: &Path) -> Result<Manifest, ManifestError>
             "manifest: format {fmt} has no companion section; a manifest with one is format 2"
         ));
     }
+    if companion.is_none() && requires.iter().any(|x| x == "companion") {
+        return err(r#"manifest: requires "companion" but has no companion section"#);
+    }
     let plugin_hooks = objects(d, "plugin_hooks", "")?
         .iter()
         .map(|h| PluginHook {
@@ -874,6 +1039,8 @@ pub fn from_value(v: &Value, base_dir: &Path) -> Result<Manifest, ManifestError>
         events,
         plugin_hooks,
         companion,
+        requires,
+        env_legacy,
         base_dir: base_dir.to_path_buf(),
         domain,
         env_prefix: prefix,

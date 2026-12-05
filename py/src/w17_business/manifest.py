@@ -1,14 +1,20 @@
-"""The business tier's manifest (``w17-business.json``), formats 1 and 2.
+"""The business tier's manifest (``w17-business.json``).
 
 Codegen writes it beside ``descriptors.binpb`` in
 ``w17/services/<domain>-business/``; the SDK reads it at boot. The platform's
 spec ``bundles/business-manifest`` is the contract; this module is its reader:
 
-- ``format`` is checked first, and a format this SDK does not know is refused
-  naming the ones it reads;
-- format 2 is format 1 plus the ``companion`` section (egress clients and file
-  storage served by the business companion); a manifest whose ``companion`` is
-  null stays format 1, and a format-1 manifest carrying one is refused;
+- ``format`` is the schema MAJOR, checked first: this SDK reads 1 and 2, and
+  a higher one (a newer schema) is refused naming the ones it reads. Format 2
+  is format 1 plus the ``companion`` section (egress clients and file storage
+  served by the business companion); a format-1 manifest carrying one is
+  refused. From codegen 0.3 on the format stays 2;
+- ``requires`` lists the features the manifest needs (``"companion"`` when it
+  has a companion section); a feature this SDK does not have is refused, so a
+  newer manifest never boots half-understood;
+- ``env_legacy`` lists the env variables the 0.3 contract renamed, each with
+  its 0.2 names: ``apply_env_legacy`` fills the new name from an old one at
+  boot (saying once to rename it), before anything reads the environment;
 - a field is never repurposed, so unknown keys are ignored (kept in ``extra``);
 - ``null`` (or an empty list) means "this domain has none".
 
@@ -19,8 +25,9 @@ variables, the same methods, the same storage services, the same events.
 from __future__ import annotations
 
 import json
+import logging
 import os
-from collections.abc import Iterable
+from collections.abc import Iterable, MutableMapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -46,13 +53,19 @@ __all__ = [
     "FilePlacement",
     "FileStorage",
     "Companion",
+    "EnvLegacy",
     "Manifest",
+    "KNOWN_FEATURES",
     "load",
     "from_dict",
+    "apply_env_legacy",
 ]
 
 SUPPORTED_FORMATS = (1, 2)
 SUPPORTED_FORMAT = SUPPORTED_FORMATS[-1]  # the highest format this SDK reads
+
+# The features a manifest's ``requires`` may name: the ones this SDK has.
+KNOWN_FEATURES = frozenset(("companion",))
 
 # The only file service a manifest may name (bizcompanion.FilesService).
 FILES_SERVICE = "w17.common.files.W17Files"
@@ -237,6 +250,15 @@ class Companion:
 
 
 @dataclass(frozen=True)
+class EnvLegacy:
+    """One env variable the 0.3 contract renamed: ``env`` is the name read,
+    ``legacy`` the names 0.2 read it under, in the order 0.2 preferred them."""
+
+    env: str
+    legacy: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class Manifest:
     format: int
     domain: str
@@ -256,6 +278,8 @@ class Manifest:
     events: Events | None = None
     plugin_hooks: tuple[PluginHook, ...] = ()
     companion: Companion | None = None
+    requires: tuple[str, ...] = ()
+    env_legacy: tuple[EnvLegacy, ...] = ()
     base_dir: str = "."
     extra: dict[str, Any] = field(default_factory=dict, compare=False, hash=False)
 
@@ -274,7 +298,7 @@ class Manifest:
 _TOP = (
     "format", "domain", "bundle", "language", "sdk_version", "env_prefix", "listen", "reflection_env",
     "shutdown_timeout_seconds", "descriptor_set", "register", "services", "config", "storage", "events",
-    "plugin_hooks", "companion",
+    "plugin_hooks", "companion", "requires", "env_legacy",
 )
 
 
@@ -544,17 +568,94 @@ def _delivery(e: dict) -> Delivery | None:
     return Delivery(kind=kind, delay_ms=delay_ms, source=source, path=tuple(path), offset_ms=offset_ms)
 
 
+def _requires(d: dict) -> tuple[str, ...]:
+    """``requires``: the features the manifest needs; one this SDK does not
+    have is refused."""
+    v = d.get("requires")
+    if v is None:
+        return ()
+    if not isinstance(v, list) or not all(isinstance(x, str) and x for x in v):
+        raise ManifestError(f"manifest: requires must be a list of feature names, not {_show(v)}")
+    _unique(v, "requires: feature")
+    for x in v:
+        if x not in KNOWN_FEATURES:
+            raise ManifestError(
+                f"manifest: requires {json.dumps(x)}, which this SDK does not have — "
+                "install the w17-business release of the project's sdk_version")
+    return tuple(v)
+
+
+def _env_legacy(d: dict) -> tuple[EnvLegacy, ...]:
+    """``env_legacy``: the renamed env variables, each with its 0.2 names."""
+    v = d.get("env_legacy")
+    if v is None:
+        return ()
+    if not isinstance(v, list):
+        raise ManifestError(f"manifest: env_legacy must be a list or null, not {_show(v)}")
+    out = []
+    for x in v:
+        if not isinstance(x, dict):
+            raise ManifestError(f"manifest: env_legacy[] must be an object, not {_show(x)}")
+        env = x.get("env")
+        if not isinstance(env, str) or not env:
+            raise ManifestError(f"manifest: env_legacy[].env must be a variable name, not {_show(env)}")
+        legacy = x.get("legacy")
+        if not isinstance(legacy, list) or not all(isinstance(n, str) and n for n in legacy):
+            raise ManifestError(
+                f"manifest: env_legacy[].legacy of {env} must be a list of variable names, not {_show(legacy)}")
+        out.append(EnvLegacy(env=env, legacy=tuple(legacy)))
+    _unique((e.env for e in out), "env_legacy: env")
+    return tuple(out)
+
+
+# The messages apply_env_legacy already logged: a process that applies the
+# table twice says each thing once (as envcompat in Go).
+_env_warned: set[str] = set()
+
+
+def _env_warn(msg: str) -> None:
+    if msg not in _env_warned:
+        _env_warned.add(msg)
+        logging.getLogger("w17_business").warning("%s", msg)
+
+
+def apply_env_legacy(manifest: Manifest, environ: MutableMapping[str, str] | None = None) -> None:
+    """Fill each renamed variable of ``manifest.env_legacy`` that is unset (or
+    empty) in ``environ`` (default ``os.environ``) from the first of its 0.2
+    names that is set, warning once to rename it; an old name set beside a
+    set new one is ignored, with a warning. Go's ``envcompat.Apply``: call it
+    before anything reads the environment."""
+    env = os.environ if environ is None else environ
+    for r in manifest.env_legacy:
+        if env.get(r.env, ""):
+            for old in r.legacy:
+                if old != r.env and env.get(old, ""):
+                    _env_warn(f"env: {old} is ignored: it is the 0.2 name of {r.env}, which is set — remove {old}")
+            continue
+        for old in r.legacy:
+            if old == r.env:
+                continue
+            v = env.get(old, "")
+            if v:
+                _env_warn(f"env: {old} is the 0.2 name of {r.env} — rename it to {r.env} "
+                          f"(w17 0.4 reads only {r.env})")
+                env[r.env] = v
+                break
+
+
 def from_dict(d: dict, base_dir: str = ".") -> Manifest:
     fmt = d.get("format")
     if not isinstance(fmt, int) or isinstance(fmt, bool) or fmt < 1:
         raise ManifestError(f"manifest: format {fmt!r} is not a manifest format version (this SDK reads {_formats()})")
     if fmt not in SUPPORTED_FORMATS:
         raise ManifestError(
-            f"manifest: format {fmt} is not one this SDK reads (it reads formats {_formats()}) — "
-            "install the w17-business release of the project's sdk_version")
+            f"manifest: format {fmt} is a newer manifest schema than this SDK reads (it reads formats "
+            f"{_formats()}) — install the w17-business release of the project's sdk_version")
     language = d.get("language", "python")
     if language != "python":
         raise ManifestError(f"manifest: language {language!r} is not python — this is the Python business SDK")
+    requires = _requires(d)
+    env_legacy = _env_legacy(d)
     # The keys the Go companion decodes (bizcompanion.Load) are read with its
     # rules, so the two agree on which manifests boot: a string key takes a
     # string (null is ""), domain and env_prefix are required — codegen always
@@ -668,6 +769,8 @@ def from_dict(d: dict, base_dir: str = ".") -> Manifest:
     companion = _companion(d)
     if companion is not None and fmt < 2:
         raise ManifestError(f"manifest: format {fmt} has no companion section; a manifest with one is format 2")
+    if "companion" in requires and companion is None:
+        raise ManifestError('manifest: requires "companion" but has no companion section')
     hooks = tuple(
         PluginHook(
             plugin=h.get("plugin", ""),
@@ -696,6 +799,8 @@ def from_dict(d: dict, base_dir: str = ".") -> Manifest:
         events=events,
         plugin_hooks=hooks,
         companion=companion,
+        requires=requires,
+        env_legacy=env_legacy,
         base_dir=base_dir,
         extra={k: v for k, v in d.items() if k not in _TOP},
     )
