@@ -32,8 +32,8 @@ option go_package = "github.com/wandering-compiler/sdk/go/pb/w17;w17pb";
 // with the literal `grpc` identifiers / package names in
 // generated Go.
 //
-// Shape vs REST / MCP — per-METHOD opt-in (like inline
-// `(w17.mcp)`), NOT a whole-service re-export:
+// Shape vs REST / MCP — per-METHOD picks, NOT a whole-service
+// re-export:
 //   - A picked method is RE-DECLARED in a brand-new
 //     `grpcapi.proto` the gateway generator emits (own services,
 //     own — possibly renamed — service names), REUSING the
@@ -47,14 +47,20 @@ option go_package = "github.com/wandering-compiler/sdk/go/pb/w17;w17pb";
 //
 // Driven by the gateway parser: every loaded
 // `.proto` carrying `option (w17.rpc_api) = { ... }` declares
-// one rpc surface; methods carrying `(w17.rpc) = true` are the
-// picks. The generator emits `schema/grpcapi.proto` (public
+// one rpc surface; its `groups[].refs` are the picks. (The inline
+// `(w17.rpc) = true` mark on a method is the older, superseded way
+// to pick one — see below.) The generator emits `schema/grpcapi.proto` (public
 // contract) + `src/rpc/*.go` (forward handlers + serve), and
 // the orchestrator runs protoc for the server bindings under
 // `w17/stubs/pb/grpcapi/<domain>-grpcapi` (no stub-module
 // clients — w17 doesn't consume this surface internally).
 
 extend google.protobuf.MethodOptions {
+  // SUPERSEDED in 0.3 by `(w17.rpc_api).groups`: a method is published
+  // in ONE place, the surface's registry, not by a mark on the method.
+  // 0.3 still reads both inline options and warns, naming the group to
+  // write instead; 0.4 refuses them.
+  //
   // (w17.rpc) — expose this RPC over the generated gRPC gateway.
   // The method is re-declared in the emitted `grpcapi.proto`
   // under a public service (its original service name by
@@ -83,8 +89,7 @@ extend google.protobuf.MethodOptions {
 extend google.protobuf.FileOptions {
   // (w17.rpc_api) — file-level option declaring this file as an
   // rpc (gRPC gateway) surface registry. A sentinel carrying the
-  // surface's identity + knobs; the per-method `(w17.rpc)` flags
-  // do the picking. The file declares ZERO messages, like
+  // surface's identity + knobs, and its `groups` do the picking. The file declares ZERO messages, like
   // `(w17.rest_api)` and `(w17.mcp_api)`.
   //
   // One rpc surface per domain and audience; two files for the same
@@ -96,9 +101,9 @@ extend google.protobuf.FileOptions {
 }
 
 // RpcApi declares one gRPC gateway surface — the public set of
-// re-declared services the gateway exposes over HTTP/2. The
-// picked methods themselves are marked inline via `(w17.rpc)`;
-// this message carries only the surface-level metadata + knobs.
+// re-declared services the gateway exposes over HTTP/2: which
+// methods (`groups`), under which public services, and their
+// per-method settings (`methods`).
 message RpcApi {
   // Logical name of the surface — "public" / "partner" /
   // "internal". Surfaces in tooling + diagnostics. Must be a
@@ -163,10 +168,10 @@ message RpcApi {
   // Empty `groups` + no inline `(w17.rpc)`
   // marks = empty surface (the gateway emit produces nothing).
   //
-  // Inline `(w17.rpc)` / `(w17.rpc_service)` marks still work and
-  // desugar into a synthesized group named after the method's
-  // (override-or-original) backend service — both paths converge
-  // on the same internal model.
+  // Inline `(w17.rpc)` / `(w17.rpc_service)` marks are superseded
+  // (0.3 reads them with a warning, 0.4 refuses them): they desugar
+  // into a synthesized group named after the method's
+  // (override-or-original) backend service — write that group here.
   repeated RpcGroup groups = 6;
 
   // The request event stream for this surface (request_events.proto):
@@ -194,6 +199,9 @@ message RpcApi {
   // nothing would supply who is calling.
   bool unauthenticated = 9;
 
+  // SUPERSEDED by `methods[].exclude_auth` (0.3 reads both, warns, and
+  // refuses a ref set in both; 0.4 refuses this list).
+  //
   // Methods of THIS surface callable without a credential, by ref
   // (`<module>.<Service>.<Method>`, as `groups[].refs` name them): the
   // gRPC twin of `RestEndpoint.exclude_auth` — a sign-in, a token mint.
@@ -203,6 +211,8 @@ message RpcApi {
   // exempt on every surface without being listed.
   repeated string exclude_auth = 10;
 
+  // SUPERSEDED by `methods[].public_limit` / `public_rate`.
+  //
   // How the per-address rate limit treats a method listed in
   // `exclude_auth`, by the same ref: the gRPC twin of
   // `RestEndpoint.public_limit` and `public_rate`, with the same rules —
@@ -220,6 +230,8 @@ message RpcApi {
   // method public on REST is still limited here, being authenticated here.
   PrincipalRate principal_rate = 12;
 
+  // SUPERSEDED by `methods[].principal_cost` / `principal_exempt`.
+  //
   // What one call of a method spends of that budget, by ref (as
   // `groups[].refs` name them): the gRPC twin of
   // `RestEndpoint.principal_cost` / `principal_exempt`. A method not listed
@@ -234,9 +246,45 @@ message RpcApi {
   // PERMISSION_DENIED.
   GeoPolicy geo = 14;
 
+  // SUPERSEDED by `methods[].geo`.
+  //
   // A method's own country policy, by ref (as `groups[].refs` name them),
   // replacing `geo`. A ref not on this surface, or a duplicate, is refused.
   repeated RpcGeo geo_methods = 15;
+
+  // Per-method settings of this surface, one entry per method, the way
+  // REST puts them on the endpoint: the gRPC twin of `RestEndpoint`'s
+  // `exclude_auth`, `public_limit`, `public_rate`, `principal_cost`,
+  // `principal_exempt` and `geo`. A method needs an entry only when one
+  // of them differs from the surface's default. Replaces the four lists
+  // above (`exclude_auth`, `public_limits`, `principal_costs`,
+  // `geo_methods`) — a new per-method setting becomes a field here, not
+  // another list. The rules are the lists' own: `ref` must be picked on
+  // this surface and appear once (in `methods` and the old lists
+  // together), and the settings combine as on REST.
+  repeated RpcMethod methods = 16;
+}
+
+// RpcMethod is one method's settings on a gRPC surface — `RpcApi.methods`.
+message RpcMethod {
+  // The method, as `groups[].refs` names it (`<module>.<Service>.<Method>`).
+  string ref = 1;
+  // Callable without a credential: `RestEndpoint.exclude_auth`.
+  bool exclude_auth = 2;
+  // How the per-address rate limit treats it (exclude_auth only):
+  // `RestEndpoint.public_limit`. UNSPECIFIED = not limited.
+  PublicLimit public_limit = 3;
+  // Its own per-address threshold; unset = the surface's default. Not with
+  // NONE: `RestEndpoint.public_rate`.
+  PublicRate public_rate = 4;
+  // Tokens of the caller's per-principal budget one call spends; 0 = 1:
+  // `RestEndpoint.principal_cost`. Not with `exclude_auth` or
+  // `principal_exempt`.
+  uint32 principal_cost = 5;
+  // Spends nothing: `RestEndpoint.principal_exempt`.
+  bool principal_exempt = 6;
+  // The method's own country policy, replacing the surface's `geo`.
+  GeoPolicy geo = 7;
 }
 
 // RpcPrincipalCost is one entry of `RpcApi.principal_costs`.

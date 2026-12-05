@@ -145,16 +145,16 @@ type AclRole struct {
 	// leaves the defect in place for everyone who does not opt in, and the
 	// day it matters is the day someone renames a role — which is exactly
 	// when nobody is thinking about seed identity.
-	Key string `protobuf:"bytes,9,opt,name=key,proto3" json:"key,omitempty"`
+	Key string `protobuf:"bytes,2,opt,name=key,proto3" json:"key,omitempty"`
 	// scope — WHERE this role's grants apply. Consumed by a plugin whose
 	// activation has per-organization membership; ignored otherwise.
-	Scope AclRoleScope `protobuf:"varint,10,opt,name=scope,proto3,enum=w17.AclRoleScope" json:"scope,omitempty"`
+	Scope AclRoleScope `protobuf:"varint,3,opt,name=scope,proto3,enum=w17.AclRoleScope" json:"scope,omitempty"`
 	// realm — opaque credential-class hint consumed by the auth
 	// plugin: "session" → bearer-session roles, "api" / "mcp" → API
 	// / MCP-token roles. Empty defaults to "session". w17 itself
 	// doesn't interpret it (keeps acl.proto free of any plugin's
 	// TokenType enum).
-	Realm string `protobuf:"bytes,2,opt,name=realm,proto3" json:"realm,omitempty"`
+	Realm string `protobuf:"bytes,4,opt,name=realm,proto3" json:"realm,omitempty"`
 	// include / exclude — globs over the domain's AclPermission
 	// catalogue (`<module>.<Service>.<Method>` /
 	// `<module>.<Model>#<action>`). include = only those; exclude
@@ -168,8 +168,8 @@ type AclRole struct {
 	// needed); "nothing" is `no_permissions: true`. An `exclude` with
 	// no `include` is refused as well — it used to mean "everything
 	// except", and that is now `include: ["*"]` plus the `exclude`.
-	Include []string `protobuf:"bytes,3,rep,name=include,proto3" json:"include,omitempty"`
-	Exclude []string `protobuf:"bytes,4,rep,name=exclude,proto3" json:"exclude,omitempty"`
+	Include []string `protobuf:"bytes,5,rep,name=include,proto3" json:"include,omitempty"`
+	Exclude []string `protobuf:"bytes,6,rep,name=exclude,proto3" json:"exclude,omitempty"`
 	// first_user — assign this role to the FIRST registered user
 	// (atomic COUNT==0 guard). The bootstrap-admin pattern. At most
 	// one role per realm may set it.
@@ -177,14 +177,14 @@ type AclRole struct {
 	// ⚠️ A sign-up role is granted by listing methods one by one. One that
 	// gets permissions through a wildcard or `all_permissions` is refused
 	// unless it also sets `all_permissions_at_signup: true` — see that field.
-	FirstUser bool `protobuf:"varint,5,opt,name=first_user,json=firstUser,proto3" json:"first_user,omitempty"`
+	FirstUser bool `protobuf:"varint,7,opt,name=first_user,json=firstUser,proto3" json:"first_user,omitempty"`
 	// default — assign this role to every signup AFTER the first.
 	// At most one role per realm may set it.
 	//
 	// ⚠️ Same rule as `first_user`: a wildcard or `all_permissions` on a
 	// `default` role goes to EVERY sign-up, so it is refused unless the
 	// role sets `all_permissions_at_signup: true`.
-	Default bool `protobuf:"varint,6,opt,name=default,proto3" json:"default,omitempty"`
+	Default bool `protobuf:"varint,8,opt,name=default,proto3" json:"default,omitempty"`
 	// all_permissions — runtime WILDCARD grant. A holder of this
 	// role passes EVERY ACL permission check, regardless of what
 	// is stored in the DB and INCLUDING permissions added by
@@ -199,7 +199,7 @@ type AclRole struct {
 	// `include: ["*"]`, which materialises the CURRENT catalogue as seed
 	// rows (a snapshot that does not follow future permissions); prefer
 	// all_permissions for a durable full-access role.
-	AllPermissions bool `protobuf:"varint,7,opt,name=all_permissions,json=allPermissions,proto3" json:"all_permissions,omitempty"`
+	AllPermissions bool `protobuf:"varint,9,opt,name=all_permissions,json=allPermissions,proto3" json:"all_permissions,omitempty"`
 	// activation — which plugin activation's RBAC tables this role is
 	// seeded into, by `registered_as` (e.g. "admin_auth"). A domain may
 	// activate the auth plugin more than once — an app-user realm plus a
@@ -221,7 +221,7 @@ type AclRole struct {
 	//
 	// Per role, not per catalogue: one domain may seed a bootstrap admin
 	// into the admin realm and a default member role into the app realm.
-	Activation string `protobuf:"bytes,8,opt,name=activation,proto3" json:"activation,omitempty"`
+	Activation string `protobuf:"bytes,10,opt,name=activation,proto3" json:"activation,omitempty"`
 	// no_permissions — the role grants NOTHING: a `Role` row and no
 	// `RolePermission` rows. For a role that exists so something has a
 	// role to name — an invitation (the auth plugin's InviteToOrg issues
@@ -567,18 +567,18 @@ const file_w17_acl_proto_rawDesc = "" +
 	"\rw17/acl.proto\x12\x03w17\x1a google/protobuf/descriptor.proto\"\x86\x03\n" +
 	"\aAclRole\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x10\n" +
-	"\x03key\x18\t \x01(\tR\x03key\x12'\n" +
-	"\x05scope\x18\n" +
-	" \x01(\x0e2\x11.w17.AclRoleScopeR\x05scope\x12\x14\n" +
-	"\x05realm\x18\x02 \x01(\tR\x05realm\x12\x18\n" +
-	"\ainclude\x18\x03 \x03(\tR\ainclude\x12\x18\n" +
-	"\aexclude\x18\x04 \x03(\tR\aexclude\x12\x1d\n" +
+	"\x03key\x18\x02 \x01(\tR\x03key\x12'\n" +
+	"\x05scope\x18\x03 \x01(\x0e2\x11.w17.AclRoleScopeR\x05scope\x12\x14\n" +
+	"\x05realm\x18\x04 \x01(\tR\x05realm\x12\x18\n" +
+	"\ainclude\x18\x05 \x03(\tR\ainclude\x12\x18\n" +
+	"\aexclude\x18\x06 \x03(\tR\aexclude\x12\x1d\n" +
 	"\n" +
-	"first_user\x18\x05 \x01(\bR\tfirstUser\x12\x18\n" +
-	"\adefault\x18\x06 \x01(\bR\adefault\x12'\n" +
-	"\x0fall_permissions\x18\a \x01(\bR\x0eallPermissions\x12\x1e\n" +
+	"first_user\x18\a \x01(\bR\tfirstUser\x12\x18\n" +
+	"\adefault\x18\b \x01(\bR\adefault\x12'\n" +
+	"\x0fall_permissions\x18\t \x01(\bR\x0eallPermissions\x12\x1e\n" +
 	"\n" +
-	"activation\x18\b \x01(\tR\n" +
+	"activation\x18\n" +
+	" \x01(\tR\n" +
 	"activation\x12%\n" +
 	"\x0eno_permissions\x18\v \x01(\bR\rnoPermissions\x129\n" +
 	"\x19all_permissions_at_signup\x18\f \x01(\bR\x16allPermissionsAtSignup*`\n" +

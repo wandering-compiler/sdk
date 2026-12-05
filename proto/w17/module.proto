@@ -344,6 +344,11 @@ message Channel {
   // REDIS_STREAMS). Cross-process refusal rules: see
   // `TRANSPORT_MEMORY`.
   int32 buffer_size = 5;
+
+  // drain_timeout — `drain_timeout_seconds` as a duration string
+  // ("30s", "2m"); whole seconds. Replaces `drain_timeout_seconds`,
+  // which 0.3 still reads (setting both is refused) and 0.4 refuses.
+  string drain_timeout = 6;
 }
 
 // Transport enumerates the supported event-bus

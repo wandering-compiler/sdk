@@ -16,6 +16,7 @@ option (w17.egress_client) = {
   title: "FeatureRegistry"
   server_url: "https://registry.feature-soap.example/ws"
   soap_version: "1.1"
+  kind: EGRESS_KIND_SOAP
 };
 
 // FeatureRegistry

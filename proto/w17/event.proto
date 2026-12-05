@@ -80,7 +80,13 @@ extend google.protobuf.MethodOptions {
   // Emit is generated as a server-side interceptor + in-process
   // wrapper, so it fires on every path that reaches the handler.
   // Use for "fact" events (state changed, regardless of caller).
-  EmitConfig event_emit = 50131;
+  //
+  // Repeated, so one method may one day emit several facts; the
+  // familiar single `option (w17.event_emit) = { ... };` is a list
+  // of one, and every existing .proto keeps its meaning. Codegen
+  // still refuses a second entry on one method until the runtimes
+  // dispatch more than one emit per call.
+  repeated EmitConfig event_emit = 50131;
 
   // (w17.event_emit_gateway) — declares gateway-tier emit for the
   // annotated RPC. Identical `EmitConfig` body + same payload-
@@ -93,7 +99,10 @@ extend google.protobuf.MethodOptions {
   //
   // The same event MUST NOT also carry `event_emit` (or a second
   // `event_emit_gateway`): an event has exactly one emit site.
-  EmitConfig event_emit_gateway = 50133;
+  //
+  // Repeated, like `event_emit`: a single option is a list of one,
+  // and a second entry on one method is refused for now.
+  repeated EmitConfig event_emit_gateway = 50133;
 }
 
 // Event — the per-message annotation body.
@@ -214,6 +223,14 @@ message EventDelivery {
   // Empty → defaults to the fallback entity's (w17.entity_id)
   // field plus a per-DiffKind discriminator (resolved in codegen).
   repeated string dedup_key = 5;
+
+  // expected / max / give_up — the three thresholds above as
+  // duration strings ("15s", "1m", "5m"), the form every w17 duration
+  // takes. Whole seconds; each replaces its `*_seconds` twin, which
+  // 0.3 still reads (setting both is refused) and 0.4 refuses.
+  string expected = 6;
+  string max = 7;
+  string give_up = 8;
 }
 
 // EventFallback — how the generated client reconstructs the event
@@ -435,6 +452,11 @@ message RetryPolicy {
   // Backoff shape between successive delivery attempts.
   // UNSPECIFIED falls through cascade.
   Backoff backoff = 3;
+
+  // ack_wait — `ack_wait_seconds` as a duration string ("30s",
+  // "2m"); whole seconds. Replaces `ack_wait_seconds`, which 0.3
+  // still reads (setting both is refused) and 0.4 refuses.
+  string ack_wait = 4;
 }
 
 // Backoff — inter-attempt delay shape for RetryPolicy.

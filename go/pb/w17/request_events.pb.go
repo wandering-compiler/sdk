@@ -28,26 +28,31 @@ const (
 type AuditMode int32
 
 const (
+	// Not stated: the surface's default, which is ASYNC. Kept apart from an
+	// explicit ASYNC so a surface-level default can be added later.
+	AuditMode_AUDIT_MODE_UNSPECIFIED AuditMode = 0
 	// The record is queued and the response returns at once. The loss window
 	// is a crash between the response and the publish.
-	AuditMode_AUDIT_MODE_ASYNC AuditMode = 0
+	AuditMode_AUDIT_MODE_ASYNC AuditMode = 1
 	// The request waits until the stream acknowledges its record's batch —
 	// a bounded wait (<PREFIX>_REQUEST_EVENTS_SYNC_WAIT, 2s by default). A wait
 	// that runs out is reported and the request completes with its own
 	// response, never failed by the audit. In normal operation the client is
 	// answered only after the ack.
-	AuditMode_AUDIT_MODE_SYNC AuditMode = 1
+	AuditMode_AUDIT_MODE_SYNC AuditMode = 2
 )
 
 // Enum value maps for AuditMode.
 var (
 	AuditMode_name = map[int32]string{
-		0: "AUDIT_MODE_ASYNC",
-		1: "AUDIT_MODE_SYNC",
+		0: "AUDIT_MODE_UNSPECIFIED",
+		1: "AUDIT_MODE_ASYNC",
+		2: "AUDIT_MODE_SYNC",
 	}
 	AuditMode_value = map[string]int32{
-		"AUDIT_MODE_ASYNC": 0,
-		"AUDIT_MODE_SYNC":  1,
+		"AUDIT_MODE_UNSPECIFIED": 0,
+		"AUDIT_MODE_ASYNC":       1,
+		"AUDIT_MODE_SYNC":        2,
 	}
 )
 
@@ -82,23 +87,28 @@ func (AuditMode) EnumDescriptor() ([]byte, []int) {
 type Backpressure int32
 
 const (
+	// Not stated: the default, which is BLOCK. Kept apart from an explicit
+	// BLOCK so a surface-level default can be added later.
+	Backpressure_BACKPRESSURE_UNSPECIFIED Backpressure = 0
 	// Wait for room, for a bounded time; after it the record takes the
 	// failure path (reported, never silent) and the request goes on.
-	Backpressure_BACKPRESSURE_BLOCK Backpressure = 0
+	Backpressure_BACKPRESSURE_BLOCK Backpressure = 1
 	// Do not wait: the record takes the failure path at once. Marketing
 	// only — refused on a surface that records audit.
-	Backpressure_BACKPRESSURE_DROP Backpressure = 1
+	Backpressure_BACKPRESSURE_DROP Backpressure = 2
 )
 
 // Enum value maps for Backpressure.
 var (
 	Backpressure_name = map[int32]string{
-		0: "BACKPRESSURE_BLOCK",
-		1: "BACKPRESSURE_DROP",
+		0: "BACKPRESSURE_UNSPECIFIED",
+		1: "BACKPRESSURE_BLOCK",
+		2: "BACKPRESSURE_DROP",
 	}
 	Backpressure_value = map[string]int32{
-		"BACKPRESSURE_BLOCK": 0,
-		"BACKPRESSURE_DROP":  1,
+		"BACKPRESSURE_UNSPECIFIED": 0,
+		"BACKPRESSURE_BLOCK":       1,
+		"BACKPRESSURE_DROP":        2,
 	}
 )
 
@@ -357,14 +367,14 @@ func (x *RequestEventsMethod) GetBackpressure() Backpressure {
 	if x != nil {
 		return x.Backpressure
 	}
-	return Backpressure_BACKPRESSURE_BLOCK
+	return Backpressure_BACKPRESSURE_UNSPECIFIED
 }
 
 func (x *RequestEventsMethod) GetAuditMode() AuditMode {
 	if x != nil {
 		return x.AuditMode
 	}
-	return AuditMode_AUDIT_MODE_ASYNC
+	return AuditMode_AUDIT_MODE_UNSPECIFIED
 }
 
 // RequestEventMeta is the fixed part of every record: what a consumer
@@ -758,7 +768,7 @@ const file_w17_request_events_proto_rawDesc = "" +
 	"\x05start\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\x05start\x12'\n" +
 	"\x0fduration_micros\x18\n" +
 	" \x01(\x03R\x0edurationMicros\x12 \n" +
-	"\auser_id\x18\v \x01(\tB\a\xca\xf3\x18\x03\x98\x02\x01R\x06userId\x12\x15\n" +
+	"\auser_id\x18\v \x01(\tB\a\xca\xf3\x18\x03\x90\x01\x01R\x06userId\x12\x15\n" +
 	"\x06org_id\x18\f \x01(\tR\x05orgId\x120\n" +
 	"\x11marketing_consent\x18\r \x01(\bH\x00R\x10marketingConsent\x88\x01\x01\x12*\n" +
 	"\x06client\x18\x0e \x01(\v2\x12.w17.RequestClientR\x06client\x12\x1c\n" +
@@ -775,20 +785,22 @@ const file_w17_request_events_proto_rawDesc = "" +
 	"\x11messages_received\x18\x18 \x01(\x03R\x10messagesReceivedB\x14\n" +
 	"\x12_marketing_consent\"\xe5\x01\n" +
 	"\rRequestClient\x12\x17\n" +
-	"\x02ip\x18\x01 \x01(\tB\a\xca\xf3\x18\x03\x98\x02\x01R\x02ip\x12&\n" +
+	"\x02ip\x18\x01 \x01(\tB\a\xca\xf3\x18\x03\x90\x01\x01R\x02ip\x12&\n" +
 	"\n" +
-	"user_agent\x18\x02 \x01(\tB\a\xca\xf3\x18\x03\x98\x02\x01R\tuserAgent\x12#\n" +
-	"\breferrer\x18\x03 \x01(\tB\a\xca\xf3\x18\x03\x98\x02\x01R\breferrer\x126\n" +
-	"\x03utm\x18\x04 \x03(\v2\x1b.w17.RequestClient.UtmEntryB\a\xca\xf3\x18\x03\x98\x02\x01R\x03utm\x1a6\n" +
+	"user_agent\x18\x02 \x01(\tB\a\xca\xf3\x18\x03\x90\x01\x01R\tuserAgent\x12#\n" +
+	"\breferrer\x18\x03 \x01(\tB\a\xca\xf3\x18\x03\x90\x01\x01R\breferrer\x126\n" +
+	"\x03utm\x18\x04 \x03(\v2\x1b.w17.RequestClient.UtmEntryB\a\xca\xf3\x18\x03\x90\x01\x01R\x03utm\x1a6\n" +
 	"\bUtmEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01*6\n" +
-	"\tAuditMode\x12\x14\n" +
-	"\x10AUDIT_MODE_ASYNC\x10\x00\x12\x13\n" +
-	"\x0fAUDIT_MODE_SYNC\x10\x01*=\n" +
-	"\fBackpressure\x12\x16\n" +
-	"\x12BACKPRESSURE_BLOCK\x10\x00\x12\x15\n" +
-	"\x11BACKPRESSURE_DROP\x10\x01*k\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01*R\n" +
+	"\tAuditMode\x12\x1a\n" +
+	"\x16AUDIT_MODE_UNSPECIFIED\x10\x00\x12\x14\n" +
+	"\x10AUDIT_MODE_ASYNC\x10\x01\x12\x13\n" +
+	"\x0fAUDIT_MODE_SYNC\x10\x02*[\n" +
+	"\fBackpressure\x12\x1c\n" +
+	"\x18BACKPRESSURE_UNSPECIFIED\x10\x00\x12\x16\n" +
+	"\x12BACKPRESSURE_BLOCK\x10\x01\x12\x15\n" +
+	"\x11BACKPRESSURE_DROP\x10\x02*k\n" +
 	"\x0eRequestPurpose\x12\x1f\n" +
 	"\x1bREQUEST_PURPOSE_UNSPECIFIED\x10\x00\x12\x19\n" +
 	"\x15REQUEST_PURPOSE_AUDIT\x10\x01\x12\x1d\n" +

@@ -705,7 +705,11 @@ type Channel struct {
 	// non-MEMORY transports (parse-time diag if set on NATS /
 	// REDIS_STREAMS). Cross-process refusal rules: see
 	// `TRANSPORT_MEMORY`.
-	BufferSize    int32 `protobuf:"varint,5,opt,name=buffer_size,json=bufferSize,proto3" json:"buffer_size,omitempty"`
+	BufferSize int32 `protobuf:"varint,5,opt,name=buffer_size,json=bufferSize,proto3" json:"buffer_size,omitempty"`
+	// drain_timeout — `drain_timeout_seconds` as a duration string
+	// ("30s", "2m"); whole seconds. Replaces `drain_timeout_seconds`,
+	// which 0.3 still reads (setting both is refused) and 0.4 refuses.
+	DrainTimeout  string `protobuf:"bytes,6,opt,name=drain_timeout,json=drainTimeout,proto3" json:"drain_timeout,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -773,6 +777,13 @@ func (x *Channel) GetBufferSize() int32 {
 		return x.BufferSize
 	}
 	return 0
+}
+
+func (x *Channel) GetDrainTimeout() string {
+	if x != nil {
+		return x.DrainTimeout
+	}
+	return ""
 }
 
 // EventDefaults carries domain-wide fallbacks that
@@ -899,14 +910,15 @@ const file_w17_module_proto_rawDesc = "" +
 	"\aversion\x18\x03 \x01(\tR\aversion\x128\n" +
 	"\x0fused_capability\x18\x04 \x01(\x0e2\x0f.w17.CapabilityR\x0eusedCapability\x120\n" +
 	"\bencoding\x18\x05 \x01(\x0e2\x14.w17.StorageEncodingR\bencoding\x129\n" +
-	"\x19query_memory_budget_bytes\x18\x06 \x01(\x04R\x16queryMemoryBudgetBytes\"\xc8\x01\n" +
+	"\x19query_memory_budget_bytes\x18\x06 \x01(\x04R\x16queryMemoryBudgetBytes\"\xed\x01\n" +
 	"\aChannel\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12,\n" +
 	"\ttransport\x18\x02 \x01(\x0e2\x0e.w17.TransportR\ttransport\x12&\n" +
 	"\x05retry\x18\x03 \x01(\v2\x10.w17.RetryPolicyR\x05retry\x122\n" +
 	"\x15drain_timeout_seconds\x18\x04 \x01(\x05R\x13drainTimeoutSeconds\x12\x1f\n" +
 	"\vbuffer_size\x18\x05 \x01(\x05R\n" +
-	"bufferSize\"g\n" +
+	"bufferSize\x12#\n" +
+	"\rdrain_timeout\x18\x06 \x01(\tR\fdrainTimeout\"g\n" +
 	"\rEventDefaults\x12&\n" +
 	"\x05retry\x18\x01 \x01(\v2\x10.w17.RetryPolicyR\x05retry\x12.\n" +
 	"\bdelivery\x18\x02 \x01(\v2\x12.w17.EventDeliveryR\bdelivery*[\n" +
