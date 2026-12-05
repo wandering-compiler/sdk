@@ -100,10 +100,13 @@ func callError(code codes.Code, client, reason, msg string, meta map[string]stri
 	return st.Err()
 }
 
-func httpError(client string, httpStatus, attempts int, body []byte, perCall bool) error {
+func httpError(client string, httpStatus, attempts int, body []byte, location string, perCall bool) error {
 	meta := map[string]string{
 		"http_status": strconv.Itoa(httpStatus),
 		"attempts":    strconv.Itoa(attempts),
+	}
+	if location != "" {
+		meta["location"] = location
 	}
 	if len(body) > 0 {
 		meta["body"] = truncate(body, maxErrorBody)

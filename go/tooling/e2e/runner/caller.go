@@ -325,7 +325,13 @@ func (c *RESTCaller) call(ctx context.Context, ep Endpoint, input map[string]any
 		req.Header.Set(k, v)
 	}
 
-	resp, err := c.Client.Do(req)
+	client := c.Client
+	if ep.BrowserRedirect != nil {
+		noFollow := *c.Client
+		noFollow.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		client = &noFollow
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("rest %s %s: %w", method, target, err)
 	}
@@ -334,10 +340,48 @@ func (c *RESTCaller) call(ctx context.Context, ep Endpoint, input map[string]any
 	if resp.StatusCode >= 400 {
 		return nil, newCallError(fmt.Sprintf("rest %s %s", method, target), resp.StatusCode, raw)
 	}
+	if ep.BrowserRedirect != nil {
+		return redirectResponse(*ep.BrowserRedirect, resp)
+	}
 	if ep.RawResponse {
 		return rawWire(raw, resp.Header), nil
 	}
 	return decodeWithWire(raw, resp.Header.Get("Content-Type"))
+}
+
+// redirectResponse reads a `browser_redirect` endpoint's answer: the
+// Location the gateway sent, split back into the fields the handler filled
+// — the target without the credential fragment, and the credential from
+// it. Anything but a redirect is a broken endpoint, reported as such.
+func redirectResponse(br BrowserRedirect, resp *http.Response) (map[string]any, error) {
+	if resp.StatusCode < 300 || resp.StatusCode > 399 {
+		return nil, fmt.Errorf("browser_redirect endpoint answered %d, want a redirect", resp.StatusCode)
+	}
+	loc := resp.Header.Get("Location")
+	if loc == "" {
+		return nil, fmt.Errorf("browser_redirect endpoint answered %d without a Location", resp.StatusCode)
+	}
+	out := map[string]any{WireKey: map[string]any{
+		"status":   float64(resp.StatusCode),
+		"location": loc,
+	}}
+	target := loc
+	if br.TokenField != "" {
+		param := br.TokenParam
+		if param == "" {
+			param = "token"
+		}
+		if i := strings.LastIndexByte(loc, '#'); i >= 0 {
+			target = loc[:i]
+			if frag, err := url.ParseQuery(loc[i+1:]); err == nil {
+				if tok := frag.Get(param); tok != "" {
+					out[br.TokenField] = tok
+				}
+			}
+		}
+	}
+	out[br.TargetField] = target
+	return out, nil
 }
 
 // rawWire reports a file answer — a `raw_response` endpoint's or a
