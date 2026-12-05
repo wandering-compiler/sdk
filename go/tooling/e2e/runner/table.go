@@ -96,6 +96,14 @@ type Endpoint struct {
 	// Content-Disposition), since there are no fields to decode.
 	RawResponse bool
 
+	// BrowserRedirect mirrors `browser_redirect`: the endpoint answers 302
+	// and the handler's response lives in the redirect, not in a body. The
+	// runner does not follow it — the target may be another site, and the
+	// suite stays hermetic — but reads Location back into the response
+	// fields the endpoint names, so `expect: { <target_field>: … }` asserts
+	// what the handler returned. Nil for every other endpoint.
+	BrowserRedirect *BrowserRedirect
+
 	// --- MCP routing (Transport == "mcp") ---
 
 	// ToolName is the MCP tool the ref maps to (`tools/call` name).
@@ -111,4 +119,13 @@ type Endpoint struct {
 	// RPCRequest and RPCResponse are the full names of the method's
 	// messages, resolved in the descriptors baked into the runner.
 	RPCRequest, RPCResponse string
+}
+
+// BrowserRedirect is how a `browser_redirect` endpoint's response travels:
+// TargetField takes the Location (without the credential fragment), and
+// TokenField, when set, takes the fragment parameter TokenParam.
+type BrowserRedirect struct {
+	TargetField string
+	TokenField  string
+	TokenParam  string
 }
