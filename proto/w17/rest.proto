@@ -620,21 +620,13 @@ message RestEndpoint {
   // MCP tool has no exemption.
   bool exclude_auth = 4;
 
-  // (field number 5 retired — previously `repeated string
-  // auth_scopes`. Replaced by the ACL cascade;
-  // permission checks emit automatically from the declared
-  // ACL flags on the model + method, no per-endpoint scope
-  // list to maintain.)
-  reserved 5;
-  reserved "auth_scopes";
-
   // Response-message field names (proto names — snake_case as
   // declared in the .proto) the gateway clears before
   // marshaling JSON. Hides internal-only fields from REST
   // clients while keeping them on the gRPC contract for admin
   // tools / internal services. Streaming endpoints (i.e.
   // `RestStream`, not this message) don't honor this field.
-  repeated string response_omit_fields = 8;
+  repeated string response_omit_fields = 5;
 
   // Explicit field-to-HTTP-slot routing. Each
   // entry pulls a request-msg field from a non-body source
@@ -649,7 +641,7 @@ message RestEndpoint {
   // delivering business-relevant values (idempotency keys,
   // optimistic-concurrency etags), explicit renames where
   // the URL key differs from the proto field name.
-  repeated FieldBinding fields = 9;
+  repeated FieldBinding fields = 6;
 
   // Body shape:
   //
@@ -672,7 +664,7 @@ message RestEndpoint {
   //                 must all be routed via path / query /
   //                 header (otherwise they have nowhere to
   //                 land).
-  string body = 10;
+  string body = 7;
 
   // Submessage-to-query expansion shortcut. Each
   // entry names a request-msg field; every leaf scalar
@@ -684,7 +676,7 @@ message RestEndpoint {
   // overrides / renames.
   //
   // Listed submessages are excluded from the body.
-  repeated string query_expand = 11;
+  repeated string query_expand = 8;
 
   // Slice B of the upload feature — flips the gateway
   // handler into multipart/form-data mode. When true, the
@@ -708,7 +700,7 @@ message RestEndpoint {
   // Required when any FILE_PART binding is present;
   // forbidden otherwise (multipart=true with no FILE_PART
   // is a meaningless toggle, parser rejects).
-  bool multipart = 12;
+  bool multipart = 9;
 
   // Cursor-style pagination opt-in. When set with
   // `enabled = true`, the generated REST handler encodes the
@@ -718,7 +710,7 @@ message RestEndpoint {
   // missing). Storage layer stays paging-agnostic; the
   // keyset WHERE clause + ORDER BY boundaries are derived
   // by the codegen from the storage method's DQL ORDER BY.
-  PagedConfig paged = 13;
+  PagedConfig paged = 10;
 
   // Route an HTTP slot (path token / query param /
   // header) into a gRPC metadata key instead of into a
@@ -741,7 +733,7 @@ message RestEndpoint {
   // routing here are orthogonal — same field never appears in
   // both because the value lands in a different place. Empty
   // metadata key is a parse-time error.
-  repeated MetadataBinding metadata_bindings = 14;
+  repeated MetadataBinding metadata_bindings = 11;
 
   // raw_body_field — name (proto snake_case) of a `bytes` field on
   // the request message that receives the VERBATIM HTTP request body,
@@ -750,7 +742,7 @@ message RestEndpoint {
   // (e.g. GitHub's X-Hub-Signature-256 HMAC) require — a re-marshaled
   // body would not match the upstream's MAC.
   //
-  // Mutually exclusive with `body` (field 10): a raw-body endpoint
+  // Mutually exclusive with `body` (field 7): a raw-body endpoint
   // consumes the whole request body into this one field, so it can't
   // also map the body onto a sub-message. Other request fields still
   // bind from path / query / header via `fields[]` (FieldBinding) and
@@ -759,7 +751,7 @@ message RestEndpoint {
   //
   // Parse-time checks: the named field must exist on the request
   // message and be of `bytes` type; `body` must be unset.
-  string raw_body_field = 15;
+  string raw_body_field = 12;
 
   // Explicit operation name — the human-readable operation the
   // generated client facade exposes (session.<group>.<operation_id>)
@@ -767,7 +759,7 @@ message RestEndpoint {
   // the method name (lowerCamel, group-noun-stripped in the facade).
   // Set this to resolve a within-group naming collision, or to give
   // an operation a friendlier name than its gRPC method.
-  string operation_id = 16;
+  string operation_id = 13;
 
   // This endpoint's credential travels in the URL, not
   // in a header. Routes the auth call to the surface's URL_TOKEN
@@ -775,12 +767,7 @@ message RestEndpoint {
   // Unset (the default) = ordinary header authentication.
   //
   // Mutually exclusive with `exclude_auth`. See `Credential`.
-  //
-  // (Field numbers 6 and 7 are free but deliberately unused —
-  // they have never appeared in any released shape and their
-  // absence is unexplained, so new fields take fresh numbers
-  // rather than gamble on wire history.)
-  Credential credential = 17;
+  Credential credential = 14;
 
   // BrowserRedirect — this endpoint finishes a flow the
   // BROWSER is walking, so it answers with a 302 instead of a body.
@@ -796,7 +783,7 @@ message RestEndpoint {
   // signed into `state` so the callback can trust it. NOTHING read it
   // back — the value made the whole round trip and was echoed into a
   // JSON field nobody could act on. This is the missing half.
-  BrowserRedirect browser_redirect = 18;
+  BrowserRedirect browser_redirect = 15;
 
   // org_from_path — the path segment `{<name>}` names the
   // organization this request acts in, as the `W17-Org` header does. The
@@ -812,7 +799,7 @@ message RestEndpoint {
   // reads the VERIFIED org from its scope, not from that field.
   //
   // Empty (the default) = the org comes from the header alone.
-  string org_from_path = 19;
+  string org_from_path = 16;
 
   // How the gateway's per-address rate limit treats a method that takes no
   // credential (`exclude_auth`). FAILED_ONLY, EVERY_REQUEST or NONE on an
@@ -858,7 +845,7 @@ message RestEndpoint {
   // saying so. An endpoint that republishes a plugin method (the same ref,
   // declared here instead of through `include`) inherits the plugin preset's
   // public_limit and public_rate unless it declares its own.
-  PublicLimit public_limit = 20;
+  PublicLimit public_limit = 17;
 
   // dpop_mint marks the project's own method as a token mint, on a surface
   // whose auth method binds tokens to device keys: a facade that calls the
@@ -874,7 +861,7 @@ message RestEndpoint {
   // OAuthExchange, CliToken on its AuthService) are mints without saying
   // so. Requires `exclude_auth` (a mint takes no token); on a surface that
   // does not bind devices it would do nothing, and is refused.
-  bool dpop_mint = 21;
+  bool dpop_mint = 18;
 
   // captcha decides whether a call must carry a solved captcha: the token
   // the provider's widget gave the browser, in the `W17-Captcha-Token`
@@ -891,7 +878,7 @@ message RestEndpoint {
   // (`<PREFIX>_CAPTCHA_SECRET`): without one nothing is checked and the
   // gateway says so once at start, so a project turns captchas on by
   // configuring a key and off by removing it.
-  Captcha captcha = 22;
+  Captcha captcha = 19;
 
   // raw_response — the response's one `bytes` field IS the HTTP body,
   // the mirror of `raw_body_field` for the answer: a PDF the handler
@@ -908,7 +895,7 @@ message RestEndpoint {
   //
   // Mutually exclusive with `browser_redirect` and `paged`, and only on a
   // unary method. See `RawResponse`.
-  RawResponse raw_response = 23;
+  RawResponse raw_response = 20;
 
   // public_rate is this public method's own threshold, per client address.
   // Requires `public_limit` FAILED_ONLY or EVERY_REQUEST. Unset, the method
@@ -916,23 +903,23 @@ message RestEndpoint {
   // `_BURST`). Either way the operator can override it for this method
   // alone: `<PREFIX>_PUBLIC_RATELIMIT_<SERVICE>_<METHOD>_PER_MINUTE` /
   // `_BURST` (the generated `.env` files list the names).
-  PublicRate public_rate = 24;
+  PublicRate public_rate = 21;
 
   // principal_cost is how many tokens of the caller's per-principal budget
   // (`RestApi.principal_rate`) one call of this endpoint spends: a heavy
   // search 10, a cheap read 1. Unset (0) is 1. Not with `exclude_auth`
   // (no principal) or `principal_exempt`.
-  uint32 principal_cost = 25;
+  uint32 principal_cost = 22;
 
   // principal_exempt: this endpoint spends nothing of the per-principal
   // budget — a token refresh, a "who am I", a health read the client polls.
   // Not with `exclude_auth` or `principal_cost`.
-  bool principal_exempt = 26;
+  bool principal_exempt = 23;
 
   // geo — this endpoint's own country policy, replacing the surface's
   // `RestApi.geo`: stricter for a sign-up, `none` for a health probe or a
   // webhook a foreign provider calls.
-  GeoPolicy geo = 27;
+  GeoPolicy geo = 24;
 }
 
 // RawResponse names the response fields the HTTP answer is made of.
@@ -1132,11 +1119,6 @@ message RestStream {
   // RestEndpoint.exclude_auth.
   bool exclude_auth = 4;
 
-  // (field number 5 retired — see RestEndpoint.auth_scopes
-  // note for the rationale.)
-  reserved 5;
-  reserved "auth_scopes";
-
   // Route a path token / query param / header into a gRPC
   // metadata key for THIS stream. Same shape and semantics as
   // RestEndpoint.metadata_bindings.
@@ -1154,18 +1136,18 @@ message RestStream {
   // across unary and streaming bodies; only the parser branch was
   // thinner. So this is the mechanism the removed field pretended to
   // be, wired to the emitter that was already waiting for it.
-  repeated MetadataBinding metadata_bindings = 6;
+  repeated MetadataBinding metadata_bindings = 5;
 
   // Explicit operation name — same semantic as
   // RestEndpoint.operation_id, for streaming operations.
-  string operation_id = 7;
+  string operation_id = 6;
 
   // Explicit field-to-HTTP-slot routing, same shape and
   // semantics as RestEndpoint.fields. A stream's request message is
   // sent once at connect, so binding a header / query param into it is
   // the same operation it is for a unary call. Path-template tokens
   // already auto-promote to implicit PATH_VAR bindings.
-  repeated FieldBinding fields = 8;
+  repeated FieldBinding fields = 7;
 
   // This stream's credential travels in the URL. Same
   // shape and same meaning as RestEndpoint.credential: the stream
@@ -1195,7 +1177,7 @@ message RestStream {
   // you must already be authenticated to mint one — and its
   // safety comes from being one-shot with a 30s TTL, which is
   // exactly what a customer link cannot be.
-  Credential credential = 9;
+  Credential credential = 8;
 
   // The HTTP method that opens the stream. Empty / GET is the default: the
   // request's fields ride the URL (path and query string), which is what a
@@ -1212,7 +1194,7 @@ message RestStream {
   // Refused on a stream that resolves to WS (a WebSocket upgrade is a GET by
   // definition) and for PUT / PATCH / DELETE — a stream is opened, not an
   // edit.
-  HttpMethod method = 10;
+  HttpMethod method = 9;
 
   // public_limit / public_rate: how the per-address rate limit treats this
   // stream when it takes no credential (`exclude_auth`) — the same as on an
@@ -1220,12 +1202,12 @@ message RestStream {
   // per opened stream, FAILED_ONLY included: a stream's outcome is not one
   // status. Undeclared, a public GET stream is not limited; a POST stream is
   // refused until it says how.
-  PublicLimit public_limit = 11;
-  PublicRate public_rate = 12;
+  PublicLimit public_limit = 10;
+  PublicRate public_rate = 11;
   // principal_cost / principal_exempt: as on RestEndpoint; a stream spends
   // its cost once, when it opens.
-  uint32 principal_cost = 13;
-  bool principal_exempt = 14;
+  uint32 principal_cost = 12;
+  bool principal_exempt = 13;
 }
 
 // DownloadEndpoint binds a static download route under the
@@ -1271,34 +1253,29 @@ message DownloadEndpoint {
   // RestEndpoint.exclude_auth.
   bool exclude_auth = 4;
 
-  // (field number 5 retired — see RestEndpoint.auth_scopes
-  // note for the rationale.)
-  reserved 5;
-  reserved "auth_scopes";
-
   // Verbatim Cache-Control header value. Empty = no header
   // emitted (browser falls back to heuristic caching). Common
   // picks: "public, max-age=31536000, immutable" for content-
   // addressed (sha256-keyed) objects since the URL changes
   // when content changes; "no-store" for sensitive blobs.
-  string cache_control = 6;
+  string cache_control = 5;
 
   // Content-Disposition picker. INLINE (default) renders the
   // body in-browser; ATTACHMENT triggers a save-as dialog with
   // the object_key as filename. Per-endpoint, not per-field —
   // split into multiple endpoints if you need both.
-  ContentDisposition content_disposition = 7;
+  ContentDisposition content_disposition = 6;
 
   // ETag emission toggle. Default is enabled (the object_key
   // IS the sha256 hex of content, so the strong ETag is free).
   // Disable only when the storage backend rewrites bytes under
   // a stable key (none of today's drivers do).
-  bool disable_etag = 8;
+  bool disable_etag = 7;
 
   // Range-request toggle. Default is enabled (i.e. honour
   // `Range: bytes=…`). Disable for endpoints whose backend
   // can't serve partial reads efficiently — none today.
-  bool disable_range = 9;
+  bool disable_range = 8;
 
   // Required: how URLs to objects under this download prefix
   // are rendered when a REST endpoint returns one of the
@@ -1314,7 +1291,7 @@ message DownloadEndpoint {
   //              `<ENV_PREFIX>_PUBLIC_HOST` at boot. Picks
   //              this when FE runs on a different domain
   //              (CORS deploys, mobile clients, CDN-fronted).
-  URLForm url_form = 10;
+  URLForm url_form = 9;
 }
 
 // URLForm picks how the gateway renders URLs for UPLOADED_*

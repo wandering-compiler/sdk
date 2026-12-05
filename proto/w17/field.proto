@@ -197,7 +197,7 @@ message Field {
   //
   // Typical use: `created_at`, an external system's id, an audit
   // trail's payload.
-  bool immutable = 4;
+  bool immutable = 3;
 
   // Opt-out of NOT NULL. When true the column is nullable AND the generated
   // internal proto emits the field as proto3 `optional`.
@@ -205,7 +205,7 @@ message Field {
   // `required` below is the positive spelling of `null: false`, and the one
   // to prefer: it says the same thing about a COLUMN and additionally covers
   // a case this flag cannot reach at all.
-  bool null = 5;
+  bool null = 4;
 
   // required — this value must be PROVIDED.
   //
@@ -260,7 +260,7 @@ message Field {
   // unset means "derive from null and from whether the server supplies the
   // value", exactly as `min_len` and `gt` above are optional to tell 0 from
   // unset.
-  optional bool required = 33;
+  optional bool required = 5;
 
   // String-only. When true allows empty string (default CHECK col <> '').
   // Orthogonal to null.
@@ -297,13 +297,13 @@ message Field {
   // `IN (:codes)` of a generated query) has no other bound than the message
   // size limit — about half a million ids in one statement on a public
   // surface.
-  optional uint32 min_items = 74;
-  optional uint32 max_items = 75;
+  optional uint32 min_items = 14;
+  optional uint32 max_items = 15;
 
   // --- Pattern override (string carriers) ---
   // Replaces the default regex implied by `type` (e.g. SLUG's `^[a-z0-9-]+$`).
   // Empty string = no override.
-  string pattern = 14;
+  string pattern = 16;
 
   // zero_is_value says the enum's 0 is a REAL classification, not the
   // proto3 sentinel — so the column admits it and it may be a default.
@@ -321,7 +321,7 @@ message Field {
   //
   // Only meaningful on an enum-typed field. It does not rename the value or
   // change the wire: it says the column's admitted set includes 0.
-  bool zero_is_value = 34;
+  bool zero_is_value = 17;
 
   // --- Data classification: where a field's value may travel ---
   //
@@ -341,7 +341,7 @@ message Field {
   // subject's rights (export, erasure, retention) can find it. Automatic on
   // `type: EMAIL`; the request stream also treats the client's IP address and
   // user agent as gdpr.
-  bool gdpr = 35;
+  bool gdpr = 18;
 
   // sensitive — must not leave the request in any form, for a reason this
   // label does not say: an internal amount, commercial terms, a national
@@ -356,7 +356,7 @@ message Field {
   // covered: the same value elsewhere (a response, a stored column holding
   // the link's token) is the project's to label. On a message-typed field it
   // covers the whole sub-message.
-  bool sensitive = 36;
+  bool sensitive = 19;
 
   // --- Enumerated choices (string carriers) ---
   // FQN of a proto enum reachable from this file. The IR builder resolves
@@ -364,7 +364,7 @@ message Field {
   // CHECK (col IN ('VAL1', 'VAL2', …)). Cross-file enum references are
   // permitted — any enum the loader can see is fair game. Empty string =
   // no restriction.
-  string choices = 16;
+  string choices = 20;
 
   // --- DECIMAL precision / scale (type: DECIMAL), MONEY scale ---
   // precision = total number of significant digits (required for DECIMAL).
@@ -401,8 +401,8 @@ message Field {
   // reason this is the one rule that travels that way: every OTHER rule a
   // model declares reaches the value through the column's own DDL CHECK,
   // and this one has no CHECK to reach it through.
-  int32          precision = 17;
-  optional int32 scale     = 18;
+  int32          precision = 21;
+  optional int32 scale     = 22;
 
   // --- MONEY currency (type: MONEY only) ---
   //
@@ -428,17 +428,17 @@ message Field {
   //   int64  price       = 5 [(w17.field) = { type: MONEY, currency: "CZK" }];
   //   int64  unit_price  = 6 [(w17.field) = { type: MONEY, scale: 4, currency_field: "currency" }];
   //   string currency    = 7 [(w17.field) = { type: CHAR, max_len: 3 }];
-  string currency       = 37;
-  string currency_field = 38;
+  string currency       = 23;
+  string currency_field = 24;
 
   // --- Default value at insert time ---
   // Exactly one of the branches may be set. No default_bool: bool defaults
   // go via AutoDefault.TRUE / FALSE for single-channel consistency.
   oneof default {
-    string      default_string = 20;
-    int64       default_int    = 21;
-    double      default_double = 22;
-    AutoDefault default_auto   = 23;
+    string      default_string = 25;
+    int64       default_int    = 26;
+    double      default_double = 27;
+    AutoDefault default_auto   = 28;
   }
 
   // Allowed file extensions for FILE_PATH / IMAGE_PATH.
@@ -447,7 +447,7 @@ message Field {
   // suffix is fine"). Ignored for non-path types. Default when unset
   // on IMAGE_PATH = ["jpg","jpeg","png","gif","webp","avif","svg"];
   // FILE_PATH with no extensions is an IR-time error.
-  repeated string extensions = 19;
+  repeated string extensions = 29;
 
   // Author-supplied size hint, in bytes, that the cost-based optimizer
   // reads when deciding JOIN-vs-prefetch for relations
@@ -463,7 +463,7 @@ message Field {
   // `kb_article_md` averaging 200 KiB. The number is the *average*
   // size; outliers don't shift the decision because the optimizer
   // sums over rows × Σ(field_avg) regardless.
-  uint32 estimated_avg_bytes = 24;
+  uint32 estimated_avg_bytes = 30;
 
   // custom_validator — escape hatch for validation
   // rules the annotation surface can't express. Names a Go
@@ -492,7 +492,7 @@ message Field {
   // field, the custom check fires before the length check.
   // Authors typically use one OR the other; combining is
   // legal but unusual.
-  string custom_validator = 25;
+  string custom_validator = 31;
 
   // rest_alias renames this field on the REST surface only.
   // The proto / gRPC wire keeps the original
@@ -517,7 +517,7 @@ message Field {
   // rename. Cost is one extra parse/marshal per response on
   // messages whose type tree carries any alias; messages
   // without aliases skip the transform entirely.
-  string rest_alias = 26;
+  string rest_alias = 32;
 
   // related_name renames the reverse DQL accessor on the FK
   // target model (Django-inspired). Only meaningful on
@@ -557,14 +557,14 @@ message Field {
   // at least one of the FK fields` diagnostic. Two FKs declaring
   // the SAME explicit related_name on the same target are
   // refused for the same reason.
-  string related_name = 27;
+  string related_name = 33;
 
   // Service-managed upload config (Slice A — file-upload feature).
   // Required when `type` is UPLOADED_FILE / UPLOADED_IMAGE; ignored
   // (must be unset) on every other type. Carries the storage
   // connection name + base bucket path + sub-bucketing knobs the
   // gateway uses to produce the final storage handle on POST.
-  Upload upload = 28;
+  Upload upload = 34;
 
   // Author-side validation message
   // overrides per rule type. Each entry is `{type, message}`; the
@@ -585,7 +585,7 @@ message Field {
   // checks); each (type, message) pair overrides one rule.
   // Duplicate type entries on the same field are a parse error
   // (ambiguous which message wins).
-  repeated ValidationMessage validation_messages = 29;
+  repeated ValidationMessage validation_messages = 35;
 
   // Declare this column as JSON-typed for DQL chain
   // navigation. When true, DQL's dotted-chain syntax treats segments
@@ -628,7 +628,7 @@ message Field {
   // function catalog (CONTAINS / EXISTS / JSON_LENGTH / …) and the
   // dotted-key escape syntax (`u.profile."contact.email"`) are the
   // others.
-  bool json = 30;
+  bool json = 36;
 
   // Computed choices — fills the CHECK IN (...) list at codegen
   // time from a project-internal lock file instead of an enum FQN.
@@ -663,7 +663,7 @@ message Field {
   //
   //   AUTO_CHOICES_ACL_PERMISSIONS     — string carrier (CHECK over value NAMES)
   //   AUTO_CHOICES_ACL_PERMISSION_IDS  — int32 / int64 carrier (CHECK over numbers)
-  AutoChoices auto_choices = 31;
+  AutoChoices auto_choices = 37;
 
   // Locale-aware display format for this field's value — a template
   // the COMPILER parses and lowers to a (msgid, slots) pair; the
@@ -697,7 +697,7 @@ message Field {
   // currency's own decimals (JPY 0, KWD 3, most 2), and placed into the
   // locale's currency shape — `1 234,50 Kč` in Czech, `US$1,234.50` in
   // English. No float is involved at any step.
-  string format = 32;
+  string format = 38;
 
   // --- GEOMETRY / GEOGRAPHY parameters (db_type GEOMETRY / GEOGRAPHY only) ---
   //
@@ -712,14 +712,14 @@ message Field {
   // footprints will happily take a point, and the query that assumed
   // otherwise returns a wrong answer rather than an error. PostGIS enforces
   // the constraint in the column type; w17 makes you say which one.
-  string geometry_type = 71;
+  string geometry_type = 39;
   // srid is the spatial reference the coordinates are in. Defaults to 4326
   // (WGS 84 lon/lat) when omitted, because that is what almost every source
   // of geographic data hands over and a silent mismatch between two SRIDs is
   // the geospatial equivalent of adding metres to feet — PostGIS refuses to
   // compare them, which is the good case; the bad case is two columns that
   // agree by accident.
-  int32 srid = 72;
+  int32 srid = 40;
 
   // --- VECTOR parameter (db_type VECTOR only) ---
   //
@@ -729,13 +729,7 @@ message Field {
   // different models land side by side and compare as if they meant
   // something, and no HNSW / IVFFlat index can be built over it. pgvector
   // caps a column at 16000 dimensions and an indexed one at 2000.
-  int32 dimensions = 73;
-
-  // Field numbers 3 (fk) and 15 (orphanable) have moved to
-  // (w17.db.column) — they're DB-specific rules (like indexes /
-  // constraints), not data semantics.
-  reserved 3, 15;
-  reserved "fk", "orphanable";
+  int32 dimensions = 41;
 }
 
 // AutoChoices — source for a computed CHECK IN (...) list, resolved

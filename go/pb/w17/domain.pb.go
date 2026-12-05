@@ -493,7 +493,7 @@ func (x *PluginHook) GetMethods() []string {
 // registry — see PluginActivation.presets.
 type PresetControls struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Admin         *PresetSurface         `protobuf:"bytes,3,opt,name=admin,proto3" json:"admin,omitempty"`
+	Admin         *PresetSurface         `protobuf:"bytes,1,opt,name=admin,proto3" json:"admin,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -762,13 +762,13 @@ const file_w17_domain_proto_rawDesc = "" +
 	"\n" +
 	"PluginHook\x12\x12\n" +
 	"\x04slot\x18\x01 \x01(\tR\x04slot\x12\x18\n" +
-	"\amethods\x18\x02 \x03(\tR\amethods\"Q\n" +
+	"\amethods\x18\x02 \x03(\tR\amethods\":\n" +
 	"\x0ePresetControls\x12(\n" +
-	"\x05admin\x18\x03 \x01(\v2\x12.w17.PresetSurfaceR\x05adminJ\x04\b\x01\x10\x02J\x04\b\x02\x10\x03R\x04restR\x03mcp\"G\n" +
+	"\x05admin\x18\x01 \x01(\v2\x12.w17.PresetSurfaceR\x05admin\":\n" +
 	"\rPresetSurface\x12\x1d\n" +
 	"\aenabled\x18\x01 \x01(\bH\x00R\aenabled\x88\x01\x01B\n" +
 	"\n" +
-	"\b_enabledJ\x04\b\x02\x10\x03R\x05mount\"(\n" +
+	"\b_enabled\"(\n" +
 	"\x10PluginFeatureSet\x12\x14\n" +
 	"\x05names\x18\x01 \x03(\tR\x05names\"D\n" +
 	"\tAuthInput\x12\x1f\n" +

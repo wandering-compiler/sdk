@@ -214,9 +214,7 @@ message PluginHook {
 // opt-out); REST/MCP publication is opt-in from the consuming
 // registry — see PluginActivation.presets.
 message PresetControls {
-  reserved 1, 2;                // was: rest, mcp (now opt-in via registry include)
-  reserved "rest", "mcp";
-  PresetSurface admin = 3;
+  PresetSurface admin = 1;
 }
 
 // PresetSurface controls one generated surface's preset injection
@@ -228,11 +226,6 @@ message PresetSurface {
   //   - present, enabled unset  → enabled;
   //   - present, enabled = false → disabled (opt out + wire by hand).
   optional bool enabled = 1;
-
-  // Reserved: was a URL remount for rest/mcp presets. REST remount now
-  // lives on `(w17.rest_api).include[].mount`; admin slots carry no URL.
-  reserved 2;
-  reserved "mount";
 }
 
 // PluginFeatureSet wraps the activation's feature-tag selection

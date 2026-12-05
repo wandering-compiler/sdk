@@ -1559,7 +1559,7 @@ type RestEndpoint struct {
 	// clients while keeping them on the gRPC contract for admin
 	// tools / internal services. Streaming endpoints (i.e.
 	// `RestStream`, not this message) don't honor this field.
-	ResponseOmitFields []string `protobuf:"bytes,8,rep,name=response_omit_fields,json=responseOmitFields,proto3" json:"response_omit_fields,omitempty"`
+	ResponseOmitFields []string `protobuf:"bytes,5,rep,name=response_omit_fields,json=responseOmitFields,proto3" json:"response_omit_fields,omitempty"`
 	// Explicit field-to-HTTP-slot routing. Each
 	// entry pulls a request-msg field from a non-body source
 	// (path / query / header). Fields not listed here keep
@@ -1573,7 +1573,7 @@ type RestEndpoint struct {
 	// delivering business-relevant values (idempotency keys,
 	// optimistic-concurrency etags), explicit renames where
 	// the URL key differs from the proto field name.
-	Fields []*FieldBinding `protobuf:"bytes,9,rep,name=fields,proto3" json:"fields,omitempty"`
+	Fields []*FieldBinding `protobuf:"bytes,6,rep,name=fields,proto3" json:"fields,omitempty"`
 	// Body shape:
 	//
 	//   ""            (default) the JSON body is the whole
@@ -1595,7 +1595,7 @@ type RestEndpoint struct {
 	//                 must all be routed via path / query /
 	//                 header (otherwise they have nowhere to
 	//                 land).
-	Body string `protobuf:"bytes,10,opt,name=body,proto3" json:"body,omitempty"`
+	Body string `protobuf:"bytes,7,opt,name=body,proto3" json:"body,omitempty"`
 	// Submessage-to-query expansion shortcut. Each
 	// entry names a request-msg field; every leaf scalar
 	// reachable below that field becomes a query parameter at
@@ -1606,7 +1606,7 @@ type RestEndpoint struct {
 	// overrides / renames.
 	//
 	// Listed submessages are excluded from the body.
-	QueryExpand []string `protobuf:"bytes,11,rep,name=query_expand,json=queryExpand,proto3" json:"query_expand,omitempty"`
+	QueryExpand []string `protobuf:"bytes,8,rep,name=query_expand,json=queryExpand,proto3" json:"query_expand,omitempty"`
 	// Slice B of the upload feature — flips the gateway
 	// handler into multipart/form-data mode. When true, the
 	// generated handler:
@@ -1629,7 +1629,7 @@ type RestEndpoint struct {
 	// Required when any FILE_PART binding is present;
 	// forbidden otherwise (multipart=true with no FILE_PART
 	// is a meaningless toggle, parser rejects).
-	Multipart bool `protobuf:"varint,12,opt,name=multipart,proto3" json:"multipart,omitempty"`
+	Multipart bool `protobuf:"varint,9,opt,name=multipart,proto3" json:"multipart,omitempty"`
 	// Cursor-style pagination opt-in. When set with
 	// `enabled = true`, the generated REST handler encodes the
 	// original request into a base64-url-safe cursor and
@@ -1638,7 +1638,7 @@ type RestEndpoint struct {
 	// missing). Storage layer stays paging-agnostic; the
 	// keyset WHERE clause + ORDER BY boundaries are derived
 	// by the codegen from the storage method's DQL ORDER BY.
-	Paged *PagedConfig `protobuf:"bytes,13,opt,name=paged,proto3" json:"paged,omitempty"`
+	Paged *PagedConfig `protobuf:"bytes,10,opt,name=paged,proto3" json:"paged,omitempty"`
 	// Route an HTTP slot (path token / query param /
 	// header) into a gRPC metadata key instead of into a
 	// request-msg field. The sibling of `fields[]` (which
@@ -1660,7 +1660,7 @@ type RestEndpoint struct {
 	// routing here are orthogonal — same field never appears in
 	// both because the value lands in a different place. Empty
 	// metadata key is a parse-time error.
-	MetadataBindings []*MetadataBinding `protobuf:"bytes,14,rep,name=metadata_bindings,json=metadataBindings,proto3" json:"metadata_bindings,omitempty"`
+	MetadataBindings []*MetadataBinding `protobuf:"bytes,11,rep,name=metadata_bindings,json=metadataBindings,proto3" json:"metadata_bindings,omitempty"`
 	// raw_body_field — name (proto snake_case) of a `bytes` field on
 	// the request message that receives the VERBATIM HTTP request body,
 	// with NO JSON→proto transcode. The exact wire bytes land in the
@@ -1668,7 +1668,7 @@ type RestEndpoint struct {
 	// (e.g. GitHub's X-Hub-Signature-256 HMAC) require — a re-marshaled
 	// body would not match the upstream's MAC.
 	//
-	// Mutually exclusive with `body` (field 10): a raw-body endpoint
+	// Mutually exclusive with `body` (field 7): a raw-body endpoint
 	// consumes the whole request body into this one field, so it can't
 	// also map the body onto a sub-message. Other request fields still
 	// bind from path / query / header via `fields[]` (FieldBinding) and
@@ -1677,26 +1677,21 @@ type RestEndpoint struct {
 	//
 	// Parse-time checks: the named field must exist on the request
 	// message and be of `bytes` type; `body` must be unset.
-	RawBodyField string `protobuf:"bytes,15,opt,name=raw_body_field,json=rawBodyField,proto3" json:"raw_body_field,omitempty"`
+	RawBodyField string `protobuf:"bytes,12,opt,name=raw_body_field,json=rawBodyField,proto3" json:"raw_body_field,omitempty"`
 	// Explicit operation name — the human-readable operation the
 	// generated client facade exposes (session.<group>.<operation_id>)
 	// and the OpenAPI operationId derive from. Empty = derived from
 	// the method name (lowerCamel, group-noun-stripped in the facade).
 	// Set this to resolve a within-group naming collision, or to give
 	// an operation a friendlier name than its gRPC method.
-	OperationId string `protobuf:"bytes,16,opt,name=operation_id,json=operationId,proto3" json:"operation_id,omitempty"`
+	OperationId string `protobuf:"bytes,13,opt,name=operation_id,json=operationId,proto3" json:"operation_id,omitempty"`
 	// This endpoint's credential travels in the URL, not
 	// in a header. Routes the auth call to the surface's URL_TOKEN
 	// auth method and names the path/query slot the token sits in.
 	// Unset (the default) = ordinary header authentication.
 	//
 	// Mutually exclusive with `exclude_auth`. See `Credential`.
-	//
-	// (Field numbers 6 and 7 are free but deliberately unused —
-	// they have never appeared in any released shape and their
-	// absence is unexplained, so new fields take fresh numbers
-	// rather than gamble on wire history.)
-	Credential *Credential `protobuf:"bytes,17,opt,name=credential,proto3" json:"credential,omitempty"`
+	Credential *Credential `protobuf:"bytes,14,opt,name=credential,proto3" json:"credential,omitempty"`
 	// BrowserRedirect — this endpoint finishes a flow the
 	// BROWSER is walking, so it answers with a 302 instead of a body.
 	//
@@ -1711,7 +1706,7 @@ type RestEndpoint struct {
 	// signed into `state` so the callback can trust it. NOTHING read it
 	// back — the value made the whole round trip and was echoed into a
 	// JSON field nobody could act on. This is the missing half.
-	BrowserRedirect *BrowserRedirect `protobuf:"bytes,18,opt,name=browser_redirect,json=browserRedirect,proto3" json:"browser_redirect,omitempty"`
+	BrowserRedirect *BrowserRedirect `protobuf:"bytes,15,opt,name=browser_redirect,json=browserRedirect,proto3" json:"browser_redirect,omitempty"`
 	// org_from_path — the path segment `{<name>}` names the
 	// organization this request acts in, as the `W17-Org` header does. The
 	// gateway puts its value in that header BEFORE authentication, so the
@@ -1726,7 +1721,7 @@ type RestEndpoint struct {
 	// reads the VERIFIED org from its scope, not from that field.
 	//
 	// Empty (the default) = the org comes from the header alone.
-	OrgFromPath string `protobuf:"bytes,19,opt,name=org_from_path,json=orgFromPath,proto3" json:"org_from_path,omitempty"`
+	OrgFromPath string `protobuf:"bytes,16,opt,name=org_from_path,json=orgFromPath,proto3" json:"org_from_path,omitempty"`
 	// How the gateway's per-address rate limit treats a method that takes no
 	// credential (`exclude_auth`). FAILED_ONLY, EVERY_REQUEST or NONE on an
 	// endpoint that requires a credential is refused at parse time; nothing
@@ -1771,7 +1766,7 @@ type RestEndpoint struct {
 	// saying so. An endpoint that republishes a plugin method (the same ref,
 	// declared here instead of through `include`) inherits the plugin preset's
 	// public_limit and public_rate unless it declares its own.
-	PublicLimit PublicLimit `protobuf:"varint,20,opt,name=public_limit,json=publicLimit,proto3,enum=w17.PublicLimit" json:"public_limit,omitempty"`
+	PublicLimit PublicLimit `protobuf:"varint,17,opt,name=public_limit,json=publicLimit,proto3,enum=w17.PublicLimit" json:"public_limit,omitempty"`
 	// dpop_mint marks the project's own method as a token mint, on a surface
 	// whose auth method binds tokens to device keys: a facade that calls the
 	// auth plugin's SignIn (or another mint) and reshapes its answer. Its
@@ -1786,7 +1781,7 @@ type RestEndpoint struct {
 	// OAuthExchange, CliToken on its AuthService) are mints without saying
 	// so. Requires `exclude_auth` (a mint takes no token); on a surface that
 	// does not bind devices it would do nothing, and is refused.
-	DpopMint bool `protobuf:"varint,21,opt,name=dpop_mint,json=dpopMint,proto3" json:"dpop_mint,omitempty"`
+	DpopMint bool `protobuf:"varint,18,opt,name=dpop_mint,json=dpopMint,proto3" json:"dpop_mint,omitempty"`
 	// captcha decides whether a call must carry a solved captcha: the token
 	// the provider's widget gave the browser, in the `W17-Captcha-Token`
 	// header, which the gateway verifies with the provider (Cloudflare
@@ -1802,7 +1797,7 @@ type RestEndpoint struct {
 	// (`<PREFIX>_CAPTCHA_SECRET`): without one nothing is checked and the
 	// gateway says so once at start, so a project turns captchas on by
 	// configuring a key and off by removing it.
-	Captcha Captcha `protobuf:"varint,22,opt,name=captcha,proto3,enum=w17.Captcha" json:"captcha,omitempty"`
+	Captcha Captcha `protobuf:"varint,19,opt,name=captcha,proto3,enum=w17.Captcha" json:"captcha,omitempty"`
 	// raw_response — the response's one `bytes` field IS the HTTP body,
 	// the mirror of `raw_body_field` for the answer: a PDF the handler
 	// rendered, a CSV export, an image it composed. Without it the bytes
@@ -1818,27 +1813,27 @@ type RestEndpoint struct {
 	//
 	// Mutually exclusive with `browser_redirect` and `paged`, and only on a
 	// unary method. See `RawResponse`.
-	RawResponse *RawResponse `protobuf:"bytes,23,opt,name=raw_response,json=rawResponse,proto3" json:"raw_response,omitempty"`
+	RawResponse *RawResponse `protobuf:"bytes,20,opt,name=raw_response,json=rawResponse,proto3" json:"raw_response,omitempty"`
 	// public_rate is this public method's own threshold, per client address.
 	// Requires `public_limit` FAILED_ONLY or EVERY_REQUEST. Unset, the method
 	// takes the surface's default (`<PREFIX>_PUBLIC_RATELIMIT_PER_MINUTE` /
 	// `_BURST`). Either way the operator can override it for this method
 	// alone: `<PREFIX>_PUBLIC_RATELIMIT_<SERVICE>_<METHOD>_PER_MINUTE` /
 	// `_BURST` (the generated `.env` files list the names).
-	PublicRate *PublicRate `protobuf:"bytes,24,opt,name=public_rate,json=publicRate,proto3" json:"public_rate,omitempty"`
+	PublicRate *PublicRate `protobuf:"bytes,21,opt,name=public_rate,json=publicRate,proto3" json:"public_rate,omitempty"`
 	// principal_cost is how many tokens of the caller's per-principal budget
 	// (`RestApi.principal_rate`) one call of this endpoint spends: a heavy
 	// search 10, a cheap read 1. Unset (0) is 1. Not with `exclude_auth`
 	// (no principal) or `principal_exempt`.
-	PrincipalCost uint32 `protobuf:"varint,25,opt,name=principal_cost,json=principalCost,proto3" json:"principal_cost,omitempty"`
+	PrincipalCost uint32 `protobuf:"varint,22,opt,name=principal_cost,json=principalCost,proto3" json:"principal_cost,omitempty"`
 	// principal_exempt: this endpoint spends nothing of the per-principal
 	// budget — a token refresh, a "who am I", a health read the client polls.
 	// Not with `exclude_auth` or `principal_cost`.
-	PrincipalExempt bool `protobuf:"varint,26,opt,name=principal_exempt,json=principalExempt,proto3" json:"principal_exempt,omitempty"`
+	PrincipalExempt bool `protobuf:"varint,23,opt,name=principal_exempt,json=principalExempt,proto3" json:"principal_exempt,omitempty"`
 	// geo — this endpoint's own country policy, replacing the surface's
 	// `RestApi.geo`: stricter for a sign-up, `none` for a health probe or a
 	// webhook a foreign provider calls.
-	Geo           *GeoPolicy `protobuf:"bytes,27,opt,name=geo,proto3" json:"geo,omitempty"`
+	Geo           *GeoPolicy `protobuf:"bytes,24,opt,name=geo,proto3" json:"geo,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2456,16 +2451,16 @@ type RestStream struct {
 	// across unary and streaming bodies; only the parser branch was
 	// thinner. So this is the mechanism the removed field pretended to
 	// be, wired to the emitter that was already waiting for it.
-	MetadataBindings []*MetadataBinding `protobuf:"bytes,6,rep,name=metadata_bindings,json=metadataBindings,proto3" json:"metadata_bindings,omitempty"`
+	MetadataBindings []*MetadataBinding `protobuf:"bytes,5,rep,name=metadata_bindings,json=metadataBindings,proto3" json:"metadata_bindings,omitempty"`
 	// Explicit operation name — same semantic as
 	// RestEndpoint.operation_id, for streaming operations.
-	OperationId string `protobuf:"bytes,7,opt,name=operation_id,json=operationId,proto3" json:"operation_id,omitempty"`
+	OperationId string `protobuf:"bytes,6,opt,name=operation_id,json=operationId,proto3" json:"operation_id,omitempty"`
 	// Explicit field-to-HTTP-slot routing, same shape and
 	// semantics as RestEndpoint.fields. A stream's request message is
 	// sent once at connect, so binding a header / query param into it is
 	// the same operation it is for a unary call. Path-template tokens
 	// already auto-promote to implicit PATH_VAR bindings.
-	Fields []*FieldBinding `protobuf:"bytes,8,rep,name=fields,proto3" json:"fields,omitempty"`
+	Fields []*FieldBinding `protobuf:"bytes,7,rep,name=fields,proto3" json:"fields,omitempty"`
 	// This stream's credential travels in the URL. Same
 	// shape and same meaning as RestEndpoint.credential: the stream
 	// stays fully authenticated, its credential simply arrives
@@ -2494,7 +2489,7 @@ type RestStream struct {
 	// you must already be authenticated to mint one — and its
 	// safety comes from being one-shot with a 30s TTL, which is
 	// exactly what a customer link cannot be.
-	Credential *Credential `protobuf:"bytes,9,opt,name=credential,proto3" json:"credential,omitempty"`
+	Credential *Credential `protobuf:"bytes,8,opt,name=credential,proto3" json:"credential,omitempty"`
 	// The HTTP method that opens the stream. Empty / GET is the default: the
 	// request's fields ride the URL (path and query string), which is what a
 	// browser's EventSource and a WebSocket upgrade can send.
@@ -2510,19 +2505,19 @@ type RestStream struct {
 	// Refused on a stream that resolves to WS (a WebSocket upgrade is a GET by
 	// definition) and for PUT / PATCH / DELETE — a stream is opened, not an
 	// edit.
-	Method HttpMethod `protobuf:"varint,10,opt,name=method,proto3,enum=w17.HttpMethod" json:"method,omitempty"`
+	Method HttpMethod `protobuf:"varint,9,opt,name=method,proto3,enum=w17.HttpMethod" json:"method,omitempty"`
 	// public_limit / public_rate: how the per-address rate limit treats this
 	// stream when it takes no credential (`exclude_auth`) — the same as on an
 	// endpoint (RestEndpoint.public_limit). A limited stream spends one token
 	// per opened stream, FAILED_ONLY included: a stream's outcome is not one
 	// status. Undeclared, a public GET stream is not limited; a POST stream is
 	// refused until it says how.
-	PublicLimit PublicLimit `protobuf:"varint,11,opt,name=public_limit,json=publicLimit,proto3,enum=w17.PublicLimit" json:"public_limit,omitempty"`
-	PublicRate  *PublicRate `protobuf:"bytes,12,opt,name=public_rate,json=publicRate,proto3" json:"public_rate,omitempty"`
+	PublicLimit PublicLimit `protobuf:"varint,10,opt,name=public_limit,json=publicLimit,proto3,enum=w17.PublicLimit" json:"public_limit,omitempty"`
+	PublicRate  *PublicRate `protobuf:"bytes,11,opt,name=public_rate,json=publicRate,proto3" json:"public_rate,omitempty"`
 	// principal_cost / principal_exempt: as on RestEndpoint; a stream spends
 	// its cost once, when it opens.
-	PrincipalCost   uint32 `protobuf:"varint,13,opt,name=principal_cost,json=principalCost,proto3" json:"principal_cost,omitempty"`
-	PrincipalExempt bool   `protobuf:"varint,14,opt,name=principal_exempt,json=principalExempt,proto3" json:"principal_exempt,omitempty"`
+	PrincipalCost   uint32 `protobuf:"varint,12,opt,name=principal_cost,json=principalCost,proto3" json:"principal_cost,omitempty"`
+	PrincipalExempt bool   `protobuf:"varint,13,opt,name=principal_exempt,json=principalExempt,proto3" json:"principal_exempt,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -2694,21 +2689,21 @@ type DownloadEndpoint struct {
 	// picks: "public, max-age=31536000, immutable" for content-
 	// addressed (sha256-keyed) objects since the URL changes
 	// when content changes; "no-store" for sensitive blobs.
-	CacheControl string `protobuf:"bytes,6,opt,name=cache_control,json=cacheControl,proto3" json:"cache_control,omitempty"`
+	CacheControl string `protobuf:"bytes,5,opt,name=cache_control,json=cacheControl,proto3" json:"cache_control,omitempty"`
 	// Content-Disposition picker. INLINE (default) renders the
 	// body in-browser; ATTACHMENT triggers a save-as dialog with
 	// the object_key as filename. Per-endpoint, not per-field —
 	// split into multiple endpoints if you need both.
-	ContentDisposition ContentDisposition `protobuf:"varint,7,opt,name=content_disposition,json=contentDisposition,proto3,enum=w17.ContentDisposition" json:"content_disposition,omitempty"`
+	ContentDisposition ContentDisposition `protobuf:"varint,6,opt,name=content_disposition,json=contentDisposition,proto3,enum=w17.ContentDisposition" json:"content_disposition,omitempty"`
 	// ETag emission toggle. Default is enabled (the object_key
 	// IS the sha256 hex of content, so the strong ETag is free).
 	// Disable only when the storage backend rewrites bytes under
 	// a stable key (none of today's drivers do).
-	DisableEtag bool `protobuf:"varint,8,opt,name=disable_etag,json=disableEtag,proto3" json:"disable_etag,omitempty"`
+	DisableEtag bool `protobuf:"varint,7,opt,name=disable_etag,json=disableEtag,proto3" json:"disable_etag,omitempty"`
 	// Range-request toggle. Default is enabled (i.e. honour
 	// `Range: bytes=…`). Disable for endpoints whose backend
 	// can't serve partial reads efficiently — none today.
-	DisableRange bool `protobuf:"varint,9,opt,name=disable_range,json=disableRange,proto3" json:"disable_range,omitempty"`
+	DisableRange bool `protobuf:"varint,8,opt,name=disable_range,json=disableRange,proto3" json:"disable_range,omitempty"`
 	// Required: how URLs to objects under this download prefix
 	// are rendered when a REST endpoint returns one of the
 	// resolved UPLOADED_* fields in its response. The parser
@@ -2723,7 +2718,7 @@ type DownloadEndpoint struct {
 	//              `<ENV_PREFIX>_PUBLIC_HOST` at boot. Picks
 	//              this when FE runs on a different domain
 	//              (CORS deploys, mobile clients, CDN-fronted).
-	UrlForm       URLForm `protobuf:"varint,10,opt,name=url_form,json=urlForm,proto3,enum=w17.URLForm" json:"url_form,omitempty"`
+	UrlForm       URLForm `protobuf:"varint,9,opt,name=url_form,json=urlForm,proto3,enum=w17.URLForm" json:"url_form,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3104,36 +3099,36 @@ const file_w17_rest_proto_rawDesc = "" +
 	"\tendpoints\x18\x03 \x03(\v2\x11.w17.RestEndpointR\tendpoints\x12)\n" +
 	"\astreams\x18\x04 \x03(\v2\x0f.w17.RestStreamR\astreams\x123\n" +
 	"\tdownloads\x18\x05 \x03(\v2\x15.w17.DownloadEndpointR\tdownloads\x12\x12\n" +
-	"\x04name\x18\x06 \x01(\tR\x04name\"\xe4\a\n" +
+	"\x04name\x18\x06 \x01(\tR\x04name\"\xd1\a\n" +
 	"\fRestEndpoint\x12\x10\n" +
 	"\x03ref\x18\x01 \x01(\tR\x03ref\x12'\n" +
 	"\x06method\x18\x02 \x01(\x0e2\x0f.w17.HttpMethodR\x06method\x12\x12\n" +
 	"\x04path\x18\x03 \x01(\tR\x04path\x12!\n" +
 	"\fexclude_auth\x18\x04 \x01(\bR\vexcludeAuth\x120\n" +
-	"\x14response_omit_fields\x18\b \x03(\tR\x12responseOmitFields\x12)\n" +
-	"\x06fields\x18\t \x03(\v2\x11.w17.FieldBindingR\x06fields\x12\x12\n" +
-	"\x04body\x18\n" +
-	" \x01(\tR\x04body\x12!\n" +
-	"\fquery_expand\x18\v \x03(\tR\vqueryExpand\x12\x1c\n" +
-	"\tmultipart\x18\f \x01(\bR\tmultipart\x12&\n" +
-	"\x05paged\x18\r \x01(\v2\x10.w17.PagedConfigR\x05paged\x12A\n" +
-	"\x11metadata_bindings\x18\x0e \x03(\v2\x14.w17.MetadataBindingR\x10metadataBindings\x12$\n" +
-	"\x0eraw_body_field\x18\x0f \x01(\tR\frawBodyField\x12!\n" +
-	"\foperation_id\x18\x10 \x01(\tR\voperationId\x12/\n" +
+	"\x14response_omit_fields\x18\x05 \x03(\tR\x12responseOmitFields\x12)\n" +
+	"\x06fields\x18\x06 \x03(\v2\x11.w17.FieldBindingR\x06fields\x12\x12\n" +
+	"\x04body\x18\a \x01(\tR\x04body\x12!\n" +
+	"\fquery_expand\x18\b \x03(\tR\vqueryExpand\x12\x1c\n" +
+	"\tmultipart\x18\t \x01(\bR\tmultipart\x12&\n" +
+	"\x05paged\x18\n" +
+	" \x01(\v2\x10.w17.PagedConfigR\x05paged\x12A\n" +
+	"\x11metadata_bindings\x18\v \x03(\v2\x14.w17.MetadataBindingR\x10metadataBindings\x12$\n" +
+	"\x0eraw_body_field\x18\f \x01(\tR\frawBodyField\x12!\n" +
+	"\foperation_id\x18\r \x01(\tR\voperationId\x12/\n" +
 	"\n" +
-	"credential\x18\x11 \x01(\v2\x0f.w17.CredentialR\n" +
+	"credential\x18\x0e \x01(\v2\x0f.w17.CredentialR\n" +
 	"credential\x12?\n" +
-	"\x10browser_redirect\x18\x12 \x01(\v2\x14.w17.BrowserRedirectR\x0fbrowserRedirect\x12\"\n" +
-	"\rorg_from_path\x18\x13 \x01(\tR\vorgFromPath\x123\n" +
-	"\fpublic_limit\x18\x14 \x01(\x0e2\x10.w17.PublicLimitR\vpublicLimit\x12\x1b\n" +
-	"\tdpop_mint\x18\x15 \x01(\bR\bdpopMint\x12&\n" +
-	"\acaptcha\x18\x16 \x01(\x0e2\f.w17.CaptchaR\acaptcha\x123\n" +
-	"\fraw_response\x18\x17 \x01(\v2\x10.w17.RawResponseR\vrawResponse\x120\n" +
-	"\vpublic_rate\x18\x18 \x01(\v2\x0f.w17.PublicRateR\n" +
+	"\x10browser_redirect\x18\x0f \x01(\v2\x14.w17.BrowserRedirectR\x0fbrowserRedirect\x12\"\n" +
+	"\rorg_from_path\x18\x10 \x01(\tR\vorgFromPath\x123\n" +
+	"\fpublic_limit\x18\x11 \x01(\x0e2\x10.w17.PublicLimitR\vpublicLimit\x12\x1b\n" +
+	"\tdpop_mint\x18\x12 \x01(\bR\bdpopMint\x12&\n" +
+	"\acaptcha\x18\x13 \x01(\x0e2\f.w17.CaptchaR\acaptcha\x123\n" +
+	"\fraw_response\x18\x14 \x01(\v2\x10.w17.RawResponseR\vrawResponse\x120\n" +
+	"\vpublic_rate\x18\x15 \x01(\v2\x0f.w17.PublicRateR\n" +
 	"publicRate\x12%\n" +
-	"\x0eprincipal_cost\x18\x19 \x01(\rR\rprincipalCost\x12)\n" +
-	"\x10principal_exempt\x18\x1a \x01(\bR\x0fprincipalExempt\x12 \n" +
-	"\x03geo\x18\x1b \x01(\v2\x0e.w17.GeoPolicyR\x03geoJ\x04\b\x05\x10\x06R\vauth_scopes\"\xe1\x01\n" +
+	"\x0eprincipal_cost\x18\x16 \x01(\rR\rprincipalCost\x12)\n" +
+	"\x10principal_exempt\x18\x17 \x01(\bR\x0fprincipalExempt\x12 \n" +
+	"\x03geo\x18\x18 \x01(\v2\x0e.w17.GeoPolicyR\x03geo\"\xe1\x01\n" +
 	"\vRawResponse\x12\x1d\n" +
 	"\n" +
 	"body_field\x18\x01 \x01(\tR\tbodyField\x12!\n" +
@@ -3156,37 +3151,36 @@ const file_w17_rest_proto_rawDesc = "" +
 	"\fFieldBinding\x12\x10\n" +
 	"\x03ref\x18\x01 \x01(\tR\x03ref\x12$\n" +
 	"\x04from\x18\x02 \x01(\x0e2\x10.w17.FieldSourceR\x04from\x12\x1b\n" +
-	"\thttp_name\x18\x03 \x01(\tR\bhttpName\"\xd1\x04\n" +
+	"\thttp_name\x18\x03 \x01(\tR\bhttpName\"\xbe\x04\n" +
 	"\n" +
 	"RestStream\x12\x10\n" +
 	"\x03ref\x18\x01 \x01(\tR\x03ref\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12C\n" +
 	"\x12transport_override\x18\x03 \x01(\x0e2\x14.w17.StreamTransportR\x11transportOverride\x12!\n" +
 	"\fexclude_auth\x18\x04 \x01(\bR\vexcludeAuth\x12A\n" +
-	"\x11metadata_bindings\x18\x06 \x03(\v2\x14.w17.MetadataBindingR\x10metadataBindings\x12!\n" +
-	"\foperation_id\x18\a \x01(\tR\voperationId\x12)\n" +
-	"\x06fields\x18\b \x03(\v2\x11.w17.FieldBindingR\x06fields\x12/\n" +
+	"\x11metadata_bindings\x18\x05 \x03(\v2\x14.w17.MetadataBindingR\x10metadataBindings\x12!\n" +
+	"\foperation_id\x18\x06 \x01(\tR\voperationId\x12)\n" +
+	"\x06fields\x18\a \x03(\v2\x11.w17.FieldBindingR\x06fields\x12/\n" +
 	"\n" +
-	"credential\x18\t \x01(\v2\x0f.w17.CredentialR\n" +
+	"credential\x18\b \x01(\v2\x0f.w17.CredentialR\n" +
 	"credential\x12'\n" +
-	"\x06method\x18\n" +
-	" \x01(\x0e2\x0f.w17.HttpMethodR\x06method\x123\n" +
-	"\fpublic_limit\x18\v \x01(\x0e2\x10.w17.PublicLimitR\vpublicLimit\x120\n" +
-	"\vpublic_rate\x18\f \x01(\v2\x0f.w17.PublicRateR\n" +
+	"\x06method\x18\t \x01(\x0e2\x0f.w17.HttpMethodR\x06method\x123\n" +
+	"\fpublic_limit\x18\n" +
+	" \x01(\x0e2\x10.w17.PublicLimitR\vpublicLimit\x120\n" +
+	"\vpublic_rate\x18\v \x01(\v2\x0f.w17.PublicRateR\n" +
 	"publicRate\x12%\n" +
-	"\x0eprincipal_cost\x18\r \x01(\rR\rprincipalCost\x12)\n" +
-	"\x10principal_exempt\x18\x0e \x01(\bR\x0fprincipalExemptJ\x04\b\x05\x10\x06R\vauth_scopes\"\xf0\x02\n" +
+	"\x0eprincipal_cost\x18\f \x01(\rR\rprincipalCost\x12)\n" +
+	"\x10principal_exempt\x18\r \x01(\bR\x0fprincipalExempt\"\xdd\x02\n" +
 	"\x10DownloadEndpoint\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x18\n" +
 	"\ainclude\x18\x02 \x03(\tR\ainclude\x12\x18\n" +
 	"\aexclude\x18\x03 \x03(\tR\aexclude\x12!\n" +
 	"\fexclude_auth\x18\x04 \x01(\bR\vexcludeAuth\x12#\n" +
-	"\rcache_control\x18\x06 \x01(\tR\fcacheControl\x12H\n" +
-	"\x13content_disposition\x18\a \x01(\x0e2\x17.w17.ContentDispositionR\x12contentDisposition\x12!\n" +
-	"\fdisable_etag\x18\b \x01(\bR\vdisableEtag\x12#\n" +
-	"\rdisable_range\x18\t \x01(\bR\fdisableRange\x12'\n" +
-	"\burl_form\x18\n" +
-	" \x01(\x0e2\f.w17.URLFormR\aurlFormJ\x04\b\x05\x10\x06R\vauth_scopes\"A\n" +
+	"\rcache_control\x18\x05 \x01(\tR\fcacheControl\x12H\n" +
+	"\x13content_disposition\x18\x06 \x01(\x0e2\x17.w17.ContentDispositionR\x12contentDisposition\x12!\n" +
+	"\fdisable_etag\x18\a \x01(\bR\vdisableEtag\x12#\n" +
+	"\rdisable_range\x18\b \x01(\bR\fdisableRange\x12'\n" +
+	"\burl_form\x18\t \x01(\x0e2\f.w17.URLFormR\aurlForm\"A\n" +
 	"\n" +
 	"PublicRate\x12\x1d\n" +
 	"\n" +

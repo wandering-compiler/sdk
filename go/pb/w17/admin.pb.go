@@ -396,26 +396,26 @@ type AdminApi struct {
 	// nav when `nav[]` is empty, otherwise nav grouping
 	// controls display order. At least one page expected
 	// (parser warns on empty admin).
-	Pages []*AdminPage `protobuf:"bytes,10,rep,name=pages,proto3" json:"pages,omitempty"`
+	Pages []*AdminPage `protobuf:"bytes,6,rep,name=pages,proto3" json:"pages,omitempty"`
 	// Optional nav grouping. When empty, pages render flat in
 	// declaration order. When non-empty, every page must be
 	// referenced by exactly one group (parser-enforced).
-	Nav []*AdminNavGroup `protobuf:"bytes,11,rep,name=nav,proto3" json:"nav,omitempty"`
+	Nav []*AdminNavGroup `protobuf:"bytes,7,rep,name=nav,proto3" json:"nav,omitempty"`
 	// Overview page — landing screen. v1 renders a grid of
 	// custom JS slot widgets; generic pre-built widgets
 	// (counter / chart / mini-table) parked v2.
-	Overview *AdminOverview `protobuf:"bytes,12,opt,name=overview,proto3" json:"overview,omitempty"`
+	Overview *AdminOverview `protobuf:"bytes,8,opt,name=overview,proto3" json:"overview,omitempty"`
 	// The request event stream for the admin (request_events.proto): `audit`
 	// only — an admin action is not a marketing signal, so `marketing` is
 	// refused. Absent = no records.
-	RequestEvents *RequestEvents `protobuf:"bytes,6,opt,name=request_events,json=requestEvents,proto3" json:"request_events,omitempty"`
+	RequestEvents *RequestEvents `protobuf:"bytes,9,opt,name=request_events,json=requestEvents,proto3" json:"request_events,omitempty"`
 	// The admin's name as people see it: the browser tab's title and, unless
 	// `heading` says otherwise, the heading in the header. Empty = `name`.
 	// Translated like any other text of the admin (its catalogs).
-	Title string `protobuf:"bytes,13,opt,name=title,proto3" json:"title,omitempty"`
+	Title string `protobuf:"bytes,10,opt,name=title,proto3" json:"title,omitempty"`
 	// The header's heading, when it should differ from `title` (a shorter one,
 	// say). Empty = `title`.
-	Heading string `protobuf:"bytes,14,opt,name=heading,proto3" json:"heading,omitempty"`
+	Heading string `protobuf:"bytes,11,opt,name=heading,proto3" json:"heading,omitempty"`
 	// Other admins of the project to switch to — another domain's admin,
 	// offered in a picker beside the heading. A link names the DOMAIN; codegen
 	// resolves it to that domain's admin and gives this one the address through
@@ -423,7 +423,7 @@ type AdminApi struct {
 	// port on a developer's machine, the surface's public host on a deployed
 	// environment, so the code is the same everywhere. A link whose address the
 	// environment does not carry is left out of the picker.
-	Links         []*AdminLink `protobuf:"bytes,15,rep,name=links,proto3" json:"links,omitempty"`
+	Links         []*AdminLink `protobuf:"bytes,12,rep,name=links,proto3" json:"links,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -807,21 +807,21 @@ type AdminPage struct {
 	// List view. Optional — pages without a list render the
 	// detail directly (useful for singleton resources like
 	// "site settings").
-	List *AdminList `protobuf:"bytes,10,opt,name=list,proto3" json:"list,omitempty"`
+	List *AdminList `protobuf:"bytes,4,opt,name=list,proto3" json:"list,omitempty"`
 	// Detail view. Required (at minimum a read method) —
 	// pages without a detail are filter-only and don't justify
 	// the admin tooling overhead.
-	Detail *AdminDetail `protobuf:"bytes,11,opt,name=detail,proto3" json:"detail,omitempty"`
+	Detail *AdminDetail `protobuf:"bytes,5,opt,name=detail,proto3" json:"detail,omitempty"`
 	// Bulk actions exposed above the list / on the detail
 	// view. v1 supports ids-only and ids+bulk-extras shapes;
 	// per-row-input shape parked v2.
-	Actions []*AdminAction `protobuf:"bytes,12,rep,name=actions,proto3" json:"actions,omitempty"`
+	Actions []*AdminAction `protobuf:"bytes,6,rep,name=actions,proto3" json:"actions,omitempty"`
 	// Nested inlines — child rows belonging to the current
 	// detail row. Layout = embedded table (default) or stacked
 	// cards. Read-only by default; write requires explicit
 	// create/update/delete method references with parent-id
 	// binding owned by the storage method's DQL.
-	Inlines       []*AdminInline `protobuf:"bytes,13,rep,name=inlines,proto3" json:"inlines,omitempty"`
+	Inlines       []*AdminInline `protobuf:"bytes,7,rep,name=inlines,proto3" json:"inlines,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -958,7 +958,7 @@ type AdminList struct {
 	// its value. `field` is a filter of this list (a request field of
 	// `source` tagged `(w17.admin_filter)`), `depends_on` another one. A
 	// picker filter can be cleared: empty means no filter. Optional.
-	FieldRefs     []*AdminFieldRef `protobuf:"bytes,7,rep,name=field_refs,json=fieldRefs,proto3" json:"field_refs,omitempty"`
+	FieldRefs     []*AdminFieldRef `protobuf:"bytes,5,rep,name=field_refs,json=fieldRefs,proto3" json:"field_refs,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1831,17 +1831,17 @@ type AdminInline struct {
 	// Storage method ref — create a child row. Request must
 	// accept the parent's id. Optional; absent = inline does
 	// not support row creation.
-	Create string `protobuf:"bytes,10,opt,name=create,proto3" json:"create,omitempty"`
+	Create string `protobuf:"bytes,5,opt,name=create,proto3" json:"create,omitempty"`
 	// Storage method ref — update one inline row. Optional.
-	Update string `protobuf:"bytes,11,opt,name=update,proto3" json:"update,omitempty"`
+	Update string `protobuf:"bytes,6,opt,name=update,proto3" json:"update,omitempty"`
 	// Storage method ref — delete one inline row. Optional.
-	Delete_ string `protobuf:"bytes,12,opt,name=delete_,json=delete,proto3" json:"delete_,omitempty"`
+	Delete_ string `protobuf:"bytes,7,opt,name=delete_,json=delete,proto3" json:"delete_,omitempty"`
 	// Fields of the inline's add / edit form that pick a row of another admin
 	// page, as `AdminDetail.field_refs` does for a page's own form: `field` is
 	// a field of the `create` or `update` request. A field with no entry here
 	// takes the inline page's own `detail.field_refs` entry, when it has one.
 	// Optional.
-	FieldRefs     []*AdminFieldRef `protobuf:"bytes,13,rep,name=field_refs,json=fieldRefs,proto3" json:"field_refs,omitempty"`
+	FieldRefs     []*AdminFieldRef `protobuf:"bytes,8,rep,name=field_refs,json=fieldRefs,proto3" json:"field_refs,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2448,14 +2448,14 @@ const file_w17_admin_proto_rawDesc = "" +
 	"\x04auth\x18\x03 \x01(\v2\x0e.w17.AdminAuthR\x04auth\x12\x1b\n" +
 	"\tcustom_js\x18\x04 \x01(\tR\bcustomJs\x12)\n" +
 	"\x10default_language\x18\x05 \x01(\tR\x0fdefaultLanguage\x12$\n" +
-	"\x05pages\x18\n" +
-	" \x03(\v2\x0e.w17.AdminPageR\x05pages\x12$\n" +
-	"\x03nav\x18\v \x03(\v2\x12.w17.AdminNavGroupR\x03nav\x12.\n" +
-	"\boverview\x18\f \x01(\v2\x12.w17.AdminOverviewR\boverview\x129\n" +
-	"\x0erequest_events\x18\x06 \x01(\v2\x12.w17.RequestEventsR\rrequestEvents\x12\x14\n" +
-	"\x05title\x18\r \x01(\tR\x05title\x12\x18\n" +
-	"\aheading\x18\x0e \x01(\tR\aheading\x12$\n" +
-	"\x05links\x18\x0f \x03(\v2\x0e.w17.AdminLinkR\x05links\"\xe8\x01\n" +
+	"\x05pages\x18\x06 \x03(\v2\x0e.w17.AdminPageR\x05pages\x12$\n" +
+	"\x03nav\x18\a \x03(\v2\x12.w17.AdminNavGroupR\x03nav\x12.\n" +
+	"\boverview\x18\b \x01(\v2\x12.w17.AdminOverviewR\boverview\x129\n" +
+	"\x0erequest_events\x18\t \x01(\v2\x12.w17.RequestEventsR\rrequestEvents\x12\x14\n" +
+	"\x05title\x18\n" +
+	" \x01(\tR\x05title\x12\x18\n" +
+	"\aheading\x18\v \x01(\tR\aheading\x12$\n" +
+	"\x05links\x18\f \x03(\v2\x0e.w17.AdminLinkR\x05links\"\xe8\x01\n" +
 	"\tAdminAuth\x12!\n" +
 	"\flogin_method\x18\x01 \x01(\tR\vloginMethod\x12\x1f\n" +
 	"\vuser_lookup\x18\x02 \x01(\tR\n" +
@@ -2470,18 +2470,17 @@ const file_w17_admin_proto_rawDesc = "" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05model\x18\x02 \x01(\tR\x05model\x12\x14\n" +
 	"\x05title\x18\x03 \x01(\tR\x05title\x12\"\n" +
-	"\x04list\x18\n" +
-	" \x01(\v2\x0e.w17.AdminListR\x04list\x12(\n" +
-	"\x06detail\x18\v \x01(\v2\x10.w17.AdminDetailR\x06detail\x12*\n" +
-	"\aactions\x18\f \x03(\v2\x10.w17.AdminActionR\aactions\x12*\n" +
-	"\ainlines\x18\r \x03(\v2\x10.w17.AdminInlineR\ainlines\"\xf4\x01\n" +
+	"\x04list\x18\x04 \x01(\v2\x0e.w17.AdminListR\x04list\x12(\n" +
+	"\x06detail\x18\x05 \x01(\v2\x10.w17.AdminDetailR\x06detail\x12*\n" +
+	"\aactions\x18\x06 \x03(\v2\x10.w17.AdminActionR\aactions\x12*\n" +
+	"\ainlines\x18\a \x03(\v2\x10.w17.AdminInlineR\ainlines\"\xd3\x01\n" +
 	"\tAdminList\x12\x16\n" +
 	"\x06source\x18\x01 \x01(\tR\x06source\x12*\n" +
 	"\acolumns\x18\x02 \x03(\v2\x10.w17.AdminColumnR\acolumns\x12,\n" +
 	"\x12detail_link_column\x18\x03 \x01(\tR\x10detailLinkColumn\x12!\n" +
 	"\fdefault_sort\x18\x04 \x01(\tR\vdefaultSort\x121\n" +
 	"\n" +
-	"field_refs\x18\a \x03(\v2\x12.w17.AdminFieldRefR\tfieldRefsJ\x04\b\x05\x10\x06J\x04\b\x06\x10\aR\x04refsR\rcolumn_labels\"\xbf\x01\n" +
+	"field_refs\x18\x05 \x03(\v2\x12.w17.AdminFieldRefR\tfieldRefs\"\xbf\x01\n" +
 	"\vAdminColumn\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05label\x18\x02 \x01(\tR\x05label\x12%\n" +
@@ -2533,12 +2532,11 @@ const file_w17_admin_proto_rawDesc = "" +
 	"\x04link\x18\x02 \x01(\tR\x04link\x12.\n" +
 	"\x06layout\x18\x03 \x01(\x0e2\x16.w17.AdminInlineLayoutR\x06layout\x12\x14\n" +
 	"\x05label\x18\x04 \x01(\tR\x05label\x12\x16\n" +
-	"\x06create\x18\n" +
-	" \x01(\tR\x06create\x12\x16\n" +
-	"\x06update\x18\v \x01(\tR\x06update\x12\x17\n" +
-	"\adelete_\x18\f \x01(\tR\x06delete\x121\n" +
+	"\x06create\x18\x05 \x01(\tR\x06create\x12\x16\n" +
+	"\x06update\x18\x06 \x01(\tR\x06update\x12\x17\n" +
+	"\adelete_\x18\a \x01(\tR\x06delete\x121\n" +
 	"\n" +
-	"field_refs\x18\r \x03(\v2\x12.w17.AdminFieldRefR\tfieldRefs\";\n" +
+	"field_refs\x18\b \x03(\v2\x12.w17.AdminFieldRefR\tfieldRefs\";\n" +
 	"\rAdminNavGroup\x12\x14\n" +
 	"\x05title\x18\x01 \x01(\tR\x05title\x12\x14\n" +
 	"\x05pages\x18\x02 \x03(\tR\x05pages\";\n" +

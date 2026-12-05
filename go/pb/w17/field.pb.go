@@ -1215,14 +1215,14 @@ type Field struct {
 	//
 	// Typical use: `created_at`, an external system's id, an audit
 	// trail's payload.
-	Immutable bool `protobuf:"varint,4,opt,name=immutable,proto3" json:"immutable,omitempty"`
+	Immutable bool `protobuf:"varint,3,opt,name=immutable,proto3" json:"immutable,omitempty"`
 	// Opt-out of NOT NULL. When true the column is nullable AND the generated
 	// internal proto emits the field as proto3 `optional`.
 	//
 	// `required` below is the positive spelling of `null: false`, and the one
 	// to prefer: it says the same thing about a COLUMN and additionally covers
 	// a case this flag cannot reach at all.
-	Null bool `protobuf:"varint,5,opt,name=null,proto3" json:"null,omitempty"`
+	Null bool `protobuf:"varint,4,opt,name=null,proto3" json:"null,omitempty"`
 	// required — this value must be PROVIDED.
 	//
 	// The positive spelling of `null: false` on a column, and the only spelling
@@ -1276,7 +1276,7 @@ type Field struct {
 	// unset means "derive from null and from whether the server supplies the
 	// value", exactly as `min_len` and `gt` above are optional to tell 0 from
 	// unset.
-	Required *bool `protobuf:"varint,33,opt,name=required,proto3,oneof" json:"required,omitempty"`
+	Required *bool `protobuf:"varint,5,opt,name=required,proto3,oneof" json:"required,omitempty"`
 	// String-only. When true allows empty string (default CHECK col <> '').
 	// Orthogonal to null.
 	Blank bool `protobuf:"varint,6,opt,name=blank,proto3" json:"blank,omitempty"`
@@ -1308,12 +1308,12 @@ type Field struct {
 	// `IN (:codes)` of a generated query) has no other bound than the message
 	// size limit — about half a million ids in one statement on a public
 	// surface.
-	MinItems *uint32 `protobuf:"varint,74,opt,name=min_items,json=minItems,proto3,oneof" json:"min_items,omitempty"`
-	MaxItems *uint32 `protobuf:"varint,75,opt,name=max_items,json=maxItems,proto3,oneof" json:"max_items,omitempty"`
+	MinItems *uint32 `protobuf:"varint,14,opt,name=min_items,json=minItems,proto3,oneof" json:"min_items,omitempty"`
+	MaxItems *uint32 `protobuf:"varint,15,opt,name=max_items,json=maxItems,proto3,oneof" json:"max_items,omitempty"`
 	// --- Pattern override (string carriers) ---
 	// Replaces the default regex implied by `type` (e.g. SLUG's `^[a-z0-9-]+$`).
 	// Empty string = no override.
-	Pattern string `protobuf:"bytes,14,opt,name=pattern,proto3" json:"pattern,omitempty"`
+	Pattern string `protobuf:"bytes,16,opt,name=pattern,proto3" json:"pattern,omitempty"`
 	// zero_is_value says the enum's 0 is a REAL classification, not the
 	// proto3 sentinel — so the column admits it and it may be a default.
 	//
@@ -1330,7 +1330,7 @@ type Field struct {
 	//
 	// Only meaningful on an enum-typed field. It does not rename the value or
 	// change the wire: it says the column's admitted set includes 0.
-	ZeroIsValue bool `protobuf:"varint,34,opt,name=zero_is_value,json=zeroIsValue,proto3" json:"zero_is_value,omitempty"`
+	ZeroIsValue bool `protobuf:"varint,17,opt,name=zero_is_value,json=zeroIsValue,proto3" json:"zero_is_value,omitempty"`
 	// --- Data classification: where a field's value may travel ---
 	//
 	// Two labels, read by everything that carries request data OUT of the
@@ -1349,7 +1349,7 @@ type Field struct {
 	// subject's rights (export, erasure, retention) can find it. Automatic on
 	// `type: EMAIL`; the request stream also treats the client's IP address and
 	// user agent as gdpr.
-	Gdpr bool `protobuf:"varint,35,opt,name=gdpr,proto3" json:"gdpr,omitempty"`
+	Gdpr bool `protobuf:"varint,18,opt,name=gdpr,proto3" json:"gdpr,omitempty"`
 	// sensitive — must not leave the request in any form, for a reason this
 	// label does not say: an internal amount, commercial terms, a national
 	// identifier. Left out of every sink above. Automatic on `type: PASSWORD`,
@@ -1363,14 +1363,14 @@ type Field struct {
 	// covered: the same value elsewhere (a response, a stored column holding
 	// the link's token) is the project's to label. On a message-typed field it
 	// covers the whole sub-message.
-	Sensitive bool `protobuf:"varint,36,opt,name=sensitive,proto3" json:"sensitive,omitempty"`
+	Sensitive bool `protobuf:"varint,19,opt,name=sensitive,proto3" json:"sensitive,omitempty"`
 	// --- Enumerated choices (string carriers) ---
 	// FQN of a proto enum reachable from this file. The IR builder resolves
 	// the path, reads the enum's value names, and emits
 	// CHECK (col IN ('VAL1', 'VAL2', …)). Cross-file enum references are
 	// permitted — any enum the loader can see is fair game. Empty string =
 	// no restriction.
-	Choices string `protobuf:"bytes,16,opt,name=choices,proto3" json:"choices,omitempty"`
+	Choices string `protobuf:"bytes,20,opt,name=choices,proto3" json:"choices,omitempty"`
 	// --- DECIMAL precision / scale (type: DECIMAL), MONEY scale ---
 	// precision = total number of significant digits (required for DECIMAL).
 	// scale     = digits after the decimal point (default 0 — integer-like).
@@ -1406,8 +1406,8 @@ type Field struct {
 	// reason this is the one rule that travels that way: every OTHER rule a
 	// model declares reaches the value through the column's own DDL CHECK,
 	// and this one has no CHECK to reach it through.
-	Precision int32  `protobuf:"varint,17,opt,name=precision,proto3" json:"precision,omitempty"`
-	Scale     *int32 `protobuf:"varint,18,opt,name=scale,proto3,oneof" json:"scale,omitempty"`
+	Precision int32  `protobuf:"varint,21,opt,name=precision,proto3" json:"precision,omitempty"`
+	Scale     *int32 `protobuf:"varint,22,opt,name=scale,proto3,oneof" json:"scale,omitempty"`
 	// --- MONEY currency (type: MONEY only) ---
 	//
 	// Which currency a MONEY amount is in, for DISPLAY. Neither is required;
@@ -1432,8 +1432,8 @@ type Field struct {
 	//   int64  price       = 5 [(w17.field) = { type: MONEY, currency: "CZK" }];
 	//   int64  unit_price  = 6 [(w17.field) = { type: MONEY, scale: 4, currency_field: "currency" }];
 	//   string currency    = 7 [(w17.field) = { type: CHAR, max_len: 3 }];
-	Currency      string `protobuf:"bytes,37,opt,name=currency,proto3" json:"currency,omitempty"`
-	CurrencyField string `protobuf:"bytes,38,opt,name=currency_field,json=currencyField,proto3" json:"currency_field,omitempty"`
+	Currency      string `protobuf:"bytes,23,opt,name=currency,proto3" json:"currency,omitempty"`
+	CurrencyField string `protobuf:"bytes,24,opt,name=currency_field,json=currencyField,proto3" json:"currency_field,omitempty"`
 	// --- Default value at insert time ---
 	// Exactly one of the branches may be set. No default_bool: bool defaults
 	// go via AutoDefault.TRUE / FALSE for single-channel consistency.
@@ -1451,7 +1451,7 @@ type Field struct {
 	// suffix is fine"). Ignored for non-path types. Default when unset
 	// on IMAGE_PATH = ["jpg","jpeg","png","gif","webp","avif","svg"];
 	// FILE_PATH with no extensions is an IR-time error.
-	Extensions []string `protobuf:"bytes,19,rep,name=extensions,proto3" json:"extensions,omitempty"`
+	Extensions []string `protobuf:"bytes,29,rep,name=extensions,proto3" json:"extensions,omitempty"`
 	// Author-supplied size hint, in bytes, that the cost-based optimizer
 	// reads when deciding JOIN-vs-prefetch for relations
 	// that include this column. The hint matters for variable-size
@@ -1466,7 +1466,7 @@ type Field struct {
 	// `kb_article_md` averaging 200 KiB. The number is the *average*
 	// size; outliers don't shift the decision because the optimizer
 	// sums over rows × Σ(field_avg) regardless.
-	EstimatedAvgBytes uint32 `protobuf:"varint,24,opt,name=estimated_avg_bytes,json=estimatedAvgBytes,proto3" json:"estimated_avg_bytes,omitempty"`
+	EstimatedAvgBytes uint32 `protobuf:"varint,30,opt,name=estimated_avg_bytes,json=estimatedAvgBytes,proto3" json:"estimated_avg_bytes,omitempty"`
 	// custom_validator — escape hatch for validation
 	// rules the annotation surface can't express. Names a Go
 	// function the codegen calls before any other rule on the
@@ -1494,7 +1494,7 @@ type Field struct {
 	// field, the custom check fires before the length check.
 	// Authors typically use one OR the other; combining is
 	// legal but unusual.
-	CustomValidator string `protobuf:"bytes,25,opt,name=custom_validator,json=customValidator,proto3" json:"custom_validator,omitempty"`
+	CustomValidator string `protobuf:"bytes,31,opt,name=custom_validator,json=customValidator,proto3" json:"custom_validator,omitempty"`
 	// rest_alias renames this field on the REST surface only.
 	// The proto / gRPC wire keeps the original
 	// field name for compat; the gateway swaps it to the alias
@@ -1518,7 +1518,7 @@ type Field struct {
 	// rename. Cost is one extra parse/marshal per response on
 	// messages whose type tree carries any alias; messages
 	// without aliases skip the transform entirely.
-	RestAlias string `protobuf:"bytes,26,opt,name=rest_alias,json=restAlias,proto3" json:"rest_alias,omitempty"`
+	RestAlias string `protobuf:"bytes,32,opt,name=rest_alias,json=restAlias,proto3" json:"rest_alias,omitempty"`
 	// related_name renames the reverse DQL accessor on the FK
 	// target model (Django-inspired). Only meaningful on
 	// a field whose `(w17.db.column).fk` references another
@@ -1557,13 +1557,13 @@ type Field struct {
 	// at least one of the FK fields` diagnostic. Two FKs declaring
 	// the SAME explicit related_name on the same target are
 	// refused for the same reason.
-	RelatedName string `protobuf:"bytes,27,opt,name=related_name,json=relatedName,proto3" json:"related_name,omitempty"`
+	RelatedName string `protobuf:"bytes,33,opt,name=related_name,json=relatedName,proto3" json:"related_name,omitempty"`
 	// Service-managed upload config (Slice A — file-upload feature).
 	// Required when `type` is UPLOADED_FILE / UPLOADED_IMAGE; ignored
 	// (must be unset) on every other type. Carries the storage
 	// connection name + base bucket path + sub-bucketing knobs the
 	// gateway uses to produce the final storage handle on POST.
-	Upload *Upload `protobuf:"bytes,28,opt,name=upload,proto3" json:"upload,omitempty"`
+	Upload *Upload `protobuf:"bytes,34,opt,name=upload,proto3" json:"upload,omitempty"`
 	// Author-side validation message
 	// overrides per rule type. Each entry is `{type, message}`; the
 	// emitter uses the override when present, falls back to the
@@ -1583,7 +1583,7 @@ type Field struct {
 	// checks); each (type, message) pair overrides one rule.
 	// Duplicate type entries on the same field are a parse error
 	// (ambiguous which message wins).
-	ValidationMessages []*ValidationMessage `protobuf:"bytes,29,rep,name=validation_messages,json=validationMessages,proto3" json:"validation_messages,omitempty"`
+	ValidationMessages []*ValidationMessage `protobuf:"bytes,35,rep,name=validation_messages,json=validationMessages,proto3" json:"validation_messages,omitempty"`
 	// Declare this column as JSON-typed for DQL chain
 	// navigation. When true, DQL's dotted-chain syntax treats segments
 	// after this column as JSON path keys (rather than attempting FK
@@ -1625,7 +1625,7 @@ type Field struct {
 	// function catalog (CONTAINS / EXISTS / JSON_LENGTH / …) and the
 	// dotted-key escape syntax (`u.profile."contact.email"`) are the
 	// others.
-	Json bool `protobuf:"varint,30,opt,name=json,proto3" json:"json,omitempty"`
+	Json bool `protobuf:"varint,36,opt,name=json,proto3" json:"json,omitempty"`
 	// Computed choices — fills the CHECK IN (...) list at codegen
 	// time from a project-internal lock file instead of an enum FQN.
 	// Mutex with `choices`: setting both is a parse error (one
@@ -1659,7 +1659,7 @@ type Field struct {
 	//
 	//   AUTO_CHOICES_ACL_PERMISSIONS     — string carrier (CHECK over value NAMES)
 	//   AUTO_CHOICES_ACL_PERMISSION_IDS  — int32 / int64 carrier (CHECK over numbers)
-	AutoChoices AutoChoices `protobuf:"varint,31,opt,name=auto_choices,json=autoChoices,proto3,enum=w17.AutoChoices" json:"auto_choices,omitempty"`
+	AutoChoices AutoChoices `protobuf:"varint,37,opt,name=auto_choices,json=autoChoices,proto3,enum=w17.AutoChoices" json:"auto_choices,omitempty"`
 	// Locale-aware display format for this field's value — a template
 	// the COMPILER parses and lowers to a (msgid, slots) pair; the
 	// runtime never sees template syntax. Applies wherever the field
@@ -1692,7 +1692,7 @@ type Field struct {
 	// currency's own decimals (JPY 0, KWD 3, most 2), and placed into the
 	// locale's currency shape — `1 234,50 Kč` in Czech, `US$1,234.50` in
 	// English. No float is involved at any step.
-	Format string `protobuf:"bytes,32,opt,name=format,proto3" json:"format,omitempty"`
+	Format string `protobuf:"bytes,38,opt,name=format,proto3" json:"format,omitempty"`
 	// --- GEOMETRY / GEOGRAPHY parameters (db_type GEOMETRY / GEOGRAPHY only) ---
 	//
 	// Same shape as `precision`/`scale` on DECIMAL: the db_type names the
@@ -1706,14 +1706,14 @@ type Field struct {
 	// footprints will happily take a point, and the query that assumed
 	// otherwise returns a wrong answer rather than an error. PostGIS enforces
 	// the constraint in the column type; w17 makes you say which one.
-	GeometryType string `protobuf:"bytes,71,opt,name=geometry_type,json=geometryType,proto3" json:"geometry_type,omitempty"`
+	GeometryType string `protobuf:"bytes,39,opt,name=geometry_type,json=geometryType,proto3" json:"geometry_type,omitempty"`
 	// srid is the spatial reference the coordinates are in. Defaults to 4326
 	// (WGS 84 lon/lat) when omitted, because that is what almost every source
 	// of geographic data hands over and a silent mismatch between two SRIDs is
 	// the geospatial equivalent of adding metres to feet — PostGIS refuses to
 	// compare them, which is the good case; the bad case is two columns that
 	// agree by accident.
-	Srid int32 `protobuf:"varint,72,opt,name=srid,proto3" json:"srid,omitempty"`
+	Srid int32 `protobuf:"varint,40,opt,name=srid,proto3" json:"srid,omitempty"`
 	// --- VECTOR parameter (db_type VECTOR only) ---
 	//
 	// dimensions is N in `vector(N)` — how many floats every value holds.
@@ -1722,7 +1722,7 @@ type Field struct {
 	// different models land side by side and compare as if they meant
 	// something, and no HNSW / IVFFlat index can be built over it. pgvector
 	// caps a column at 16000 dimensions and an indexed one at 2000.
-	Dimensions    int32 `protobuf:"varint,73,opt,name=dimensions,proto3" json:"dimensions,omitempty"`
+	Dimensions    int32 `protobuf:"varint,41,opt,name=dimensions,proto3" json:"dimensions,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2064,19 +2064,19 @@ type isField_Default interface {
 }
 
 type Field_DefaultString struct {
-	DefaultString string `protobuf:"bytes,20,opt,name=default_string,json=defaultString,proto3,oneof"`
+	DefaultString string `protobuf:"bytes,25,opt,name=default_string,json=defaultString,proto3,oneof"`
 }
 
 type Field_DefaultInt struct {
-	DefaultInt int64 `protobuf:"varint,21,opt,name=default_int,json=defaultInt,proto3,oneof"`
+	DefaultInt int64 `protobuf:"varint,26,opt,name=default_int,json=defaultInt,proto3,oneof"`
 }
 
 type Field_DefaultDouble struct {
-	DefaultDouble float64 `protobuf:"fixed64,22,opt,name=default_double,json=defaultDouble,proto3,oneof"`
+	DefaultDouble float64 `protobuf:"fixed64,27,opt,name=default_double,json=defaultDouble,proto3,oneof"`
 }
 
 type Field_DefaultAuto struct {
-	DefaultAuto AutoDefault `protobuf:"varint,23,opt,name=default_auto,json=defaultAuto,proto3,enum=w17.AutoDefault,oneof"`
+	DefaultAuto AutoDefault `protobuf:"varint,28,opt,name=default_auto,json=defaultAuto,proto3,enum=w17.AutoDefault,oneof"`
 }
 
 func (*Field_DefaultString) isField_Default() {}
@@ -2629,13 +2629,13 @@ const file_w17_field_proto_rawDesc = "" +
 	"\x0eagainst_fields\x18\b \x03(\tR\ragainstFields\x12\x18\n" +
 	"\apattern\x18\t \x01(\tR\apattern\x12\x18\n" +
 	"\amessage\x18\n" +
-	" \x01(\tR\amessage\"\xa5\v\n" +
+	" \x01(\tR\amessage\"\x89\v\n" +
 	"\x05Field\x12\x1d\n" +
 	"\x04type\x18\x01 \x01(\x0e2\t.w17.TypeR\x04type\x12\x0e\n" +
 	"\x02pk\x18\x02 \x01(\bR\x02pk\x12\x1c\n" +
-	"\timmutable\x18\x04 \x01(\bR\timmutable\x12\x12\n" +
-	"\x04null\x18\x05 \x01(\bR\x04null\x12\x1f\n" +
-	"\brequired\x18! \x01(\bH\x01R\brequired\x88\x01\x01\x12\x14\n" +
+	"\timmutable\x18\x03 \x01(\bR\timmutable\x12\x12\n" +
+	"\x04null\x18\x04 \x01(\bR\x04null\x12\x1f\n" +
+	"\brequired\x18\x05 \x01(\bH\x01R\brequired\x88\x01\x01\x12\x14\n" +
 	"\x05blank\x18\x06 \x01(\bR\x05blank\x12\x16\n" +
 	"\x06unique\x18\a \x01(\bR\x06unique\x12\x17\n" +
 	"\amax_len\x18\b \x01(\x05R\x06maxLen\x12\x1c\n" +
@@ -2645,39 +2645,39 @@ const file_w17_field_proto_rawDesc = "" +
 	"\x03gte\x18\v \x01(\x01H\x04R\x03gte\x88\x01\x01\x12\x13\n" +
 	"\x02lt\x18\f \x01(\x01H\x05R\x02lt\x88\x01\x01\x12\x15\n" +
 	"\x03lte\x18\r \x01(\x01H\x06R\x03lte\x88\x01\x01\x12 \n" +
-	"\tmin_items\x18J \x01(\rH\aR\bminItems\x88\x01\x01\x12 \n" +
-	"\tmax_items\x18K \x01(\rH\bR\bmaxItems\x88\x01\x01\x12\x18\n" +
-	"\apattern\x18\x0e \x01(\tR\apattern\x12\"\n" +
-	"\rzero_is_value\x18\" \x01(\bR\vzeroIsValue\x12\x12\n" +
-	"\x04gdpr\x18# \x01(\bR\x04gdpr\x12\x1c\n" +
-	"\tsensitive\x18$ \x01(\bR\tsensitive\x12\x18\n" +
-	"\achoices\x18\x10 \x01(\tR\achoices\x12\x1c\n" +
-	"\tprecision\x18\x11 \x01(\x05R\tprecision\x12\x19\n" +
-	"\x05scale\x18\x12 \x01(\x05H\tR\x05scale\x88\x01\x01\x12\x1a\n" +
-	"\bcurrency\x18% \x01(\tR\bcurrency\x12%\n" +
-	"\x0ecurrency_field\x18& \x01(\tR\rcurrencyField\x12'\n" +
-	"\x0edefault_string\x18\x14 \x01(\tH\x00R\rdefaultString\x12!\n" +
-	"\vdefault_int\x18\x15 \x01(\x03H\x00R\n" +
+	"\tmin_items\x18\x0e \x01(\rH\aR\bminItems\x88\x01\x01\x12 \n" +
+	"\tmax_items\x18\x0f \x01(\rH\bR\bmaxItems\x88\x01\x01\x12\x18\n" +
+	"\apattern\x18\x10 \x01(\tR\apattern\x12\"\n" +
+	"\rzero_is_value\x18\x11 \x01(\bR\vzeroIsValue\x12\x12\n" +
+	"\x04gdpr\x18\x12 \x01(\bR\x04gdpr\x12\x1c\n" +
+	"\tsensitive\x18\x13 \x01(\bR\tsensitive\x12\x18\n" +
+	"\achoices\x18\x14 \x01(\tR\achoices\x12\x1c\n" +
+	"\tprecision\x18\x15 \x01(\x05R\tprecision\x12\x19\n" +
+	"\x05scale\x18\x16 \x01(\x05H\tR\x05scale\x88\x01\x01\x12\x1a\n" +
+	"\bcurrency\x18\x17 \x01(\tR\bcurrency\x12%\n" +
+	"\x0ecurrency_field\x18\x18 \x01(\tR\rcurrencyField\x12'\n" +
+	"\x0edefault_string\x18\x19 \x01(\tH\x00R\rdefaultString\x12!\n" +
+	"\vdefault_int\x18\x1a \x01(\x03H\x00R\n" +
 	"defaultInt\x12'\n" +
-	"\x0edefault_double\x18\x16 \x01(\x01H\x00R\rdefaultDouble\x125\n" +
-	"\fdefault_auto\x18\x17 \x01(\x0e2\x10.w17.AutoDefaultH\x00R\vdefaultAuto\x12\x1e\n" +
+	"\x0edefault_double\x18\x1b \x01(\x01H\x00R\rdefaultDouble\x125\n" +
+	"\fdefault_auto\x18\x1c \x01(\x0e2\x10.w17.AutoDefaultH\x00R\vdefaultAuto\x12\x1e\n" +
 	"\n" +
-	"extensions\x18\x13 \x03(\tR\n" +
+	"extensions\x18\x1d \x03(\tR\n" +
 	"extensions\x12.\n" +
-	"\x13estimated_avg_bytes\x18\x18 \x01(\rR\x11estimatedAvgBytes\x12)\n" +
-	"\x10custom_validator\x18\x19 \x01(\tR\x0fcustomValidator\x12\x1d\n" +
+	"\x13estimated_avg_bytes\x18\x1e \x01(\rR\x11estimatedAvgBytes\x12)\n" +
+	"\x10custom_validator\x18\x1f \x01(\tR\x0fcustomValidator\x12\x1d\n" +
 	"\n" +
-	"rest_alias\x18\x1a \x01(\tR\trestAlias\x12!\n" +
-	"\frelated_name\x18\x1b \x01(\tR\vrelatedName\x12#\n" +
-	"\x06upload\x18\x1c \x01(\v2\v.w17.UploadR\x06upload\x12G\n" +
-	"\x13validation_messages\x18\x1d \x03(\v2\x16.w17.ValidationMessageR\x12validationMessages\x12\x12\n" +
-	"\x04json\x18\x1e \x01(\bR\x04json\x123\n" +
-	"\fauto_choices\x18\x1f \x01(\x0e2\x10.w17.AutoChoicesR\vautoChoices\x12\x16\n" +
-	"\x06format\x18  \x01(\tR\x06format\x12#\n" +
-	"\rgeometry_type\x18G \x01(\tR\fgeometryType\x12\x12\n" +
-	"\x04srid\x18H \x01(\x05R\x04srid\x12\x1e\n" +
+	"rest_alias\x18  \x01(\tR\trestAlias\x12!\n" +
+	"\frelated_name\x18! \x01(\tR\vrelatedName\x12#\n" +
+	"\x06upload\x18\" \x01(\v2\v.w17.UploadR\x06upload\x12G\n" +
+	"\x13validation_messages\x18# \x03(\v2\x16.w17.ValidationMessageR\x12validationMessages\x12\x12\n" +
+	"\x04json\x18$ \x01(\bR\x04json\x123\n" +
+	"\fauto_choices\x18% \x01(\x0e2\x10.w17.AutoChoicesR\vautoChoices\x12\x16\n" +
+	"\x06format\x18& \x01(\tR\x06format\x12#\n" +
+	"\rgeometry_type\x18' \x01(\tR\fgeometryType\x12\x12\n" +
+	"\x04srid\x18( \x01(\x05R\x04srid\x12\x1e\n" +
 	"\n" +
-	"dimensions\x18I \x01(\x05R\n" +
+	"dimensions\x18) \x01(\x05R\n" +
 	"dimensionsB\t\n" +
 	"\adefaultB\v\n" +
 	"\t_requiredB\n" +
@@ -2691,8 +2691,7 @@ const file_w17_field_proto_rawDesc = "" +
 	"_min_itemsB\f\n" +
 	"\n" +
 	"_max_itemsB\b\n" +
-	"\x06_scaleJ\x04\b\x03\x10\x04J\x04\b\x0f\x10\x10R\x02fkR\n" +
-	"orphanable\"V\n" +
+	"\x06_scale\"V\n" +
 	"\x11ValidationMessage\x12'\n" +
 	"\x04type\x18\x01 \x01(\x0e2\x13.w17.ValidationTypeR\x04type\x12\x18\n" +
 	"\amessage\x18\x02 \x01(\tR\amessage\"\xa4\x03\n" +

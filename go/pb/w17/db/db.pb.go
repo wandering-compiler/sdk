@@ -1199,7 +1199,7 @@ func (x *LockEntry) GetKind() LockKind {
 type Method struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// ops — the operations, in execution (= source) order.
-	Ops []*Operation `protobuf:"bytes,8,rep,name=ops,proto3" json:"ops,omitempty"`
+	Ops []*Operation `protobuf:"bytes,1,rep,name=ops,proto3" json:"ops,omitempty"`
 	// execution_plan — explicit op execution order for multi-
 	// connection methods. Each entry is the 1-based index into
 	// `ops` (source order). A method whose ops touch tables on multiple
@@ -1213,7 +1213,7 @@ type Method struct {
 	// with KV / QUEUE) is parked until those non-relational
 	// emitters land; today multi-connection methods always
 	// require explicit execution_plan.
-	ExecutionPlan []int32 `protobuf:"varint,3,rep,packed,name=execution_plan,json=executionPlan,proto3" json:"execution_plan,omitempty"`
+	ExecutionPlan []int32 `protobuf:"varint,2,rep,packed,name=execution_plan,json=executionPlan,proto3" json:"execution_plan,omitempty"`
 	// timeout_ms — per-method execution deadline in milliseconds.
 	// When > 0, codegen wraps the method body with
 	// `context.WithTimeout(ctx, timeout); defer cancel()` so all
@@ -1241,10 +1241,10 @@ type Method struct {
 	// implicit default for unset fields; today unset == 0 ==
 	// pass-through.
 	//
-	// Superseded by `timeout` (field 9), the duration-string form every
+	// Superseded by `timeout` (field 7), the duration-string form every
 	// w17 duration takes. 0.3 still reads this one (setting both is
 	// refused); 0.4 refuses it.
-	TimeoutMs int32 `protobuf:"varint,4,opt,name=timeout_ms,json=timeoutMs,proto3" json:"timeout_ms,omitempty"`
+	TimeoutMs int32 `protobuf:"varint,3,opt,name=timeout_ms,json=timeoutMs,proto3" json:"timeout_ms,omitempty"`
 	// tx_isolation — per-method SQL transaction isolation
 	// level. When set, the storage handler's
 	// `BeginTx` is called with `&sql.TxOptions{Isolation: ...}`
@@ -1285,7 +1285,7 @@ type Method struct {
 	//     enough.
 	//   - PG accepts all four standard levels.
 	//   - MySQL accepts all four standard levels.
-	TxIsolation TxIsolation `protobuf:"varint,5,opt,name=tx_isolation,json=txIsolation,proto3,enum=w17.db.TxIsolation" json:"tx_isolation,omitempty"`
+	TxIsolation TxIsolation `protobuf:"varint,4,opt,name=tx_isolation,json=txIsolation,proto3,enum=w17.db.TxIsolation" json:"tx_isolation,omitempty"`
 	// kv_atomic — wrap multi-op KV methods in a single
 	// MULTI/EXEC transaction so partial failure becomes
 	// impossible. Without it the
@@ -1330,18 +1330,18 @@ type Method struct {
 	// When unset (default `false`), multi-op KV stays sequential
 	// — back-compat with existing methods. Authors opt in
 	// explicitly when they want the all-or-nothing guarantee.
-	KvAtomic bool `protobuf:"varint,6,opt,name=kv_atomic,json=kvAtomic,proto3" json:"kv_atomic,omitempty"`
+	KvAtomic bool `protobuf:"varint,5,opt,name=kv_atomic,json=kvAtomic,proto3" json:"kv_atomic,omitempty"`
 	// materialize — bounds + tunes the optimizer's app-side
 	// materialization for a fan-out JOIN this method decomposes
 	// (LateMaterialize / Pipeline). Pure override surface over the
 	// budget/dialect-derived defaults; unset = defaults.
-	Materialize *Materialize `protobuf:"bytes,7,opt,name=materialize,proto3" json:"materialize,omitempty"`
+	Materialize *Materialize `protobuf:"bytes,6,opt,name=materialize,proto3" json:"materialize,omitempty"`
 	// timeout — per-method execution deadline as a duration string
 	// ("500ms", "5s", "2m"): `timeout_ms` above, same semantics, in the
 	// form every w17 duration takes. Empty = no deadline (the caller's
 	// context untouched). Millisecond precision; a negative or
 	// unparseable value is refused.
-	Timeout       string `protobuf:"bytes,9,opt,name=timeout,proto3" json:"timeout,omitempty"`
+	Timeout       string `protobuf:"bytes,7,opt,name=timeout,proto3" json:"timeout,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3524,16 +3524,16 @@ const file_w17_db_proto_rawDesc = "" +
 	"\x05locks\x18\x01 \x03(\v2\x11.w17.db.LockEntryR\x05locks\"M\n" +
 	"\tLockEntry\x12\x1a\n" +
 	"\bresource\x18\x01 \x01(\tR\bresource\x12$\n" +
-	"\x04kind\x18\x02 \x01(\x0e2\x10.w17.db.LockKindR\x04kind\"\xb6\x02\n" +
+	"\x04kind\x18\x02 \x01(\x0e2\x10.w17.db.LockKindR\x04kind\"\x99\x02\n" +
 	"\x06Method\x12#\n" +
-	"\x03ops\x18\b \x03(\v2\x11.w17.db.OperationR\x03ops\x12%\n" +
-	"\x0eexecution_plan\x18\x03 \x03(\x05R\rexecutionPlan\x12\x1d\n" +
+	"\x03ops\x18\x01 \x03(\v2\x11.w17.db.OperationR\x03ops\x12%\n" +
+	"\x0eexecution_plan\x18\x02 \x03(\x05R\rexecutionPlan\x12\x1d\n" +
 	"\n" +
-	"timeout_ms\x18\x04 \x01(\x05R\ttimeoutMs\x126\n" +
-	"\ftx_isolation\x18\x05 \x01(\x0e2\x13.w17.db.TxIsolationR\vtxIsolation\x12\x1b\n" +
-	"\tkv_atomic\x18\x06 \x01(\bR\bkvAtomic\x125\n" +
-	"\vmaterialize\x18\a \x01(\v2\x13.w17.db.MaterializeR\vmaterialize\x12\x18\n" +
-	"\atimeout\x18\t \x01(\tR\atimeoutJ\x04\b\x01\x10\x02J\x04\b\x02\x10\x03R\x05queryR\bmutation\"\x9d\x02\n" +
+	"timeout_ms\x18\x03 \x01(\x05R\ttimeoutMs\x126\n" +
+	"\ftx_isolation\x18\x04 \x01(\x0e2\x13.w17.db.TxIsolationR\vtxIsolation\x12\x1b\n" +
+	"\tkv_atomic\x18\x05 \x01(\bR\bkvAtomic\x125\n" +
+	"\vmaterialize\x18\x06 \x01(\v2\x13.w17.db.MaterializeR\vmaterialize\x12\x18\n" +
+	"\atimeout\x18\a \x01(\tR\atimeout\"\x9d\x02\n" +
 	"\vMaterialize\x12\x1d\n" +
 	"\n" +
 	"batch_size\x18\x01 \x01(\rR\tbatchSize\x122\n" +

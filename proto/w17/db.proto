@@ -492,12 +492,8 @@ enum LockKind {
 // resolves the references against the schema IR + the prior op's
 // projection.
 message Method {
-  // Fields 1-2 were the pre-source-order `query` / `mutation` pair.
-  reserved 1, 2;
-  reserved "query", "mutation";
-
   // ops — the operations, in execution (= source) order.
-  repeated Operation ops = 8;
+  repeated Operation ops = 1;
 
   // execution_plan — explicit op execution order for multi-
   // connection methods. Each entry is the 1-based index into
@@ -512,7 +508,7 @@ message Method {
   // with KV / QUEUE) is parked until those non-relational
   // emitters land; today multi-connection methods always
   // require explicit execution_plan.
-  repeated int32 execution_plan = 3;
+  repeated int32 execution_plan = 2;
 
   // timeout_ms — per-method execution deadline in milliseconds.
   // When > 0, codegen wraps the method body with
@@ -541,10 +537,10 @@ message Method {
   // implicit default for unset fields; today unset == 0 ==
   // pass-through.
   //
-  // Superseded by `timeout` (field 9), the duration-string form every
+  // Superseded by `timeout` (field 7), the duration-string form every
   // w17 duration takes. 0.3 still reads this one (setting both is
   // refused); 0.4 refuses it.
-  int32 timeout_ms = 4;
+  int32 timeout_ms = 3;
 
   // tx_isolation — per-method SQL transaction isolation
   // level. When set, the storage handler's
@@ -586,7 +582,7 @@ message Method {
   //     enough.
   //   - PG accepts all four standard levels.
   //   - MySQL accepts all four standard levels.
-  TxIsolation tx_isolation = 5;
+  TxIsolation tx_isolation = 4;
 
   // kv_atomic — wrap multi-op KV methods in a single
   // MULTI/EXEC transaction so partial failure becomes
@@ -632,20 +628,20 @@ message Method {
   // When unset (default `false`), multi-op KV stays sequential
   // — back-compat with existing methods. Authors opt in
   // explicitly when they want the all-or-nothing guarantee.
-  bool kv_atomic = 6;
+  bool kv_atomic = 5;
 
   // materialize — bounds + tunes the optimizer's app-side
   // materialization for a fan-out JOIN this method decomposes
   // (LateMaterialize / Pipeline). Pure override surface over the
   // budget/dialect-derived defaults; unset = defaults.
-  Materialize materialize = 7;
+  Materialize materialize = 6;
 
   // timeout — per-method execution deadline as a duration string
   // ("500ms", "5s", "2m"): `timeout_ms` above, same semantics, in the
   // form every w17 duration takes. Empty = no deadline (the caller's
   // context untouched). Millisecond precision; a negative or
   // unparseable value is refused.
-  string timeout = 9;
+  string timeout = 7;
 }
 
 // Materialize — override knobs for the bounded-materialization
