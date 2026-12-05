@@ -31,12 +31,12 @@ pub mod ctx;
 pub mod distx;
 pub mod egress;
 pub mod errors;
-pub mod events;
+pub(crate) mod events;
 #[cfg(feature = "extract")]
 pub mod extract;
 pub mod files;
 pub mod i18n;
-pub mod manifest;
+pub(crate) mod manifest;
 pub mod metadata;
 pub mod observability;
 pub mod paging;
@@ -45,19 +45,23 @@ pub mod principal;
 pub mod runtime;
 pub mod secrets;
 pub mod server;
-pub mod servicebus;
-pub mod tlsconfig;
-pub mod txscope;
+pub(crate) mod servicebus;
+pub(crate) mod tlsconfig;
+pub(crate) mod txscope;
 
 #[cfg(test)]
 mod tests;
 
 use std::{fmt, future::Future};
 
+use futures::FutureExt as _;
+
 pub use channel::{CompanionChannel, StorageChannel};
 pub use config::{Config, ConfigError};
 pub use ctx::{Ctx, CtxError, ctx};
-pub use errors::{error_detail, for_user, for_user_dev, for_user_with};
+pub use errors::{UserError, error_detail, organization_required, user_error};
+#[allow(deprecated)]
+pub use errors::{for_user, for_user_dev, for_user_with};
 pub use i18n::t;
 pub use metadata::Metadata;
 pub use runtime::{Clients, RegisterFn, run};
@@ -73,13 +77,30 @@ pub mod codec {
 }
 
 /// The tier cannot start; the message names what to fix. A register
-/// function returns it, and the binary exits 1 printing it.
+/// function returns it (`BootError::new("…")`, or `?` on a `Clients`
+/// accessor), and the binary exits 1 printing it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BootError(pub String);
+pub struct BootError {
+    message: String,
+}
+
+impl BootError {
+    /// A boot failure saying `message`.
+    pub fn new(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+        }
+    }
+
+    /// What to fix.
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+}
 
 impl fmt::Display for BootError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(&self.message)
     }
 }
 
@@ -87,26 +108,65 @@ impl std::error::Error for BootError {}
 
 impl From<BootError> for Status {
     fn from(e: BootError) -> Self {
-        Status::internal(e.0)
+        Status::internal(e.message)
+    }
+}
+
+/// Why work handed to [`on_commit`] failed when it ran at once: it returned
+/// an `Err` ([`HookError::Failed`]) or panicked ([`HookError::Panicked`]),
+/// each with its text. As a status it is `INTERNAL` with that text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum HookError {
+    /// The work returned an `Err`; its `Display` text.
+    Failed(String),
+    /// The work panicked; the panic's text.
+    Panicked(String),
+}
+
+impl HookError {
+    /// The failure's text.
+    pub fn message(&self) -> &str {
+        match self {
+            HookError::Failed(m) | HookError::Panicked(m) => m,
+        }
+    }
+}
+
+impl fmt::Display for HookError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            HookError::Failed(m) => f.write_str(m),
+            HookError::Panicked(m) => write!(f, "panicked: {m}"),
+        }
+    }
+}
+
+impl std::error::Error for HookError {}
+
+impl From<HookError> for Status {
+    fn from(e: HookError) -> Self {
+        Status::internal(e.to_string())
     }
 }
 
 /// What an [`on_commit`] future may end with: nothing, or a result whose
 /// error is reported.
 pub trait HookOutput {
-    /// `Err` with the failure's text.
-    fn into_result(self) -> Result<(), String>;
+    /// `Err` with the failure.
+    fn into_result(self) -> Result<(), HookError>;
 }
 
 impl HookOutput for () {
-    fn into_result(self) -> Result<(), String> {
+    fn into_result(self) -> Result<(), HookError> {
         Ok(())
     }
 }
 
 impl<T, E: fmt::Display> HookOutput for Result<T, E> {
-    fn into_result(self) -> Result<(), String> {
-        self.map(|_| ()).map_err(|e| e.to_string())
+    fn into_result(self) -> Result<(), HookError> {
+        self.map(|_| ())
+            .map_err(|e| HookError::Failed(e.to_string()))
     }
 }
 
@@ -116,7 +176,8 @@ impl<T, E: fmt::Display> HookOutput for Result<T, E> {
 /// Outside a transaction (or after its commit) the work runs now, before
 /// this returns, and its failure (an `Err`, or a panic) is returned — it is
 /// the caller's own code on the caller's own path, as in Go, Python and
-/// TypeScript. It runs to completion even if the caller is dropped meanwhile.
+/// TypeScript (Go's `distx.OnCommitE`). It runs to completion even if the
+/// caller is dropped meanwhile.
 ///
 /// Inside a transaction the work is parked and the result is
 /// `Ok(Outcome::Deferred)`; it runs in order after the root commit, before
@@ -129,12 +190,16 @@ impl<T, E: fmt::Display> HookOutput for Result<T, E> {
 ///
 /// Parked work outlives the request: build what it needs before
 /// (`ctx.without_cancel()` for a call it makes).
-pub async fn on_commit<F>(ctx: &Ctx, work: F) -> Result<Outcome, String>
+pub async fn on_commit<F>(ctx: &Ctx, work: F) -> Result<Outcome, HookError>
 where
     F: Future + Send + 'static,
     F::Output: HookOutput,
 {
-    let hook: txscope::Hook = Box::pin(async move { work.await.into_result() });
+    let hook: txscope::Hook = Box::pin(async move {
+        work.await
+            .into_result()
+            .map_err(|e| e.message().to_string())
+    });
     match txscope::after_commit(ctx, hook) {
         (Outcome::Discarded, _) => {
             observability::report_error(
@@ -143,7 +208,14 @@ where
             Ok(Outcome::Discarded)
         }
         (out, Some(hook)) => {
-            txscope::shielded(txscope::run_hook(hook)).await??;
+            txscope::shielded(async move {
+                match std::panic::AssertUnwindSafe(hook).catch_unwind().await {
+                    Ok(r) => r.map_err(HookError::Failed),
+                    Err(p) => Err(HookError::Panicked(server::panic_text(p.as_ref()))),
+                }
+            })
+            .await
+            .map_err(HookError::Panicked)??;
             Ok(out)
         }
         (out, None) => Ok(out),

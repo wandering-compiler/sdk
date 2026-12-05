@@ -15,6 +15,7 @@ carries a ``google.rpc.ErrorInfo`` — ``error_info(err)`` reads it::
 
     except GRPCError as e:
         info = egress.error_info(e)  # ErrorInfo(domain="quotes", reason="UPSTREAM_HTTP_404", metadata={...})
+        if egress.upstream_status(e) == 404: ...  # the upstream's HTTP status, or None
 
 Re-raising the error answers with it unchanged, as a Go handler returning
 ``err`` does; the gateway does not show its upstream text to an end user.
@@ -25,6 +26,20 @@ client that needs one stays on a Go tier.
 
 from __future__ import annotations
 
-from .errors import ErrorInfo, error_info
+from .errors import ErrorInfo, error_info, error_infos
 
-__all__ = ["ErrorInfo", "error_info"]
+__all__ = ["ErrorInfo", "error_info", "upstream_status"]
+
+_UPSTREAM_HTTP = "UPSTREAM_HTTP_"
+
+
+def upstream_status(err: BaseException | None) -> int | None:
+    """The HTTP status the upstream answered an egress call with, read from
+    the error's ``google.rpc.ErrorInfo`` (reason ``UPSTREAM_HTTP_<status>``);
+    None when the error carries none — the call never got an HTTP answer, or
+    it is not an egress error. Go's ``egress.UpstreamStatus``."""
+    for info in error_infos(err):
+        n = info.reason[len(_UPSTREAM_HTTP):] if info.reason.startswith(_UPSTREAM_HTTP) else ""
+        if n.isascii() and n.isdigit():
+            return int(n)
+    return None

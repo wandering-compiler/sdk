@@ -51,7 +51,7 @@ fn register_business(
 struct Notes {
     cfg: Config,
     storage: NoteStorageClient<StorageChannel>,
-    tx: distx::Coordinator,
+    tx: distx::TxCoordinator,
     me: NoteServiceClient<SelfChannel>,
     echo: EchoApiClient<CompanionChannel>,
     files: files::FileStore,
@@ -145,8 +145,7 @@ impl NoteService for Notes {
                             .insert_note(detached.request(insert(text)))
                             .await
                     })
-                    .await
-                    .map_err(Status::internal)?;
+                    .await?;
                 }
                 if r.pause_ms > 0 {
                     tokio::time::sleep(Duration::from_millis(r.pause_ms as u64)).await;
@@ -214,13 +213,14 @@ impl NoteService for Notes {
     }
 
     async fn refuse(&self, _req: Request<v1::RefuseRequest>) -> Result<Response<v1::Note>, Status> {
-        Err(w17_business::for_user_dev(
+        Err(w17_business::user_error(
             w17_business::Code::FailedPrecondition,
             "NOTE_LOCKED",
             "This note is locked.",
-            "text",
-            "note 7 is locked by an export",
-        ))
+        )
+        .field("text")
+        .dev("note 7 is locked by an export")
+        .into())
     }
 
     async fn sleep(&self, req: Request<v1::SleepRequest>) -> Result<Response<v1::Note>, Status> {
@@ -272,7 +272,7 @@ impl NoteService for Notes {
                             .await
                     })
                     .await
-                    .map_err(|e| distx::Error::Rpc(Status::internal(e)))?;
+                    .map_err(|e| distx::Error::Rpc(e.into()))?;
                     h.commit(&ctx).await
                 }
                 "mismatch" => {

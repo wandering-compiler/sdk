@@ -10,7 +10,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/wandering-compiler/sdk/go/core/grpcerr"
+	grpcerrgen "github.com/wandering-compiler/sdk/go/core/grpcerr/gen"
 	"github.com/wandering-compiler/sdk/go/core/observx"
 )
 
@@ -18,7 +18,7 @@ import (
 // installed first (outermost) in every [GRPCComponent]'s unary chain
 // so it catches a panic in ANY downstream interceptor or handler —
 // including gRPC servers not produced by grpcgen (the rpc gateway),
-// which carry no per-handler `defer grpcerr.RecoverPanic`. For
+// which carry no per-handler `defer grpcerrgen.RecoverPanic`. For
 // grpcgen handlers it is a harmless second line of defence.
 //
 // It is also where health calls leave the chain: see health.go.
@@ -58,7 +58,7 @@ func recoveryUnaryInterceptor(
 	// An UNAVAILABLE the handler (or an interceptor) returned is its
 	// answer, not a transport failure: the response carries a header so
 	// a w17 client does not run the call again.
-	grpcerr.MarkAnswered(ctx, err)
+	grpcerrgen.MarkAnswered(ctx, err)
 	return resp, err
 }
 
@@ -86,7 +86,7 @@ func recoveryStreamInterceptor(
 		return err
 	}
 	err = handler(srv, ss)
-	grpcerr.MarkAnsweredStream(ss, err)
+	grpcerrgen.MarkAnsweredStream(ss, err)
 	return err
 }
 

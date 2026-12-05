@@ -21,11 +21,25 @@ A context carries:
 
 from __future__ import annotations
 
+import enum
 import time
+import warnings
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-__all__ = ["Context", "Metadata", "background"]
+__all__ = ["Context", "CtxError", "Metadata", "background"]
+
+
+class CtxError(str, enum.Enum):
+    """Why a context is done (``Context.err()``), with Go's spellings. A
+    ``str`` enum, so it compares equal to the spelling itself. Rust's
+    ``CtxError``; TypeScript's ``CtxError``."""
+
+    CANCELED = "context canceled"
+    DEADLINE_EXCEEDED = "context deadline exceeded"
+
+    def __str__(self) -> str:
+        return self.value
 
 
 class Metadata(Mapping[str, tuple[str, ...]]):
@@ -232,27 +246,36 @@ class Context:
             return None
         return self.deadline - time.monotonic()
 
-    def done(self) -> bool:
-        """True once cancelled or past the deadline (Go's ``ctx.Err() != nil``)."""
+    def is_done(self) -> bool:
+        """True once cancelled or past the deadline (Go's ``ctx.Err() != nil``;
+        Rust's ``is_done``)."""
         if self._cancel.is_set():
             return True
         return self.deadline is not None and time.monotonic() >= self.deadline
 
-    def err(self) -> str | None:
-        """Why the context is done — "context canceled" / "context deadline
-        exceeded", Go's spellings — or None.
+    def done(self) -> bool:
+        """Deprecated: ``is_done()`` (in Rust ``done()`` is the future that
+        resolves when the context ends). Removed in 0.4."""
+        warnings.warn("Context.done() is deprecated; use is_done() (removed in 0.4)",
+                      DeprecationWarning, stacklevel=2)
+        return self.is_done()
+
+    def err(self) -> CtxError | None:
+        """Why the context is done — ``CtxError.CANCELED`` ("context
+        canceled") / ``CtxError.DEADLINE_EXCEEDED`` ("context deadline
+        exceeded"), Go's spellings — or None.
 
         Whichever came first, as Go keeps the first: a deadline that had
         passed when the context was cancelled is the reason (the server
         cancels a call that ran out of time), and a cancel before the
-        deadline stays "context canceled" after it passes."""
+        deadline stays canceled after it passes."""
         at = self._cancel.first_at()
         if at is not None:
             if self.deadline is not None and self.deadline <= at:
-                return "context deadline exceeded"
-            return "context canceled"
+                return CtxError.DEADLINE_EXCEEDED
+            return CtxError.CANCELED
         if self.deadline is not None and time.monotonic() >= self.deadline:
-            return "context deadline exceeded"
+            return CtxError.DEADLINE_EXCEEDED
         return None
 
     def __repr__(self) -> str:

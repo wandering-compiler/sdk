@@ -75,25 +75,43 @@ export class NoPrincipalError extends Error {
   }
 }
 
-/** Go's sentinel name, for code that reads like the Go guide. */
+/** @deprecated Use {@link NoPrincipalError} (Go's sentinel name); w17 0.4 removes this alias. */
 export const ErrNoPrincipal = NoPrincipalError;
 
-let authRespType: DescMessage | undefined;
+let authRespTypes: readonly DescMessage[] = [];
 
-/**
- * The project's AuthResp schema the readers decode into by default. The
- * runtime sets it at boot; tests may set it.
- */
-export function setAuthRespType(schema: DescMessage | { schema: DescMessage } | undefined): void {
-  authRespType = schema === undefined ? undefined : "schema" in schema ? schema.schema : schema;
+type SchemaLike = DescMessage | { schema: DescMessage };
+
+function schemaOf(s: SchemaLike): DescMessage {
+  return "schema" in s ? s.schema : s;
 }
 
-function resolve(dst: DescMessage | { schema: DescMessage } | undefined): DescMessage {
-  if (dst === undefined) {
-    if (authRespType === undefined) throw new NoPrincipalError("no AuthResp type is known (pass its schema)");
-    return authRespType;
-  }
-  return "schema" in dst ? dst.schema : dst;
+/**
+ * Every realm's AuthResp schema (the descriptor set's messages of that name),
+ * which the readers decode the envelope through when no `dst` is passed: the
+ * runtime sets them at boot; tests may set them. `userId` takes the user id
+ * the types that decode the envelope agree on and refuses ids that disagree
+ * (`NoPrincipalError`), as in Rust; `envelope` needs a `dst` when there are
+ * several.
+ */
+export function setAuthRespTypes(schemas: readonly SchemaLike[]): void {
+  authRespTypes = schemas.map(schemaOf);
+}
+
+/**
+ * The one AuthResp schema of 0.2.
+ *
+ * @deprecated Use {@link setAuthRespTypes} (`[]` for none); w17 0.4 removes `setAuthRespType`.
+ */
+export function setAuthRespType(schema: SchemaLike | undefined): void {
+  setAuthRespTypes(schema === undefined ? [] : [schema]);
+}
+
+function resolve(dst: SchemaLike | undefined): DescMessage {
+  if (dst !== undefined) return schemaOf(dst);
+  if (authRespTypes.length === 0) throw new NoPrincipalError("no AuthResp type is known (pass its schema)");
+  if (authRespTypes.length > 1) throw new NoPrincipalError("several AuthResp types are known (pass the schema to decode into)");
+  return authRespTypes[0]!;
 }
 
 /** `org_id` → `x-w17-scope-org_id`. */
@@ -108,12 +126,16 @@ export function labelKey(name: string): string {
 
 const B64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 
-function envelopeFromMd(md: Metadata, schema: DescMessage): AnyMessage {
+function envelopeBytes(md: Metadata): Buffer {
   const v = md.first(USER_METADATA_KEY);
   if (!v) throw new NoPrincipalError();
   // Go's base64.StdEncoding is strict; Buffer.from is not, so check first.
   if (!B64.test(v)) throw new NoPrincipalError("undecodable envelope");
-  const raw = Buffer.from(v, "base64");
+  return Buffer.from(v, "base64");
+}
+
+function envelopeFromMd(md: Metadata, schema: DescMessage): AnyMessage {
+  const raw = envelopeBytes(md);
   try {
     return fromBinary(schema, raw) as AnyMessage;
   } catch (e) {
@@ -128,17 +150,44 @@ function envelopeFromMd(md: Metadata, schema: DescMessage): AnyMessage {
  * the fallback is what makes it work in a project scoped by something other
  * than user_id, where the gateway threads no user_id scope.
  */
-export function userId(ctx: Context, dst?: DescMessage | { schema: DescMessage }): string {
+export function userId(ctx: Context, dst?: SchemaLike): string {
   const v = ctx.incoming.first(scopeKey("user_id"));
   if (v) return v;
-  const msg = envelopeFromMd(ctx.incoming, resolve(dst));
+  if (dst !== undefined) {
+    const uid = userIdOf(envelopeFromMd(ctx.incoming, schemaOf(dst)));
+    if (uid) return uid;
+    throw new NoPrincipalError();
+  }
+  if (authRespTypes.length === 0) throw new NoPrincipalError("no AuthResp type is known (pass its schema)");
+  const raw = envelopeBytes(ctx.incoming);
+  // Through every realm's AuthResp: the one non-empty id the types that
+  // decode the envelope agree on (Rust's user_id_of_envelope).
+  let decoded = false;
+  let id: string | undefined;
+  for (const schema of authRespTypes) {
+    let msg: AnyMessage;
+    try {
+      msg = fromBinary(schema, raw) as AnyMessage;
+    } catch {
+      continue;
+    }
+    decoded = true;
+    const uid = userIdOf(msg);
+    if (!uid) continue;
+    if (id !== undefined && id !== uid) throw new NoPrincipalError("the realms' AuthResp types read different user ids");
+    id = uid;
+  }
+  if (id !== undefined) return id;
+  throw new NoPrincipalError(decoded ? "" : "unmarshal envelope");
+}
+
+function userIdOf(msg: AnyMessage): string {
   const uid = (msg as { userId?: unknown }).userId;
-  if (typeof uid === "string" && uid) return uid;
-  throw new NoPrincipalError();
+  return typeof uid === "string" ? uid : "";
 }
 
 /** Decode the full verified principal (the project's AuthResp). */
-export function envelope(ctx: Context, dst?: DescMessage | { schema: DescMessage }): AnyMessage {
+export function envelope(ctx: Context, dst?: SchemaLike): AnyMessage {
   return envelopeFromMd(ctx.incoming, resolve(dst));
 }
 

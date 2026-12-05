@@ -4,7 +4,7 @@
 // behaviour the Go harness asserts on the wire (see conformance.proto). It is
 // author code: erasable TypeScript run by Node's type stripping, no build.
 
-import { distx, files, forUser, onCommit, paging, principal, Status } from "@w17/business";
+import { Code, distx, files, onCommit, paging, principal, userError } from "@w17/business";
 import type {
   AnyMessage,
   Clients,
@@ -52,14 +52,14 @@ export class NoteService {
   }
 
   async CreateNote(ctx: Context, req: AnyMessage): Promise<AnyMessage> {
-    return distx.run(ctx, this.tx, distx.beginRequest(CONN), (txCtx) =>
+    return distx.run(ctx, this.tx, distx.beginRequest({ connectionName: CONN }), (txCtx) =>
       this.storage.InsertNote(txCtx, this.M("InsertNoteRequest")({ text: req.text })),
     );
   }
 
   async CreateNotes(ctx: Context, req: AnyMessage): Promise<AnyMessage> {
     const notes: AnyMessage[] = [];
-    await distx.run(ctx, this.tx, distx.beginRequest(CONN), async (txCtx) => {
+    await distx.run(ctx, this.tx, distx.beginRequest({ connectionName: CONN }), async (txCtx) => {
       for (const text of req.texts as string[]) {
         if (req.nestedConnection) {
           // A nested begin on another connection cannot join.
@@ -115,7 +115,7 @@ export class NoteService {
   }
 
   async Refuse(_ctx: Context, _req: AnyMessage): Promise<AnyMessage> {
-    throw forUser(Status.FAILED_PRECONDITION, "NOTE_LOCKED", "This note is locked.", "text", "note 7 is locked by an export");
+    throw userError(Code.FAILED_PRECONDITION, "NOTE_LOCKED", "This note is locked.", { field: "text", dev: "note 7 is locked by an export" });
   }
 
   async Sleep(_ctx: Context, req: AnyMessage): Promise<AnyMessage> {
@@ -126,11 +126,11 @@ export class NoteService {
   async TxErrors(ctx: Context, req: AnyMessage): Promise<AnyMessage> {
     try {
       if (req.case === "finished") {
-        const [h] = await distx.begin(ctx, this.tx, distx.beginRequest(CONN));
+        const [h] = await distx.begin(ctx, this.tx, distx.beginRequest({ connectionName: CONN }));
         await h.commit(ctx);
         await h.commit(ctx);
       } else if (req.case === "unknown") {
-        const [h, txCtx] = await distx.begin(ctx, this.tx, distx.beginRequest(CONN));
+        const [h, txCtx] = await distx.begin(ctx, this.tx, distx.beginRequest({ connectionName: CONN }));
         await this.storage.InsertNote(txCtx, this.M("InsertNoteRequest")({ text: "outcome-unknown" }));
         // Work parked on the transaction, which a commit of unknown outcome
         // must not run: a composed method's event, and a hook.
@@ -141,15 +141,15 @@ export class NoteService {
         );
         await h.commit(ctx);
       } else if (req.case === "mismatch") {
-        const [h, txCtx] = await distx.begin(ctx, this.tx, distx.beginRequest(CONN));
+        const [h, txCtx] = await distx.begin(ctx, this.tx, distx.beginRequest({ connectionName: CONN }));
         try {
           await distx.begin(txCtx, this.tx, distx.beginRequest({ connectionName: "other" }));
         } finally {
           await h.rollback(ctx);
         }
       } else if (req.case === "rollback_only") {
-        await distx.run(ctx, this.tx, distx.beginRequest(CONN), async (txCtx) => {
-          const [h] = await distx.begin(txCtx, this.tx, distx.beginRequest(CONN));
+        await distx.run(ctx, this.tx, distx.beginRequest({ connectionName: CONN }), async (txCtx) => {
+          const [h] = await distx.begin(txCtx, this.tx, distx.beginRequest({ connectionName: CONN }));
           await h.rollback(txCtx); // a joined rollback marks the root
         });
       }
@@ -179,7 +179,7 @@ export class NoteService {
 
   async Echo(ctx: Context, req: AnyMessage): Promise<AnyMessage> {
     // Inside a transaction: the companion call must not carry it.
-    const reply = await distx.run(ctx, this.tx, distx.beginRequest(CONN), (txCtx) =>
+    const reply = await distx.run(ctx, this.tx, distx.beginRequest({ connectionName: CONN }), (txCtx) =>
       this.echo.GetEcho(txCtx, this.registry.pool.message("clients.echo.GetEchoRequest")({ id: req.id })),
     );
     return this.M("EchoResponse")({ message: reply.message });
@@ -226,7 +226,7 @@ export class NoteService {
     function* parts(): Generator<Uint8Array> {
       for (let i = 0; i < size; i += part) yield body.subarray(i, i + part);
     }
-    return distx.run(ctx, this.tx, distx.beginRequest(CONN), async (txCtx) => {
+    return distx.run(ctx, this.tx, distx.beginRequest({ connectionName: CONN }), async (txCtx) => {
       const handle = await this.files.put(txCtx, "conformance.v1.NoteFile.file", part ? parts() : body);
       const info = await this.files.stat(txCtx, handle);
       const back = await this.files.read(txCtx, handle);

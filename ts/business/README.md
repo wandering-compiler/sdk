@@ -61,7 +61,7 @@ class CheckoutService {
 
   async PlaceOrder(ctx: Context, req: AnyMessage): Promise<AnyMessage> {
     const uid = principal.userId(ctx);
-    return distx.run(ctx, this.tx, distx.beginRequest("shop-postgres"), async (txCtx) => { // the connection, by its lock name
+    return distx.run(ctx, this.tx, distx.beginRequest({ connectionName: "shop-postgres" }), async (txCtx) => { // the connection, by its lock name
       const order = await this.orders.CreateOrder(txCtx, this.M("shop.core.CreateOrderReq")({ userId: uid }));
       await onCommit(txCtx, () => sendMail(order)); // never for a rollback
       return this.M("shop.core.PlaceOrderResp")({ orderId: order.id });
@@ -209,12 +209,17 @@ A sentence for a person is a **msgid**: the English source text, with
 finds it:
 
 ```ts
-import { Status, forUser, forUserWith, t } from "@w17/business";
+import { Code, t, userError } from "@w17/business";
 
-throw forUser(Status.FAILED_PRECONDITION, "SUBSCRIPTION_INACTIVE", "This subscription is not active.");
-throw forUserWith(Status.FAILED_PRECONDITION, "PERIOD_LOCKED", "Period {period} is already locked.", { period });
+throw userError(Code.FAILED_PRECONDITION, "SUBSCRIPTION_INACTIVE", "This subscription is not active.");
+throw userError(Code.FAILED_PRECONDITION, "PERIOD_LOCKED", "Period {period} is already locked.", { params: { period }, field: "period" });
 const label = t(ctx, "Monthly plan");
 ```
+
+`userError(code, detailCode, msgid, { params, field, dev })` is the one shape
+of the four SDKs (Go `grpcerr.User`). `dev`, the operator's copy, defaults to
+the msgid with its params filled in. `forUser` / `forUserWith` (and `Status`
+for `Code`) still work in 0.3 and are deprecated; 0.4 removes them.
 
 The `w17.ErrorDetail` carries `msgid` and `params`; its `message` is
 translated when the error leaves your handler, for the caller's language — the
@@ -240,11 +245,12 @@ npx w17-business extract --root . src/ > i18n-extract.json
 
 writes the `w17-i18n-extract/1` catalog (each sentence and its `path:line`
 locations, relative to `--root`) that sdk/go's extractor writes for a Go
-project. It reads the msgid of every `forUser`, `forUserWith` and `t` imported
+project. It reads the msgid of every `userError` (and the deprecated `forUser`,
+`forUserWith`) and `t` imported
 from `@w17/business` (by name, renamed, or through `import * as w`) when it is
 a string literal, a template literal without `${}`, a `+` of those, or a
-top-level `const` in a `.ts` file of the same directory. A `forUser` /
-`forUserWith` sentence that is not a constant is a `path:line:` warning on
+top-level `const` in a `.ts` file of the same directory. A `userError`
+(`forUser` / `forUserWith`) sentence that is not a constant is a `path:line:` warning on
 stderr (the exit status stays 0). Test files (`*.test.ts`, `*.spec.ts`) and
 `.d.ts` files are skipped.
 
@@ -253,21 +259,30 @@ stderr (the exit status stays 0). Test files (`*.test.ts`, `*.spec.ts`) and
 | | |
 |---|---|
 | `Context`, `Metadata`, `background()` | the immutable request context; durations in milliseconds |
+| `ctx.isDone()`, `ctx.err()` → `CtxError.CANCELED` / `CtxError.DEADLINE_EXCEEDED` or `undefined` | whether, and why, the context is done (`done()` is the deprecated name of `isDone()`) |
 | `principal.userId / envelope / scope / label / deviceId / dataScope` | the verified caller, fail-closed (`NoPrincipalError`) |
 | `principal.forwardToOutgoing(ctx)`, `principal.actAs(ctx, user, scopes)` | the relay (every storage call applies it) and acting as someone |
+| `principal.setAuthRespTypes(schemas)` | the realms' AuthResp types the readers decode through without a `dst` (the runtime sets every message named `AuthResp`; ids that disagree are refused). `setAuthRespType` is deprecated |
 | `paging.forward(ctx)` | the incoming page, onto the calls you pass it to only; the page position the call answers with (`x-w17-paging-next` / `-prev` / `-total`) comes back as your method's response headers, so the gateway builds the next and previous cursor without your code knowing the sort |
 | `distx.run(ctx, client, req, fn)`, `distx.begin(ctx, client, req)` → `TxHandle.commit/rollback` | transactions; nested ones join |
-| `distx.RollbackOnlyError`, `NestedMismatchError`, `HandleFinishedError`, `CommitOutcomeUnknownError` | Go's four transaction errors |
-| `onCommit(ctx, fn)` | run after the root commit, never on rollback, at once outside a transaction |
-| `forUser(code, detailCode, msgid, field = "", dev?)`, `forUserWith(code, detailCode, msgid, params, field = "", dev?)` | a status with a `w17.ErrorDetail` (`Status.FAILED_PRECONDITION`, …), its sentence translated for the caller (above) |
-| `t(ctx, msgid, params?)`, `i18n.*` | a sentence in the caller's language (above) |
+| `distx.beginRequest({ connectionName, txTimeoutMs?, isolation? })` | the request `run` / `begin` take (the positional form is deprecated) |
+| `distx.RollbackOnlyError`, `NestedMismatchError`, `HandleFinishedError`, `CommitOutcomeUnknownError` | Go's four transaction errors (the `distx.Err*` aliases are deprecated) |
+| `onCommit(ctx, fn)` → `Outcome` | run after the root commit, never on rollback, at once outside a transaction |
+| `userError(code, detailCode, msgid, { params?, field?, dev? })` | a status with a `w17.ErrorDetail` (`Code.FAILED_PRECONDITION`, …), its sentence translated for the caller (above); `forUser` / `forUserWith` are its deprecated 0.2 shapes |
+| `organizationRequired(dev?)` | Go's `grpcerr.OrganizationRequired`: `FAILED_PRECONDITION`, `ORGANIZATION_REQUIRED` and its sentence |
+| `t(ctx, msgid, params?)`, `i18n.register / registerCatalog / registerDir / setDefaultLanguage / reset` | a sentence in the caller's language (above); `registerDir(dir)` → `{ languages, problems }`, `register` logs the problems `registerCatalog` returns |
 | `Config.str / int / bigint / bool / secret` | the manifest's keys; `Secret` prints `***` |
-| `Clients.service(name)`, `Clients.distributedTransaction()` | storage clients (retry on UNAVAILABLE, keepalive, internal TLS) |
+| `Clients.service(name)`, `Clients.distributedTransaction()` → `TxCoordinator` | storage clients (retry on UNAVAILABLE, keepalive, internal TLS); `transactionOutcome()` is the runtime's (`txOutcome()` is its deprecated name) |
 | `Clients.egress(name)`, `Clients.store(connection)` → `FileStore.put / open / read / stat / delete` | the companion's egress clients and file stores (above) |
-| `egress.errorInfo(err)` → `{ domain, reason, metadata }` or `undefined`, `files.isNotFound(err)` | reading a companion error |
+| `egress.errorInfo(err)` → `{ domain, reason, metadata }` or `undefined`, `egress.upstreamStatus(err)` → the upstream's HTTP status or `undefined`, `files.isNotFound(err)` | reading a companion error |
 | `Registry.register / self / registerShutdown`, `Registry.pool.message(name)` | serving, composing, drain hooks, message types |
 
-Errors a handler throws: a `StatusError` (`forUser`'s, or one a storage call
+Only what this table and the namespaces (`distx`, `egress`, `files`, `i18n`,
+`paging`, `principal`, `observability.reportError / logger`) export is the
+API; the runtime's own modules (event publishers, the transaction scope, the
+status codec) are not reachable from `@w17/business`.
+
+Errors a handler throws: a `StatusError` (`userError`'s, or one a storage call
 threw) goes out as it is, details included; an SDK error (`DistxError`,
 `NoPrincipalError`, `ConfigError`) answers `UNKNOWN` with its message;
 anything else is reported and answers `INTERNAL` `"<method>: internal error"`.

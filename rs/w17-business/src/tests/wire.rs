@@ -16,7 +16,7 @@ use tokio::sync::oneshot;
 use tonic::{Code, Request, Response, Status};
 
 use crate::{
-    BootError, Clients, Config, Ctx, Registry, SelfChannel, distx, for_user_dev, on_commit,
+    BootError, Clients, Config, Ctx, Registry, SelfChannel, distx, on_commit,
     pb::w17::common::{
         distx::{
             BeginRequest, BeginResponse, CommitRequest, CommitResponse, RollbackRequest,
@@ -34,6 +34,7 @@ use crate::{
     },
     runtime::{probe, serve_for_test},
     secrets::Env,
+    user_error,
 };
 
 // --- the fake coordinator ---------------------------------------------------------
@@ -53,10 +54,10 @@ fn record(s: String) {
     CALLS.lock().unwrap().push(s);
 }
 
-struct Coordinator;
+struct TxCoordinator;
 
 #[tonic::async_trait]
-impl W17DistributedTransaction for Coordinator {
+impl W17DistributedTransaction for TxCoordinator {
     async fn begin(&self, req: Request<BeginRequest>) -> Result<Response<BeginResponse>, Status> {
         let conn = req.into_inner().connection_name;
         record(format!("begin {conn}"));
@@ -100,7 +101,7 @@ impl W17DistributedTransaction for Coordinator {
 // --- the tier under test ----------------------------------------------------------
 
 struct Biz {
-    tx: distx::Coordinator,
+    tx: distx::TxCoordinator,
     me: W17FilesClient<SelfChannel>,
     coord: crate::pb::w17::common::distx::w17_distributed_transaction_client::W17DistributedTransactionClient<
         crate::StorageChannel,
@@ -151,7 +152,7 @@ impl W17Files for Biz {
 
     async fn open(&self, req: Request<OpenRequest>) -> Result<Response<Self::OpenStream>, Status> {
         // A stream that fails after its first message: a panic, or a
-        // for_user status, raised while the body is already being written.
+        // user_error status, raised while the body is already being written.
         let fail = req.into_inner().handle;
         if !fail.is_empty() {
             let s = futures::stream::unfold(0, move |i| {
@@ -165,13 +166,9 @@ impl W17Files for Biz {
                         0 => Some((Ok(OpenResponse { chunk: vec![1] }), 1)),
                         1 if fail == "panic" => panic!("a stream panicked"),
                         1 => Some((
-                            Err(for_user_dev(
-                                Code::FailedPrecondition,
-                                "GONE",
-                                "Gone.",
-                                "",
-                                "dev text",
-                            )),
+                            Err(user_error(Code::FailedPrecondition, "GONE", "Gone.")
+                                .dev("dev text")
+                                .into()),
                             2,
                         )),
                         _ => None,
@@ -193,22 +190,19 @@ impl W17Files for Biz {
         let size = match handle.as_str() {
             "panic" => panic!("a handler panicked"),
             "user-with" => {
-                return Err(crate::for_user_with(
+                return Err(crate::user_error(
                     Code::FailedPrecondition,
                     "PERIOD_LOCKED",
                     "Period {period} is already locked.",
-                    &[("period", "2027-03")],
-                    "",
-                ));
+                )
+                .param("period", "2027-03")
+                .into());
             }
             "user" => {
-                return Err(for_user_dev(
-                    Code::FailedPrecondition,
-                    "LOCKED",
-                    "Locked.",
-                    "f",
-                    "dev text",
-                ));
+                return Err(user_error(Code::FailedPrecondition, "LOCKED", "Locked.")
+                    .field("f")
+                    .dev("dev text")
+                    .into());
             }
             "sleep" => {
                 tokio::time::sleep(Duration::from_secs(5)).await;
@@ -302,14 +296,12 @@ impl W17Files for Biz {
                             panic!("author hook panicked: secret detail");
                         }
                     })
-                    .await
-                    .map_err(Status::internal)?;
+                    .await?;
                 }
                 on_commit(&tx_ctx, async {
                     HOOK_RAN.fetch_add(1, Ordering::SeqCst);
                 })
-                .await
-                .map_err(Status::internal)?;
+                .await?;
                 match handle.as_str() {
                     // The handler never returns: only its caller's deadline
                     // ends the call, by dropping this future.
@@ -359,7 +351,7 @@ async fn coordinator() -> u16 {
     tokio::spawn(
         tonic::transport::Server::builder()
             .layer(tower::util::MapResponseLayer::new(status_after_headers))
-            .add_service(W17DistributedTransactionServer::new(Coordinator))
+            .add_service(W17DistributedTransactionServer::new(TxCoordinator))
             .serve_with_incoming(tokio_stream::wrappers::TcpListenerStream::new(l)),
     );
     port
@@ -545,7 +537,7 @@ async fn the_tier_over_the_wire() {
         Some(&b"14"[..]),
         "{trailers:?}"
     );
-    // for_user leaves prefixed with the method, the detail kept.
+    // user_error leaves prefixed with the method, the detail kept.
     let e = c.stat(stat("user")).await.unwrap_err();
     assert_eq!(
         (e.code(), e.message()),
@@ -574,7 +566,7 @@ async fn the_tier_over_the_wire() {
 
     // The same two once a server stream has started writing: the panic is
     // INTERNAL in the trailers (and the connection survives it), the
-    // for_user status prefixed, its marker kept off the wire.
+    // user_error status prefixed, its marker kept off the wire.
     let mid = |handle: &str| {
         let mut r = Request::new(OpenRequest {
             connection: String::new(),
@@ -789,8 +781,9 @@ async fn the_boot_refuses() {
     .await
     .unwrap_err();
     assert!(
-        e.0.contains("is not the descriptor set this binary was compiled from")
-            && e.0.contains("deadbeef"),
+        e.message()
+            .contains("is not the descriptor set this binary was compiled from")
+            && e.message().contains("deadbeef"),
         "{e}"
     );
     let e = serve_for_test(
@@ -803,7 +796,7 @@ async fn the_boot_refuses() {
     )
     .await
     .unwrap_err();
-    assert!(e.0.contains("already registered"), "{e}");
+    assert!(e.message().contains("already registered"), "{e}");
     let hooks = r#"[{"plugin": "p", "registered_as": "r", "slot": "s", "methods": ["/w17.common.files.W17Files/Gone"]}]"#;
     let m = manifest(dir.path(), 1, hooks);
     let e = serve_for_test(
@@ -816,7 +809,7 @@ async fn the_boot_refuses() {
     )
     .await
     .unwrap_err();
-    assert!(e.0.contains("has no handler"), "{e}");
+    assert!(e.message().contains("has no handler"), "{e}");
 }
 
 // Go's GracefulStop: the drain sends GOAWAY first, so the client's next call
@@ -851,9 +844,12 @@ async fn a_service_the_manifest_does_not_list_is_refused() {
             .unwrap();
     let mut r = Registry::new(pool, &["w17.common.files.W17Files".to_string()], &[], &[]);
     let e = r
-        .register(W17DistributedTransactionServer::new(Coordinator))
+        .register(W17DistributedTransactionServer::new(TxCoordinator))
         .unwrap_err();
-    assert!(e.0.contains("not a business service of this tier"), "{e}");
+    assert!(
+        e.message().contains("not a business service of this tier"),
+        "{e}"
+    );
 }
 
 // An emitting method reads its whole request before the handler runs (the
@@ -997,7 +993,10 @@ async fn on_commit_outside_a_transaction_runs_now_and_returns_its_failure() {
         Err::<(), _>("mail server down")
     })
     .await;
-    assert_eq!(failed, Err("mail server down".to_string()));
+    assert_eq!(
+        failed,
+        Err(crate::HookError::Failed("mail server down".to_string()))
+    );
     let panicked = on_commit(&Ctx::background(), async {
         if true {
             panic!("boom");
@@ -1005,7 +1004,7 @@ async fn on_commit_outside_a_transaction_runs_now_and_returns_its_failure() {
     })
     .await;
     assert!(
-        matches!(&panicked, Err(e) if e.contains("panicked")),
+        matches!(&panicked, Err(crate::HookError::Panicked(m)) if m.contains("boom")),
         "{panicked:?}"
     );
 }

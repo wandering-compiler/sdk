@@ -1,7 +1,7 @@
 // The request context: cancellation, deadlines and what reads them.
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Context } from "../src/context.ts";
+import { Context, CtxError } from "../src/context.ts";
 import { sleep } from "./helpers.ts";
 
 afterEach(() => vi.restoreAllMocks());
@@ -38,6 +38,15 @@ describe("onDone", () => {
 });
 
 describe("err", () => {
+  it("is a CtxError, its values Go's spellings; isDone says whether there is one", () => {
+    const ctx = new Context();
+    expect([ctx.err(), ctx.isDone(), ctx.done()]).toEqual([undefined, false, false]);
+    ctx.cancel();
+    expect(ctx.err()).toBe(CtxError.CANCELED);
+    expect([ctx.isDone(), ctx.done()]).toEqual([true, true]);
+    expect([CtxError.CANCELED, CtxError.DEADLINE_EXCEEDED]).toEqual(["context canceled", "context deadline exceeded"]);
+  });
+
   it("a deadline that had passed when the context was cancelled is the reason", async () => {
     const ctx = new Context().withTimeout(5);
     await sleep(20);

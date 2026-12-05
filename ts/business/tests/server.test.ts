@@ -11,7 +11,7 @@ import { Conn, ServiceClient, TxCoordinator } from "../src/client.ts";
 import { Context, Metadata } from "../src/context.ts";
 import type { AnyMessage, Pool } from "../src/descriptors.ts";
 import * as distx from "../src/distx.ts";
-import { Status, StatusError, errorDetail, forUser } from "../src/errors.ts";
+import { Code, StatusError, errorDetail, forUser } from "../src/errors.ts";
 import * as events from "../src/events.ts";
 import type { Emit } from "../src/manifest.ts";
 import * as observability from "../src/observability.ts";
@@ -62,7 +62,7 @@ class FakeStorage {
     } else this.rows.push(note.text);
     if (this.handlerUnavailable) {
       this.handlerUnavailable--;
-      throw new StatusError(Status.UNAVAILABLE, "the upstream went away after the write");
+      throw new StatusError(Code.UNAVAILABLE, "the upstream went away after the write");
     }
     return note;
   }
@@ -150,7 +150,7 @@ class NoteService {
     return this.storage!.Inspect(ctx, req);
   }
   async Refuse(): Promise<AnyMessage> {
-    throw forUser(Status.FAILED_PRECONDITION, "NOTE_LOCKED", "This note is locked.", "text", "locked by export");
+    throw forUser(Code.FAILED_PRECONDITION, "NOTE_LOCKED", "This note is locked.", "text", "locked by export");
   }
   async Sleep(_ctx: Context, req: AnyMessage): Promise<AnyMessage> {
     await sleep(req.ms);
@@ -165,10 +165,10 @@ class NoteService {
   // The companion's methods: the suite's NoteService has them; this file
   // tests the SDK without a companion (companion.test.ts has one).
   async Echo(): Promise<AnyMessage> {
-    throw new StatusError(Status.UNIMPLEMENTED, "no companion here");
+    throw new StatusError(Code.UNIMPLEMENTED, "no companion here");
   }
   async AttachFile(): Promise<AnyMessage> {
-    throw new StatusError(Status.UNIMPLEMENTED, "no companion here");
+    throw new StatusError(Code.UNIMPLEMENTED, "no companion here");
   }
 }
 
@@ -229,7 +229,7 @@ afterEach(() => {
   stack.storage.seen = [];
   stack.coord.calls = [];
   stack.pub.published.length = 0;
-  principal.setAuthRespType(undefined);
+  principal.setAuthRespTypes([]);
   vi.restoreAllMocks();
 });
 
@@ -267,7 +267,7 @@ describe("over the wire", () => {
     expect(Number(resp.deadlineMs)).toBeGreaterThan(0);
     expect(Number(resp.deadlineMs)).toBeLessThanOrEqual(5000);
     const st = await statusOf(stack.client.Sleep(new Context().withTimeout(200), msg("SleepRequest")({ ms: 3000 })));
-    expect(st.code).toBe(Status.DEADLINE_EXCEEDED);
+    expect(st.code).toBe(Code.DEADLINE_EXCEEDED);
   });
 
   it("a passed deadline reads as the deadline in the handler, not as a cancel", async () => {
@@ -296,11 +296,11 @@ describe("over the wire", () => {
     const conn = new Conn(`127.0.0.1:${port}`, { tls: false });
     try {
       const st = await statusOf(new ServiceClient(conn, "conformance.v1.NoteService", pool()).Sleep(new Context().withTimeout(100), msg("SleepRequest")()));
-      expect(st.code).toBe(Status.DEADLINE_EXCEEDED);
+      expect(st.code).toBe(Code.DEADLINE_EXCEEDED);
       expect(await settled(() => seen.length === 3)).toBe(true);
       expect(seen).toEqual([
         "context deadline exceeded",
-        Status.DEADLINE_EXCEEDED,
+        Code.DEADLINE_EXCEEDED,
         "distx.run: not committing, the caller's context is done: context deadline exceeded",
       ]);
     } finally {
@@ -311,7 +311,7 @@ describe("over the wire", () => {
 
   it("an error detail and the operator's prefix", async () => {
     const st = await statusOf(stack.client.Refuse(new Context(), msg("RefuseRequest")()));
-    expect(st.code).toBe(Status.FAILED_PRECONDITION);
+    expect(st.code).toBe(Code.FAILED_PRECONDITION);
     expect(st.message).toBe("NoteService.Refuse: locked by export");
     const d = errorDetail(st)!;
     expect([d.code, d.message, d.field]).toEqual(["NOTE_LOCKED", "This note is locked.", "text"]);
@@ -320,13 +320,13 @@ describe("over the wire", () => {
   it("an unexpected error is INTERNAL and leaks nothing", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     const st = await statusOf(stack.client.TxErrors(new Context(), msg("TxErrorsRequest")()));
-    expect(st.code).toBe(Status.INTERNAL);
+    expect(st.code).toBe(Code.INTERNAL);
     expect(st.message).toBe("/conformance.v1.NoteService/TxErrors: internal error");
   });
 
   it("SDK errors answer UNKNOWN", async () => {
     const st = await statusOf(stack.client.Whoami(new Context(), msg("WhoamiRequest")()));
-    expect(st.code).toBe(Status.UNKNOWN);
+    expect(st.code).toBe(Code.UNKNOWN);
     expect(st.message).toContain("no authenticated caller");
   });
 
@@ -352,7 +352,7 @@ describe("over the wire", () => {
   it("a rolled-back transaction drops its events", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     const st = await statusOf(stack.client.CreateNotes(new Context(), msg("CreateNotesRequest")({ texts: ["x"], fail: true })));
-    expect(st.code).toBe(Status.INTERNAL);
+    expect(st.code).toBe(Code.INTERNAL);
     expect(stack.storage.rows).toEqual([]);
     expect(stack.pub.published).toEqual([]);
     expect(stack.coord.calls).toEqual(["begin", "rollback"]);
@@ -394,7 +394,7 @@ describe("over the wire", () => {
       InsertNote: (call: { request: AnyMessage }, cb: (e: Partial<ServiceError> | null, v?: unknown) => void) => {
         if (refuse > 0) {
           refuse--;
-          cb({ code: Status.UNAVAILABLE, details: "try again" });
+          cb({ code: Code.UNAVAILABLE, details: "try again" });
           return;
         }
         cb(null, msg("Note")({ text: call.request.text }));
@@ -410,7 +410,7 @@ describe("over the wire", () => {
       expect((await storage.InsertNote(new Context(), msg("InsertNoteRequest")({ text: "r" }))).text).toBe("r");
       refuse = 3;
       const st = await statusOf(storage.InsertNote(new Context(), msg("InsertNoteRequest")({ text: "r" })));
-      expect(st.code).toBe(Status.UNAVAILABLE);
+      expect(st.code).toBe(Code.UNAVAILABLE);
       expect(refuse).toBe(0); // exactly three attempts
     } finally {
       conn.close();
@@ -422,7 +422,7 @@ describe("over the wire", () => {
     const storage = new ServiceClient(stack.conn, "conformance.v1.NoteStorage", pool());
     stack.storage.handlerUnavailable = 1;
     const st = await statusOf(storage.InsertNote(new Context(), msg("InsertNoteRequest")({ text: "once" })));
-    expect(st.code).toBe(Status.UNAVAILABLE);
+    expect(st.code).toBe(Code.UNAVAILABLE);
     expect(stack.storage.rows).toEqual(["once"]); // one write, no replay
     // On the wire: response headers carrying w17-answered, then the status.
     const m = storage.methodInfo("InsertNote");
@@ -446,7 +446,7 @@ describe("over the wire", () => {
     ctx.cancel();
     const before = stack.storage.seen.length;
     const st = await statusOf(storage.Inspect(ctx, msg("InspectRequest")()));
-    expect(st.code).toBe(Status.CANCELLED);
+    expect(st.code).toBe(Code.CANCELLED);
     expect(stack.storage.seen.length).toBe(before);
   });
 
@@ -455,14 +455,14 @@ describe("over the wire", () => {
     const call = statusOf(stack.client.Sleep(ctx, msg("SleepRequest")({ ms: 3000 })));
     await sleep(50);
     ctx.cancel();
-    expect((await call).code).toBe(Status.CANCELLED);
+    expect((await call).code).toBe(Code.CANCELLED);
   });
 
   it("unreachable storage is UNAVAILABLE", async () => {
     const conn = new Conn("127.0.0.1:1", { tls: false });
     try {
       const st = await statusOf(new ServiceClient(conn, "conformance.v1.NoteStorage", pool()).Inspect(new Context(), msg("InspectRequest")()));
-      expect(st.code).toBe(Status.UNAVAILABLE);
+      expect(st.code).toBe(Code.UNAVAILABLE);
     } finally {
       conn.close();
     }
@@ -471,7 +471,7 @@ describe("over the wire", () => {
   it("draining refuses new calls", async () => {
     stack.registry.draining = true;
     try {
-      expect((await statusOf(stack.client.Inspect(new Context(), msg("InspectRequest")()))).code).toBe(Status.UNAVAILABLE);
+      expect((await statusOf(stack.client.Inspect(new Context(), msg("InspectRequest")()))).code).toBe(Code.UNAVAILABLE);
     } finally {
       stack.registry.draining = false;
     }
@@ -484,7 +484,7 @@ describe("over the wire", () => {
       const err = await new Promise<ServiceError>((res) =>
         c.makeUnaryRequest(m.path, (b: Buffer) => b, (b: Buffer) => b, Buffer.alloc(0), new GrpcMetadata(), (e) => res(e!)),
       );
-      expect(err.code).toBe(Status.FAILED_PRECONDITION);
+      expect(err.code).toBe(Code.FAILED_PRECONDITION);
       expect(err.metadata.get("grpc-status-details-bin").length).toBe(1);
     } finally {
       c.close();
@@ -523,7 +523,7 @@ describe("registration", () => {
     const reg = new Registry(pool());
     reg.register("conformance.v1.NoteService", new Sync(reg, undefined, undefined));
     const e = await reg.self("conformance.v1.NoteService").CreateNote(new Context(), msg("CreateNoteRequest")({ text: "x" })).then(() => undefined, (err: unknown) => err);
-    expect((e as StatusError).code).toBe(Status.INTERNAL);
+    expect((e as StatusError).code).toBe(Code.INTERNAL);
     expect(String((e as Error).message)).toMatch(/CreateNote: handler returned no promise — want an async function/);
     class Gen extends NoteService {
       // @ts-expect-error -- deliberately an async generator on a unary method
@@ -670,7 +670,7 @@ describe("streams", () => {
     try {
       const c = new ServiceClient(conn2, "test.stream.Streamer", p);
       const e = await c.Echo(new Context(), Ping({ n: 4 })).then(() => undefined, (err: unknown) => err);
-      expect((e as StatusError).code).toBe(Status.INTERNAL);
+      expect((e as StatusError).code).toBe(Code.INTERNAL);
     } finally {
       conn2.close();
       await stop(srv2);
@@ -696,7 +696,7 @@ describe("streams", () => {
     class TxChat extends Streamer {
       override async *Chat(ctx: Context, reqs: AsyncIterable<AnyMessage>) {
         for await (const r of reqs) {
-          await distx.begin(ctx, tx, distx.beginRequest("main"));
+          await distx.begin(ctx, tx, distx.beginRequest({ connectionName: "main" }));
           yield Ping({ n: r.n });
         }
       }
@@ -715,7 +715,7 @@ describe("streams", () => {
         }
         return undefined;
       })();
-      expect((e as StatusError).code).toBe(Status.FAILED_PRECONDITION);
+      expect((e as StatusError).code).toBe(Code.FAILED_PRECONDITION);
       expect(String((e as Error).message)).toMatch(/bidirectional-streaming/);
       expect(begun).toBe(0);
     } finally {
@@ -748,9 +748,9 @@ describe("streams", () => {
     const [got, err] = await read(ctx, () => ctx.cancel());
     expect(got).toEqual([1]);
     expect(err).toBeInstanceOf(StatusError);
-    expect([(err as StatusError).code, (err as StatusError).message]).toEqual([Status.CANCELLED, "context canceled"]);
+    expect([(err as StatusError).code, (err as StatusError).message]).toEqual([Code.CANCELLED, "context canceled"]);
     // The handler rethrows it: answered as it is, no panic reported.
-    expect(toServiceError(err, "/test.stream.Streamer/Sum", ctx).code).toBe(Status.CANCELLED);
+    expect(toServiceError(err, "/test.stream.Streamer/Sum", ctx).code).toBe(Code.CANCELLED);
     expect(logged.filter((l) => l.includes("PANIC"))).toEqual([]);
     // A failure while the caller is still there stays what it is.
     const [, other] = await read(new Context(), () => undefined);
@@ -809,10 +809,10 @@ describe("streams", () => {
         req.on("error", reject);
         req.resume();
       });
-      expect(code).toBe(Status.DEADLINE_EXCEEDED);
+      expect(code).toBe(Code.DEADLINE_EXCEEDED);
       expect(await settled(() => seen.length === 1 && reg.inflight === 0)).toBe(true);
       expect(seen[0]).toBeInstanceOf(StatusError);
-      expect((seen[0] as StatusError).code).toBe(Status.DEADLINE_EXCEEDED);
+      expect((seen[0] as StatusError).code).toBe(Code.DEADLINE_EXCEEDED);
       expect(logged.filter((l) => l.includes("PANIC"))).toEqual([]);
     } finally {
       session.destroy();
@@ -837,7 +837,7 @@ describe("streams", () => {
         await sleep(2000); // the stream stays open past the deadline
       }
       const st = await statusOf(new ServiceClient(conn, "test.stream.Streamer", p).Sum(new Context().withTimeout(200), sends()));
-      expect(st.code).toBe(Status.DEADLINE_EXCEEDED);
+      expect(st.code).toBe(Code.DEADLINE_EXCEEDED);
       expect(await settled(() => seen.length === 1 && reg.inflight === 0)).toBe(true);
       // grpc-js ends a call cut short by its deadline with a half-close and
       // then a reset, in two writes. The server's deadline is the caller's
@@ -845,7 +845,7 @@ describe("streams", () => {
       // before it: then the server reads the caller's cancel (CANCELLED, as
       // Go's server does), else its own deadline. Never a clean end.
       expect(seen[0]).toBeInstanceOf(StatusError);
-      expect([Status.DEADLINE_EXCEEDED, Status.CANCELLED]).toContain((seen[0] as StatusError).code);
+      expect([Code.DEADLINE_EXCEEDED, Code.CANCELLED]).toContain((seen[0] as StatusError).code);
       expect(logged.filter((l) => l.includes("PANIC"))).toEqual([]);
     } finally {
       conn.close();
@@ -876,7 +876,7 @@ describe("streams", () => {
       const c = new ServiceClient(conn, "test.stream.Streamer", p);
       for (const n of [1, 2]) {
         const st = await statusOf(c.Echo(new Context().withTimeout(2000), Ping({ n })));
-        expect([n, st.code]).toEqual([n, Status.INTERNAL]);
+        expect([n, st.code]).toEqual([n, Code.INTERNAL]);
       }
       await sleep(20);
       expect(unhandled).toEqual([]);
@@ -925,7 +925,7 @@ describe("streams", () => {
       for (let i = 1; i <= N; i++) chat.write(Ping({ n: i }));
       chat.end();
       const t0 = Date.now();
-      expect(await status).toBe(Status.OK);
+      expect(await status).toBe(Code.OK);
       expect(Date.now() - t0).toBeLessThan(2000);
       expect(replies).toEqual([11, 12, 13]);
 
@@ -1011,7 +1011,7 @@ describe("registry.self", () => {
     // Go parity: s.self.Method(ctx, req) is a direct call. The callee sees the
     // caller's incoming metadata, whatever the caller put on its outgoing
     // side, and the open transaction, which its own distx.begin JOINS.
-    principal.setAuthRespType(msg("AuthResp"));
+    principal.setAuthRespTypes([msg("AuthResp")]);
     const seen: Record<string, unknown> = {};
     const calls: string[] = [];
     const tx: distx.TxClient = {
@@ -1049,7 +1049,7 @@ describe("registry.self", () => {
   it("actAs on a ctx given to self is not the callee's principal", async () => {
     // As in Go: actAs sets the OUTGOING side (and strips the incoming one),
     // and the callee's readers read INCOMING — so a direct call does not see it.
-    principal.setAuthRespType(msg("AuthResp"));
+    principal.setAuthRespTypes([msg("AuthResp")]);
     let user: string | undefined = "unset";
     class Local extends NoteService {
       override async Whoami(ctx: Context) {

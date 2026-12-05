@@ -28,7 +28,14 @@ use crate::{
 /// (reading an undeclared key in a handler) it is `UNKNOWN` with its
 /// message, as Go returns it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ConfigError(pub String);
+pub struct ConfigError(pub(crate) String);
+
+impl ConfigError {
+    /// What cannot be read, and why.
+    pub fn message(&self) -> &str {
+        &self.0
+    }
+}
 
 impl fmt::Display for ConfigError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -98,7 +105,7 @@ pub struct Config {
 
 impl Config {
     /// Read every key from `env`, secrets through `resolver`.
-    pub fn load(
+    pub(crate) fn load(
         keys: &[ConfigKey],
         env: &Env,
         resolver: Option<&Resolver>,

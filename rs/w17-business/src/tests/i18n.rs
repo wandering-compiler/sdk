@@ -5,7 +5,10 @@ use std::{path::PathBuf, sync::Once};
 
 use crate::{
     Ctx,
-    errors::{error_detail, finish_for_user, for_user, for_user_with},
+    errors::{
+        CODE_ORGANIZATION_REQUIRED, MSGID_ORGANIZATION_REQUIRED, error_detail, finish_for_user,
+        organization_required, user_error,
+    },
     i18n::{self, parse_po, substitute},
     metadata::Metadata,
 };
@@ -24,9 +27,9 @@ pub(crate) fn testdata() -> PathBuf {
 pub(crate) fn register_fixture_catalogs() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
-        let (langs, problems) = i18n::register_dir(&testdata().join("i18n/catalogs"));
-        assert!(problems.is_empty(), "{problems:?}");
-        assert_eq!(langs.len(), 3, "{langs:?}");
+        let r = i18n::register_dir(&testdata().join("i18n/catalogs"));
+        assert!(r.problems.is_empty(), "{:?}", r.problems);
+        assert_eq!(r.languages.len(), 3, "{:?}", r.languages);
     });
 }
 
@@ -115,7 +118,9 @@ fn substitution() {
 }
 
 #[test]
-fn for_user_carries_msgid_and_params() {
+#[allow(deprecated)]
+fn the_deprecated_for_user_wrappers_build_the_same_status() {
+    use crate::errors::{for_user, for_user_with};
     let d = error_detail(&for_user(
         tonic::Code::FailedPrecondition,
         "SUBSCRIPTION_INACTIVE",
@@ -149,15 +154,98 @@ fn for_user_carries_msgid_and_params() {
 }
 
 #[test]
-fn the_server_translates_for_the_caller() {
-    register_fixture_catalogs();
-    let st = for_user_with(
+fn user_error_builds_the_refusal() {
+    let st: tonic::Status = user_error(
         tonic::Code::FailedPrecondition,
         "PERIOD_LOCKED",
         "Period {period} is already locked.",
-        &[("period", "2027-03")],
-        "",
+    )
+    .param("period", "2027-03")
+    .field("period")
+    .into();
+    assert_eq!(st.code(), tonic::Code::FailedPrecondition);
+    assert_eq!(
+        st.message(),
+        "Period 2027-03 is already locked.",
+        "dev defaults to the msgid with its params filled in"
     );
+    let d = error_detail(&st).unwrap();
+    assert_eq!(
+        (d.code.as_str(), d.msgid.as_str(), d.field.as_str()),
+        (
+            "PERIOD_LOCKED",
+            "Period {period} is already locked.",
+            "period"
+        )
+    );
+    assert_eq!(d.params.get("period").map(String::as_str), Some("2027-03"));
+
+    let st = user_error(tonic::Code::NotFound, "GONE", "{a} and {b}")
+        .params(&[("a", "1"), ("b", "2")])
+        .param("a", "3")
+        .dev("operator copy")
+        .into_status();
+    assert_eq!(st.message(), "operator copy");
+    assert_eq!(error_detail(&st).unwrap().message, "3 and 2");
+
+    #[allow(deprecated)]
+    let old = crate::errors::for_user_dev(tonic::Code::NotFound, "C", "m", "f", "dev");
+    let new = user_error(tonic::Code::NotFound, "C", "m")
+        .field("f")
+        .dev("dev")
+        .into_status();
+    assert_eq!(old.message(), new.message());
+    assert_eq!(error_detail(&old), error_detail(&new));
+}
+
+#[test]
+fn organization_required_is_gos_refusal() {
+    let st = organization_required().into_status();
+    assert_eq!(st.code(), tonic::Code::FailedPrecondition);
+    assert_eq!(st.message(), MSGID_ORGANIZATION_REQUIRED);
+    let d = error_detail(&st).unwrap();
+    assert_eq!(d.code, CODE_ORGANIZATION_REQUIRED);
+    assert_eq!(d.msgid, MSGID_ORGANIZATION_REQUIRED);
+    let st = organization_required()
+        .dev("needs billing.read")
+        .into_status();
+    assert_eq!(st.message(), "needs billing.read");
+}
+
+#[test]
+fn a_second_different_default_language_is_warned() {
+    assert_eq!(i18n::second_default(None, "cs"), None);
+    assert_eq!(i18n::second_default(Some("pt_BR"), "pt-BR"), None);
+    assert!(
+        i18n::second_default(Some("en"), "cs")
+            .unwrap()
+            .contains("(en, now cs)")
+    );
+    assert_eq!(i18n::DEFAULT_LANGUAGE, "en");
+}
+
+#[test]
+fn register_catalog_reports_typed_problems() {
+    let e = i18n::register_catalog("x-test-broken", "msgid \"a\"\nmsgstr \"b\"\nnonsense\n")
+        .unwrap_err();
+    assert_eq!(e.lang, "x-test-broken");
+    assert!(!e.problems.is_empty());
+    assert!(e.to_string().starts_with("x-test-broken: "), "{e}");
+    let r = i18n::register_dir(std::path::Path::new("/nonexistent-w17-i18n"));
+    assert!(r.languages.is_empty());
+    assert!(!r.problems.is_empty());
+}
+
+#[test]
+fn the_server_translates_for_the_caller() {
+    register_fixture_catalogs();
+    let st = user_error(
+        tonic::Code::FailedPrecondition,
+        "PERIOD_LOCKED",
+        "Period {period} is already locked.",
+    )
+    .param("period", "2027-03")
+    .into_status();
     let out = finish_for_user(&st, "/billing.v1.Billing/Charge", "cs").unwrap();
     assert_eq!(
         out.message(),
@@ -168,12 +256,12 @@ fn the_server_translates_for_the_caller() {
     assert_eq!(d.message, "Období 2027-03 je už uzavřené.");
     assert_eq!(d.msgid, "Period {period} is already locked.");
 
-    let st = for_user(
+    let st = user_error(
         tonic::Code::FailedPrecondition,
         "SUBSCRIPTION_INACTIVE",
         "This subscription is not active.",
-        "",
-    );
+    )
+    .into_status();
     let out = finish_for_user(&st, "/a.S/M", "fr-FR,pt-BR;q=0.5").unwrap();
     assert_eq!(
         error_detail(&out).unwrap().message,

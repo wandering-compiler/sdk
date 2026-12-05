@@ -15,24 +15,40 @@
  * first: `async CreateNote(ctx, req)`. Pass `ctx` on to every call.
  */
 
-export * as distx from "./distx.js";
+// The namespaces are curated (./api/): the runtime's own wiring — event
+// publishers, the transaction scope, the status codec, test hooks — is not
+// part of the API.
+export * as distx from "./api/distx.js";
 export * as egress from "./egress.js";
-export * as events from "./events.js";
-export * as files from "./files.js";
-export * as i18n from "./i18n.js";
-export * as paging from "./paging.js";
+export * as files from "./api/files.js";
+export * as i18n from "./api/i18n.js";
+export * as paging from "./api/paging.js";
 export * as principal from "./principal.js";
-export * as txscope from "./txscope.js";
-export * as observability from "./observability.js";
-export * as tlsconfig from "./tlsconfig.js";
+export * as observability from "./api/observability.js";
 
 export { Clients, App, BootError } from "./runtime.js";
 export { CompanionConn, Conn, ServiceClient, TxCoordinator, TxOutcome, type CallOptions } from "./client.js";
 export { Config, ConfigError } from "./config.js";
-export { Context, Metadata, background, type ContextInit, type MetadataInit } from "./context.js";
+export { Context, CtxError, Metadata, background, type ContextInit, type MetadataInit } from "./context.js";
 export { Pool, getDefaultPool, type AnyMessage, type MessageType, type MethodInfo } from "./descriptors.js";
-export { onCommit } from "./distx.js";
-export { Status, StatusError, UserError, errorDetail, forUser, forUserWith, ErrorDetail, errorInfo, type ErrorInfo } from "./errors.js";
+export { Outcome, onCommit } from "./distx.js";
+export {
+  CODE_ORGANIZATION_REQUIRED,
+  Code,
+  ErrorDetail,
+  MSGID_ORGANIZATION_REQUIRED,
+  Status,
+  StatusError,
+  UserError,
+  type UserErrorOptions,
+  errorDetail,
+  errorInfo,
+  forUser,
+  forUserWith,
+  organizationRequired,
+  userError,
+  type ErrorInfo,
+} from "./errors.js";
 export { t } from "./i18n.js";
 export { FileRefusedError, FileStore, type FileInfo } from "./files.js";
 export { Secret } from "./secrets.js";

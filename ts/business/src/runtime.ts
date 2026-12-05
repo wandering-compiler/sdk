@@ -139,8 +139,13 @@ export class Clients {
    * when the storage tier registers no coordinator. The registry's emits use
    * it; author code has no need of it.
    */
-  txOutcome(): TxOutcome | undefined {
+  transactionOutcome(): TxOutcome | undefined {
     return this.#outcome;
+  }
+
+  /** @deprecated Use {@link Clients.transactionOutcome}; w17 0.4 removes `txOutcome`. */
+  txOutcome(): TxOutcome | undefined {
+    return this.transactionOutcome();
   }
 
   #companionClients(pool: Pool, manifest: Manifest, environ: Env): void {
@@ -281,7 +286,7 @@ export class App {
       dispatcher: this.dispatcher,
       invalidates: invalidatesOf(m),
       services: m.services.map((s) => s.name),
-      txOutcome: this.clients.txOutcome(),
+      txOutcome: this.clients.transactionOutcome(),
     });
     this.#checkEvents();
     await this.#register();
@@ -308,10 +313,9 @@ export class App {
     }
   }
 
-  /** The project's AuthResp, for principal.userId's envelope fallback: the one message of that name. */
+  /** Every realm's AuthResp (the messages of that name), for principal.userId's envelope fallback. */
   #authResp(): void {
-    const found = this.pool.findMessagesNamed("AuthResp");
-    if (found.length === 1) principal.setAuthRespType(this.pool.schema(found[0]!));
+    principal.setAuthRespTypes(this.pool.findMessagesNamed("AuthResp").map((n) => this.pool.schema(n)));
   }
 
   #checkEvents(): void {

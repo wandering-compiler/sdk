@@ -1,15 +1,16 @@
 """Translations: the shared vectors and extractor fixtures at the root of the
 SDK repository (testdata/i18n, testdata/i18nextract), which hold the Go,
 Python, TypeScript and Rust SDKs to the same answers, and the ErrorDetail a
-for_user refusal leaves with."""
+user_error refusal leaves with."""
 
 import json
+import warnings
 from pathlib import Path
 
 import pytest
 from grpclib.const import Status
 
-from w17_business import Context, for_user, for_user_with, i18n, t
+from w17_business import Code, Context, for_user, for_user_with, i18n, organization_required, t, user_error
 from w17_business.__main__ import main
 from w17_business.i18nextract import Message, harvest, harvest_paths, marshal_catalog
 from w17_business.server import _to_status
@@ -24,7 +25,8 @@ def catalogs():
     i18n.reset()
     v = json.loads((VECTORS / "vectors.json").read_text(encoding="utf-8"))
     i18n.set_default_language(v["default_language"])
-    assert i18n.load_dir(str(VECTORS / "catalogs")) == ["cs", "en", "pt_BR"]
+    langs, problems = i18n.register_dir(str(VECTORS / "catalogs"))
+    assert (langs, problems) == (["cs", "en", "pt_BR"], [])
     yield v
     i18n.reset()
 
@@ -52,7 +54,7 @@ def test_last_non_empty_language_wins(catalogs):
 
 
 def test_po_problems_are_reported_and_what_parses_is_kept():
-    entries, problems = i18n.parse_po('msgid "a"\nmsgstr "A"\n\nbogus line\nmsgid "b"\nmsgstr "B\\q"\n'
+    entries, problems = i18n._parse_po('msgid "a"\nmsgstr "A"\n\nbogus line\nmsgid "b"\nmsgstr "B\\q"\n'
                                       'msgctxt "menu"\nmsgid "c"\nmsgstr "C"\n')
     assert entries == {"a": "A"}
     assert len(problems) == 2
@@ -72,28 +74,86 @@ def test_register_merges_and_keeps_the_first_translation():
 # --- ErrorDetail ---------------------------------------------------------------
 
 
-def test_for_user_detail_carries_the_msgid():
-    e = for_user(Status.FAILED_PRECONDITION, "SUBSCRIPTION_INACTIVE", "This subscription is not active.", "plan")
+def test_user_error_detail_carries_the_msgid():
+    e = user_error(Code.FAILED_PRECONDITION, "SUBSCRIPTION_INACTIVE", "This subscription is not active.", field="plan")
     d = e.detail
     assert (d.code, d.message, d.field, d.msgid, dict(d.params)) == (
         "SUBSCRIPTION_INACTIVE", "This subscription is not active.", "plan", "This subscription is not active.", {})
     assert e.message == "This subscription is not active."
 
 
-def test_for_user_with_detail_carries_the_params():
-    e = for_user_with(Status.FAILED_PRECONDITION, "PERIOD_LOCKED", "Period {period} is already locked.",
-                      {"period": "2027-03"}, dev="period locked")
+def test_user_error_detail_carries_the_params():
+    e = user_error(Code.FAILED_PRECONDITION, "PERIOD_LOCKED", "Period {period} is already locked.",
+                   params={"period": "2027-03"}, dev="period locked")
     d = e.detail
     assert d.msgid == "Period {period} is already locked."
     assert dict(d.params) == {"period": "2027-03"}
     assert d.message == "Period 2027-03 is already locked."
     assert e.message == "period locked"
-    assert for_user_with("NOT_FOUND", "X", "No {id}.", {"id": 7}).message == "No 7."
+    # dev defaults to the msgid with its params filled in
+    assert user_error("NOT_FOUND", "X", "No {id}.", params={"id": 7}).message == "No 7."
+
+
+def test_user_error_takes_options_by_keyword_only():
+    with pytest.raises(TypeError):
+        user_error(Code.NOT_FOUND, "X", "No.", "field")  # type: ignore[misc]
+
+
+def test_for_user_and_for_user_with_are_deprecated_wrappers():
+    with pytest.warns(DeprecationWarning, match="user_error"):
+        e = for_user(Status.FAILED_PRECONDITION, "C", "This is {x}.", "f", dev="d")
+    assert (e.status, e.detail.field, e.detail.msgid, e.message) == (Code.FAILED_PRECONDITION, "f", "This is {x}.", "d")
+    with pytest.warns(DeprecationWarning, match="user_error"):
+        e = for_user_with("NOT_FOUND", "X", "No {id}.", {"id": 7}, "f")
+    assert (e.message, e.detail.message, e.detail.field) == ("No 7.", "No 7.", "f")
+
+
+def test_status_is_a_deprecated_alias_of_code():
+    import w17_business
+    from w17_business import errors
+
+    with pytest.warns(DeprecationWarning, match="Code"):
+        assert w17_business.Status is Code
+    with pytest.warns(DeprecationWarning, match="Code"):
+        assert errors.Status is Code
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert w17_business.Code is Code
+
+
+def test_organization_required():
+    e = organization_required()
+    d = e.detail
+    assert e.status == Code.FAILED_PRECONDITION
+    assert d.code == "ORGANIZATION_REQUIRED"
+    assert d.msgid == ("Choose the organization to act in: name it in the W17-Org header "
+                       "(the organization's slug) and try again.")
+    assert e.message == d.msgid
+    assert organization_required(dev="needs notes.write in an organization").message == \
+        "needs notes.write in an organization"
+
+
+def test_register_dir_returns_the_problems(tmp_path):
+    i18n.reset()
+    try:
+        (tmp_path / "sub").mkdir()
+        (tmp_path / "sub" / "cs.po").write_text('msgid "a"\nmsgstr "A"\n\nbogus line\n', encoding="utf-8")
+        res = i18n.register_dir(str(tmp_path))
+        assert res.languages == ["cs"]
+        assert len(res.problems) == 1 and res.problems[0].startswith(str(tmp_path / "sub" / "cs.po") + ": ")
+        empty = tmp_path / "empty"
+        empty.mkdir()
+        res = i18n.register_dir(str(empty))
+        assert res.languages == [] and len(res.problems) == 1 and "no .po catalog" in res.problems[0]
+        with pytest.warns(DeprecationWarning, match="register_dir"):
+            assert i18n.load_dir(str(tmp_path)) == ["cs"]
+    finally:
+        i18n.reset()
 
 
 def test_the_server_boundary_translates_for_the_caller(catalogs):
-    e = for_user_with(Status.FAILED_PRECONDITION, "PERIOD_LOCKED", "Period {period} is already locked.",
-                      {"period": "2027-03"}, dev="locked")
+    e = user_error(Code.FAILED_PRECONDITION, "PERIOD_LOCKED", "Period {period} is already locked.",
+                   params={"period": "2027-03"}, dev="locked")
     path = "/billing.v1.BillingService/Charge"
     st = _to_status(e, path, _ctx("cs"))
     assert st.message == "BillingService.Charge: locked"  # the operator's copy, untranslated
@@ -104,7 +164,7 @@ def test_the_server_boundary_translates_for_the_caller(catalogs):
     # No language: the default catalog, else the msgid.
     (d,) = _to_status(e, path, _ctx("")).details
     assert d.message == "Period 2027-03 is already locked."
-    (d,) = _to_status(for_user(Status.UNAVAILABLE, "B", "Monthly plan"), path, _ctx("de")).details
+    (d,) = _to_status(user_error(Code.UNAVAILABLE, "B", "Monthly plan"), path, _ctx("de")).details
     assert d.message == "Monthly subscription"
 
 
@@ -155,6 +215,17 @@ def test_extractor_imports_and_constants():
     res = harvest(files)
     assert [m.msgid for m in res.messages] == ["five", "four", "one", "three!", "two"]
     assert [w.split(": ")[0] for w in res.warnings] == ["a/h.py:11", "b/h.py:2"]
+
+
+def test_extractor_harvests_user_error():
+    files = [
+        ("a/h.py", "from w17_business import user_error, organization_required\nimport w17_business as w\n"
+                   "user_error(1, 'C', 'one', params={'x': 1})\nw.user_error(1, 'C', msgid='two', field='f')\n"
+                   "w.errors.user_error(1, 'C', 'three')\nuser_error(1, 'C', name)\norganization_required()\n"),
+    ]
+    res = harvest(files)
+    assert [m.msgid for m in res.messages] == ["one", "three", "two"]
+    assert [w.split(": ")[0] for w in res.warnings] == ["a/h.py:6"]
 
 
 def test_catalog_json_matches_go():

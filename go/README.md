@@ -85,9 +85,13 @@ sdk/go/
 │   ├── healthz/     the liveness endpoint every HTTP listener answers, and the
 │   │                path the `<binary> health` probe asks.
 │   ├── lifecycle/   bounded shutdown: stop a server within the promised time.
-│   └── grpcerr/     DB-error → gRPC-status mapping (ConstraintInfo: unique / FK /
-│                    check → a typed, dialect-portable gRPC error). Generated
-│                    storage handlers emit against this.
+│   └── grpcerr/     how hand-written code refuses a call: grpcerr.User (one
+│                    sentence for the operator, one for the person) and the
+│                    detail-code vocabulary. grpcerr/gen is the generated
+│                    code's runtime — DB-error → gRPC-status mapping
+│                    (ConstraintInfo: unique / FK / check → a typed,
+│                    dialect-portable gRPC error), the panic nets — and has
+│                    no LTS promise.
 │
 ├── service/    ← Go service-host: standing up & composing a service binary.
 │   │             Load-bearing for generated main.go + plugins.

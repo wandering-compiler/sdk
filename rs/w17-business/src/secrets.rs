@@ -70,7 +70,7 @@ impl fmt::Debug for Secret {
 /// Go's parseDotenv: `KEY=value` lines, `#` comments and blank lines
 /// skipped, the key trimmed, the value verbatim (no quote stripping) less a
 /// trailing CR.
-pub fn parse_dotenv(s: &str) -> Env {
+pub(crate) fn parse_dotenv(s: &str) -> Env {
     let mut kv = Env::new();
     for line in s.split('\n') {
         let t = line.trim();
@@ -94,7 +94,7 @@ pub fn parse_dotenv(s: &str) -> Env {
 
 /// The chain of sources, first hit wins.
 #[derive(Clone, Debug, Default)]
-pub struct Resolver {
+pub(crate) struct Resolver {
     sources: Vec<Env>,
 }
 
@@ -150,7 +150,7 @@ fn is_file(p: &str) -> bool {
 
 /// The warning a process logs, once, when it reads `.secrets.age` or runs
 /// with `W17_SECRETS_MODE=age`.
-pub const AGE_DEPRECATION: &str = "secrets: .secrets.age and W17_SECRETS_MODE=age (the age secrets path) are deprecated \
+pub(crate) const AGE_DEPRECATION: &str = "secrets: .secrets.age and W17_SECRETS_MODE=age (the age secrets path) are deprecated \
 and are no longer read from w17 0.4 — set the values on the console \
 (`w17ctl secrets set --env <env> <service> KEY`); the deploy's `w17ctl secrets fetch` \
 hands them to this process as environment variables";
@@ -163,7 +163,7 @@ pub(crate) fn takes_age_path(mode: &str, age_file: &str) -> bool {
 }
 
 /// The resolver for `env`, per `W17_SECRETS_MODE`.
-pub fn new_resolver(env: &Env) -> Result<Resolver, String> {
+pub(crate) fn new_resolver(env: &Env) -> Result<Resolver, String> {
     let get = |k: &str| env.get(k).cloned().unwrap_or_default();
     let or = |k: &str, d: &str| {
         Some(get(k))

@@ -3,6 +3,7 @@ package distx
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/wandering-compiler/sdk/go/core/observx"
 	"github.com/wandering-compiler/sdk/go/service/tx/txscope"
@@ -45,6 +46,8 @@ import (
 // runs; reported through observx, because registering work on a transaction
 // that is over is a bug in the caller).
 //
+// fn cannot fail; [OnCommitE] is the same hook for work that can.
+//
 // The Python, TypeScript and Rust business SDKs offer the same hook
 // (`on_commit(ctx, fn)`), checked by the Python SDK's conformance suite (py/tests/conformance).
 func OnCommit(ctx context.Context, fn func()) txscope.Outcome {
@@ -60,4 +63,40 @@ func OnCommit(ctx context.Context, fn func()) txscope.Outcome {
 			"distx: OnCommit work dropped: it was registered after its transaction rolled back"))
 	}
 	return out
+}
+
+// OnCommitE is [OnCommit] for work that can fail, with the rule every w17 SDK
+// follows for a failing hook (the Python, TypeScript and Rust `on_commit`):
+//
+//   - run at once (outside a transaction, or after its commit: [txscope.NoScope],
+//     [txscope.AlreadyCommitted]), fn's error is returned — it is the caller's
+//     own code on the caller's own path;
+//   - parked ([txscope.Deferred]), fn runs after the root commit and its error
+//     is reported through observx, never returned into the commit: the
+//     transaction has landed, and the pieces after it still run;
+//   - [txscope.Discarded]: fn never runs and nil is returned (the drop is
+//     reported, as by [OnCommit]).
+//
+// fn receives ctx without its cancellation (context.WithoutCancel): parked
+// work runs after the request may have ended, and work run at once follows
+// the same rule so it behaves the same either way. A panic in fn is OnCommit's:
+// it propagates when run at once and is reported when parked.
+func OnCommitE(ctx context.Context, fn func(context.Context) error) (txscope.Outcome, error) {
+	if fn == nil {
+		return txscope.NoScope, nil
+	}
+	hctx := context.WithoutCancel(ctx)
+	out := txscope.AfterCommit(ctx, func() {
+		if err := fn(hctx); err != nil {
+			observx.ReportError(hctx, fmt.Errorf("distx: OnCommitE work failed after the commit: %w", err))
+		}
+	})
+	switch out {
+	case txscope.NoScope, txscope.AlreadyCommitted:
+		return out, fn(hctx)
+	case txscope.Discarded:
+		observx.ReportError(ctx, errors.New(
+			"distx: OnCommitE work dropped: it was registered after its transaction rolled back"))
+	}
+	return out, nil
 }

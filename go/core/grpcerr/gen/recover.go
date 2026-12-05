@@ -1,4 +1,4 @@
-package grpcerr
+package gen
 
 import (
 	"context"
@@ -73,7 +73,7 @@ func RecoverStreamInterceptor(
 // crashes the process. On panic it reports value+stack via observx
 // and sends a generic Internal into errc, so the handler unblocks
 // and returns cleanly instead of crashing. Emitted as the first
-// statement of the pump: `defer grpcerr.RecoverPump(ctx, "Svc.M", errc)`.
+// statement of the pump: `defer grpcerrgen.RecoverPump(ctx, "Svc.M", errc)`.
 func RecoverPump(ctx context.Context, label string, errc chan<- error) {
 	if r := recover(); r != nil {
 		observx.ReportError(ctx, fmt.Errorf("PANIC %s: %v\n%s", label, r, debug.Stack()))
@@ -86,7 +86,7 @@ func RecoverPump(ctx context.Context, label string, errc chan<- error) {
 // generated handler emits:
 //
 //	func (s *X) Method(ctx context.Context, ...) (..., __err error) {
-//	    defer grpcerr.RecoverPanic(ctx, "X.Method", &__err)
+//	    defer grpcerrgen.RecoverPanic(ctx, "X.Method", &__err)
 //	    ...body...
 //	}
 //

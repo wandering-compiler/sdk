@@ -77,7 +77,6 @@ pub const DEFAULT_STREAM_MAX_AGE: Duration = Duration::from_secs(7 * 24 * 3600);
 /// eventbus.DefaultPublishTimeout.
 pub const DEFAULT_PUBLISH_TIMEOUT: Duration = Duration::from_secs(2);
 pub const MAX_CHANNEL_LEN: usize = 200;
-pub const W17_INVALIDATE_TOPIC: &str = "w17.invalidate";
 
 /// Names of the delayed-event namespace (eventbus/delayed.go), shared with
 /// the Go, Python and TypeScript publishers.
@@ -621,9 +620,10 @@ pub trait Dispatcher: Send + Sync {
     fn close(&self) -> BoxFuture<'_, ()>;
 }
 
-/// Records dispatches in memory (tests, and a tier with no broker).
+/// Records dispatches in memory (tests).
 /// A delayed event is recorded in `delayed` with its due time and never
 /// delivered: nothing in a test's memory is waiting to forward it.
+#[cfg(test)]
 #[derive(Default)]
 pub struct MemoryPublisher {
     pub published: Mutex<Vec<(String, String, Vec<u8>)>>,
@@ -632,8 +632,10 @@ pub struct MemoryPublisher {
 
 /// One delayed event a [`MemoryPublisher`] holds: channel, topic, payload,
 /// due time.
+#[cfg(test)]
 pub type Held = (String, String, Vec<u8>, SystemTime);
 
+#[cfg(test)]
 impl Dispatcher for MemoryPublisher {
     fn dispatch<'a>(
         &'a self,

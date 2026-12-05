@@ -363,6 +363,7 @@ struct State {
 
 /// What [`init`] turned on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Observability {
     pub sentry: bool,
     /// Traces exported over OTLP.
@@ -453,7 +454,39 @@ fn scrub_event(
 /// unknown `W17_OTEL_TLS`, an `OTEL_EXPORTER_OTLP_PROTOCOL` other than grpc
 /// or http/protobuf) is an error: as in Go, the only valid recovery from a
 /// bad telemetry config is to fix it and restart.
-pub fn init(service: &str, scrub_fields: Vec<String>, env: &Env) -> Result<Observability, String> {
+pub fn init(
+    service: &str,
+    scrub_fields: Vec<String>,
+    env: &Env,
+) -> Result<Observability, InitError> {
+    init_inner(service, scrub_fields, env).map_err(InitError)
+}
+
+/// A telemetry configuration [`init`] refuses; the message names the
+/// variable to fix.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InitError(String);
+
+impl InitError {
+    /// What to fix.
+    pub fn message(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for InitError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for InitError {}
+
+fn init_inner(
+    service: &str,
+    scrub_fields: Vec<String>,
+    env: &Env,
+) -> Result<Observability, String> {
     let get = |k: &str| env.get(k).cloned().unwrap_or_default();
     let service = Some(get("OTEL_SERVICE_NAME"))
         .filter(|s| !s.is_empty())

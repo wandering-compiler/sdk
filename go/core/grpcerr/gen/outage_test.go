@@ -1,4 +1,4 @@
-package grpcerr
+package gen
 
 import (
 	"bytes"
@@ -7,6 +7,7 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"github.com/wandering-compiler/sdk/go/core/grpcerr/internal/errcore"
 	"io"
 	"log"
 	"net"
@@ -93,12 +94,12 @@ func TestWrap_AnUnreachableDatabaseIsUnavailableAndReportedOnce(t *testing.T) {
 
 	for _, e := range failures {
 		got := Wrap(ctx, "/svc/Read", e, nil, DialectPostgres)
-		if status.Code(got) != codes.Unavailable || detailCode(got) != CodeDatabaseUnavailable {
-			t.Errorf("%T %v -> %v (%s), want Unavailable / %s", e, e, status.Code(got), detailCode(got), CodeDatabaseUnavailable)
+		if status.Code(got) != codes.Unavailable || detailCode(got) != errcore.CodeDatabaseUnavailable {
+			t.Errorf("%T %v -> %v (%s), want Unavailable / %s", e, e, status.Code(got), detailCode(got), errcore.CodeDatabaseUnavailable)
 		}
 		// Nothing ran, so the w17 clients may send the call again: no
 		// AnsweredHeader goes out with it.
-		if !IsReplaySafe(got) {
+		if !errcore.IsReplaySafe(got) {
 			t.Errorf("%T %v -> not replay-safe; the database was never reached", e, e)
 		}
 	}

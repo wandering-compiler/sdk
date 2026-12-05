@@ -22,7 +22,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/wandering-compiler/sdk/go/core/grpcerr"
+	grpcerrgen "github.com/wandering-compiler/sdk/go/core/grpcerr/gen"
 	distxpb "github.com/wandering-compiler/sdk/go/pb/common/distx"
 	"github.com/wandering-compiler/sdk/go/service/tx/txregistry"
 )
@@ -202,14 +202,14 @@ func (s *Server) Commit(ctx context.Context, req *distxpb.CommitRequest) (*distx
 		// statement of this transaction left broken fails HERE, not at the
 		// statement, so it is mapped here as the storage layer maps one at
 		// a statement — not reported as an internal fault.
-		if mapped, ok := grpcerr.CommitConstraint(ctx, "commit", err); ok {
+		if mapped, ok := grpcerrgen.CommitConstraint(ctx, "commit", err); ok {
 			return nil, mapped
 		}
 		// A serialization failure or deadlock at COMMIT (routine under
 		// SERIALIZABLE) is what it is at a statement: Aborted, the
 		// caller restarts the whole transaction. The transaction did not
 		// commit.
-		if mapped, ok := grpcerr.CommitRetryable(ctx, "commit", err); ok {
+		if mapped, ok := grpcerrgen.CommitRetryable(ctx, "commit", err); ok {
 			return nil, mapped
 		}
 		return nil, status.Errorf(codes.Internal, "commit: %v", err)

@@ -23,6 +23,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { Context } from "./context.js";
+import { logger } from "./observability.js";
 
 /** The request metadata key carrying the caller's language. */
 export const LANGUAGE_METADATA_KEY = "w17-language";
@@ -275,11 +276,25 @@ export function registerCatalog(lang: string, body: string | Uint8Array): string
 }
 
 /**
+ * {@link registerCatalog} with the problems logged (as warnings) instead of
+ * returned. Go's `i18n.Register`.
+ */
+export function register(lang: string, body: string | Uint8Array): void {
+  for (const p of registerCatalog(lang, body)) logger.warn(`i18n: ${p}`);
+}
+
+/** What {@link registerDir} registered: the languages, and the problems found. */
+export interface RegisterDirResult {
+  languages: string[];
+  problems: string[];
+}
+
+/**
  * Register every `*.po` under `dir`, at any depth, each under its base file
  * name without `.po` (`i18n/pt_BR.po` → `pt_BR`). Returns the languages
  * registered and the problems found (a tree with no catalog is one).
  */
-export function registerDir(dir: string): { languages: string[]; problems: string[] } {
+export function registerDir(dir: string): RegisterDirResult {
   const languages: string[] = [];
   const problems: string[] = [];
   const walk = (d: string) => {

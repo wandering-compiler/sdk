@@ -1,9 +1,10 @@
-package grpcerr
+package gen
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/wandering-compiler/sdk/go/core/grpcerr/internal/errcore"
 	"testing"
 
 	"google.golang.org/grpc"
@@ -36,7 +37,7 @@ func TestMarkAnswered_OnlyAHandlersUnavailable(t *testing.T) {
 	}{
 		"unavailable":             {unavailable, true},
 		"wrapped unavailable":     {fmt.Errorf("step two: %w", unavailable), true},
-		"replay-safe unavailable": {ReplaySafe(unavailable), false},
+		"replay-safe unavailable": {errcore.ReplaySafe(unavailable), false},
 		"aborted":                 {status.Error(codes.Aborted, "conflict"), false},
 		"plain error":             {errors.New("boom"), false},
 		"nil":                     {nil, false},
@@ -45,16 +46,16 @@ func TestMarkAnswered_OnlyAHandlersUnavailable(t *testing.T) {
 			hs := &headerStream{}
 			ctx := grpc.NewContextWithServerTransportStream(context.Background(), hs)
 			MarkAnswered(ctx, tc.err)
-			if got := len(hs.md.Get(AnsweredHeader)) > 0; got != tc.want {
+			if got := len(hs.md.Get(errcore.AnsweredHeader)) > 0; got != tc.want {
 				t.Fatalf("marked = %v, want %v (headers %v)", got, tc.want, hs.md)
 			}
 		})
 	}
-	st, _ := status.FromError(ReplaySafe(unavailable))
+	st, _ := status.FromError(errcore.ReplaySafe(unavailable))
 	if st.Code() != codes.Unavailable || st.Message() != "upstream down" {
 		t.Fatalf("ReplaySafe changed the status: %v %q", st.Code(), st.Message())
 	}
-	if ReplaySafe(nil) != nil {
+	if errcore.ReplaySafe(nil) != nil {
 		t.Fatal("ReplaySafe(nil) != nil")
 	}
 	// Without a server transport (an in-process call) there is nothing to set.

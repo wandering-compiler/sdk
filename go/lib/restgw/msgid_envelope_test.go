@@ -8,13 +8,13 @@ import (
 
 	"google.golang.org/grpc/codes"
 
-	"github.com/wandering-compiler/sdk/go/core/grpcerr"
+	grpcerrgen "github.com/wandering-compiler/sdk/go/core/grpcerr/gen"
 )
 
 // A backend's detail reaches the JSON envelope with its catalog key and
 // params, so a client re-translates it.
 func TestEnvelopeCarriesMsgidAndParams(t *testing.T) {
-	err := grpcerr.OnPresent(context.Background(), "svc.M", codes.FailedPrecondition, "lock", "PERIOD_LOCKED", "", "The period {period} is locked.", map[string]string{"period": "2026-11"})
+	err := grpcerrgen.OnPresent(context.Background(), "svc.M", codes.FailedPrecondition, "lock", "PERIOD_LOCKED", "", "The period {period} is locked.", map[string]string{"period": "2026-11"})
 	rec := httptest.NewRecorder()
 	WriteGRPCErrorCtx(context.Background(), rec, err)
 	var env struct {

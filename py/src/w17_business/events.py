@@ -70,11 +70,6 @@ from .observability import report_error
 
 __all__ = [
     "Dispatcher",
-    "NatsPublisher",
-    "RedisPublisher",
-    "ServiceBusPublisher",
-    "is_service_bus_dsn",
-    "MemoryPublisher",
     "metadata_from_context",
     "labels_from_context",
     "reserved_metadata_key",
@@ -417,7 +412,7 @@ def _delayed_id() -> str:
     return secrets.token_hex(16)
 
 
-class MemoryPublisher:
+class _MemoryPublisher:
     """Records dispatches in memory (tests, and a tier with no broker). A
     delayed event is recorded in ``delayed`` with its due time (unix ns) and
     never delivered: nothing here would deliver it at its time."""
@@ -488,7 +483,7 @@ class NoMessageSchedulesError(RuntimeError):
     fires — so a delayed emit there is refused (Go's ErrNoMessageSchedules)."""
 
 
-class NatsPublisher:
+class _NatsPublisher:
     """Publishes to NATS JetStream as eventbus.NatsBus.Dispatch does."""
 
     def __init__(self, nc, js, *, publish_timeout: float = DEFAULT_PUBLISH_TIMEOUT,
@@ -503,7 +498,7 @@ class NatsPublisher:
         self._sched_streams: set[str] = set()
 
     @classmethod
-    async def connect(cls, dsn: str, *, connect_wait: float = 30.0, **kw: Any) -> NatsPublisher:
+    async def connect(cls, dsn: str, *, connect_wait: float = 30.0, **kw: Any) -> _NatsPublisher:
         """Connect, retrying an unreachable broker for connect_wait seconds
         (eventbus.DefaultConnectWait: a broker started in the same deploy)."""
         import nats
@@ -656,7 +651,7 @@ class NatsPublisher:
             await self._nc.drain()
 
 
-class RedisPublisher:
+class _RedisPublisher:
     """Appends to Redis Streams as eventbus.RedisBus.Dispatch does."""
 
     def __init__(self, client, *, publish_timeout: float = DEFAULT_PUBLISH_TIMEOUT,
@@ -669,7 +664,7 @@ class RedisPublisher:
         self._clock = clock
 
     @classmethod
-    async def connect(cls, dsn: str, **kw: Any) -> RedisPublisher:
+    async def connect(cls, dsn: str, **kw: Any) -> _RedisPublisher:
         """``redis://`` / ``rediss://``; ``cluster=true`` selects a cluster client
         (lib/redisdsn)."""
         from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
@@ -742,7 +737,7 @@ class RedisPublisher:
         await self._client.aclose()
 
 
-def is_service_bus_dsn(dsn: str) -> bool:
+def _is_service_bus_dsn(dsn: str) -> bool:
     """eventbus.IsServiceBusDSN: whether dsn is an Azure Service Bus
     connection string (``Endpoint=sb://…;SharedAccessKeyName=…;SharedAccessKey=…``)."""
     return dsn.strip().lower().startswith("endpoint=sb://")
@@ -774,7 +769,7 @@ SB_PROP_DOMAIN = DOMAIN_HEADER
 SB_DUPLICATE_WINDOW = 10 * 60.0
 
 
-class ServiceBusPublisher:
+class _ServiceBusPublisher:
     """Publishes to Azure Service Bus as eventbus.ServiceBusBus.Dispatch does:
     the channel is a topic, an event one message (the envelope as the body,
     the topic as the subject and the ``w17-topic`` property, the domain as
@@ -797,12 +792,12 @@ class ServiceBusPublisher:
         self._closed = False
 
     @classmethod
-    async def connect(cls, dsn: str, **kw: Any) -> ServiceBusPublisher:
+    async def connect(cls, dsn: str, **kw: Any) -> _ServiceBusPublisher:
         """Open the clients; neither connects before the first emit."""
         from azure.servicebus.aio import ServiceBusClient
         from azure.servicebus.management import ServiceBusAdministrationClient
 
-        if not is_service_bus_dsn(dsn):
+        if not _is_service_bus_dsn(dsn):
             raise ValueError("DSN is not a Service Bus connection string (Endpoint=sb://…)")
         dsn = dsn.strip()
         try:

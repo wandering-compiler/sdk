@@ -1,4 +1,4 @@
-package grpcerr_test
+package gen_test
 
 import (
 	"context"
@@ -10,7 +10,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/wandering-compiler/sdk/go/core/grpcerr"
+	"github.com/wandering-compiler/sdk/go/core/grpcerr/gen"
 	w17pb "github.com/wandering-compiler/sdk/go/pb/w17"
 )
 
@@ -34,8 +34,8 @@ func errorDetail(t *testing.T, err error) (*status.Status, *w17pb.ErrorDetail) {
 // a form highlights, the sentence with its hole filled — and, for the operator,
 // WHICH op found nothing.
 func TestOnEmpty_AMissingRowIsTheAuthorsRefusal(t *testing.T) {
-	err := grpcerr.OnEmpty(context.Background(), "AuthMutation.UpdateOrgMembership",
-		fmt.Errorf("scan: %w", sql.ErrNoRows), nil, grpcerr.DialectPostgres,
+	err := gen.OnEmpty(context.Background(), "AuthMutation.UpdateOrgMembership",
+		fmt.Errorf("scan: %w", sql.ErrNoRows), nil, gen.DialectPostgres,
 		codes.InvalidArgument, "r", "UNKNOWN_ROLE", "role",
 		"There is no organization role named {role}.", map[string]string{"role": "admni"})
 
@@ -57,7 +57,7 @@ func TestOnEmpty_AMissingRowIsTheAuthorsRefusal(t *testing.T) {
 // Every other error keeps the classification Wrap gives it. A refusal written
 // for "no such row" must not relabel a cancelled request as a typo.
 func TestOnEmpty_AnyOtherErrorIsWrapsAnswer(t *testing.T) {
-	err := grpcerr.OnEmpty(context.Background(), "M", context.Canceled, nil, grpcerr.DialectPostgres,
+	err := gen.OnEmpty(context.Background(), "M", context.Canceled, nil, gen.DialectPostgres,
 		codes.InvalidArgument, "r", "UNKNOWN_ROLE", "role", "There is no organization role named {role}.", nil)
 
 	st, detail := errorDetail(t, err)
@@ -72,7 +72,7 @@ func TestOnEmpty_AnyOtherErrorIsWrapsAnswer(t *testing.T) {
 // A row an op guards against is answered with the author's refusal, with the
 // same four parts OnEmpty carries, and the operator's copy names the op.
 func TestOnPresent_AFoundRowIsTheAuthorsRefusal(t *testing.T) {
-	err := grpcerr.OnPresent(context.Background(), "ExpenseMutation.CreateExpense",
+	err := gen.OnPresent(context.Background(), "ExpenseMutation.CreateExpense",
 		codes.FailedPrecondition, "locked", "PERIOD_LOCKED", "month",
 		"The period {month} is closed.", map[string]string{"month": "2026-09"})
 

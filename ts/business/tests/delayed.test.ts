@@ -15,7 +15,7 @@ import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Context } from "../src/context.ts";
 import { type AnyMessage, Pool } from "../src/descriptors.ts";
-import { Status, StatusError } from "../src/errors.ts";
+import { Code, StatusError } from "../src/errors.ts";
 import * as events from "../src/events.ts";
 import { type Delivery, type Emit, ManifestError, fromObject, parseJSON } from "../src/manifest.ts";
 import { Registry } from "../src/server.ts";
@@ -359,31 +359,31 @@ class Notes {
     return msg("Note")({ id: 7n, text: r.text });
   }
   async CreateNotes(): Promise<AnyMessage> {
-    throw new StatusError(Status.UNIMPLEMENTED, "not here");
+    throw new StatusError(Code.UNIMPLEMENTED, "not here");
   }
   async ListNotes(): Promise<AnyMessage> {
-    throw new StatusError(Status.UNIMPLEMENTED, "not here");
+    throw new StatusError(Code.UNIMPLEMENTED, "not here");
   }
   async Inspect(): Promise<AnyMessage> {
-    throw new StatusError(Status.UNIMPLEMENTED, "not here");
+    throw new StatusError(Code.UNIMPLEMENTED, "not here");
   }
   async Refuse(): Promise<AnyMessage> {
-    throw new StatusError(Status.UNIMPLEMENTED, "not here");
+    throw new StatusError(Code.UNIMPLEMENTED, "not here");
   }
   async Sleep(): Promise<AnyMessage> {
-    throw new StatusError(Status.UNIMPLEMENTED, "not here");
+    throw new StatusError(Code.UNIMPLEMENTED, "not here");
   }
   async TxErrors(): Promise<AnyMessage> {
-    throw new StatusError(Status.UNIMPLEMENTED, "not here");
+    throw new StatusError(Code.UNIMPLEMENTED, "not here");
   }
   async Whoami(): Promise<AnyMessage> {
-    throw new StatusError(Status.UNIMPLEMENTED, "not here");
+    throw new StatusError(Code.UNIMPLEMENTED, "not here");
   }
   async Echo(): Promise<AnyMessage> {
-    throw new StatusError(Status.UNIMPLEMENTED, "not here");
+    throw new StatusError(Code.UNIMPLEMENTED, "not here");
   }
   async AttachFile(): Promise<AnyMessage> {
-    throw new StatusError(Status.UNIMPLEMENTED, "not here");
+    throw new StatusError(Code.UNIMPLEMENTED, "not here");
   }
 }
 

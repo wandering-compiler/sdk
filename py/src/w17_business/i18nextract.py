@@ -3,12 +3,13 @@
 ``python -m w17_business extract --root DIR [PATH…]`` reads the ``.py`` files
 under each PATH (default: ``--root``), finds the msgid of every
 
-- ``for_user(code, detail_code, MSGID, …)`` / ``message=``,
-- ``for_user_with(code, detail_code, MSGID, params, …)`` / ``msgid=``,
+- ``user_error(code, detail_code, MSGID, …)`` / ``msgid=``,
+- ``for_user(code, detail_code, MSGID, …)`` / ``message=`` (deprecated),
+- ``for_user_with(code, detail_code, MSGID, params, …)`` / ``msgid=`` (deprecated),
 - ``t(ctx, MSGID, …)`` / ``msgid=``,
 
 called through any import of ``w17_business`` (``from w17_business import
-for_user``, ``import w17_business as w`` → ``w.for_user``, ``from w17_business
+for_user``, ``import w17_business as w`` → ``w.user_error``, ``from w17_business
 import errors as werr`` → ``werr.for_user``, ``from w17_business.errors import
 for_user as fu``), and prints the ``w17-i18n-extract/1`` catalog — the shape
 every language's extractor writes, byte for byte — on stdout.
@@ -16,7 +17,7 @@ every language's extractor writes, byte for byte — on stdout.
 A msgid is read when it is a constant: string literals, their implicit or
 ``+`` concatenation, parentheses, and the name of a module-level string
 constant of any ``.py`` file in the same directory (``from .messages import
-BUSY``). Any other msgid of ``for_user`` / ``for_user_with`` is warned about on
+BUSY``). Any other msgid of ``user_error`` / ``for_user`` / ``for_user_with`` is warned about on
 stderr as ``path:line: …`` (no catalog can carry it; a value belongs in a
 ``{placeholder}``); ``t`` is never warned about, as a helper translating what it
 is handed is ordinary. Test files (``test_*.py``, ``*_test.py``) and files that
@@ -39,6 +40,7 @@ _PACKAGE = "w17_business"
 
 # name → (positional index, keyword, warn on a non-constant)
 _SPECS: dict[str, tuple[int, str, bool]] = {
+    "user_error": (2, "msgid", True),
     "for_user": (2, "message", True),
     "for_user_with": (2, "msgid", True),
     "t": (1, "msgid", False),
@@ -180,7 +182,7 @@ def harvest(files: list[tuple[str, str | bytes]]) -> Result:
                     warnings.append(
                         f"{path}:{arg.lineno}: the sentence passed to {name} is not a constant, so no translation "
                         "catalog can carry it — pass the sentence as a string literal or a module-level constant "
-                        "(for_user_with carries a value in a {placeholder})")
+                        "(a value goes in a {placeholder}, filled from params)")
                 continue
             if not msgid.strip():
                 continue

@@ -387,7 +387,7 @@ func Register(ctx context.Context, reg grpc.ServiceRegistrar, cfg *Config, looku
 		if svc == nil {
 			return nil, fmt.Errorf("companion: egress client %s was not resolved — build the Config with Load", e.Client)
 		}
-		if err := egress.RegisterFromEnv(reg, svc, e.DSNEnv, lookup); err != nil {
+		if err := egress.RegisterFromEnv(reg, svc, e.Client, e.DSNEnv, lookup); err != nil {
 			return nil, fmt.Errorf("companion: egress client %s: %w", e.Client, err)
 		}
 	}

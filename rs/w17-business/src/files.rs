@@ -58,6 +58,7 @@ pub fn is_not_found(st: &Status) -> bool {
 
 /// What a file call failed with.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum Error {
     /// The companion's status (a refusal, `FILE_NOT_FOUND`, a transport
     /// failure), unchanged.
@@ -113,6 +114,7 @@ impl From<Status> for Error {
 
 /// What [`FileStore::put`] stores: bytes, or a stream of byte chunks (any
 /// sizes: they are re-chunked to 64 KiB).
+#[non_exhaustive]
 pub enum Body {
     Bytes(Bytes),
     Stream(BoxStream<'static, Result<Bytes, BoxError>>),
@@ -151,6 +153,7 @@ impl From<&'static [u8]> for Body {
 
 /// A stored object's size and modification time (Go's `kvfs.Info`).
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct FileInfo {
     pub size: u64,
     pub mod_time: SystemTime,

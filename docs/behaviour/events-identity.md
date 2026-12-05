@@ -24,7 +24,7 @@ eventbus's live fan-out consumer. Packages: `go/lib/eventbus`, `go/lib/restgw`
 | I11 | Principal, gateway side | `go/lib/principal/gateway.go` — `SanitizeGatewayMD`, `WithGatewayMD`; `go/lib/principal/reserved.go` — `IsGatewayOwnedKey` |
 | I12 | Principal relay | `go/lib/principal/principal.go` — `ForwardToOutgoing` |
 | I13 | Permission lock and checks | `go/lib/acllock/allocator.go` — `Allocate`; `go/lib/acllock/bits.go` — `HasPermission`, `HasAnyPermission`, `HasAllPermissions`, `HasAllPermissionsStrict`, `GrantAll`, `IDByString` |
-| I14 | Message catalogs and translation | `go/lib/i18n/i18n.go` — `Register`, `RegisterCatalog`, `RegisterFS`, `SetDefaultLanguage`, `T`, `LocaleFromContext`; `go/lib/i18n/pocheck.go` — `ValidatePO` |
+| I14 | Message catalogs and translation | `go/lib/i18n/i18n.go` — `Register`, `RegisterCatalog`, `RegisterDir`, `SetDefaultLanguage`, `T`, `LocaleFromContext`; `go/lib/i18n/pocheck.go` — `ValidatePO` |
 | I15 | Number and date formatting | `go/lib/i18n/formats.go`, `formatnum.go`, `formatdate.go`, `formatlocale.go` — `FormatLocaleFromContext` |
 | I16 | Catalog tooling | `go/lib/i18n/extract.go`, `harvest.go` — `MarshalPO`, `MergePO`, `HarvestEnumLabels` |
 | I17 | Shared value validators | `go/lib/typere/typere.go` — `UUID`, `Slug`, `URL`, `MAC`, `ValidEmail`, `FitsDecimal` |
@@ -633,7 +633,7 @@ check helpers. `IDByString` accepts the enum value name or the cascade code.
 
 ## I14. Message catalogs and translation
 
-**Code.** `go/lib/i18n/i18n.go` — `Register`, `RegisterFS`, `SetDefaultLanguage`, `Reset`, `T`, `LocaleFromContext`, `negotiateCatalog`
+**Code.** `go/lib/i18n/i18n.go` — `Register`, `RegisterDir` (`RegisterFS` deprecated), `SetDefaultLanguage`, `Reset`, `T`, `LocaleFromContext`, `negotiateCatalog`
 
 **Purpose.** gettext catalogs registered from embedded `.po` files; `T(ctx, msgid,
 params)` translates for the request's locale and substitutes `{name}` placeholders.
@@ -644,7 +644,7 @@ params)` translates for the request's locale and substitutes `{name}` placeholde
 |---|---|---|
 | `RegisterCatalog(lang, po) error` | — | empty `lang` → no-op; returns syntax problems (with line numbers) and conflicting translations; a malformed `.po` is still registered best-effort |
 | `Register(lang, po)` | — | as `RegisterCatalog`, but logs the problems instead of returning them (`TestRegisterAndSetDefaultLanguage_LogTheirProblems`) |
-| `RegisterFS(fs)` | — | language = file base name; returns the problems joined per file path, and `ErrNoCatalogs` for a tree with no `.po` file |
+| `RegisterDir(fs)` | — | language = file base name; returns `RegisterDirResult{Languages, Problems}`: each problem prefixed with its file path, a read error included (it no longer stops the walk), and `ErrNoCatalogs` for a tree with no `.po` file — the shape of every SDK's `register_dir`. `RegisterFS` (deprecated until 0.4) keeps the old joined error |
 | Same language registered twice | — | the catalogs are merged; a conflicting translation keeps the first one and is reported |
 | `SetDefaultLanguage` | `en` | empty ignored; a second, different value (case and `_`/`-` aside) is logged and takes effect (`TestRegisterAndSetDefaultLanguage_LogTheirProblems`) |
 | Catalog tag | — | matched regardless of case and `_`/`-` spelling, for catalogs and for the default language (`pt_BR.po` serves `pt-BR`); a catalog under a non-canonical tag (`iw`) is registered under its canonical tag (`he`) as well |
@@ -667,7 +667,7 @@ untranslated. Substitution is one left-to-right pass over the translated text.
 | I14.5 | A msgid missing from the requested catalog, present with an empty `msgstr`, or marked `#, fuzzy`, MUST fall back to the default-language catalog, then to the msgid (per message, not per catalog). | `TestT_FallbackIsPerMessage`, `TestT_EmptyMsgstrFallsThrough`, `TestFuzzyEntryIsNotServed` |
 | I14.6 | Substitution MUST be deterministic and MUST NOT expand placeholder tokens inside parameter values. | `TestSubstitute_DeterministicSinglePass`, `TestSubstitute_BraceEdges` |
 | I14.7 | Catalog names MUST be matched regardless of `_`/`-` spelling and case (`pt_BR.po` serves `pt-BR`), and a catalog under a deprecated tag MUST serve the canonical one (`iw.po` serves `he` and `iw-IL`). | `TestCatalogTag_UnderscoreAndCaseInsensitive`, `TestRegisterCatalog_ServesTheCanonicalTag` |
-| I14.8 | A malformed catalog, an entry marked `#, fuzzy` (the header excepted), an entry with a `msgctxt` or plural forms (neither is served), an indexed `msgstr[N]` outside a plural entry, and a catalog tree without any `.po` file, MUST be reported at registration: `ValidatePO` and `RegisterCatalog` return the problems with line numbers, `RegisterFS` joins them per file path and adds `ErrNoCatalogs`. | `TestValidatePO`, `TestValidatePO_ReportsFuzzyEntries`, `TestRegisterFS_ReportsMalformedCatalog`, `TestRegisterFS_NoCatalogIsReported` |
+| I14.8 | A malformed catalog, an entry marked `#, fuzzy` (the header excepted), an entry with a `msgctxt` or plural forms (neither is served), an indexed `msgstr[N]` outside a plural entry, and a catalog tree without any `.po` file, MUST be reported at registration: `ValidatePO` and `RegisterCatalog` return the problems with line numbers, `RegisterDir` lists them per file path and adds `ErrNoCatalogs` (`RegisterFS` joins them). | `TestValidatePO`, `TestValidatePO_ReportsFuzzyEntries`, `TestRegisterFS_ReportsMalformedCatalog`, `TestRegisterFS_NoCatalogIsReported`, `TestRegisterDir_LanguagesAndEveryProblem`, `TestRegisterDir_NoCatalogIsAProblem` |
 | I14.9 | Registering a language twice MUST merge the catalogs; a conflicting translation MUST keep the first one and be reported. | `TestRegisterCatalog_MergesAndReportsConflicts` |
 | I14.10 | A language value MUST NOT be parsed past its first 512 bytes: a megabyte Accept-Language does not make every `T` parse a megabyte. | `TestNegotiation_BoundsTheValueItParses` |
 

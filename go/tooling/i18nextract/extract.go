@@ -6,8 +6,7 @@
 // the proto, the runtime vocabulary, plugin manifests. A handler's sentence is
 // none of those: it is a string literal in the project's own Go:
 //
-//	return grpcerr.ForUser(ctx, codes.FailedPrecondition, "BillingService.Charge",
-//	    "subscription is not active", "SUBSCRIPTION_INACTIVE",
+//	return grpcerr.User(ctx, codes.FailedPrecondition, "SUBSCRIPTION_INACTIVE",
 //	    "This subscription is not active.")
 //
 // The extraction runs where the code is, on the developer's machine. What
@@ -43,7 +42,7 @@ type Result struct {
 
 	// Warnings name each call whose msgid is not a constant this harvest can
 	// evaluate, as `path:line: …`. Such a sentence can reach no catalog, and
-	// a per-value msgid is exactly the mistake ForUserWith exists to prevent.
+	// a per-value msgid is exactly the mistake grpcerr.WithParams exists to prevent.
 	Warnings []string
 
 	// Messages are the same sentences with where each was found, sorted by
@@ -91,6 +90,7 @@ var msgidArg = map[string]map[string]struct {
 	warn  bool
 }{
 	grpcerrImport: {
+		"User":        {3, true},
 		"ForUser":     {5, true},
 		"ForUserWith": {5, true},
 		"OnPresent":   {6, true},
@@ -185,7 +185,7 @@ func Harvest(files []File) Result {
 					pos := fset.Position(arg.Pos())
 					warnings = append(warnings, fmt.Sprintf(
 						"%s:%d: the sentence passed to %s.%s is not a constant, so no translation catalog can carry it — "+
-							"pass the sentence as a string literal or a const (grpcerr.ForUserWith carries a value in a {placeholder})",
+							"pass the sentence as a string literal or a const (grpcerr.WithParams carries a value in a {placeholder})",
 						p.path, pos.Line, pkg.Name, sel.Sel.Name))
 				}
 				return true

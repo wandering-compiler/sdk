@@ -37,7 +37,7 @@ func register(t *testing.T, s protoreflect.ServiceDescriptor, dsn string) (*inpr
 		t.Fatal(err)
 	}
 	conn := inprocgrpc.New()
-	return conn, Register(conn, s, d)
+	return conn, Register(conn, s, "", d)
 }
 
 // A per-call credential is what the call brought, sent as the DSN's scheme

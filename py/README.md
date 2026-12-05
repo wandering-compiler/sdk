@@ -21,7 +21,7 @@ The manifest's `register.module` (`<package>.w17`) defines one function, and
 your handler classes name their methods **exactly** as the RPCs:
 
 ```python
-from w17_business import distx, for_user, on_commit, paging, principal, Status
+from w17_business import Code, distx, on_commit, paging, principal, user_error
 
 class CheckoutService:
     def __init__(self, cfg, registry, clients):
@@ -36,7 +36,7 @@ class CheckoutService:
             order = await self.orders.CreateOrder(tx_ctx, self.M("shop.core.CreateOrderReq")(user_id=uid))
             await on_commit(tx_ctx, lambda: send_mail(order))   # never for a rollback
             return self.M("shop.core.PlaceOrderResp")(order_id=order.id)
-        return await distx.run(ctx, self.tx, distx.begin_request("shop-postgres"), work)  # the connection, by its lock name
+        return await distx.run(ctx, self.tx, distx.begin_request(connection_name="shop-postgres"), work)  # the connection, by its lock name
 
 def register_business(cfg, registry, clients):
     registry.register("shop.core.CheckoutService", CheckoutService(cfg, registry, clients))
@@ -125,14 +125,20 @@ A refusal's sentence is a **msgid**: the English source text, with
 the way a Go handler's is:
 
 ```python
-from w17_business import Status, for_user, for_user_with, t
+from w17_business import Code, t, user_error
 
-raise for_user(Status.FAILED_PRECONDITION, "SUBSCRIPTION_INACTIVE",
-               "This subscription is not active.")
-raise for_user_with(Status.FAILED_PRECONDITION, "PERIOD_LOCKED",
-                    "Period {period} is already locked.", {"period": plan.period})
+raise user_error(Code.FAILED_PRECONDITION, "SUBSCRIPTION_INACTIVE",
+                 "This subscription is not active.")
+raise user_error(Code.FAILED_PRECONDITION, "PERIOD_LOCKED",
+                 "Period {period} is already locked.", params={"period": plan.period},
+                 field="period", dev=f"period {plan.period} locked by close {close_id}")
 label = t(ctx, "Monthly plan")
 ```
+
+`user_error(code, detail_code, msgid, *, params=None, field="", dev=None)` is
+the one shape every w17 SDK has (Go `grpcerr.User`, TypeScript `userError`,
+Rust `user_error`): `dev`, the operator's copy, defaults to the msgid with its
+params filled in; the runtime prefixes it with the method being served.
 
 - The language is the request's `w17-language` metadata (its last non-empty
   value), which the gateway fills from `Accept-Language`: an exact tag, else
@@ -144,12 +150,13 @@ label = t(ctx, "Monthly plan")
   The status message (`dev`, the operator's copy) is never translated.
 - Catalogs are gettext `.po` files, one per language (`cs.po`; `pt_BR.po`
   serves `pt-BR`): the runtime loads every `*.po` under `<PREFIX>_I18N_DIR` at
-  boot. Without it every sentence renders as its msgid. Fuzzy, obsolete and
-  empty entries are not served; a catalog's problems are logged, not fatal.
+  boot (`i18n.register_dir(path)` → `RegisterDirResult(languages, problems)`).
+  Without it every sentence renders as its msgid. Fuzzy, obsolete and empty
+  entries are not served; a catalog's problems are logged, not fatal.
 - `python -m w17_business extract --root . handlers/` prints the sentences the
   code raises as a `w17-i18n-extract/1` catalog (the shape every w17 SDK's
   extractor writes, locations relative to `--root`) and warns on stderr about
-  each `for_user` / `for_user_with` whose sentence is not a constant: a string
+  each `user_error` (or deprecated `for_user` / `for_user_with`) whose sentence is not a constant: a string
   literal, a concatenation of them, or a module-level string constant of the
   same directory. It runs locally and reads the code with `ast` only.
 
@@ -157,20 +164,30 @@ label = t(ctx, "Monthly plan")
 
 | | |
 |---|---|
-| `Context`, `Metadata`, `background()` | the immutable request context |
-| `principal.user_id / envelope / scope / label / device_id / data_scope` | the verified caller, fail-closed (`NoPrincipalError`) |
+| `Context`, `Metadata`, `background()` | the immutable request context; `ctx.is_done()`, `ctx.err()` → `CtxError.CANCELED` / `DEADLINE_EXCEEDED` (equal to Go's spellings) or `None` |
+| `principal.user_id / envelope / scope / label / device_id / data_scope` | the verified caller, fail-closed (`NoPrincipalError`); without a `dst` the envelope is read through every realm's `AuthResp` (`principal.set_auth_resp_types`, set at boot) |
 | `principal.forward_to_outgoing(ctx)`, `principal.act_as(ctx, user, scopes)` | the relay (every storage call applies it) and acting as someone |
 | `paging.forward(ctx)` | the incoming page, onto the calls you pass it to only; the page position the call answers with (`x-w17-paging-next` / `-prev` / `-total`) comes back as your method's response headers, so the gateway builds the next and previous cursor without your code knowing the sort |
-| `distx.run(ctx, client, req, fn)`, `distx.begin(ctx, client, req)` → `TxHandle.commit/rollback` | transactions; nested ones join |
+| `distx.run(ctx, client, req, fn)`, `distx.begin(ctx, client, req)` → `TxHandle.commit/rollback`; `distx.begin_request(connection_name=, tx_timeout_ms=, isolation=)` | transactions; nested ones join |
 | `distx.RollbackOnlyError`, `NestedMismatchError`, `HandleFinishedError`, `CommitOutcomeUnknownError` | Go's four transaction errors |
-| `on_commit(ctx, fn)` | run after the root commit, never on rollback, at once outside a transaction |
-| `for_user(code, detail_code, message, field="", dev=None)`, `for_user_with(code, detail_code, msgid, params, field="", dev=None)` | a status with a `w17.ErrorDetail`, its sentence translated for the caller (below) |
+| `on_commit(ctx, fn)` → `Outcome` | run after the root commit, never on rollback, at once outside a transaction |
+| `user_error(code, detail_code, msgid, *, params, field, dev)`, `organization_required(dev=None)`, `Code` | a status with a `w17.ErrorDetail`, its sentence translated for the caller (above) |
 | `t(ctx, msgid, params=None)` | a sentence in the caller's language |
 | `Config.str / int / bool / secret` | the manifest's keys; `Secret` prints `***` |
 | `Clients.service(name)`, `Clients.distributed_transaction()` | storage clients (retry on UNAVAILABLE, keepalive, internal TLS) |
 | `Clients.egress(name)`, `Clients.store(connection)` → `FileStore.put / open / read / stat / delete` | the companion's egress clients and file stores (above) |
-| `egress.error_info(err)` → `ErrorInfo(domain, reason, metadata)` or `None`, `files.is_not_found(err)` | reading a companion error |
+| `egress.error_info(err)` → `ErrorInfo(domain, reason, metadata)` or `None`, `egress.upstream_status(err)` → the upstream's HTTP status or `None`, `files.is_not_found(err)` | reading a companion error |
 | `Registry.register / self / register_shutdown`, `Registry.pool.message(name)` | serving, composing, drain hooks, message classes |
+
+Deprecated in 0.3, removed in 0.4 (each warns with `DeprecationWarning`
+naming its replacement): `for_user` / `for_user_with` → `user_error`;
+`Status` → `Code`; `Context.done()` → `is_done()`; `i18n.load_dir` →
+`register_dir`; `principal.set_auth_resp_type` → `set_auth_resp_types`;
+`principal.ErrNoPrincipal` → `NoPrincipalError`; positional
+`distx.begin_request(...)` → keywords; the attribute form `clients.OrderQuery`
+→ `clients.service("OrderQuery")`. Internal since 0.3 (no alias): the
+`txscope` module (its `Outcome` is `distx.Outcome`), the event publishers,
+`distx`'s timing constants, `i18n.parse_po`, `paging.relay_position`.
 
 Environment read by the runtime itself, as the Go runtime reads it:
 `W17_INTERNAL_TLS` (`_CERT`, `_KEY`, `_CA`, `_CLIENT_CA`), `W17_SENTRY_DSN`,

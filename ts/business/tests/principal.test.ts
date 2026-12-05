@@ -2,14 +2,34 @@ import { describe, expect, it, afterEach } from "vitest";
 import { Context, Metadata } from "../src/context.ts";
 import * as paging from "../src/paging.ts";
 import * as principal from "../src/principal.ts";
+import { create, createFileRegistry, type DescMessage } from "@bufbuild/protobuf";
+import { FileDescriptorProtoSchema } from "@bufbuild/protobuf/wkt";
+import { BinaryWriter, WireType } from "@bufbuild/protobuf/wire";
 import { msg } from "./helpers.ts";
+
+/** A realm's AuthResp whose user_id is field `n`. */
+function realm(pkg: string, n: number): DescMessage {
+  const file = create(FileDescriptorProtoSchema, {
+    name: `${pkg}.proto`,
+    package: pkg,
+    syntax: "proto3",
+    messageType: [{ name: "AuthResp", field: [{ name: "user_id", jsonName: "userId", number: n, type: 9, label: 1 }] }],
+  });
+  return createFileRegistry(file, () => undefined).getMessage(`${pkg}.AuthResp`)!;
+}
+
+function rawEnvelope(fields: [number, string][]): string {
+  const w = new BinaryWriter();
+  for (const [n, v] of fields) w.tag(n, WireType.LengthDelimited).string(v);
+  return Buffer.from(w.finish()).toString("base64");
+}
 
 function envelope(uid = "u-1", kw: Record<string, unknown> = {}): string {
   const AuthResp = msg("AuthResp");
   return Buffer.from(AuthResp.toBinary(AuthResp({ userId: uid, ...kw }))).toString("base64");
 }
 
-afterEach(() => principal.setAuthRespType(undefined));
+afterEach(() => principal.setAuthRespTypes([]));
 
 // --- forwardToOutgoing: the exact key set, replace semantics ---------------
 
@@ -100,11 +120,29 @@ describe("forwardToOutgoing", () => {
 
 describe("readers", () => {
   it("userId: the fast path, then the envelope", () => {
-    principal.setAuthRespType(msg("AuthResp"));
+    principal.setAuthRespTypes([msg("AuthResp")]);
     expect(principal.userId(new Context({ incoming: { "x-w17-scope-user_id": "fast" } }))).toBe("fast");
     expect(principal.userId(new Context({ incoming: { "x-w17-user": envelope("env") } }))).toBe("env");
-    principal.setAuthRespType(undefined);
+    principal.setAuthRespTypes([]);
     expect(principal.userId(new Context({ incoming: { "x-w17-user": envelope("x") } }), msg("AuthResp"))).toBe("x");
+  });
+
+  it("userId reads through every realm's AuthResp and refuses ids that disagree", () => {
+    principal.setAuthRespTypes([realm("one", 1), realm("two", 2)]);
+    const at = (raw: string) => new Context({ incoming: { "x-w17-user": raw } });
+    expect(principal.userId(at(rawEnvelope([[1, "a"]])))).toBe("a");
+    expect(principal.userId(at(rawEnvelope([[2, "b"]])))).toBe("b");
+    expect(principal.userId(at(rawEnvelope([[1, "a"], [2, "a"]])))).toBe("a");
+    expect(() => principal.userId(at(rawEnvelope([[1, "a"], [2, "b"]])))).toThrow(/different user ids/);
+    // several types: envelope needs the one to decode into
+    expect(() => principal.envelope(at(rawEnvelope([[1, "a"]])))).toThrow(principal.NoPrincipalError);
+  });
+
+  it("setAuthRespType (deprecated) sets the one type", () => {
+    principal.setAuthRespType(msg("AuthResp"));
+    expect(principal.userId(new Context({ incoming: { "x-w17-user": envelope("env") } }))).toBe("env");
+    principal.setAuthRespType(undefined);
+    expect(() => principal.userId(new Context({ incoming: { "x-w17-user": envelope("env") } }))).toThrow(/no AuthResp type/);
   });
 
   it.each([
@@ -113,12 +151,12 @@ describe("readers", () => {
     [{ "x-w17-user": "!!not base64!!" }],
     [{ "x-w17-user": Buffer.from([0xff, 0xff, 0xff]).toString("base64") }],
   ])("userId fails closed (%j)", (incoming) => {
-    principal.setAuthRespType(msg("AuthResp"));
+    principal.setAuthRespTypes([msg("AuthResp")]);
     expect(() => principal.userId(new Context({ incoming }))).toThrow(principal.NoPrincipalError);
   });
 
   it("an empty user id is no principal", () => {
-    principal.setAuthRespType(msg("AuthResp"));
+    principal.setAuthRespTypes([msg("AuthResp")]);
     expect(() => principal.userId(new Context({ incoming: { "x-w17-user": envelope("") } }))).toThrow(principal.NoPrincipalError);
   });
 
@@ -233,7 +271,7 @@ describe("context", () => {
   it("deadline, cancel and withoutCancel", async () => {
     const parent = new Context().withCancel();
     const child = parent.withTimeout(50);
-    expect(child.done()).toBe(false);
+    expect(child.isDone()).toBe(false);
     const fired: string[] = [];
     child.onDone(() => fired.push(child.err()!));
     await new Promise((r) => setTimeout(r, 80));
@@ -243,7 +281,7 @@ describe("context", () => {
     parent.cancel();
     expect(c2.err()).toBe("context canceled");
     const free = c2.withoutCancel();
-    expect([free.done(), free.deadline]).toEqual([false, undefined]);
+    expect([free.isDone(), free.deadline]).toEqual([false, undefined]);
     expect(child.withTimeout(10_000).deadline).toBe(child.deadline); // the earlier deadline wins
   });
 

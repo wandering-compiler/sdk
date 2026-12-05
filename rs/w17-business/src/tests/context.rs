@@ -6,7 +6,7 @@ use prost_reflect::{DescriptorPool, DynamicMessage, Value};
 
 use crate::{
     ctx::{Ctx, CtxError, ctx},
-    errors::{error_detail, error_info, finish_for_user, for_user, for_user_dev, short_method},
+    errors::{error_detail, error_info, finish_for_user, short_method, user_error},
     metadata::Metadata,
     paging, principal,
 };
@@ -133,8 +133,11 @@ fn a_request_carries_its_context() {
 #[test]
 fn principal_readers_fail_closed() {
     let _g = AUTH_RESP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    principal::set_auth_resp_type(
-        conformance_pool().get_message_by_name("conformance.v1.AuthResp"),
+    principal::set_auth_resp_types(
+        conformance_pool()
+            .get_message_by_name("conformance.v1.AuthResp")
+            .into_iter()
+            .collect(),
     );
     let c = with_incoming(&[
         ("x-w17-user", &envelope("u-1")),
@@ -211,7 +214,11 @@ fn the_relay_replaces_the_outgoing_principal() {
 fn act_as_stamps_the_outgoing_side_only() {
     let _g = AUTH_RESP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let pool = conformance_pool();
-    principal::set_auth_resp_type(pool.get_message_by_name("conformance.v1.AuthResp"));
+    principal::set_auth_resp_types(
+        pool.get_message_by_name("conformance.v1.AuthResp")
+            .into_iter()
+            .collect(),
+    );
     let mut user =
         DynamicMessage::new(pool.get_message_by_name("conformance.v1.AuthResp").unwrap());
     user.set_field_by_name("user_id", Value::String("svc".into()));
@@ -299,6 +306,7 @@ fn act_as_and_user_id_with_two_realms() {
         base64::engine::general_purpose::STANDARD.encode(prost::Message::encode_to_vec(&both));
     assert!(principal::user_id(&with_incoming(&[("x-w17-user", &raw)])).is_err());
     assert!(principal::act_as(&Ctx::background(), &both, &[]).is_err());
+    #[allow(deprecated)]
     principal::set_auth_resp_type(None);
 }
 
@@ -321,14 +329,11 @@ fn paging_is_forwarded_as_one_set() {
 }
 
 #[test]
-fn for_user_carries_the_detail_and_takes_the_method_prefix() {
-    let st = for_user_dev(
-        tonic::Code::FailedPrecondition,
-        "NOTE_LOCKED",
-        "Locked.",
-        "text",
-        "note 7 is locked",
-    );
+fn user_error_carries_the_detail_and_takes_the_method_prefix() {
+    let st = user_error(tonic::Code::FailedPrecondition, "NOTE_LOCKED", "Locked.")
+        .field("text")
+        .dev("note 7 is locked")
+        .into_status();
     let d = error_detail(&st).unwrap();
     assert_eq!(
         (d.code.as_str(), d.message.as_str(), d.field.as_str()),
@@ -340,9 +345,14 @@ fn for_user_carries_the_detail_and_takes_the_method_prefix() {
     assert_eq!(error_detail(&out).unwrap().code, "NOTE_LOCKED");
     assert!(
         finish_for_user(&tonic::Status::internal("x"), "/a.S/M", "en").is_none(),
-        "only a for_user status"
+        "only a user_error status"
     );
-    assert_eq!(for_user(tonic::Code::NotFound, "C", "m", "").message(), "m");
+    assert_eq!(
+        user_error(tonic::Code::NotFound, "C", "m")
+            .into_status()
+            .message(),
+        "m"
+    );
     assert_eq!(short_method("/pkg.sub.Svc/Method"), "Svc.Method");
     assert!(error_info(&st).is_none());
 }
@@ -371,4 +381,9 @@ fn error_info_is_read_from_the_details() {
         ("echo", "UPSTREAM_HTTP_404")
     );
     assert_eq!(got.metadata["http_status"], "404");
+    assert_eq!(crate::egress::upstream_status(&st), Some(404));
+    assert_eq!(
+        crate::egress::upstream_status(&tonic::Status::not_found("x")),
+        None
+    );
 }

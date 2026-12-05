@@ -4,7 +4,7 @@ import { Context, Metadata } from "../src/context.ts";
 import { type AnyMessage, getDefaultPool } from "../src/descriptors.ts";
 import * as distx from "../src/distx.ts";
 import { BinaryWriter, WireType } from "@bufbuild/protobuf/wire";
-import { Status, StatusError, encodeRpcStatus } from "../src/errors.ts";
+import { Code, StatusError, encodeRpcStatus } from "../src/errors.ts";
 import * as txscope from "../src/txscope.ts";
 import { settled, sleep } from "./helpers.ts";
 
@@ -34,7 +34,7 @@ class ScriptedTx implements distx.TxClient {
   }
 
   #check(ctx: Context): void {
-    if (ctx.done()) throw new StatusError(Status.CANCELLED, ctx.err()!);
+    if (ctx.isDone()) throw new StatusError(Code.CANCELLED, ctx.err()!);
   }
 
   async begin(ctx: Context, _req: Message): Promise<{ reply: AnyMessage; header: Metadata }> {
@@ -86,7 +86,7 @@ describe("distx.run", () => {
   it("commits and returns the result", async () => {
     const tx = new ScriptedTx();
     let seen: readonly string[] = [];
-    const r = await distx.run(new Context(), tx, distx.beginRequest("main"), (ctx) => {
+    const r = await distx.run(new Context(), tx, distx.beginRequest({ connectionName: "main" }), (ctx) => {
       seen = ctx.outgoing.getAll(distx.TX_ID_HEADER);
       return 42;
     });
@@ -102,7 +102,7 @@ describe("distx.run", () => {
   });
 
   it("names a failed rollback on the function's error", async () => {
-    const tx = new ScriptedTx({ rollbackErr: new StatusError(Status.INTERNAL, "db gone") });
+    const tx = new ScriptedTx({ rollbackErr: new StatusError(Code.INTERNAL, "db gone") });
     const e = await caught(distx.run(new Context(), tx, null, () => Promise.reject(new Error("boom"))));
     expect((e as Error).message).toBe("boom");
     expect(notes(e).some((n) => n.includes("rollback also failed"))).toBe(true);
@@ -130,7 +130,7 @@ describe("distx.run", () => {
   it("a done context names a failed rollback", async () => {
     // Go's Run appends "(rollback also failed: ...)": a transaction may be
     // left open until the server times it out, and the refusal must say so.
-    const tx = new ScriptedTx({ rollbackErr: new StatusError(Status.UNAVAILABLE, "storage unreachable") });
+    const tx = new ScriptedTx({ rollbackErr: new StatusError(Code.UNAVAILABLE, "storage unreachable") });
     const ctx = new Context().withCancel();
     const e = await caught(distx.run(ctx, tx, null, () => void ctx.cancel()));
     expect(e).toBeInstanceOf(distx.DistxError);
@@ -139,15 +139,15 @@ describe("distx.run", () => {
   });
 
   it("a commit failure is thrown and not rolled back", async () => {
-    const tx = new ScriptedTx({ commitErr: new StatusError(Status.ABORTED, "serialization failure") });
+    const tx = new ScriptedTx({ commitErr: new StatusError(Code.ABORTED, "serialization failure") });
     const e = await caught(distx.run(new Context(), tx, null, () => 1));
-    expect((e as StatusError).code).toBe(Status.ABORTED); // surfaced: the caller retries the unit of work
+    expect((e as StatusError).code).toBe(Code.ABORTED); // surfaced: the caller retries the unit of work
     expect(tx.seq()).toBe("begin,commit");
     expect(notes(e)).toContain("distx.run: commit");
   });
 
   it("a begin failure does not call fn", async () => {
-    const tx = new ScriptedTx({ beginErr: new StatusError(Status.UNAVAILABLE, "down") });
+    const tx = new ScriptedTx({ beginErr: new StatusError(Code.UNAVAILABLE, "down") });
     let called = false;
     await expect(distx.run(new Context(), tx, null, () => void (called = true))).rejects.toThrow(StatusError);
     expect(called).toBe(false);
@@ -239,7 +239,7 @@ describe("the handle", () => {
   });
 
   it("a failed attempt does not use it up", async () => {
-    const tx = new ScriptedTx({ commitErr: new StatusError(Status.FAILED_PRECONDITION, "no") });
+    const tx = new ScriptedTx({ commitErr: new StatusError(Code.FAILED_PRECONDITION, "no") });
     const [h] = await distx.begin(new Context(), tx);
     await expect(h.commit(new Context())).rejects.toThrow(StatusError);
     tx.commitErr = undefined;
@@ -248,12 +248,12 @@ describe("the handle", () => {
   });
 
   it("a commit lost in transport, then rolled back, is an ordinary failure", async () => {
-    const tx = new ScriptedTx({ commitErr: new StatusError(Status.UNAVAILABLE, "reset") });
+    const tx = new ScriptedTx({ commitErr: new StatusError(Code.UNAVAILABLE, "reset") });
     const ran: number[] = [];
     const [h, ctx] = await distx.begin(new Context(), tx);
     await distx.onCommit(ctx, () => ran.push(1));
     const e = await caught(h.commit(new Context()));
-    expect((e as StatusError).code).toBe(Status.UNAVAILABLE);
+    expect((e as StatusError).code).toBe(Code.UNAVAILABLE);
     expect(notes(e).some((n) => n.includes("did not take effect"))).toBe(true);
     expect(tx.seq()).toBe("begin,commit,rollback");
     expect(ran).toEqual([]);
@@ -261,8 +261,8 @@ describe("the handle", () => {
 
   it("a commit of unknown outcome runs none of the parked work", async () => {
     const tx = new ScriptedTx({
-      commitErr: new StatusError(Status.DEADLINE_EXCEEDED, "lost"),
-      rollbackErr: new StatusError(Status.NOT_FOUND, "no such tx"),
+      commitErr: new StatusError(Code.DEADLINE_EXCEEDED, "lost"),
+      rollbackErr: new StatusError(Code.NOT_FOUND, "no such tx"),
     });
     const ran: number[] = [];
     const [h, ctx] = await distx.begin(new Context(), tx);
@@ -276,7 +276,7 @@ describe("the handle", () => {
     // Cancelling the caller cancels the commit call (CANCELLED), and the
     // settling rollback fails too: the commit may have landed, so the handle
     // must refuse another one.
-    const tx = new ScriptedTx({ commitErr: new StatusError(Status.CANCELLED, "context canceled"), rollbackErr: new StatusError(Status.NOT_FOUND, "no such tx") });
+    const tx = new ScriptedTx({ commitErr: new StatusError(Code.CANCELLED, "context canceled"), rollbackErr: new StatusError(Code.NOT_FOUND, "no such tx") });
     const [h] = await distx.begin(new Context(), tx);
     await expect(h.commit(new Context())).rejects.toThrow(distx.CommitOutcomeUnknownError);
     tx.commitErr = undefined;
@@ -285,7 +285,7 @@ describe("the handle", () => {
   });
 
   it("a second commit while the outcome is being settled is refused once it settles", async () => {
-    const tx = new ScriptedTx({ commitErr: new StatusError(Status.CANCELLED, "context canceled") });
+    const tx = new ScriptedTx({ commitErr: new StatusError(Code.CANCELLED, "context canceled") });
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
     tx.rollbackHook = () => gate;
@@ -294,7 +294,7 @@ describe("the handle", () => {
     await sleep(10); // now inside the settle
     const second = caught(h.commit(new Context()));
     release();
-    expect(((await first) as StatusError).code).toBe(Status.CANCELLED);
+    expect(((await first) as StatusError).code).toBe(Code.CANCELLED);
     expect(await second).toBeInstanceOf(distx.HandleFinishedError);
     expect(tx.seq()).toBe("begin,commit,rollback");
   });
@@ -471,27 +471,27 @@ function ended(kind: string): StatusError {
   w.tag(2, WireType.LengthDelimited).string(kind);
   w.join();
   const details = encodeRpcStatus({
-    code: Status.NOT_FOUND,
+    code: Code.NOT_FOUND,
     message: "distx: unknown transaction",
     details: [{ typeUrl: "type.googleapis.com/google.rpc.ErrorInfo", value: w.finish() }],
   });
-  return new StatusError(Status.NOT_FOUND, "distx: unknown transaction", details);
+  return new StatusError(Code.NOT_FOUND, "distx: unknown transaction", details);
 }
 
 /** A coordinator that accepts a rollback and never answers: the call ends only when its deadline passes. */
 class StallingRollbackTx extends ScriptedTx {
   override async rollback(ctx: Context, _req: Message): Promise<unknown> {
-    if (ctx.done()) throw new StatusError(Status.CANCELLED, ctx.err()!);
+    if (ctx.isDone()) throw new StatusError(Code.CANCELLED, ctx.err()!);
     this.calls.push("rollback");
     const rem = ctx.timeRemaining();
     await sleep(rem === undefined ? 3_600_000 : Math.max(rem, 0));
-    throw new StatusError(Status.DEADLINE_EXCEEDED, "context deadline exceeded");
+    throw new StatusError(Code.DEADLINE_EXCEEDED, "context deadline exceeded");
   }
 }
 
 describe("the coordinator's record and a busy commit (Go parity)", () => {
   it("a lost commit reply settled as committed runs the parked work", async () => {
-    const tx = new ScriptedTx({ commitErr: new StatusError(Status.UNAVAILABLE, "reply lost"), rollbackErr: ended("committed") });
+    const tx = new ScriptedTx({ commitErr: new StatusError(Code.UNAVAILABLE, "reply lost"), rollbackErr: ended("committed") });
     const ran: number[] = [];
     const [h, ctx] = await distx.begin(new Context(), tx);
     await distx.onCommit(ctx, () => ran.push(1));
@@ -502,19 +502,19 @@ describe("the coordinator's record and a busy commit (Go parity)", () => {
   });
 
   it("a lost commit reply settled as not committed is an ordinary failure", async () => {
-    const tx = new ScriptedTx({ commitErr: new StatusError(Status.DEADLINE_EXCEEDED, "lost"), rollbackErr: ended("not_committed") });
+    const tx = new ScriptedTx({ commitErr: new StatusError(Code.DEADLINE_EXCEEDED, "lost"), rollbackErr: ended("not_committed") });
     const ran: number[] = [];
     const [h, ctx] = await distx.begin(new Context(), tx);
     await distx.onCommit(ctx, () => ran.push(1));
     const e = await caught(h.commit(new Context()));
     expect(e).not.toBeInstanceOf(distx.CommitOutcomeUnknownError);
-    expect((e as StatusError).code).toBe(Status.DEADLINE_EXCEEDED);
+    expect((e as StatusError).code).toBe(Code.DEADLINE_EXCEEDED);
     expect(notes(e).some((n) => n.includes("did not commit"))).toBe(true);
     expect(ran).toEqual([]);
   });
 
   it("a busy commit keeps the parked work for the retry", async () => {
-    const tx = new ScriptedTx({ commitErr: new StatusError(Status.FAILED_PRECONDITION, "a call still holds it") });
+    const tx = new ScriptedTx({ commitErr: new StatusError(Code.FAILED_PRECONDITION, "a call still holds it") });
     const ran: number[] = [];
     const [h, ctx] = await distx.begin(new Context(), tx);
     await distx.onCommit(ctx, () => ran.push(1));
@@ -526,9 +526,9 @@ describe("the coordinator's record and a busy commit (Go parity)", () => {
   });
 
   it("run rolls back a busy commit", async () => {
-    const tx = new ScriptedTx({ commitErr: new StatusError(Status.FAILED_PRECONDITION, "a call still holds it") });
+    const tx = new ScriptedTx({ commitErr: new StatusError(Code.FAILED_PRECONDITION, "a call still holds it") });
     const e = await caught(distx.run(new Context(), tx, null, () => 1));
-    expect((e as StatusError).code).toBe(Status.FAILED_PRECONDITION);
+    expect((e as StatusError).code).toBe(Code.FAILED_PRECONDITION);
     expect(tx.seq()).toBe("begin,commit,rollback");
   });
 

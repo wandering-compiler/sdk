@@ -4,12 +4,12 @@
  * `tooling/i18nextract`, writing the same `w17-i18n-extract/1` catalog.
  *
  * It runs where the code is, on the developer's machine, and reads the msgid
- * argument of every `forUser` / `forUserWith` (argument 3) and `t`
- * (argument 2) imported from `@w17/business` — named, renamed (`as`) or
- * through a namespace import (`w.forUser`). A msgid is read when it is a
+ * argument of every `userError` (and the deprecated `forUser` / `forUserWith`;
+ * argument 3) and `t` (argument 2) imported from `@w17/business` — named,
+ * renamed (`as`) or through a namespace import (`w.userError`). A msgid is read when it is a
  * constant: a string literal, a template literal with no substitution, a `+`
  * of constants, parentheses, or a top-level `const` of the same directory
- * (`import { BUSY } from "./messages.ts"`). A `forUser`/`forUserWith` msgid
+ * (`import { BUSY } from "./messages.ts"`). A `userError` (`forUser`/`forUserWith`) msgid
  * that is not one is warned about; `t`'s never is (a helper translating what
  * it is handed is ordinary).
  *
@@ -27,6 +27,7 @@ const SDK_MODULE = "@w17/business";
 
 /** The msgid's argument index per SDK function, and whether a non-constant is warned about. */
 const MSGID_ARG: Readonly<Record<string, { index: number; warn: boolean }>> = {
+  userError: { index: 2, warn: true },
   forUser: { index: 2, warn: true },
   forUserWith: { index: 2, warn: true },
   t: { index: 1, warn: false },
@@ -190,7 +191,7 @@ export function harvest(files: readonly SourceFile[]): Result {
             if (spec.warn) {
               warnings.push(
                 `${p.path}:${line}: the sentence passed to ${shown} is not a constant, so no translation catalog can carry it — ` +
-                  "pass the sentence as a string literal or a const (forUserWith carries a value in a {placeholder})",
+                  "pass the sentence as a string literal or a const (a value goes in a {placeholder}, filled from params)",
               );
             }
           } else if (!GO_SPACE.test(msgid)) {

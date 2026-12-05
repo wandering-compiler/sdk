@@ -106,6 +106,42 @@ fn f(ctx: &Ctx) {
 }
 
 #[test]
+fn user_error_builder() {
+    let src = r#"
+use w17_business::{user_error, errors as werr};
+const LOCKED: &str = "Period {period} is locked.";
+fn f(p: &str, m: String) -> Status {
+    let _ = werr::user_error(Code::Internal, "A", "Through a path.").field("x");
+    let _ = w17_business::user_error(Code::Internal, "B", m.as_str());
+    user_error(Code::FailedPrecondition, "C", LOCKED).param("period", p).dev("dev").into()
+}
+"#;
+    let h = harvest(&[File {
+        path: "src/lib.rs".into(),
+        contents: src.into(),
+    }]);
+    let got: Vec<(&str, &str)> = h
+        .messages
+        .iter()
+        .map(|m| (m.msgid.as_str(), m.locations[0].as_str()))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("Period {period} is locked.", "src/lib.rs:7"),
+            ("Through a path.", "src/lib.rs:5"),
+        ]
+    );
+    assert_eq!(h.warnings.len(), 1, "{:?}", h.warnings);
+    assert!(
+        h.warnings[0]
+            .starts_with("src/lib.rs:6: the sentence passed to user_error is not a constant"),
+        "{:?}",
+        h.warnings
+    );
+}
+
+#[test]
 fn skipped_and_empty() {
     let h = harvest(&[
         File {

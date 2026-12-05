@@ -93,7 +93,7 @@ def test_metadata_keys_are_case_insensitive():
 
 
 def test_user_id_fast_path_then_envelope(msg):
-    principal.set_auth_resp_type(msg("AuthResp"))
+    principal.set_auth_resp_types([msg("AuthResp")])
     assert principal.user_id(Context(incoming={"x-w17-scope-user_id": "fast"})) == "fast"
     assert principal.user_id(Context(incoming={"x-w17-user": envelope(msg, "env")})) == "env"
     assert principal.user_id(Context(incoming={"x-w17-user": envelope(msg, "x")}), msg("AuthResp")) == "x"
@@ -109,13 +109,13 @@ def test_user_id_fast_path_then_envelope(msg):
     ],
 )
 def test_user_id_fails_closed(msg, incoming):
-    principal.set_auth_resp_type(msg("AuthResp"))
+    principal.set_auth_resp_types([msg("AuthResp")])
     with pytest.raises(principal.NoPrincipalError):
         principal.user_id(Context(incoming=incoming))
 
 
 def test_user_id_empty_user_id_is_no_principal(msg):
-    principal.set_auth_resp_type(msg("AuthResp"))
+    principal.set_auth_resp_types([msg("AuthResp")])
     with pytest.raises(principal.NoPrincipalError):
         principal.user_id(Context(incoming={"x-w17-user": envelope(msg, "")}))
 
@@ -228,3 +228,64 @@ def test_a_cancel_before_the_deadline_stays_a_cancel_after_it_passes():
     parent.cancel()
     assert child.err() == "context deadline exceeded"
     assert parent.err() == "context deadline exceeded"
+
+
+# --- several realms (set_auth_resp_types) ------------------------------------
+
+
+def _realm_types():
+    from google.protobuf import descriptor_pb2, descriptor_pool, message_factory
+
+    fd = descriptor_pb2.FileDescriptorProto(name="realms_test.proto", package="realms", syntax="proto3")
+    for name, fields in (("Same", [("user_id", 1)]), ("Other", [("nick", 1), ("user_id", 4)])):
+        m = fd.message_type.add(name=name)
+        for fname, num in fields:
+            m.field.add(name=fname, number=num, type=descriptor_pb2.FieldDescriptorProto.TYPE_STRING,
+                        label=descriptor_pb2.FieldDescriptorProto.LABEL_OPTIONAL)
+    p = descriptor_pool.DescriptorPool()
+    p.Add(fd)
+    return (message_factory.GetMessageClass(p.FindMessageTypeByName("realms.Same")),
+            message_factory.GetMessageClass(p.FindMessageTypeByName("realms.Other")))
+
+
+def test_user_id_through_every_realm(msg):
+    same, other = _realm_types()
+    try:
+        principal.set_auth_resp_types([msg("AuthResp"), same])
+        assert principal.user_id(Context(incoming={"x-w17-user": envelope(msg, "u-7")})) == "u-7"
+        # one envelope the two realms read differently: refused, never guessed
+        principal.set_auth_resp_types([msg("AuthResp"), other])
+        raw = msg("AuthResp")(user_id="a").SerializeToString() + other(user_id="b").SerializeToString()
+        with pytest.raises(principal.NoPrincipalError, match="different user ids"):
+            principal.user_id(Context(incoming={"x-w17-user": base64.b64encode(raw).decode()}))
+        # envelope() without a dst needs exactly one known type
+        with pytest.raises(principal.NoPrincipalError, match="several AuthResp types"):
+            principal.envelope(Context(incoming={"x-w17-user": envelope(msg)}))
+    finally:
+        principal.set_auth_resp_types(None)
+
+
+def test_deprecated_principal_names(msg):
+    with pytest.warns(DeprecationWarning, match="set_auth_resp_types"):
+        principal.set_auth_resp_type(msg("AuthResp"))
+    try:
+        assert principal.user_id(Context(incoming={"x-w17-user": envelope(msg, "e")})) == "e"
+    finally:
+        principal.set_auth_resp_types(None)
+    with pytest.warns(DeprecationWarning, match="NoPrincipalError"):
+        assert principal.ErrNoPrincipal is principal.NoPrincipalError
+
+
+def test_ctx_err_is_an_enum_that_reads_as_go_spells_it():
+    from w17_business import CtxError
+
+    ctx = Context()
+    assert not ctx.is_done() and ctx.err() is None
+    with pytest.warns(DeprecationWarning, match="is_done"):
+        assert ctx.done() is False
+    ctx.cancel()
+    assert ctx.is_done()
+    assert ctx.err() is CtxError.CANCELED and ctx.err() == "context canceled"
+    assert f"{ctx.err()}" == "context canceled" and str(ctx.err()) == "context canceled"
+    late = Context().with_timeout(-1)
+    assert late.err() is CtxError.DEADLINE_EXCEEDED and late.err() == "context deadline exceeded"

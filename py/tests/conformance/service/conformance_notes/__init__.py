@@ -10,8 +10,7 @@ import asyncio
 
 from grpclib.exceptions import GRPCError
 
-from w17_business import distx, files, for_user, on_commit, paging, principal
-from w17_business.errors import Status
+from w17_business import Code, distx, files, on_commit, paging, principal, user_error
 
 MSG = "conformance.v1."
 # The storage connection the transactions open on (the harness registers "main").
@@ -63,7 +62,7 @@ class NoteService:
         async def write(tx_ctx):
             return await self.storage.InsertNote(tx_ctx, self.InsertNoteRequest(text=req.text))
 
-        return await distx.run(ctx, self.tx, distx.begin_request(CONN), write)
+        return await distx.run(ctx, self.tx, distx.begin_request(connection_name=CONN), write)
 
     async def CreateNotes(self, ctx, req):
         notes = []
@@ -89,7 +88,7 @@ class NoteService:
             if req.fail:
                 raise RuntimeError("refusing after the writes")
 
-        await distx.run(ctx, self.tx, distx.begin_request(CONN), work)
+        await distx.run(ctx, self.tx, distx.begin_request(connection_name=CONN), work)
         return self.CreateNotesResponse(notes=notes)
 
     async def ListNotes(self, ctx, req):
@@ -115,8 +114,8 @@ class NoteService:
         return await self.storage.Inspect(ctx, req)
 
     async def Refuse(self, ctx, req):
-        raise for_user(Status.FAILED_PRECONDITION, "NOTE_LOCKED", "This note is locked.", "text",
-                       dev="note 7 is locked by an export")
+        raise user_error(Code.FAILED_PRECONDITION, "NOTE_LOCKED", "This note is locked.", field="text",
+                         dev="note 7 is locked by an export")
 
     async def Sleep(self, ctx, req):
         await asyncio.sleep(req.ms / 1000)
@@ -125,11 +124,11 @@ class NoteService:
     async def TxErrors(self, ctx, req):
         try:
             if req.case == "finished":
-                h, _ = await distx.begin(ctx, self.tx, distx.begin_request(CONN))
+                h, _ = await distx.begin(ctx, self.tx, distx.begin_request(connection_name=CONN))
                 await h.commit(ctx)
                 await h.commit(ctx)
             elif req.case == "unknown":
-                h, tx_ctx = await distx.begin(ctx, self.tx, distx.begin_request(CONN))
+                h, tx_ctx = await distx.begin(ctx, self.tx, distx.begin_request(connection_name=CONN))
                 await self.storage.InsertNote(tx_ctx, self.InsertNoteRequest(text="outcome-unknown"))
                 # Work parked on the transaction, which a commit of unknown
                 # outcome must not run: a composed method's event, and a hook.
@@ -139,17 +138,17 @@ class NoteService:
                     detached, self.InsertNoteRequest(text="after-outcome-unknown")))
                 await h.commit(ctx)
             elif req.case == "mismatch":
-                h, tx_ctx = await distx.begin(ctx, self.tx, distx.begin_request(CONN))
+                h, tx_ctx = await distx.begin(ctx, self.tx, distx.begin_request(connection_name=CONN))
                 try:
                     await distx.begin(tx_ctx, self.tx, distx.begin_request(connection_name="other"))
                 finally:
                     await h.rollback(ctx)
             elif req.case == "rollback_only":
                 async def work(tx_ctx):
-                    h, _ = await distx.begin(tx_ctx, self.tx, distx.begin_request(CONN))
+                    h, _ = await distx.begin(tx_ctx, self.tx, distx.begin_request(connection_name=CONN))
                     await h.rollback(tx_ctx)  # a joined rollback marks the root
 
-                await distx.run(ctx, self.tx, distx.begin_request(CONN), work)
+                await distx.run(ctx, self.tx, distx.begin_request(connection_name=CONN), work)
         except distx.DistxError as e:
             return self.TxErrorsResponse(error=type(e).__name__.removesuffix("Error"), message=str(e))
         return self.TxErrorsResponse()
@@ -173,7 +172,7 @@ class NoteService:
         async def call(tx_ctx):
             return await self.echo.GetEcho(tx_ctx, self.GetEchoRequest(id=req.id))
 
-        reply = await distx.run(ctx, self.tx, distx.begin_request(CONN), call)
+        reply = await distx.run(ctx, self.tx, distx.begin_request(connection_name=CONN), call)
         return self.EchoResponse(message=reply.message)
 
     async def AttachFile(self, ctx, req):
@@ -230,4 +229,4 @@ class NoteService:
                 handle=handle, stat_size=info.size, mod_time_ms=int(info.mod_time.timestamp() * 1000),
                 read_back_equal=equal, not_found_after_delete=gone)
 
-        return await distx.run(ctx, self.tx, distx.begin_request(CONN), work)
+        return await distx.run(ctx, self.tx, distx.begin_request(connection_name=CONN), work)

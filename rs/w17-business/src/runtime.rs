@@ -28,7 +28,7 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    path::{Path, PathBuf},
+    path::PathBuf,
     process::ExitCode,
     sync::{Arc, atomic::Ordering},
     time::{Duration, Instant},
@@ -48,7 +48,7 @@ use crate::{
     channel::{CompanionChannel, KEEPALIVE_TIME, KEEPALIVE_TIMEOUT, Outbound, StorageChannel},
     config::Config,
     ctx::Ctx,
-    distx::{Coordinator, RemoteCommits},
+    distx::{RemoteCommits, TxCoordinator},
     events::{
         Dispatcher, NatsPublisher, RedisPublisher, Router, ServiceBusPublisher, is_service_bus_dsn,
     },
@@ -79,7 +79,7 @@ const ACCEPT_BACKOFF: Duration = Duration::from_millis(100);
 pub type RegisterFn = fn(&Config, &mut Registry, &Clients) -> Result<(), BootError>;
 
 /// `host:port` / `[v6]:port` / `:port` (localhost).
-pub fn parse_addr(addr: &str) -> Result<(String, u16), String> {
+pub(crate) fn parse_addr(addr: &str) -> Result<(String, u16), String> {
     let (host, port) = if let Some(rest) = addr.strip_prefix('[') {
         match rest.split_once(']') {
             Some((h, p)) => (h.to_string(), p.trim_start_matches(':').to_string()),
@@ -126,24 +126,24 @@ fn target(host: &str, port: u16) -> String {
 /// an upload connection's [`FileStore`].
 pub struct Clients {
     storage: StorageChannel,
-    tx: Option<Coordinator>,
+    tx: Option<TxCoordinator>,
     egress: Vec<(String, String, CompanionChannel)>,
     stores: HashMap<String, FileStore>,
 }
 
 fn channel(addr: &str, env: &Env, what: &str) -> Result<tonic::transport::Channel, BootError> {
-    let (host, port) = parse_addr(addr).map_err(|e| BootError(format!("{what}: {e}")))?;
-    let tls = tlsconfig::client_tls(env).map_err(|e| BootError(format!("{what} tls: {e}")))?;
+    let (host, port) = parse_addr(addr).map_err(|e| BootError::new(format!("{what}: {e}")))?;
+    let tls = tlsconfig::client_tls(env).map_err(|e| BootError::new(format!("{what} tls: {e}")))?;
     let scheme = if tls.is_some() { "https" } else { "http" };
     let mut ep = Endpoint::from_shared(format!("{scheme}://{}", target(&host, port)))
-        .map_err(|e| BootError(format!("{what}: {addr:?}: {e}")))?
+        .map_err(|e| BootError::new(format!("{what}: {addr:?}: {e}")))?
         .http2_keep_alive_interval(KEEPALIVE_TIME)
         .keep_alive_timeout(KEEPALIVE_TIMEOUT)
         .keep_alive_while_idle(true);
     if let Some(t) = tls {
         ep = ep
             .tls_config(t)
-            .map_err(|e| BootError(format!("{what} tls: {e}")))?;
+            .map_err(|e| BootError::new(format!("{what} tls: {e}")))?;
     }
     Ok(ep.connect_lazy())
 }
@@ -176,20 +176,20 @@ impl Clients {
                     .cloned()
                     .unwrap_or(tier.default_address.clone());
                 if addr.is_empty() {
-                    return Err(BootError(format!(
+                    return Err(BootError::new(format!(
                         "storage: {} is not set and the manifest gives no default address",
                         tier.address_env
                     )));
                 }
                 parse_addr(&addr).map_err(|e| {
-                    BootError(format!("storage: {}={addr:?}: {e}", tier.address_env))
+                    BootError::new(format!("storage: {}={addr:?}: {e}", tier.address_env))
                 })?;
                 for svc in &tier.services {
                     if pool
                         .get_service_by_name(svc.trim_start_matches('.'))
                         .is_none()
                     {
-                        return Err(BootError(format!(
+                        return Err(BootError::new(format!(
                             "storage: service {svc:?} is not in the descriptor set"
                         )));
                     }
@@ -200,7 +200,7 @@ impl Clients {
                     streaming.clone(),
                 )));
                 let tx = (!tier.distributed_transactions.is_empty())
-                    .then(|| Coordinator::new(ch.clone()));
+                    .then(|| TxCoordinator::new(ch.clone()));
                 (ch, tx)
             }
         };
@@ -219,13 +219,14 @@ impl Clients {
             .cloned()
             .unwrap_or(comp.default_address.clone());
         if addr.is_empty() {
-            return Err(BootError(format!(
+            return Err(BootError::new(format!(
                 "companion: {} is not set and the manifest gives no default address",
                 comp.address_env
             )));
         }
-        parse_addr(&addr)
-            .map_err(|e| BootError(format!("companion: {}={addr:?}: {e}", comp.address_env)))?;
+        parse_addr(&addr).map_err(|e| {
+            BootError::new(format!("companion: {}={addr:?}: {e}", comp.address_env))
+        })?;
         let ch = CompanionChannel(Arc::new(Outbound::new(
             channel(&addr, env, "companion")?,
             true,
@@ -236,7 +237,7 @@ impl Clients {
                 .get_service_by_name(e.service.trim_start_matches('.'))
                 .is_none()
             {
-                return Err(BootError(format!(
+                return Err(BootError::new(format!(
                     "companion: egress client {}: service {:?} is not in the descriptor set",
                     e.client, e.service
                 )));
@@ -266,12 +267,11 @@ impl Clients {
 
     /// The distributed-transaction coordinator; refused when this domain's
     /// storage registers none (it declares no mutation service).
-    pub fn distributed_transaction(&self) -> Result<Coordinator, BootError> {
+    pub fn distributed_transaction(&self) -> Result<TxCoordinator, BootError> {
         self.tx.clone().ok_or_else(|| {
-            BootError(
+            BootError::new(
                 "clients: this domain's storage registers no distributed-transaction coordinator (it declares no \
-                 mutation service), so there is no transaction to begin"
-                    .into(),
+                 mutation service), so there is no transaction to begin",
             )
         })
     }
@@ -285,7 +285,7 @@ impl Clients {
         }
         let mut have: Vec<&str> = self.egress.iter().map(|(c, _, _)| c.as_str()).collect();
         have.sort();
-        Err(BootError(format!(
+        Err(BootError::new(format!(
             "clients: no egress client {name:?} (have: {})",
             have.join(", ")
         )))
@@ -307,7 +307,7 @@ impl Clients {
         self.stores.get(connection).cloned().ok_or_else(|| {
             let mut have: Vec<&str> = self.stores.keys().map(String::as_str).collect();
             have.sort();
-            BootError(format!(
+            BootError::new(format!(
                 "clients: no upload connection {connection:?} (have: {})",
                 have.join(", ")
             ))
@@ -316,7 +316,7 @@ impl Clients {
 }
 
 /// The SHA-256 of a descriptor set, as the build helper computes it.
-pub fn descriptors_digest(bytes: &[u8]) -> String {
+pub(crate) fn descriptors_digest(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
 
@@ -342,17 +342,17 @@ impl App {
         register: RegisterFn,
     ) -> Result<Self, BootError> {
         if manifest.language != manifest::LANGUAGE {
-            return Err(BootError(format!(
+            return Err(BootError::new(format!(
                 "manifest: language {:?} is not rust",
                 manifest.language
             )));
         }
         let set = manifest.path(&manifest.descriptor_set);
         let raw = std::fs::read(&set)
-            .map_err(|e| BootError(format!("descriptor_set: {}: {e}", set.display())))?;
+            .map_err(|e| BootError::new(format!("descriptor_set: {}: {e}", set.display())))?;
         let have = descriptors_digest(&raw);
         if !digest.is_empty() && have != digest {
-            return Err(BootError(format!(
+            return Err(BootError::new(format!(
                 "descriptor_set: {} (sha256 {have}) is not the descriptor set this binary was compiled from (sha256 \
                  {digest}) — rebuild the crate against this manifest's descriptors.binpb",
                 set.display()
@@ -360,17 +360,17 @@ impl App {
         }
         let descriptors: &'static [u8] = Box::leak(raw.into_boxed_slice());
         let pool = DescriptorPool::decode(descriptors)
-            .map_err(|e| BootError(format!("descriptor_set: {}: {e}", set.display())))?;
+            .map_err(|e| BootError::new(format!("descriptor_set: {}: {e}", set.display())))?;
         install_auth_resp(&pool);
         let resolver = if manifest.config.iter().any(|k| k.secret) || manifest.events.is_some() {
-            Some(secrets::new_resolver(&env).map_err(|e| BootError(format!("secrets: {e}")))?)
+            Some(secrets::new_resolver(&env).map_err(|e| BootError::new(format!("secrets: {e}")))?)
         } else {
             None
         };
-        let cfg =
-            Config::load(&manifest.config, &env, resolver.as_ref()).map_err(|e| BootError(e.0))?;
+        let cfg = Config::load(&manifest.config, &env, resolver.as_ref())
+            .map_err(|e| BootError::new(e.0))?;
         observability::init(&manifest.bundle, cfg.secret_env_names(), &env)
-            .map_err(|e| BootError(format!("observability: {e}")))?;
+            .map_err(|e| BootError::new(format!("observability: {e}")))?;
         // The project's translation catalogs (`<PREFIX>_I18N_DIR`); problems
         // are logged, a sentence without a catalog renders as its msgid.
         crate::i18n::load_from_env(&manifest.env_prefix, &env);
@@ -387,7 +387,7 @@ impl App {
             if pool.get_message_by_name(&e.envelope).is_none()
                 || pool.get_message_by_name(&e.event).is_none()
             {
-                return Err(BootError(format!(
+                return Err(BootError::new(format!(
                     "events: {}: the envelope {} or the event {} is not in the descriptor set",
                     e.method, e.envelope, e.event
                 )));
@@ -398,7 +398,7 @@ impl App {
         for hook in &manifest.plugin_hooks {
             for path in &hook.methods {
                 if !served.contains(path.as_str()) {
-                    return Err(BootError(format!(
+                    return Err(BootError::new(format!(
                         "plugin hook {}/{} ({}) calls {path}, which has no handler: register its service, or the \
                          plugin's call fails at runtime",
                         hook.plugin, hook.slot, hook.registered_as
@@ -452,7 +452,7 @@ impl App {
                 } else {
                     "nats"
                 };
-                BootError(format!("eventbus {kind}: {}: {e}", ev.nats_dsn_env))
+                BootError::new(format!("eventbus {kind}: {}: {e}", ev.nats_dsn_env))
             })?)
         };
         let redis_dsn = get(&ev.redis_dsn_env);
@@ -462,7 +462,9 @@ impl App {
             Some(Box::new(
                 RedisPublisher::connect(&redis_dsn)
                     .await
-                    .map_err(|e| BootError(format!("eventbus redis: {}: {e}", ev.redis_dsn_env)))?
+                    .map_err(|e| {
+                        BootError::new(format!("eventbus redis: {}: {e}", ev.redis_dsn_env))
+                    })?
                     .with_domain(&m.domain),
             ))
         };
@@ -489,11 +491,11 @@ impl App {
         mut self,
         stop: impl std::future::Future<Output = ()>,
     ) -> Result<(), BootError> {
-        let tls =
-            tlsconfig::server_tls(&self.env).map_err(|e| BootError(format!("server tls: {e}")))?;
+        let tls = tlsconfig::server_tls(&self.env)
+            .map_err(|e| BootError::new(format!("server tls: {e}")))?;
         let listen = self.listen_addr();
         let (host, port) = parse_addr(&listen)
-            .map_err(|e| BootError(format!("{}={listen:?}: {e}", self.manifest.listen_env)))?;
+            .map_err(|e| BootError::new(format!("{}={listen:?}: {e}", self.manifest.listen_env)))?;
         // ":50051" listens on every interface, as in Go.
         let host = if listen.starts_with(':') {
             "0.0.0.0".to_string()
@@ -502,7 +504,7 @@ impl App {
         };
         let listener = TcpListener::bind(target(&host, port))
             .await
-            .map_err(|e| BootError(format!("listen {listen}: {e}")))?;
+            .map_err(|e| BootError::new(format!("listen {listen}: {e}")))?;
         let (reporter, health) = tonic_health::server::health_reporter();
         reporter
             .set_service_status("", tonic_health::ServingStatus::NotServing)
@@ -543,7 +545,7 @@ impl App {
         self.served = Some(served.clone());
         let local = listener
             .local_addr()
-            .map_err(|e| BootError(format!("listen {listen}: {e}")))?;
+            .map_err(|e| BootError::new(format!("listen {listen}: {e}")))?;
         reporter
             .set_service_status("", tonic_health::ServingStatus::Serving)
             .await;
@@ -699,7 +701,7 @@ pub(crate) async fn run_shutdown_hooks(
 
 /// The manifest path: the flag, else `$W17_BUSINESS_MANIFEST`, else
 /// `/app/w17-business.json`.
-pub fn resolve_manifest_path(arg: Option<&str>, env: &Env) -> PathBuf {
+pub(crate) fn resolve_manifest_path(arg: Option<&str>, env: &Env) -> PathBuf {
     arg.map(str::to_string)
         .or_else(|| env.get(ENV_MANIFEST).filter(|v| !v.is_empty()).cloned())
         .unwrap_or_else(|| DEFAULT_MANIFEST.into())
@@ -707,7 +709,7 @@ pub fn resolve_manifest_path(arg: Option<&str>, env: &Env) -> PathBuf {
 }
 
 /// Go's duration syntax for the cases a probe takes: `500ms`, `3s`, `1m`.
-pub fn parse_duration(s: &str) -> Result<Duration, String> {
+pub(crate) fn parse_duration(s: &str) -> Result<Duration, String> {
     let t = s.trim();
     let (num, unit) = if let Some(n) = t.strip_suffix("ms") {
         (n, 0.001)
@@ -727,7 +729,7 @@ pub fn parse_duration(s: &str) -> Result<Duration, String> {
 
 /// The address the probe dials for a listen address: a wildcard host is
 /// this host.
-pub fn probe_target(listen: &str) -> Result<(String, u16), String> {
+pub(crate) fn probe_target(listen: &str) -> Result<(String, u16), String> {
     let (host, port) = match listen.rsplit_once(':') {
         Some((h, p)) if !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) => (h, p),
         _ => {
@@ -755,7 +757,7 @@ pub fn probe_target(listen: &str) -> Result<(String, u16), String> {
 }
 
 /// One health check against `listen`; `Err` names what failed.
-pub async fn probe(listen: &str, env: &Env, timeout: Duration) -> Result<(), String> {
+pub(crate) async fn probe(listen: &str, env: &Env, timeout: Duration) -> Result<(), String> {
     let (host, port) = probe_target(listen)?;
     let v = env
         .get(tlsconfig::ENV_INTERNAL_TLS)
@@ -975,7 +977,7 @@ pub fn run(digest: &str, register: RegisterFn) -> ExitCode {
         };
     }
     let result = rt.block_on(async move {
-        let m = manifest::load(&path).map_err(|e| BootError(e.0))?;
+        let m = manifest::load(&path).map_err(|e| BootError::new(e.0))?;
         let app = App::boot(m, env, digest, register).await?;
         app.run(signalled()).await
     });
@@ -994,16 +996,16 @@ pub fn run(digest: &str, register: RegisterFn) -> ExitCode {
 
 /// Boot an app for tests: the same steps as [`run`], on the caller's
 /// runtime, serving until `stop` resolves. Returns once drained.
-#[doc(hidden)]
-pub async fn serve_for_test(
-    manifest_path: &Path,
+#[cfg(test)]
+pub(crate) async fn serve_for_test(
+    manifest_path: &std::path::Path,
     env: Env,
     digest: &str,
     register: RegisterFn,
     drain_timeout: Duration,
     stop: impl std::future::Future<Output = ()>,
 ) -> Result<(), BootError> {
-    let m = manifest::load(manifest_path).map_err(|e| BootError(e.0))?;
+    let m = manifest::load(manifest_path).map_err(|e| BootError::new(e.0))?;
     let mut app = App::boot(m, env, digest, register).await?;
     app.drain_timeout = drain_timeout;
     app.run(stop).await

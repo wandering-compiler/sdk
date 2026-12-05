@@ -1,10 +1,11 @@
-package grpcerr
+package gen
 
 import (
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/wandering-compiler/sdk/go/core/grpcerr/internal/errcore"
 	"strings"
 	"testing"
 
@@ -59,8 +60,8 @@ func TestWrap_TooManyBindValuesIsTheCallersFault(t *testing.T) {
 				code = ed.GetCode()
 			}
 		}
-		if code != CodeTooManyValues {
-			t.Errorf("%s: detail code = %q, want %q", name, code, CodeTooManyValues)
+		if code != errcore.CodeTooManyValues {
+			t.Errorf("%s: detail code = %q, want %q", name, code, errcore.CodeTooManyValues)
 		}
 		if strings.Contains(st.Message(), "SQL variables") {
 			t.Errorf("%s: the driver's text reached the status: %q", name, st.Message())

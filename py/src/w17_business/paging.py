@@ -23,7 +23,7 @@ from .context import Context
 
 __all__ = [
     "BOUNDARIES_MD_KEY", "LIMIT_MD_KEY", "TOTAL_MD_KEY", "NEXT_MD_KEY", "PREV_MD_KEY", "MD_KEYS",
-    "POSITION_KEYS", "forward", "forwarded", "relay_position", "response_headers", "with_response_headers",
+    "POSITION_KEYS", "forward", "forwarded", "response_headers", "with_response_headers",
 ]
 
 BOUNDARIES_MD_KEY = "x-w17-paging-boundaries"
@@ -77,7 +77,7 @@ def response_headers(ctx: Context) -> dict[str, tuple[str, ...]] | None:
     return ctx.value(_RESPONSE_HEADERS)
 
 
-def relay_position(ctx: Context, header) -> None:
+def _relay_position(ctx: Context, header) -> None:
     """Copy the page position a forwarded call answered with (its response
     headers) onto the method's own response headers. A call not made with
     forward(ctx) relays nothing, so a sibling call cannot move the page."""

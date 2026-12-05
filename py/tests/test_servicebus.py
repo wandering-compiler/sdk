@@ -29,7 +29,7 @@ EMU_DSN = ("Endpoint=sb://localhost;SharedAccessKeyName=RootManageSharedAccessKe
 
 @pytest.mark.parametrize("dsn", [DSN, EMU_DSN, "  endpoint=SB://x/;SharedAccessKey=k", "ENDPOINT=sb://x"])
 def test_a_service_bus_connection_string_is_detected(dsn):
-    assert events.is_service_bus_dsn(dsn)
+    assert events._is_service_bus_dsn(dsn)
 
 
 @pytest.mark.parametrize("dsn", [
@@ -37,7 +37,7 @@ def test_a_service_bus_connection_string_is_detected(dsn):
     "Endpoint=https://ns.servicebus.windows.net/", "sb://ns.servicebus.windows.net",
 ])
 def test_other_dsns_are_not_service_bus(dsn):
-    assert not events.is_service_bus_dsn(dsn)
+    assert not events._is_service_bus_dsn(dsn)
 
 
 def test_the_key_is_redacted_from_an_error():
@@ -110,7 +110,7 @@ def body(msg) -> bytes:
 
 async def test_dispatch_sends_the_go_message():
     c = FakeClient()
-    p = events.ServiceBusPublisher(c, domain="billing")
+    p = events._ServiceBusPublisher(c, domain="billing")
     await p.dispatch(Context(), "orders", "order.created", envelope())
     [(op, entity, msg, due)] = c.log
     assert (op, entity, due) == ("send", "orders", None)
@@ -123,14 +123,14 @@ async def test_dispatch_sends_the_go_message():
 
 async def test_a_publisher_without_a_domain_stamps_none():
     c = FakeClient()
-    p = events.ServiceBusPublisher(c)
+    p = events._ServiceBusPublisher(c)
     await p.dispatch(Context(), "orders", "order.created", envelope())
     assert c.log[0][2].application_properties == {"w17-topic": "order.created"}
 
 
 async def test_dispatch_at_schedules_for_the_due_time():
     c = FakeClient()
-    p = events.ServiceBusPublisher(c, domain="billing")
+    p = events._ServiceBusPublisher(c, domain="billing")
     due = datetime.now(UTC).replace(microsecond=123456) + timedelta(hours=1)
     at_ns = int(due.timestamp()) * 10**9 + 123456789
     await events.dispatch_at(p, Context(), "orders", "order.remind", envelope(), at_ns)
@@ -144,14 +144,14 @@ async def test_dispatch_at_schedules_for_the_due_time():
 
 async def test_dispatch_at_a_past_time_sends_at_once():
     c = FakeClient()
-    p = events.ServiceBusPublisher(c)
+    p = events._ServiceBusPublisher(c)
     await p.dispatch_at(Context(), "orders", "order.remind", envelope(), time.time_ns() - 10**9)
     assert [e[0] for e in c.log] == ["send"]
 
 
 async def test_the_router_sends_a_nats_channel_through_service_bus():
     c = FakeClient()
-    r = events.Router(events.ServiceBusPublisher(c), None, ())
+    r = events.Router(events._ServiceBusPublisher(c), None, ())
     await r.dispatch_at(Context(), "orders", "order.remind", envelope(), time.time_ns() + 3600 * 10**9)
     await r.dispatch(Context(), "orders", "order.created", envelope())
     assert [e[0] for e in c.log] == ["schedule", "send"]
@@ -160,7 +160,7 @@ async def test_the_router_sends_a_nats_channel_through_service_bus():
 @pytest.mark.parametrize("channel,topic", [("bad.channel", "t"), ("w17", "t"), ("orders", "a.*"), ("orders", "")])
 async def test_bad_names_are_refused(channel, topic):
     c = FakeClient()
-    p = events.ServiceBusPublisher(c)
+    p = events._ServiceBusPublisher(c)
     with pytest.raises(ValueError):
         await p.dispatch(Context(), channel, topic, envelope())
     assert c.log == []
@@ -168,7 +168,7 @@ async def test_bad_names_are_refused(channel, topic):
 
 async def test_the_topic_is_created_once_with_go_settings():
     c, a = FakeClient(), FakeAdmin()
-    p = events.ServiceBusPublisher(c, a)
+    p = events._ServiceBusPublisher(c, a)
     await p.dispatch(Context(), "orders", "a", envelope())
     await p.dispatch(Context(), "orders", "b", envelope())
     assert a.calls == [("get", "orders"), ("create", "orders")]
@@ -182,7 +182,7 @@ async def test_the_topic_is_created_once_with_go_settings():
 
 async def test_an_existing_topic_is_kept():
     c, a = FakeClient(), FakeAdmin(existing=("orders",))
-    p = events.ServiceBusPublisher(c, a)
+    p = events._ServiceBusPublisher(c, a)
     await p.dispatch(Context(), "orders", "a", envelope())
     assert a.calls == [("get", "orders")]
 
@@ -195,7 +195,7 @@ async def test_a_topic_created_meanwhile_is_fine():
             raise ResourceExistsError("409")
 
     c = FakeClient()
-    p = events.ServiceBusPublisher(c, Racing())
+    p = events._ServiceBusPublisher(c, Racing())
     await p.dispatch(Context(), "orders", "a", envelope())
     assert len(c.log) == 1
 
@@ -215,7 +215,7 @@ async def test_a_failed_send_is_reported_not_raised(monkeypatch):
 
     reported = []
     monkeypatch.setattr(ev, "report_error", lambda ctx, e: reported.append(str(e)))
-    await events.fire(events.ServiceBusPublisher(Failing()), Context(), "orders", "a", envelope(), "M")
+    await events.fire(events._ServiceBusPublisher(Failing()), Context(), "orders", "a", envelope(), "M")
     assert reported and "emit orders/a for M failed" in reported[0]
 
 
@@ -230,14 +230,14 @@ async def test_a_hung_broker_is_bounded_by_the_publish_timeout():
             s.send_messages = hang
             return s
 
-    p = events.ServiceBusPublisher(Hung(), publish_timeout=0.05)
+    p = events._ServiceBusPublisher(Hung(), publish_timeout=0.05)
     with pytest.raises(asyncio.TimeoutError):
         await p.dispatch(Context(), "orders", "a", envelope())
 
 
 async def test_close_closes_everything_and_refuses_after():
     c, a = FakeClient(), FakeAdmin(existing=("orders",))
-    p = events.ServiceBusPublisher(c, a)
+    p = events._ServiceBusPublisher(c, a)
     await p.dispatch(Context(), "orders", "a", envelope())
     await p.close()
     assert c.closed and a.closed and c.senders["orders"].closed
@@ -246,12 +246,12 @@ async def test_close_closes_everything_and_refuses_after():
 
 
 async def test_connect_skips_the_management_client_on_the_emulator():
-    p = await events.ServiceBusPublisher.connect(EMU_DSN, domain="d")
+    p = await events._ServiceBusPublisher.connect(EMU_DSN, domain="d")
     try:
         assert p._admin is None
     finally:
         await p.close()
-    p = await events.ServiceBusPublisher.connect(DSN)
+    p = await events._ServiceBusPublisher.connect(DSN)
     try:
         assert p._admin is not None
     finally:
@@ -269,7 +269,7 @@ async def test_a_service_bus_dsn_in_the_nats_env_builds_the_service_bus_publishe
     d = await app._bus()
     try:
         assert isinstance(d, events.Router)
-        assert isinstance(d.nats, events.ServiceBusPublisher)
+        assert isinstance(d.nats, events._ServiceBusPublisher)
         assert d.nats._domain == m.domain
         assert d.nats._admin is not None
     finally:
@@ -281,13 +281,13 @@ async def test_a_nats_dsn_still_builds_the_nats_publisher(chdir_tmp, monkeypatch
 
     async def fake_connect(dsn, **kw):
         got.append(dsn)
-        return events.MemoryPublisher()
+        return events._MemoryPublisher()
 
-    monkeypatch.setattr(events.NatsPublisher, "connect", fake_connect)
+    monkeypatch.setattr(events._NatsPublisher, "connect", fake_connect)
     m = load(MANIFEST)
     app = App(m, project_root=str(MANIFEST.parent), environ={m.events.nats_dsn_env: "nats://nats:4222"})
     d = await app._bus()
-    assert isinstance(d.nats, events.MemoryPublisher) and got == ["nats://nats:4222"]
+    assert isinstance(d.nats, events._MemoryPublisher) and got == ["nats://nats:4222"]
 
 
 # --- the emulator (optional) -------------------------------------------------
@@ -319,7 +319,7 @@ def _str(v):
 
 @needs_emulator
 async def test_emulator_publish_and_receive():
-    p = await events.ServiceBusPublisher.connect(EMULATOR, domain="billing", publish_timeout=20)
+    p = await events._ServiceBusPublisher.connect(EMULATOR, domain="billing", publish_timeout=20)
     marker = "py-" + uuid.uuid4().hex
     try:
         await p.dispatch(Context(), "sb-basic", "order.created", envelope(marker))
@@ -334,7 +334,7 @@ async def test_emulator_publish_and_receive():
 
 @needs_emulator
 async def test_emulator_dispatch_at_holds_until_due():
-    p = await events.ServiceBusPublisher.connect(EMULATOR, publish_timeout=20)
+    p = await events._ServiceBusPublisher.connect(EMULATOR, publish_timeout=20)
     marker = "py-" + uuid.uuid4().hex
     due = time.time() + 4
     try:
