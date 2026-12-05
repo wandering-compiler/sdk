@@ -19,6 +19,11 @@ import (
 type runCfg struct {
 	events  EventSubscriber
 	streams StreamCaller
+
+	// keepGoing records a failed step and runs on (WithKeepGoing);
+	// maxFailures stops the run after that many (0: no limit).
+	keepGoing   bool
+	maxFailures int
 }
 
 // RunOption configures a run. Options are variadic on RunScenario/RunSteps
@@ -40,6 +45,56 @@ func WithEventSubscriber(s EventSubscriber) RunOption {
 func WithStreamCaller(sc StreamCaller) RunOption {
 	return func(c *runCfg) { c.streams = sc }
 }
+
+// WithKeepGoing makes a failed step end only its own test: the remaining
+// steps of the same Test (its pre:/post: chain, which depends on it) are
+// skipped and reported as such, and the run continues with the next test.
+// The run returns every failure (KeepGoingError) instead of the first. maxFailures
+// > 0 stops the run once that many steps have failed, a guard against an
+// avalanche from a broken fixture every test shares.
+//
+// Captures are one scope for the whole run, so a later test that reads an id
+// a failed test never captured fails too; that failure names its own step.
+// Steps without a Test (a runner generated before the field) are one test
+// each: a failure skips nothing.
+func WithKeepGoing(maxFailures int) RunOption {
+	return func(c *runCfg) {
+		c.keepGoing = true
+		if maxFailures > 0 {
+			c.maxFailures = maxFailures
+		}
+	}
+}
+
+// KeepGoingError is the error of a run that kept going: every failed step, in
+// order, with how many steps were skipped because they depended on one.
+type KeepGoingError struct {
+	Errs    []error
+	Skipped int
+	// Stopped is true when the run ended at the max-failures limit, leaving
+	// steps unrun.
+	Stopped bool
+}
+
+func (f *KeepGoingError) Error() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%d step(s) failed", len(f.Errs))
+	if f.Skipped > 0 {
+		fmt.Fprintf(&b, ", %d skipped because they depend on a failed one", f.Skipped)
+	}
+	if f.Stopped {
+		b.WriteString(", stopped at the max-failures limit")
+	}
+	b.WriteString(":")
+	for _, e := range f.Errs {
+		b.WriteString("\n  - ")
+		b.WriteString(e.Error())
+	}
+	return b.String()
+}
+
+// Unwrap gives errors.Is/As every failure.
+func (f *KeepGoingError) Unwrap() []error { return f.Errs }
 
 // format selects per-step output: "text" (the default ✓/✗ checklist) or
 // "json" (one NDJSON record per step for machine consumption). The
@@ -65,6 +120,7 @@ type stepRecord struct {
 	Step      int    `json:"step"`
 	Total     int    `json:"total"`
 	Label     string `json:"label"`
+	Test      string `json:"test,omitempty"`
 	Ref       string `json:"ref"`
 	Transport string `json:"transport"`
 	Method    string `json:"method,omitempty"`
@@ -127,6 +183,12 @@ type Step struct {
 	// Label is a human tag for failure messages (the source test file).
 	Label string
 
+	// Test is the test file (under tests/) this step belongs to: the test's
+	// own call and every step of its pre:/post: chain share it. WithKeepGoing
+	// skips the rest of a test whose step failed. Empty: the step is a test
+	// of its own.
+	Test string
+
 	// ExpectError, when set, asserts that the call is REFUSED and how.
 	// Mutually exclusive with Expect (the spec parser rejects both).
 	ExpectError *ExpectError
@@ -167,7 +229,8 @@ type Step struct {
 // inlined by the codegen). All steps share ONE capture scope, so state
 // flows across them (a later step can use an id an earlier step
 // captured). It is a dependency chain: the first failed step aborts the
-// scenario and is returned. The generated test func wraps the result in
+// scenario and is returned (WithKeepGoing ends only the failed step's own
+// test instead, and returns every failure). The generated test func wraps the result in
 // t.Fatal, so the `testing` framework owns reporting + exit code; this
 // stays a plain library function (no testing.TB — that can't be faked,
 // and fail-fast suits a dependency chain).
@@ -199,25 +262,54 @@ func RunSteps(ctx context.Context, scope *runtime.Scope, steps []Step, callers m
 	}
 
 	done := 0
+	var failures KeepGoingError
+	failedTest := "" // the Test whose remaining steps are skipped
 	for i, s := range steps {
 		reps := s.Repeat
 		if reps < 1 {
 			reps = 1
 		}
+		if failedTest != "" && s.Test == failedTest {
+			done += reps
+			failures.Skipped += reps
+			emitStep(done, total, "skip", s, "skipped: an earlier step of "+s.Test+" failed")
+			continue
+		}
+		failedTest = ""
 		for r := 0; r < reps; r++ {
 			done++
 			if err := runStep(ctx, scope, s, callers, cfg); err != nil {
 				var wrapped error
+				where := s.Label
+				if s.Test != "" && s.Test != s.Label {
+					where = s.Label + " (in " + s.Test + ")"
+				}
 				if reps > 1 {
-					wrapped = fmt.Errorf("step %d %s [%s] iter %d/%d: %w", i+1, s.Label, s.Endpoint.Ref, r+1, reps, err)
+					wrapped = fmt.Errorf("step %d %s [%s] iter %d/%d: %w", i+1, where, s.Endpoint.Ref, r+1, reps, err)
 				} else {
-					wrapped = fmt.Errorf("step %d %s [%s]: %w", i+1, s.Label, s.Endpoint.Ref, err)
+					wrapped = fmt.Errorf("step %d %s [%s]: %w", i+1, where, s.Endpoint.Ref, err)
 				}
 				emitStep(done, total, "fail", s, wrapped.Error())
-				return wrapped
+				if !cfg.keepGoing {
+					return wrapped
+				}
+				failures.Errs = append(failures.Errs, wrapped)
+				if cfg.maxFailures > 0 && len(failures.Errs) >= cfg.maxFailures {
+					failures.Stopped = done < total
+					return &failures
+				}
+				failedTest = s.Test
+				// The remaining iterations of a repeated step are skipped
+				// with it.
+				failures.Skipped += reps - r - 1
+				done += reps - r - 1
+				break
 			}
 			emitStep(done, total, "pass", s, "")
 		}
+	}
+	if len(failures.Errs) > 0 {
+		return &failures
 	}
 	return nil
 }
@@ -263,7 +355,7 @@ func emitStep(n, total int, status string, s Step, errMsg string) {
 	if format == "json" {
 		rec := stepRecord{
 			Type: "result", Status: status, Step: n, Total: total,
-			Label: s.Label, Ref: s.Endpoint.Ref, Transport: s.Endpoint.Transport,
+			Label: s.Label, Test: s.Test, Ref: s.Endpoint.Ref, Transport: s.Endpoint.Transport,
 			Method: s.Endpoint.HTTPMethod, Path: s.Endpoint.PathTemplate, Error: errMsg,
 		}
 		b, _ := json.Marshal(rec)
@@ -271,8 +363,11 @@ func emitStep(n, total int, status string, s Step, errMsg string) {
 		return
 	}
 	mark := "✓"
-	if status == "fail" {
+	switch status {
+	case "fail":
 		mark = "✗"
+	case "skip":
+		mark = "–"
 	}
 	route := s.Endpoint.Ref
 	if s.Endpoint.HTTPMethod != "" {

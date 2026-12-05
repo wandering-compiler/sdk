@@ -147,13 +147,21 @@ func newSender(client string, dsn *DSN, o options) (sender, error) {
 			dial = d.DialContext
 		}
 		return &smtpSender{client: client, dsn: dsn, tls: o.tls, dial: dial}, nil
-	case Postmark, SendGrid, Mailgun, Resend:
+	case Postmark, SendGrid, Mailgun, Resend, Brevo, SES:
 		rt := o.transport
 		if rt == nil {
 			rt = http.DefaultTransport
 		}
-		return &apiSender{client: client, dsn: dsn, http: &http.Client{Transport: rt,
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
+		a := &apiSender{client: client, dsn: dsn, http: &http.Client{Transport: rt,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+		if dsn.Provider == SES {
+			creds, err := sesCredentials(dsn)
+			if err != nil {
+				return nil, err
+			}
+			a.creds = creds
+		}
+		return a, nil
 	}
 	return nil, fmt.Errorf("unknown provider %q", dsn.Provider)
 }
