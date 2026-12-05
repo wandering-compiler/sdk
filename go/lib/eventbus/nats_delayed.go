@@ -118,7 +118,7 @@ func (b *NatsBus) ensureSchedStream(ctx context.Context, channel string) error {
 		AllowMsgSchedules: true,
 		AllowRollup:       true,
 	}
-	st, err := b.js.CreateOrUpdateStream(ctx, cfg)
+	st, err := b.ensureStreamConfig(ctx, cfg)
 	if err != nil {
 		return fmt.Errorf("ensure schedule stream %q: %w", name, err)
 	}
