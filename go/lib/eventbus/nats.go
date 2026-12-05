@@ -499,7 +499,7 @@ func (b *NatsBus) ensureStream(ctx context.Context, channel string) error {
 		Retention: jetstream.LimitsPolicy,
 	}
 	applyNatsRetention(&cfg, b.opts.Retention, DefaultStreamMaxAge)
-	_, err := b.js.CreateOrUpdateStream(ctx, cfg)
+	_, err := b.ensureStreamConfig(ctx, cfg)
 	if err != nil {
 		return fmt.Errorf("ensure stream %q: %w", channel, err)
 	}
@@ -545,7 +545,7 @@ func (b *NatsBus) ensureDLQStream(ctx context.Context, channel string) error {
 		Retention: jetstream.LimitsPolicy,
 	}
 	applyNatsRetention(&cfg, b.opts.DLQRetention, DefaultDLQMaxAge)
-	if _, err := b.js.CreateOrUpdateStream(ctx, cfg); err != nil {
+	if _, err := b.ensureStreamConfig(ctx, cfg); err != nil {
 		return fmt.Errorf("ensure dlq stream %q: %w", name, err)
 	}
 
@@ -1652,4 +1652,60 @@ func sanitizeDurableSuffix(filter string) string {
 		}
 	}
 	return b.String()
+}
+
+// ensureStreamConfig creates the stream, or updates it only when an existing
+// one differs from cfg in a setting w17 manages. Every process ensures the
+// streams it uses (each publisher, each subscriber), and CreateOrUpdateStream
+// on an existing stream is a config UPDATE on the server even when nothing
+// changes: needless writes, and concurrent updates of one stream race inside
+// nats-server (stream.updateWithAdvisory, fileStore.UpdateConfig against a
+// consumer being created).
+//
+// A missing stream is CREATED (never create-or-update): two processes that
+// both find it missing would otherwise turn the second create into an update.
+// The one that loses the create reads the winner's stream instead.
+func (b *NatsBus) ensureStreamConfig(ctx context.Context, cfg jetstream.StreamConfig) (jetstream.Stream, error) {
+	st, err := b.js.Stream(ctx, cfg.Name)
+	if errors.Is(err, jetstream.ErrStreamNotFound) {
+		st, err = b.js.CreateStream(ctx, cfg)
+		if !errors.Is(err, jetstream.ErrStreamNameAlreadyInUse) {
+			return st, err
+		}
+		st, err = b.js.Stream(ctx, cfg.Name)
+	}
+	if err == nil && streamConfigHolds(st.CachedInfo().Config, cfg) {
+		return st, nil
+	}
+	return b.js.CreateOrUpdateStream(ctx, cfg)
+}
+
+// noLimit folds the two spellings of "no message limit": a config sent with 0
+// comes back from the server as -1.
+func noLimit(n int64) int64 {
+	if n <= 0 {
+		return -1
+	}
+	return n
+}
+
+// streamConfigHolds reports whether have already carries every setting w17
+// sets in want: the subjects (have may list more), the retention and discard
+// policies, the age and count limits, message schedules and rollup.
+func streamConfigHolds(have, want jetstream.StreamConfig) bool {
+	if have.Retention != want.Retention || have.Discard != want.Discard ||
+		have.MaxAge != want.MaxAge || noLimit(have.MaxMsgs) != noLimit(want.MaxMsgs) ||
+		have.AllowMsgSchedules != want.AllowMsgSchedules || have.AllowRollup != want.AllowRollup {
+		return false
+	}
+	subjects := make(map[string]bool, len(have.Subjects))
+	for _, s := range have.Subjects {
+		subjects[s] = true
+	}
+	for _, s := range want.Subjects {
+		if !subjects[s] {
+			return false
+		}
+	}
+	return true
 }
