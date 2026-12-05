@@ -2,9 +2,24 @@ package secret
 
 import (
 	"fmt"
+	"log/slog"
 	"os"
 	"strings"
+	"sync"
 )
+
+// AgeDeprecation is the warning a process logs, once, when it is asked to
+// read secrets from `.secrets.age` (an age file is present) or runs with
+// W17_SECRETS_MODE=age. Since w17 0.3 the console is the only source of
+// secret values: `w17ctl secrets init` / `secrets encrypt` are refused and
+// codegen no longer emits the age knobs. The file is still read in 0.3 so a
+// deployed project keeps booting; w17 0.4 removes the age path.
+const AgeDeprecation = "secrets: .secrets.age and W17_SECRETS_MODE=age (the age secrets path) are deprecated and are no longer read from w17 0.4 — " +
+	"set the values on the console (`w17ctl secrets set --env <env> <service> KEY`); the deploy's `w17ctl secrets fetch` hands them to this process as environment variables"
+
+// warnAgeDeprecated logs [AgeDeprecation] once per process (the resolver can
+// be built more than once at boot). A var so tests can count the calls.
+var warnAgeDeprecated = sync.OnceFunc(func() { slog.Warn(AgeDeprecation) })
 
 // Source resolves a declared secret by its env-var key. Lookup returns
 // (value, true) on a hit and ("", false) when this source has no value
@@ -21,9 +36,10 @@ type Source interface {
 // keeps reading os.Getenv directly.
 //
 // The chain encodes the "seamless dev / strong prod" property: injected
-// env always wins (a k8s Secret / ESO / Vault-agent / sops exec-env /
+// env always wins (the values the deploy fetched from the console, or a
 // plain compose value), then an encrypted .secrets.age when an age key
-// is configured, then a plain .secrets for frictionless local dev. No
+// is configured (DEPRECATED since w17 0.3, removed in 0.4 — see
+// [AgeDeprecation]), then a plain .secrets for frictionless local dev. No
 // step is ever required — absence degrades to the next source, presence
 // upgrades, with no change to the app code or the developer's mental
 // model.
@@ -54,7 +70,8 @@ func (r *Resolver) Get(key string) string {
 // fills it from W17_SECRETS_* env so deploys can override paths without
 // rebuilding.
 type resolverConfig struct {
-	// Mode is W17_SECRETS_MODE: "auto" (default), "plain", or "age".
+	// Mode is W17_SECRETS_MODE: "auto" (default), "plain", or "age"
+	// ("age" is deprecated since w17 0.3 and logs [AgeDeprecation]).
 	// auto = env → age (when a key is present) → plain. plain = env →
 	// plain (age ignored even if a key is set). age = env → age, and
 	// the age file+key are REQUIRED (a strict prod posture; a missing
@@ -111,6 +128,13 @@ func newResolverFrom(c resolverConfig) (*Resolver, error) {
 	mode := strings.ToLower(strings.TrimSpace(c.Mode))
 	if mode == "" {
 		mode = "auto"
+	}
+
+	// The age path is deprecated (0.3) and goes in 0.4: say so before
+	// anything can fail, so a strict-mode boot that refuses still names the
+	// replacement.
+	if mode == "age" || (mode == "auto" && fileExists(c.AgeFile)) {
+		warnAgeDeprecated()
 	}
 
 	r := &Resolver{sources: []Source{envSource{}}}
