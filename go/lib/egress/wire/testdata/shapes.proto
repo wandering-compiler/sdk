@@ -17,6 +17,7 @@ option (w17.egress_client) = {
   title: "Shapes"
   api_version: "1"
   openapi_version: "3.1.0"
+  kind: EGRESS_KIND_OPENAPI
 };
 
 // Shapes

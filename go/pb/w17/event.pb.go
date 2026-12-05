@@ -323,7 +323,14 @@ type EventDelivery struct {
 	// and its synthesized twin dedup to one subscriber callback.
 	// Empty → defaults to the fallback entity's (w17.entity_id)
 	// field plus a per-DiffKind discriminator (resolved in codegen).
-	DedupKey      []string `protobuf:"bytes,5,rep,name=dedup_key,json=dedupKey,proto3" json:"dedup_key,omitempty"`
+	DedupKey []string `protobuf:"bytes,5,rep,name=dedup_key,json=dedupKey,proto3" json:"dedup_key,omitempty"`
+	// expected / max / give_up — the three thresholds above as
+	// duration strings ("15s", "1m", "5m"), the form every w17 duration
+	// takes. Whole seconds; each replaces its `*_seconds` twin, which
+	// 0.3 still reads (setting both is refused) and 0.4 refuses.
+	Expected      string `protobuf:"bytes,6,opt,name=expected,proto3" json:"expected,omitempty"`
+	Max           string `protobuf:"bytes,7,opt,name=max,proto3" json:"max,omitempty"`
+	GiveUp        string `protobuf:"bytes,8,opt,name=give_up,json=giveUp,proto3" json:"give_up,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -391,6 +398,27 @@ func (x *EventDelivery) GetDedupKey() []string {
 		return x.DedupKey
 	}
 	return nil
+}
+
+func (x *EventDelivery) GetExpected() string {
+	if x != nil {
+		return x.Expected
+	}
+	return ""
+}
+
+func (x *EventDelivery) GetMax() string {
+	if x != nil {
+		return x.Max
+	}
+	return ""
+}
+
+func (x *EventDelivery) GetGiveUp() string {
+	if x != nil {
+		return x.GiveUp
+	}
+	return ""
 }
 
 // EventFallback — how the generated client reconstructs the event
@@ -844,7 +872,11 @@ type RetryPolicy struct {
 	AckWaitSeconds int32 `protobuf:"varint,2,opt,name=ack_wait_seconds,json=ackWaitSeconds,proto3" json:"ack_wait_seconds,omitempty"`
 	// Backoff shape between successive delivery attempts.
 	// UNSPECIFIED falls through cascade.
-	Backoff       Backoff `protobuf:"varint,3,opt,name=backoff,proto3,enum=w17.Backoff" json:"backoff,omitempty"`
+	Backoff Backoff `protobuf:"varint,3,opt,name=backoff,proto3,enum=w17.Backoff" json:"backoff,omitempty"`
+	// ack_wait — `ack_wait_seconds` as a duration string ("30s",
+	// "2m"); whole seconds. Replaces `ack_wait_seconds`, which 0.3
+	// still reads (setting both is refused) and 0.4 refuses.
+	AckWait       string `protobuf:"bytes,4,opt,name=ack_wait,json=ackWait,proto3" json:"ack_wait,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -900,6 +932,13 @@ func (x *RetryPolicy) GetBackoff() Backoff {
 	return Backoff_BACKOFF_UNSPECIFIED
 }
 
+func (x *RetryPolicy) GetAckWait() string {
+	if x != nil {
+		return x.AckWait
+	}
+	return ""
+}
+
 var file_w17_event_proto_extTypes = []protoimpl.ExtensionInfo{
 	{
 		ExtendedType:  (*descriptorpb.MessageOptions)(nil),
@@ -911,18 +950,18 @@ var file_w17_event_proto_extTypes = []protoimpl.ExtensionInfo{
 	},
 	{
 		ExtendedType:  (*descriptorpb.MethodOptions)(nil),
-		ExtensionType: (*EmitConfig)(nil),
+		ExtensionType: ([]*EmitConfig)(nil),
 		Field:         50131,
 		Name:          "w17.event_emit",
-		Tag:           "bytes,50131,opt,name=event_emit",
+		Tag:           "bytes,50131,rep,name=event_emit",
 		Filename:      "w17/event.proto",
 	},
 	{
 		ExtendedType:  (*descriptorpb.MethodOptions)(nil),
-		ExtensionType: (*EmitConfig)(nil),
+		ExtensionType: ([]*EmitConfig)(nil),
 		Field:         50133,
 		Name:          "w17.event_emit_gateway",
-		Tag:           "bytes,50133,opt,name=event_emit_gateway",
+		Tag:           "bytes,50133,rep,name=event_emit_gateway",
 		Filename:      "w17/event.proto",
 	},
 }
@@ -953,7 +992,13 @@ var (
 	// wrapper, so it fires on every path that reaches the handler.
 	// Use for "fact" events (state changed, regardless of caller).
 	//
-	// optional w17.EmitConfig event_emit = 50131;
+	// Repeated, so one method may one day emit several facts; the
+	// familiar single `option (w17.event_emit) = { ... };` is a list
+	// of one, and every existing .proto keeps its meaning. Codegen
+	// still refuses a second entry on one method until the runtimes
+	// dispatch more than one emit per call.
+	//
+	// repeated w17.EmitConfig event_emit = 50131;
 	E_EventEmit = &file_w17_event_proto_extTypes[1]
 	// (w17.event_emit_gateway) — declares gateway-tier emit for the
 	// annotated RPC. Identical `EmitConfig` body + same payload-
@@ -967,7 +1012,10 @@ var (
 	// The same event MUST NOT also carry `event_emit` (or a second
 	// `event_emit_gateway`): an event has exactly one emit site.
 	//
-	// optional w17.EmitConfig event_emit_gateway = 50133;
+	// Repeated, like `event_emit`: a single option is a list of one,
+	// and a second entry on one method is refused for now.
+	//
+	// repeated w17.EmitConfig event_emit_gateway = 50133;
 	E_EventEmitGateway = &file_w17_event_proto_extTypes[2]
 )
 
@@ -981,14 +1029,17 @@ const file_w17_event_proto_rawDesc = "" +
 	"\x05topic\x18\x02 \x01(\tR\x05topic\x12&\n" +
 	"\x05retry\x18\x03 \x01(\v2\x10.w17.RetryPolicyR\x05retry\x12\x16\n" +
 	"\x06public\x18\x04 \x01(\bR\x06public\x12.\n" +
-	"\bdelivery\x18\x05 \x01(\v2\x12.w17.EventDeliveryR\bdelivery\"\xd0\x01\n" +
+	"\bdelivery\x18\x05 \x01(\v2\x12.w17.EventDeliveryR\bdelivery\"\x97\x02\n" +
 	"\rEventDelivery\x12)\n" +
 	"\x10expected_seconds\x18\x01 \x01(\x05R\x0fexpectedSeconds\x12\x1f\n" +
 	"\vmax_seconds\x18\x02 \x01(\x05R\n" +
 	"maxSeconds\x12&\n" +
 	"\x0fgive_up_seconds\x18\x03 \x01(\x05R\rgiveUpSeconds\x12.\n" +
 	"\bfallback\x18\x04 \x01(\v2\x12.w17.EventFallbackR\bfallback\x12\x1b\n" +
-	"\tdedup_key\x18\x05 \x03(\tR\bdedupKey\"\xaa\x02\n" +
+	"\tdedup_key\x18\x05 \x03(\tR\bdedupKey\x12\x1a\n" +
+	"\bexpected\x18\x06 \x01(\tR\bexpected\x12\x10\n" +
+	"\x03max\x18\a \x01(\tR\x03max\x12\x17\n" +
+	"\agive_up\x18\b \x01(\tR\x06giveUp\"\xaa\x02\n" +
 	"\rEventFallback\x12\x14\n" +
 	"\x05query\x18\x01 \x01(\tR\x05query\x12-\n" +
 	"\arequest\x18\x02 \x01(\v2\x13.w17.PayloadMappingR\arequest\x12\x16\n" +
@@ -1013,12 +1064,13 @@ const file_w17_event_proto_rawDesc = "" +
 	"\fPayloadField\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value\x12%\n" +
-	"\x0eplugin_feature\x18\x03 \x01(\tR\rpluginFeature\"\x80\x01\n" +
+	"\x0eplugin_feature\x18\x03 \x01(\tR\rpluginFeature\"\x9b\x01\n" +
 	"\vRetryPolicy\x12\x1f\n" +
 	"\vmax_deliver\x18\x01 \x01(\x05R\n" +
 	"maxDeliver\x12(\n" +
 	"\x10ack_wait_seconds\x18\x02 \x01(\x05R\x0eackWaitSeconds\x12&\n" +
-	"\abackoff\x18\x03 \x01(\x0e2\f.w17.BackoffR\abackoff*p\n" +
+	"\abackoff\x18\x03 \x01(\x0e2\f.w17.BackoffR\abackoff\x12\x19\n" +
+	"\back_wait\x18\x04 \x01(\tR\aackWait*p\n" +
 	"\bDiffKind\x12\x14\n" +
 	"\x10DIFF_UNSPECIFIED\x10\x00\x12\x11\n" +
 	"\rDIFF_APPEARED\x10\x01\x12\x14\n" +
@@ -1033,8 +1085,8 @@ const file_w17_event_proto_rawDesc = "" +
 	"\x05event\x12\x1f.google.protobuf.MessageOptions\x18҇\x03 \x01(\v2\n" +
 	".w17.EventR\x05event:P\n" +
 	"\n" +
-	"event_emit\x12\x1e.google.protobuf.MethodOptions\x18Ӈ\x03 \x01(\v2\x0f.w17.EmitConfigR\teventEmit:_\n" +
-	"\x12event_emit_gateway\x12\x1e.google.protobuf.MethodOptions\x18Շ\x03 \x01(\v2\x0f.w17.EmitConfigR\x10eventEmitGatewayB3Z1github.com/wandering-compiler/sdk/go/pb/w17;w17pbb\x06proto3"
+	"event_emit\x12\x1e.google.protobuf.MethodOptions\x18Ӈ\x03 \x03(\v2\x0f.w17.EmitConfigR\teventEmit:_\n" +
+	"\x12event_emit_gateway\x12\x1e.google.protobuf.MethodOptions\x18Շ\x03 \x03(\v2\x0f.w17.EmitConfigR\x10eventEmitGatewayB3Z1github.com/wandering-compiler/sdk/go/pb/w17;w17pbb\x06proto3"
 
 var (
 	file_w17_event_proto_rawDescOnce sync.Once

@@ -23,9 +23,9 @@ const (
 )
 
 // RpcApi declares one gRPC gateway surface — the public set of
-// re-declared services the gateway exposes over HTTP/2. The
-// picked methods themselves are marked inline via `(w17.rpc)`;
-// this message carries only the surface-level metadata + knobs.
+// re-declared services the gateway exposes over HTTP/2: which
+// methods (`groups`), under which public services, and their
+// per-method settings (`methods`).
 type RpcApi struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Logical name of the surface — "public" / "partner" /
@@ -86,10 +86,10 @@ type RpcApi struct {
 	// Empty `groups` + no inline `(w17.rpc)`
 	// marks = empty surface (the gateway emit produces nothing).
 	//
-	// Inline `(w17.rpc)` / `(w17.rpc_service)` marks still work and
-	// desugar into a synthesized group named after the method's
-	// (override-or-original) backend service — both paths converge
-	// on the same internal model.
+	// Inline `(w17.rpc)` / `(w17.rpc_service)` marks are superseded
+	// (0.3 reads them with a warning, 0.4 refuses them): they desugar
+	// into a synthesized group named after the method's
+	// (override-or-original) backend service — write that group here.
 	Groups []*RpcGroup `protobuf:"bytes,6,rep,name=groups,proto3" json:"groups,omitempty"`
 	// The request event stream for this surface (request_events.proto):
 	// which purposes its records serve. Absent = no records.
@@ -113,6 +113,9 @@ type RpcApi struct {
 	// with `(w17.db.scope)`: those are refused on a public surface, since
 	// nothing would supply who is calling.
 	Unauthenticated bool `protobuf:"varint,9,opt,name=unauthenticated,proto3" json:"unauthenticated,omitempty"`
+	// SUPERSEDED by `methods[].exclude_auth` (0.3 reads both, warns, and
+	// refuses a ref set in both; 0.4 refuses this list).
+	//
 	// Methods of THIS surface callable without a credential, by ref
 	// (`<module>.<Service>.<Method>`, as `groups[].refs` name them): the
 	// gRPC twin of `RestEndpoint.exclude_auth` — a sign-in, a token mint.
@@ -121,6 +124,8 @@ type RpcApi struct {
 	// over gRPC unless it is listed. The gateway's own auth methods are
 	// exempt on every surface without being listed.
 	ExcludeAuth []string `protobuf:"bytes,10,rep,name=exclude_auth,json=excludeAuth,proto3" json:"exclude_auth,omitempty"`
+	// SUPERSEDED by `methods[].public_limit` / `public_rate`.
+	//
 	// How the per-address rate limit treats a method listed in
 	// `exclude_auth`, by the same ref: the gRPC twin of
 	// `RestEndpoint.public_limit` and `public_rate`, with the same rules —
@@ -136,6 +141,8 @@ type RpcApi struct {
 	// transport's variables are `<PREFIX>_PRINCIPAL_RATELIMIT_RPC_*`. A
 	// method public on REST is still limited here, being authenticated here.
 	PrincipalRate *PrincipalRate `protobuf:"bytes,12,opt,name=principal_rate,json=principalRate,proto3" json:"principal_rate,omitempty"`
+	// SUPERSEDED by `methods[].principal_cost` / `principal_exempt`.
+	//
 	// What one call of a method spends of that budget, by ref (as
 	// `groups[].refs` name them): the gRPC twin of
 	// `RestEndpoint.principal_cost` / `principal_exempt`. A method not listed
@@ -148,9 +155,22 @@ type RpcApi struct {
 	// checked in the interceptor before the rate limits. A refused caller gets
 	// PERMISSION_DENIED.
 	Geo *GeoPolicy `protobuf:"bytes,14,opt,name=geo,proto3" json:"geo,omitempty"`
+	// SUPERSEDED by `methods[].geo`.
+	//
 	// A method's own country policy, by ref (as `groups[].refs` name them),
 	// replacing `geo`. A ref not on this surface, or a duplicate, is refused.
-	GeoMethods    []*RpcGeo `protobuf:"bytes,15,rep,name=geo_methods,json=geoMethods,proto3" json:"geo_methods,omitempty"`
+	GeoMethods []*RpcGeo `protobuf:"bytes,15,rep,name=geo_methods,json=geoMethods,proto3" json:"geo_methods,omitempty"`
+	// Per-method settings of this surface, one entry per method, the way
+	// REST puts them on the endpoint: the gRPC twin of `RestEndpoint`'s
+	// `exclude_auth`, `public_limit`, `public_rate`, `principal_cost`,
+	// `principal_exempt` and `geo`. A method needs an entry only when one
+	// of them differs from the surface's default. Replaces the four lists
+	// above (`exclude_auth`, `public_limits`, `principal_costs`,
+	// `geo_methods`) — a new per-method setting becomes a field here, not
+	// another list. The rules are the lists' own: `ref` must be picked on
+	// this surface and appear once (in `methods` and the old lists
+	// together), and the settings combine as on REST.
+	Methods       []*RpcMethod `protobuf:"bytes,16,rep,name=methods,proto3" json:"methods,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -290,6 +310,117 @@ func (x *RpcApi) GetGeoMethods() []*RpcGeo {
 	return nil
 }
 
+func (x *RpcApi) GetMethods() []*RpcMethod {
+	if x != nil {
+		return x.Methods
+	}
+	return nil
+}
+
+// RpcMethod is one method's settings on a gRPC surface — `RpcApi.methods`.
+type RpcMethod struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The method, as `groups[].refs` names it (`<module>.<Service>.<Method>`).
+	Ref string `protobuf:"bytes,1,opt,name=ref,proto3" json:"ref,omitempty"`
+	// Callable without a credential: `RestEndpoint.exclude_auth`.
+	ExcludeAuth bool `protobuf:"varint,2,opt,name=exclude_auth,json=excludeAuth,proto3" json:"exclude_auth,omitempty"`
+	// How the per-address rate limit treats it (exclude_auth only):
+	// `RestEndpoint.public_limit`. UNSPECIFIED = not limited.
+	PublicLimit PublicLimit `protobuf:"varint,3,opt,name=public_limit,json=publicLimit,proto3,enum=w17.PublicLimit" json:"public_limit,omitempty"`
+	// Its own per-address threshold; unset = the surface's default. Not with
+	// NONE: `RestEndpoint.public_rate`.
+	PublicRate *PublicRate `protobuf:"bytes,4,opt,name=public_rate,json=publicRate,proto3" json:"public_rate,omitempty"`
+	// Tokens of the caller's per-principal budget one call spends; 0 = 1:
+	// `RestEndpoint.principal_cost`. Not with `exclude_auth` or
+	// `principal_exempt`.
+	PrincipalCost uint32 `protobuf:"varint,5,opt,name=principal_cost,json=principalCost,proto3" json:"principal_cost,omitempty"`
+	// Spends nothing: `RestEndpoint.principal_exempt`.
+	PrincipalExempt bool `protobuf:"varint,6,opt,name=principal_exempt,json=principalExempt,proto3" json:"principal_exempt,omitempty"`
+	// The method's own country policy, replacing the surface's `geo`.
+	Geo           *GeoPolicy `protobuf:"bytes,7,opt,name=geo,proto3" json:"geo,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RpcMethod) Reset() {
+	*x = RpcMethod{}
+	mi := &file_w17_rpc_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RpcMethod) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RpcMethod) ProtoMessage() {}
+
+func (x *RpcMethod) ProtoReflect() protoreflect.Message {
+	mi := &file_w17_rpc_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RpcMethod.ProtoReflect.Descriptor instead.
+func (*RpcMethod) Descriptor() ([]byte, []int) {
+	return file_w17_rpc_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *RpcMethod) GetRef() string {
+	if x != nil {
+		return x.Ref
+	}
+	return ""
+}
+
+func (x *RpcMethod) GetExcludeAuth() bool {
+	if x != nil {
+		return x.ExcludeAuth
+	}
+	return false
+}
+
+func (x *RpcMethod) GetPublicLimit() PublicLimit {
+	if x != nil {
+		return x.PublicLimit
+	}
+	return PublicLimit_PUBLIC_LIMIT_UNSPECIFIED
+}
+
+func (x *RpcMethod) GetPublicRate() *PublicRate {
+	if x != nil {
+		return x.PublicRate
+	}
+	return nil
+}
+
+func (x *RpcMethod) GetPrincipalCost() uint32 {
+	if x != nil {
+		return x.PrincipalCost
+	}
+	return 0
+}
+
+func (x *RpcMethod) GetPrincipalExempt() bool {
+	if x != nil {
+		return x.PrincipalExempt
+	}
+	return false
+}
+
+func (x *RpcMethod) GetGeo() *GeoPolicy {
+	if x != nil {
+		return x.Geo
+	}
+	return nil
+}
+
 // RpcPrincipalCost is one entry of `RpcApi.principal_costs`.
 type RpcPrincipalCost struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -305,7 +436,7 @@ type RpcPrincipalCost struct {
 
 func (x *RpcPrincipalCost) Reset() {
 	*x = RpcPrincipalCost{}
-	mi := &file_w17_rpc_proto_msgTypes[1]
+	mi := &file_w17_rpc_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -317,7 +448,7 @@ func (x *RpcPrincipalCost) String() string {
 func (*RpcPrincipalCost) ProtoMessage() {}
 
 func (x *RpcPrincipalCost) ProtoReflect() protoreflect.Message {
-	mi := &file_w17_rpc_proto_msgTypes[1]
+	mi := &file_w17_rpc_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -330,7 +461,7 @@ func (x *RpcPrincipalCost) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RpcPrincipalCost.ProtoReflect.Descriptor instead.
 func (*RpcPrincipalCost) Descriptor() ([]byte, []int) {
-	return file_w17_rpc_proto_rawDescGZIP(), []int{1}
+	return file_w17_rpc_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *RpcPrincipalCost) GetRef() string {
@@ -369,7 +500,7 @@ type RpcPublicLimit struct {
 
 func (x *RpcPublicLimit) Reset() {
 	*x = RpcPublicLimit{}
-	mi := &file_w17_rpc_proto_msgTypes[2]
+	mi := &file_w17_rpc_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -381,7 +512,7 @@ func (x *RpcPublicLimit) String() string {
 func (*RpcPublicLimit) ProtoMessage() {}
 
 func (x *RpcPublicLimit) ProtoReflect() protoreflect.Message {
-	mi := &file_w17_rpc_proto_msgTypes[2]
+	mi := &file_w17_rpc_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -394,7 +525,7 @@ func (x *RpcPublicLimit) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RpcPublicLimit.ProtoReflect.Descriptor instead.
 func (*RpcPublicLimit) Descriptor() ([]byte, []int) {
-	return file_w17_rpc_proto_rawDescGZIP(), []int{2}
+	return file_w17_rpc_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *RpcPublicLimit) GetRef() string {
@@ -494,7 +625,7 @@ type RpcGroup struct {
 
 func (x *RpcGroup) Reset() {
 	*x = RpcGroup{}
-	mi := &file_w17_rpc_proto_msgTypes[3]
+	mi := &file_w17_rpc_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -506,7 +637,7 @@ func (x *RpcGroup) String() string {
 func (*RpcGroup) ProtoMessage() {}
 
 func (x *RpcGroup) ProtoReflect() protoreflect.Message {
-	mi := &file_w17_rpc_proto_msgTypes[3]
+	mi := &file_w17_rpc_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -519,7 +650,7 @@ func (x *RpcGroup) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RpcGroup.ProtoReflect.Descriptor instead.
 func (*RpcGroup) Descriptor() ([]byte, []int) {
-	return file_w17_rpc_proto_rawDescGZIP(), []int{3}
+	return file_w17_rpc_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *RpcGroup) GetName() string {
@@ -569,7 +700,7 @@ type RpcGeo struct {
 
 func (x *RpcGeo) Reset() {
 	*x = RpcGeo{}
-	mi := &file_w17_rpc_proto_msgTypes[4]
+	mi := &file_w17_rpc_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -581,7 +712,7 @@ func (x *RpcGeo) String() string {
 func (*RpcGeo) ProtoMessage() {}
 
 func (x *RpcGeo) ProtoReflect() protoreflect.Message {
-	mi := &file_w17_rpc_proto_msgTypes[4]
+	mi := &file_w17_rpc_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -594,7 +725,7 @@ func (x *RpcGeo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RpcGeo.ProtoReflect.Descriptor instead.
 func (*RpcGeo) Descriptor() ([]byte, []int) {
-	return file_w17_rpc_proto_rawDescGZIP(), []int{4}
+	return file_w17_rpc_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *RpcGeo) GetRef() string {
@@ -640,6 +771,11 @@ var file_w17_rpc_proto_extTypes = []protoimpl.ExtensionInfo{
 
 // Extension fields to descriptorpb.MethodOptions.
 var (
+	// SUPERSEDED in 0.3 by `(w17.rpc_api).groups`: a method is published
+	// in ONE place, the surface's registry, not by a mark on the method.
+	// 0.3 still reads both inline options and warns, naming the group to
+	// write instead; 0.4 refuses them.
+	//
 	// (w17.rpc) — expose this RPC over the generated gRPC gateway.
 	// The method is re-declared in the emitted `grpcapi.proto`
 	// under a public service (its original service name by
@@ -672,8 +808,7 @@ var (
 var (
 	// (w17.rpc_api) — file-level option declaring this file as an
 	// rpc (gRPC gateway) surface registry. A sentinel carrying the
-	// surface's identity + knobs; the per-method `(w17.rpc)` flags
-	// do the picking. The file declares ZERO messages, like
+	// surface's identity + knobs, and its `groups` do the picking. The file declares ZERO messages, like
 	// `(w17.rest_api)` and `(w17.mcp_api)`.
 	//
 	// One rpc surface per domain and audience; two files for the same
@@ -690,7 +825,7 @@ var File_w17_rpc_proto protoreflect.FileDescriptor
 
 const file_w17_rpc_proto_rawDesc = "" +
 	"\n" +
-	"\rw17/rpc.proto\x12\x03w17\x1a google/protobuf/descriptor.proto\x1a\x12w17/audience.proto\x1a\x18w17/request_events.proto\x1a\x0ew17/rest.proto\"\x8b\x05\n" +
+	"\rw17/rpc.proto\x12\x03w17\x1a google/protobuf/descriptor.proto\x1a\x12w17/audience.proto\x1a\x18w17/request_events.proto\x1a\x0ew17/rest.proto\"\xb5\x05\n" +
 	"\x06RpcApi\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\tR\aversion\x12 \n" +
@@ -710,7 +845,17 @@ const file_w17_rpc_proto_rawDesc = "" +
 	"\x0fprincipal_costs\x18\r \x03(\v2\x15.w17.RpcPrincipalCostR\x0eprincipalCosts\x12 \n" +
 	"\x03geo\x18\x0e \x01(\v2\x0e.w17.GeoPolicyR\x03geo\x12,\n" +
 	"\vgeo_methods\x18\x0f \x03(\v2\v.w17.RpcGeoR\n" +
-	"geoMethods\"P\n" +
+	"geoMethods\x12(\n" +
+	"\amethods\x18\x10 \x03(\v2\x0e.w17.RpcMethodR\amethods\"\x9b\x02\n" +
+	"\tRpcMethod\x12\x10\n" +
+	"\x03ref\x18\x01 \x01(\tR\x03ref\x12!\n" +
+	"\fexclude_auth\x18\x02 \x01(\bR\vexcludeAuth\x123\n" +
+	"\fpublic_limit\x18\x03 \x01(\x0e2\x10.w17.PublicLimitR\vpublicLimit\x120\n" +
+	"\vpublic_rate\x18\x04 \x01(\v2\x0f.w17.PublicRateR\n" +
+	"publicRate\x12%\n" +
+	"\x0eprincipal_cost\x18\x05 \x01(\rR\rprincipalCost\x12)\n" +
+	"\x10principal_exempt\x18\x06 \x01(\bR\x0fprincipalExempt\x12 \n" +
+	"\x03geo\x18\a \x01(\v2\x0e.w17.GeoPolicyR\x03geo\"P\n" +
 	"\x10RpcPrincipalCost\x12\x10\n" +
 	"\x03ref\x18\x01 \x01(\tR\x03ref\x12\x12\n" +
 	"\x04cost\x18\x02 \x01(\rR\x04cost\x12\x16\n" +
@@ -746,45 +891,50 @@ func file_w17_rpc_proto_rawDescGZIP() []byte {
 	return file_w17_rpc_proto_rawDescData
 }
 
-var file_w17_rpc_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
+var file_w17_rpc_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
 var file_w17_rpc_proto_goTypes = []any{
 	(*RpcApi)(nil),                     // 0: w17.RpcApi
-	(*RpcPrincipalCost)(nil),           // 1: w17.RpcPrincipalCost
-	(*RpcPublicLimit)(nil),             // 2: w17.RpcPublicLimit
-	(*RpcGroup)(nil),                   // 3: w17.RpcGroup
-	(*RpcGeo)(nil),                     // 4: w17.RpcGeo
-	(*AuthMethod)(nil),                 // 5: w17.AuthMethod
-	(*RequestEvents)(nil),              // 6: w17.RequestEvents
-	(*Audience)(nil),                   // 7: w17.Audience
-	(*PrincipalRate)(nil),              // 8: w17.PrincipalRate
-	(*GeoPolicy)(nil),                  // 9: w17.GeoPolicy
-	(PublicLimit)(0),                   // 10: w17.PublicLimit
-	(*PublicRate)(nil),                 // 11: w17.PublicRate
-	(*descriptorpb.MethodOptions)(nil), // 12: google.protobuf.MethodOptions
-	(*descriptorpb.FileOptions)(nil),   // 13: google.protobuf.FileOptions
+	(*RpcMethod)(nil),                  // 1: w17.RpcMethod
+	(*RpcPrincipalCost)(nil),           // 2: w17.RpcPrincipalCost
+	(*RpcPublicLimit)(nil),             // 3: w17.RpcPublicLimit
+	(*RpcGroup)(nil),                   // 4: w17.RpcGroup
+	(*RpcGeo)(nil),                     // 5: w17.RpcGeo
+	(*AuthMethod)(nil),                 // 6: w17.AuthMethod
+	(*RequestEvents)(nil),              // 7: w17.RequestEvents
+	(*Audience)(nil),                   // 8: w17.Audience
+	(*PrincipalRate)(nil),              // 9: w17.PrincipalRate
+	(*GeoPolicy)(nil),                  // 10: w17.GeoPolicy
+	(PublicLimit)(0),                   // 11: w17.PublicLimit
+	(*PublicRate)(nil),                 // 12: w17.PublicRate
+	(*descriptorpb.MethodOptions)(nil), // 13: google.protobuf.MethodOptions
+	(*descriptorpb.FileOptions)(nil),   // 14: google.protobuf.FileOptions
 }
 var file_w17_rpc_proto_depIdxs = []int32{
-	5,  // 0: w17.RpcApi.auth_methods:type_name -> w17.AuthMethod
-	3,  // 1: w17.RpcApi.groups:type_name -> w17.RpcGroup
-	6,  // 2: w17.RpcApi.request_events:type_name -> w17.RequestEvents
-	7,  // 3: w17.RpcApi.audience:type_name -> w17.Audience
-	2,  // 4: w17.RpcApi.public_limits:type_name -> w17.RpcPublicLimit
-	8,  // 5: w17.RpcApi.principal_rate:type_name -> w17.PrincipalRate
-	1,  // 6: w17.RpcApi.principal_costs:type_name -> w17.RpcPrincipalCost
-	9,  // 7: w17.RpcApi.geo:type_name -> w17.GeoPolicy
-	4,  // 8: w17.RpcApi.geo_methods:type_name -> w17.RpcGeo
-	10, // 9: w17.RpcPublicLimit.limit:type_name -> w17.PublicLimit
-	11, // 10: w17.RpcPublicLimit.rate:type_name -> w17.PublicRate
-	9,  // 11: w17.RpcGeo.geo:type_name -> w17.GeoPolicy
-	12, // 12: w17.rpc:extendee -> google.protobuf.MethodOptions
-	12, // 13: w17.rpc_service:extendee -> google.protobuf.MethodOptions
-	13, // 14: w17.rpc_api:extendee -> google.protobuf.FileOptions
-	0,  // 15: w17.rpc_api:type_name -> w17.RpcApi
-	16, // [16:16] is the sub-list for method output_type
-	16, // [16:16] is the sub-list for method input_type
-	15, // [15:16] is the sub-list for extension type_name
-	12, // [12:15] is the sub-list for extension extendee
-	0,  // [0:12] is the sub-list for field type_name
+	6,  // 0: w17.RpcApi.auth_methods:type_name -> w17.AuthMethod
+	4,  // 1: w17.RpcApi.groups:type_name -> w17.RpcGroup
+	7,  // 2: w17.RpcApi.request_events:type_name -> w17.RequestEvents
+	8,  // 3: w17.RpcApi.audience:type_name -> w17.Audience
+	3,  // 4: w17.RpcApi.public_limits:type_name -> w17.RpcPublicLimit
+	9,  // 5: w17.RpcApi.principal_rate:type_name -> w17.PrincipalRate
+	2,  // 6: w17.RpcApi.principal_costs:type_name -> w17.RpcPrincipalCost
+	10, // 7: w17.RpcApi.geo:type_name -> w17.GeoPolicy
+	5,  // 8: w17.RpcApi.geo_methods:type_name -> w17.RpcGeo
+	1,  // 9: w17.RpcApi.methods:type_name -> w17.RpcMethod
+	11, // 10: w17.RpcMethod.public_limit:type_name -> w17.PublicLimit
+	12, // 11: w17.RpcMethod.public_rate:type_name -> w17.PublicRate
+	10, // 12: w17.RpcMethod.geo:type_name -> w17.GeoPolicy
+	11, // 13: w17.RpcPublicLimit.limit:type_name -> w17.PublicLimit
+	12, // 14: w17.RpcPublicLimit.rate:type_name -> w17.PublicRate
+	10, // 15: w17.RpcGeo.geo:type_name -> w17.GeoPolicy
+	13, // 16: w17.rpc:extendee -> google.protobuf.MethodOptions
+	13, // 17: w17.rpc_service:extendee -> google.protobuf.MethodOptions
+	14, // 18: w17.rpc_api:extendee -> google.protobuf.FileOptions
+	0,  // 19: w17.rpc_api:type_name -> w17.RpcApi
+	20, // [20:20] is the sub-list for method output_type
+	20, // [20:20] is the sub-list for method input_type
+	19, // [19:20] is the sub-list for extension type_name
+	16, // [16:19] is the sub-list for extension extendee
+	0,  // [0:16] is the sub-list for field type_name
 }
 
 func init() { file_w17_rpc_proto_init() }
@@ -801,7 +951,7 @@ func file_w17_rpc_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_w17_rpc_proto_rawDesc), len(file_w17_rpc_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   5,
+			NumMessages:   6,
 			NumExtensions: 3,
 			NumServices:   0,
 		},

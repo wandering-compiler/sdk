@@ -46,10 +46,8 @@ type MysqlField struct {
 	// column type from another dialect's `custom_type`. PG / SQLite
 	// emitters refuse if this field is set on a column they're emitting.
 	//
-	// Field number 10 matches PgField.custom_type for symmetry — the
-	// 1-4 range stays reserved for future curated cross-dialect-ish
-	// flags following PG's graduation pattern.
-	CustomType    string `protobuf:"bytes,10,opt,name=custom_type,json=customType,proto3" json:"custom_type,omitempty"`
+	// Field number 1 matches PgField.custom_type for symmetry.
+	CustomType    string `protobuf:"bytes,1,opt,name=custom_type,json=customType,proto3" json:"custom_type,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -112,12 +110,11 @@ var File_w17_mysql_field_proto protoreflect.FileDescriptor
 
 const file_w17_mysql_field_proto_rawDesc = "" +
 	"\n" +
-	"\x15w17/mysql/field.proto\x12\tw17.mysql\x1a google/protobuf/descriptor.proto\"E\n" +
+	"\x15w17/mysql/field.proto\x12\tw17.mysql\x1a google/protobuf/descriptor.proto\"-\n" +
 	"\n" +
 	"MysqlField\x12\x1f\n" +
-	"\vcustom_type\x18\n" +
-	" \x01(\tR\n" +
-	"customTypeJ\x04\b\x01\x10\x02J\x04\b\x02\x10\x03J\x04\b\x03\x10\x04J\x04\b\x04\x10\x05:L\n" +
+	"\vcustom_type\x18\x01 \x01(\tR\n" +
+	"customType:L\n" +
 	"\x05field\x12\x1d.google.protobuf.FieldOptions\x18\xbc\x8e\x03 \x01(\v2\x15.w17.mysql.MysqlFieldR\x05fieldB;Z9github.com/wandering-compiler/sdk/go/pb/w17/mysql;mysqlpbb\x06proto3"
 
 var (

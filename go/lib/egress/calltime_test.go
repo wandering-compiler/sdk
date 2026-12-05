@@ -86,6 +86,14 @@ func TestRegister_TheDSNMustMatchThePerCallDeclarations(t *testing.T) {
 		{"", "https://x.example?auth=bearer&token=per_call", "does not take one"},
 		{"per_call_destination: true", "https://x.example", "must be a policy"},
 		{"", "dynamic?timeout=5s", "destination is fixed"},
+		// The 0.3 spelling reads the same.
+		{"per_call: {}", "https://x.example?auth=bearer&token=real", "write it per_call"},
+		{"per_call: {}", "https://x.example", "names no auth scheme"},
+		{"per_call {}", "https://x.example?auth=bearer&token=real", "write it per_call"},
+		{"per_call: { path_param: \"token\" }", "https://x.example?auth=bearer&token=per_call", "path parameter {token}"},
+		// A client whose option contradicts itself is refused at boot.
+		{"soap_version: \"1.1\"", "https://x.example", "says kind OPENAPI"},
+		{"per_call: { path_param: \"a\" }\n  credential_path_param: \"b\"", "https://x.example?auth=api_key&key=per_call&in=path&key_name=a", "twice, differently"},
 	} {
 		if _, err := register(t, shopWith(t, c.fields), c.dsn); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%q + %q: err = %v, want %q", c.fields, c.dsn, err, c.want)

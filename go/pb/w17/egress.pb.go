@@ -22,6 +22,63 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// EgressKind — what an egress client speaks.
+type EgressKind int32
+
+const (
+	// Written before 0.3: inferred from the other fields.
+	EgressKind_EGRESS_KIND_UNSPECIFIED EgressKind = 0
+	// A REST API described by an OpenAPI document.
+	EgressKind_EGRESS_KIND_OPENAPI EgressKind = 1
+	// A SOAP service described by a WSDL; `soap_version` says which SOAP.
+	EgressKind_EGRESS_KIND_SOAP EgressKind = 2
+	// A mail client (w17/mail.proto): SMTP or a transactional-mail API.
+	EgressKind_EGRESS_KIND_MAIL EgressKind = 3
+)
+
+// Enum value maps for EgressKind.
+var (
+	EgressKind_name = map[int32]string{
+		0: "EGRESS_KIND_UNSPECIFIED",
+		1: "EGRESS_KIND_OPENAPI",
+		2: "EGRESS_KIND_SOAP",
+		3: "EGRESS_KIND_MAIL",
+	}
+	EgressKind_value = map[string]int32{
+		"EGRESS_KIND_UNSPECIFIED": 0,
+		"EGRESS_KIND_OPENAPI":     1,
+		"EGRESS_KIND_SOAP":        2,
+		"EGRESS_KIND_MAIL":        3,
+	}
+)
+
+func (x EgressKind) Enum() *EgressKind {
+	p := new(EgressKind)
+	*p = x
+	return p
+}
+
+func (x EgressKind) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (EgressKind) Descriptor() protoreflect.EnumDescriptor {
+	return file_w17_egress_proto_enumTypes[0].Descriptor()
+}
+
+func (EgressKind) Type() protoreflect.EnumType {
+	return &file_w17_egress_proto_enumTypes[0]
+}
+
+func (x EgressKind) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use EgressKind.Descriptor instead.
+func (EgressKind) EnumDescriptor() ([]byte, []int) {
+	return file_w17_egress_proto_rawDescGZIP(), []int{0}
+}
+
 // EgressXmlWhitespace — an XSD whiteSpace facet.
 type EgressXmlWhitespace int32
 
@@ -61,11 +118,11 @@ func (x EgressXmlWhitespace) String() string {
 }
 
 func (EgressXmlWhitespace) Descriptor() protoreflect.EnumDescriptor {
-	return file_w17_egress_proto_enumTypes[0].Descriptor()
+	return file_w17_egress_proto_enumTypes[1].Descriptor()
 }
 
 func (EgressXmlWhitespace) Type() protoreflect.EnumType {
-	return &file_w17_egress_proto_enumTypes[0]
+	return &file_w17_egress_proto_enumTypes[1]
 }
 
 func (x EgressXmlWhitespace) Number() protoreflect.EnumNumber {
@@ -74,7 +131,7 @@ func (x EgressXmlWhitespace) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use EgressXmlWhitespace.Descriptor instead.
 func (EgressXmlWhitespace) EnumDescriptor() ([]byte, []int) {
-	return file_w17_egress_proto_rawDescGZIP(), []int{0}
+	return file_w17_egress_proto_rawDescGZIP(), []int{1}
 }
 
 // EgressIn — where a request field travels.
@@ -126,11 +183,11 @@ func (x EgressIn) String() string {
 }
 
 func (EgressIn) Descriptor() protoreflect.EnumDescriptor {
-	return file_w17_egress_proto_enumTypes[1].Descriptor()
+	return file_w17_egress_proto_enumTypes[2].Descriptor()
 }
 
 func (EgressIn) Type() protoreflect.EnumType {
-	return &file_w17_egress_proto_enumTypes[1]
+	return &file_w17_egress_proto_enumTypes[2]
 }
 
 func (x EgressIn) Number() protoreflect.EnumNumber {
@@ -139,7 +196,7 @@ func (x EgressIn) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use EgressIn.Descriptor instead.
 func (EgressIn) EnumDescriptor() ([]byte, []int) {
-	return file_w17_egress_proto_rawDescGZIP(), []int{1}
+	return file_w17_egress_proto_rawDescGZIP(), []int{2}
 }
 
 // EgressEncoding — request body encoding.
@@ -187,11 +244,11 @@ func (x EgressEncoding) String() string {
 }
 
 func (EgressEncoding) Descriptor() protoreflect.EnumDescriptor {
-	return file_w17_egress_proto_enumTypes[2].Descriptor()
+	return file_w17_egress_proto_enumTypes[3].Descriptor()
 }
 
 func (EgressEncoding) Type() protoreflect.EnumType {
-	return &file_w17_egress_proto_enumTypes[2]
+	return &file_w17_egress_proto_enumTypes[3]
 }
 
 func (x EgressEncoding) Number() protoreflect.EnumNumber {
@@ -200,7 +257,7 @@ func (x EgressEncoding) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use EgressEncoding.Descriptor instead.
 func (EgressEncoding) EnumDescriptor() ([]byte, []int) {
-	return file_w17_egress_proto_rawDescGZIP(), []int{2}
+	return file_w17_egress_proto_rawDescGZIP(), []int{3}
 }
 
 // EgressClient — provenance of a generated client.
@@ -222,7 +279,8 @@ type EgressClient struct {
 	// runtime takes the base URL from the DSN only.
 	ServerUrl string `protobuf:"bytes,5,opt,name=server_url,json=serverUrl,proto3" json:"server_url,omitempty"`
 	// SOAP clients (generated from a WSDL): the SOAP version of the binding,
-	// "1.1" or "1.2". Empty for an OpenAPI client.
+	// "1.1" or "1.2". Empty for an OpenAPI client. Says WHICH SOAP; whether
+	// the client is SOAP at all is `kind`.
 	SoapVersion string `protobuf:"bytes,6,opt,name=soap_version,json=soapVersion,proto3" json:"soap_version,omitempty"`
 	// The credential comes with each CALL, not with the deployment: a
 	// customer's own token for their account at the upstream. The project's
@@ -233,6 +291,10 @@ type EgressClient struct {
 	// that carries a real one for this client, or `per_call` for a client
 	// that does not declare it, is refused at boot. `w17ctl client generate
 	// --per-call-credential`.
+	//
+	// SUPERSEDED by `per_call` (0.3 reads both; 0.4 refuses this field).
+	// `w17ctl client generate` writes the new form, so regenerating the
+	// client rewrites it.
 	PerCallCredential bool `protobuf:"varint,7,opt,name=per_call_credential,json=perCallCredential,proto3" json:"per_call_credential,omitempty"`
 	// The destination comes with each call: a customer's webhook URL, a row of
 	// data rather than configuration. The getter takes it
@@ -251,6 +313,9 @@ type EgressClient struct {
 	// SMTP server or a transactional-mail API instead of a base URL. It has
 	// no OpenAPI document and no per-call credential or destination.
 	// `w17ctl client generate --mail`.
+	//
+	// SUPERSEDED by `kind: EGRESS_KIND_MAIL` (0.3 reads both; 0.4 refuses
+	// this field).
 	Mail bool `protobuf:"varint,9,opt,name=mail,proto3" json:"mail,omitempty"`
 	// The per-call credential travels in the URL PATH, as this path
 	// parameter: an upstream that takes a customer's token only there (Fio:
@@ -260,9 +325,23 @@ type EgressClient struct {
 	// DSN says the same: `auth=api_key&key=per_call&in=path&key_name=<name>`;
 	// one that does not is refused at boot. Implies per_call_credential.
 	// `w17ctl client generate --per-call-credential-in-path <name>`.
+	//
+	// SUPERSEDED by `per_call.path_param` (0.3 reads both; 0.4 refuses this
+	// field).
 	CredentialPathParam string `protobuf:"bytes,10,opt,name=credential_path_param,json=credentialPathParam,proto3" json:"credential_path_param,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	// What the client speaks, stated rather than inferred from which other
+	// field happens to be set. `w17ctl client generate` writes it.
+	// UNSPECIFIED is the form written before 0.3: the kind is then inferred
+	// (`mail: true` = MAIL, a `soap_version` = SOAP, otherwise OPENAPI);
+	// 0.4 refuses it.
+	Kind EgressKind `protobuf:"varint,11,opt,name=kind,proto3,enum=w17.EgressKind" json:"kind,omitempty"`
+	// The credential comes with each call (see `per_call_credential` above
+	// for what that means at the getter, in the DSN and at boot). Present =
+	// a per-call credential; absent = the DSN carries it. One message
+	// instead of two fields that stated one fact twice.
+	PerCall       *PerCallCredential `protobuf:"bytes,12,opt,name=per_call,json=perCall,proto3" json:"per_call,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *EgressClient) Reset() {
@@ -365,6 +444,69 @@ func (x *EgressClient) GetCredentialPathParam() string {
 	return ""
 }
 
+func (x *EgressClient) GetKind() EgressKind {
+	if x != nil {
+		return x.Kind
+	}
+	return EgressKind_EGRESS_KIND_UNSPECIFIED
+}
+
+func (x *EgressClient) GetPerCall() *PerCallCredential {
+	if x != nil {
+		return x.PerCall
+	}
+	return nil
+}
+
+// PerCallCredential — a client whose credential comes with each call.
+type PerCallCredential struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The credential travels in the URL PATH as this path parameter, filled
+	// by the runtime from the call's credential (`egress.APIKey(tok)`); see
+	// `credential_path_param` above. Empty = it travels where the DSN says
+	// (a header, by default).
+	PathParam     string `protobuf:"bytes,1,opt,name=path_param,json=pathParam,proto3" json:"path_param,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PerCallCredential) Reset() {
+	*x = PerCallCredential{}
+	mi := &file_w17_egress_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PerCallCredential) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PerCallCredential) ProtoMessage() {}
+
+func (x *PerCallCredential) ProtoReflect() protoreflect.Message {
+	mi := &file_w17_egress_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PerCallCredential.ProtoReflect.Descriptor instead.
+func (*PerCallCredential) Descriptor() ([]byte, []int) {
+	return file_w17_egress_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *PerCallCredential) GetPathParam() string {
+	if x != nil {
+		return x.PathParam
+	}
+	return ""
+}
+
 // EgressCall — one HTTP operation.
 type EgressCall struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -410,7 +552,7 @@ type EgressCall struct {
 
 func (x *EgressCall) Reset() {
 	*x = EgressCall{}
-	mi := &file_w17_egress_proto_msgTypes[1]
+	mi := &file_w17_egress_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -422,7 +564,7 @@ func (x *EgressCall) String() string {
 func (*EgressCall) ProtoMessage() {}
 
 func (x *EgressCall) ProtoReflect() protoreflect.Message {
-	mi := &file_w17_egress_proto_msgTypes[1]
+	mi := &file_w17_egress_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -435,7 +577,7 @@ func (x *EgressCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EgressCall.ProtoReflect.Descriptor instead.
 func (*EgressCall) Descriptor() ([]byte, []int) {
-	return file_w17_egress_proto_rawDescGZIP(), []int{1}
+	return file_w17_egress_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *EgressCall) GetMethod() string {
@@ -551,7 +693,7 @@ type EgressField struct {
 
 func (x *EgressField) Reset() {
 	*x = EgressField{}
-	mi := &file_w17_egress_proto_msgTypes[2]
+	mi := &file_w17_egress_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -563,7 +705,7 @@ func (x *EgressField) String() string {
 func (*EgressField) ProtoMessage() {}
 
 func (x *EgressField) ProtoReflect() protoreflect.Message {
-	mi := &file_w17_egress_proto_msgTypes[2]
+	mi := &file_w17_egress_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -576,7 +718,7 @@ func (x *EgressField) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EgressField.ProtoReflect.Descriptor instead.
 func (*EgressField) Descriptor() ([]byte, []int) {
-	return file_w17_egress_proto_rawDescGZIP(), []int{2}
+	return file_w17_egress_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *EgressField) GetName() string {
@@ -647,7 +789,7 @@ type EgressUnion struct {
 
 func (x *EgressUnion) Reset() {
 	*x = EgressUnion{}
-	mi := &file_w17_egress_proto_msgTypes[3]
+	mi := &file_w17_egress_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -659,7 +801,7 @@ func (x *EgressUnion) String() string {
 func (*EgressUnion) ProtoMessage() {}
 
 func (x *EgressUnion) ProtoReflect() protoreflect.Message {
-	mi := &file_w17_egress_proto_msgTypes[3]
+	mi := &file_w17_egress_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -672,7 +814,7 @@ func (x *EgressUnion) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EgressUnion.ProtoReflect.Descriptor instead.
 func (*EgressUnion) Descriptor() ([]byte, []int) {
-	return file_w17_egress_proto_rawDescGZIP(), []int{3}
+	return file_w17_egress_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *EgressUnion) GetDiscriminator() string {
@@ -787,7 +929,7 @@ var File_w17_egress_proto protoreflect.FileDescriptor
 
 const file_w17_egress_proto_rawDesc = "" +
 	"\n" +
-	"\x10w17/egress.proto\x12\x03w17\x1a google/protobuf/descriptor.proto\"\xee\x02\n" +
+	"\x10w17/egress.proto\x12\x03w17\x1a google/protobuf/descriptor.proto\"\xc6\x03\n" +
 	"\fEgressClient\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12\x1f\n" +
@@ -801,7 +943,12 @@ const file_w17_egress_proto_rawDesc = "" +
 	"\x14per_call_destination\x18\b \x01(\bR\x12perCallDestination\x12\x12\n" +
 	"\x04mail\x18\t \x01(\bR\x04mail\x122\n" +
 	"\x15credential_path_param\x18\n" +
-	" \x01(\tR\x13credentialPathParam\"\xab\x03\n" +
+	" \x01(\tR\x13credentialPathParam\x12#\n" +
+	"\x04kind\x18\v \x01(\x0e2\x0f.w17.EgressKindR\x04kind\x121\n" +
+	"\bper_call\x18\f \x01(\v2\x16.w17.PerCallCredentialR\aperCall\"2\n" +
+	"\x11PerCallCredential\x12\x1d\n" +
+	"\n" +
+	"path_param\x18\x01 \x01(\tR\tpathParam\"\xab\x03\n" +
 	"\n" +
 	"EgressCall\x12\x16\n" +
 	"\x06method\x18\x01 \x01(\tR\x06method\x12\x12\n" +
@@ -829,7 +976,13 @@ const file_w17_egress_proto_rawDesc = "" +
 	"\bxml_text\x18\a \x01(\bR\axmlText\x12?\n" +
 	"\x0exml_whitespace\x18\b \x01(\x0e2\x18.w17.EgressXmlWhitespaceR\rxmlWhitespace\"3\n" +
 	"\vEgressUnion\x12$\n" +
-	"\rdiscriminator\x18\x01 \x01(\tR\rdiscriminator*\x83\x01\n" +
+	"\rdiscriminator\x18\x01 \x01(\tR\rdiscriminator*n\n" +
+	"\n" +
+	"EgressKind\x12\x1b\n" +
+	"\x17EGRESS_KIND_UNSPECIFIED\x10\x00\x12\x17\n" +
+	"\x13EGRESS_KIND_OPENAPI\x10\x01\x12\x14\n" +
+	"\x10EGRESS_KIND_SOAP\x10\x02\x12\x14\n" +
+	"\x10EGRESS_KIND_MAIL\x10\x03*\x83\x01\n" +
 	"\x13EgressXmlWhitespace\x12%\n" +
 	"!EGRESS_XML_WHITESPACE_UNSPECIFIED\x10\x00\x12!\n" +
 	"\x1dEGRESS_XML_WHITESPACE_REPLACE\x10\x01\x12\"\n" +
@@ -865,40 +1018,44 @@ func file_w17_egress_proto_rawDescGZIP() []byte {
 	return file_w17_egress_proto_rawDescData
 }
 
-var file_w17_egress_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_w17_egress_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
+var file_w17_egress_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
+var file_w17_egress_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
 var file_w17_egress_proto_goTypes = []any{
-	(EgressXmlWhitespace)(0),              // 0: w17.EgressXmlWhitespace
-	(EgressIn)(0),                         // 1: w17.EgressIn
-	(EgressEncoding)(0),                   // 2: w17.EgressEncoding
-	(*EgressClient)(nil),                  // 3: w17.EgressClient
-	(*EgressCall)(nil),                    // 4: w17.EgressCall
-	(*EgressField)(nil),                   // 5: w17.EgressField
-	(*EgressUnion)(nil),                   // 6: w17.EgressUnion
-	(*descriptorpb.FileOptions)(nil),      // 7: google.protobuf.FileOptions
-	(*descriptorpb.MethodOptions)(nil),    // 8: google.protobuf.MethodOptions
-	(*descriptorpb.FieldOptions)(nil),     // 9: google.protobuf.FieldOptions
-	(*descriptorpb.OneofOptions)(nil),     // 10: google.protobuf.OneofOptions
-	(*descriptorpb.EnumValueOptions)(nil), // 11: google.protobuf.EnumValueOptions
+	(EgressKind)(0),                       // 0: w17.EgressKind
+	(EgressXmlWhitespace)(0),              // 1: w17.EgressXmlWhitespace
+	(EgressIn)(0),                         // 2: w17.EgressIn
+	(EgressEncoding)(0),                   // 3: w17.EgressEncoding
+	(*EgressClient)(nil),                  // 4: w17.EgressClient
+	(*PerCallCredential)(nil),             // 5: w17.PerCallCredential
+	(*EgressCall)(nil),                    // 6: w17.EgressCall
+	(*EgressField)(nil),                   // 7: w17.EgressField
+	(*EgressUnion)(nil),                   // 8: w17.EgressUnion
+	(*descriptorpb.FileOptions)(nil),      // 9: google.protobuf.FileOptions
+	(*descriptorpb.MethodOptions)(nil),    // 10: google.protobuf.MethodOptions
+	(*descriptorpb.FieldOptions)(nil),     // 11: google.protobuf.FieldOptions
+	(*descriptorpb.OneofOptions)(nil),     // 12: google.protobuf.OneofOptions
+	(*descriptorpb.EnumValueOptions)(nil), // 13: google.protobuf.EnumValueOptions
 }
 var file_w17_egress_proto_depIdxs = []int32{
-	2,  // 0: w17.EgressCall.request_encoding:type_name -> w17.EgressEncoding
-	1,  // 1: w17.EgressField.in:type_name -> w17.EgressIn
-	0,  // 2: w17.EgressField.xml_whitespace:type_name -> w17.EgressXmlWhitespace
-	7,  // 3: w17.egress_client:extendee -> google.protobuf.FileOptions
-	8,  // 4: w17.egress_call:extendee -> google.protobuf.MethodOptions
-	9,  // 5: w17.egress_field:extendee -> google.protobuf.FieldOptions
-	10, // 6: w17.egress_union:extendee -> google.protobuf.OneofOptions
-	11, // 7: w17.egress_enum_value:extendee -> google.protobuf.EnumValueOptions
-	3,  // 8: w17.egress_client:type_name -> w17.EgressClient
-	4,  // 9: w17.egress_call:type_name -> w17.EgressCall
-	5,  // 10: w17.egress_field:type_name -> w17.EgressField
-	6,  // 11: w17.egress_union:type_name -> w17.EgressUnion
-	12, // [12:12] is the sub-list for method output_type
-	12, // [12:12] is the sub-list for method input_type
-	8,  // [8:12] is the sub-list for extension type_name
-	3,  // [3:8] is the sub-list for extension extendee
-	0,  // [0:3] is the sub-list for field type_name
+	0,  // 0: w17.EgressClient.kind:type_name -> w17.EgressKind
+	5,  // 1: w17.EgressClient.per_call:type_name -> w17.PerCallCredential
+	3,  // 2: w17.EgressCall.request_encoding:type_name -> w17.EgressEncoding
+	2,  // 3: w17.EgressField.in:type_name -> w17.EgressIn
+	1,  // 4: w17.EgressField.xml_whitespace:type_name -> w17.EgressXmlWhitespace
+	9,  // 5: w17.egress_client:extendee -> google.protobuf.FileOptions
+	10, // 6: w17.egress_call:extendee -> google.protobuf.MethodOptions
+	11, // 7: w17.egress_field:extendee -> google.protobuf.FieldOptions
+	12, // 8: w17.egress_union:extendee -> google.protobuf.OneofOptions
+	13, // 9: w17.egress_enum_value:extendee -> google.protobuf.EnumValueOptions
+	4,  // 10: w17.egress_client:type_name -> w17.EgressClient
+	6,  // 11: w17.egress_call:type_name -> w17.EgressCall
+	7,  // 12: w17.egress_field:type_name -> w17.EgressField
+	8,  // 13: w17.egress_union:type_name -> w17.EgressUnion
+	14, // [14:14] is the sub-list for method output_type
+	14, // [14:14] is the sub-list for method input_type
+	10, // [10:14] is the sub-list for extension type_name
+	5,  // [5:10] is the sub-list for extension extendee
+	0,  // [0:5] is the sub-list for field type_name
 }
 
 func init() { file_w17_egress_proto_init() }
@@ -911,8 +1068,8 @@ func file_w17_egress_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_w17_egress_proto_rawDesc), len(file_w17_egress_proto_rawDesc)),
-			NumEnums:      3,
-			NumMessages:   4,
+			NumEnums:      4,
+			NumMessages:   5,
 			NumExtensions: 5,
 			NumServices:   0,
 		},

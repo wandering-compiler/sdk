@@ -50,7 +50,7 @@ type PgField struct {
 	// Mandatory rule: no dialect is allowed to infer column type from
 	// another dialect's `custom_type`. Every dialect namespace ships its own
 	// escape hatch, and at most one may be set per field.
-	CustomType string `protobuf:"bytes,10,opt,name=custom_type,json=customType,proto3" json:"custom_type,omitempty"`
+	CustomType string `protobuf:"bytes,1,opt,name=custom_type,json=customType,proto3" json:"custom_type,omitempty"`
 	// --- Extension prerequisites ---
 	// Postgres extensions this COLUMN needs on top of whatever its registered
 	// CustomType already lists — a per-column fact (an index method, say)
@@ -64,7 +64,7 @@ type PgField struct {
 	// codegen writes the union to `db/init/<domain>/00_extensions.sql`, which
 	// sorts ahead of the schema in docker-entrypoint-initdb.d's file order,
 	// because nothing else runs before a fresh database's init.
-	RequiredExtensions []string `protobuf:"bytes,11,rep,name=required_extensions,json=requiredExtensions,proto3" json:"required_extensions,omitempty"`
+	RequiredExtensions []string `protobuf:"bytes,2,rep,name=required_extensions,json=requiredExtensions,proto3" json:"required_extensions,omitempty"`
 	unknownFields      protoimpl.UnknownFields
 	sizeCache          protoimpl.SizeCache
 }
@@ -134,12 +134,11 @@ var File_w17_pg_field_proto protoreflect.FileDescriptor
 
 const file_w17_pg_field_proto_rawDesc = "" +
 	"\n" +
-	"\x12w17/pg/field.proto\x12\x06w17.pg\x1a google/protobuf/descriptor.proto\"\x92\x01\n" +
+	"\x12w17/pg/field.proto\x12\x06w17.pg\x1a google/protobuf/descriptor.proto\"[\n" +
 	"\aPgField\x12\x1f\n" +
-	"\vcustom_type\x18\n" +
-	" \x01(\tR\n" +
+	"\vcustom_type\x18\x01 \x01(\tR\n" +
 	"customType\x12/\n" +
-	"\x13required_extensions\x18\v \x03(\tR\x12requiredExtensionsJ\x04\b\x01\x10\x02J\x04\b\x02\x10\x03J\x04\b\x03\x10\x04J\x04\b\x04\x10\x05R\x05jsonbR\x04inetR\btsvectorR\x06hstore:F\n" +
+	"\x13required_extensions\x18\x02 \x03(\tR\x12requiredExtensions:F\n" +
 	"\x05field\x12\x1d.google.protobuf.FieldOptions\x18\xbb\x8e\x03 \x01(\v2\x0f.w17.pg.PgFieldR\x05fieldB5Z3github.com/wandering-compiler/sdk/go/pb/w17/pg;pgpbb\x06proto3"
 
 var (

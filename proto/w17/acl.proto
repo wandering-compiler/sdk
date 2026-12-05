@@ -210,18 +210,18 @@ message AclRole {
   // leaves the defect in place for everyone who does not opt in, and the
   // day it matters is the day someone renames a role — which is exactly
   // when nobody is thinking about seed identity.
-  string key = 9;
+  string key = 2;
 
   // scope — WHERE this role's grants apply. Consumed by a plugin whose
   // activation has per-organization membership; ignored otherwise.
-  AclRoleScope scope = 10;
+  AclRoleScope scope = 3;
 
   // realm — opaque credential-class hint consumed by the auth
   // plugin: "session" → bearer-session roles, "api" / "mcp" → API
   // / MCP-token roles. Empty defaults to "session". w17 itself
   // doesn't interpret it (keeps acl.proto free of any plugin's
   // TokenType enum).
-  string realm = 2;
+  string realm = 4;
 
   // include / exclude — globs over the domain's AclPermission
   // catalogue (`<module>.<Service>.<Method>` /
@@ -236,8 +236,8 @@ message AclRole {
   // needed); "nothing" is `no_permissions: true`. An `exclude` with
   // no `include` is refused as well — it used to mean "everything
   // except", and that is now `include: ["*"]` plus the `exclude`.
-  repeated string include = 3;
-  repeated string exclude = 4;
+  repeated string include = 5;
+  repeated string exclude = 6;
 
   // first_user — assign this role to the FIRST registered user
   // (atomic COUNT==0 guard). The bootstrap-admin pattern. At most
@@ -246,7 +246,7 @@ message AclRole {
   // ⚠️ A sign-up role is granted by listing methods one by one. One that
   // gets permissions through a wildcard or `all_permissions` is refused
   // unless it also sets `all_permissions_at_signup: true` — see that field.
-  bool first_user = 5;
+  bool first_user = 7;
 
   // default — assign this role to every signup AFTER the first.
   // At most one role per realm may set it.
@@ -254,7 +254,7 @@ message AclRole {
   // ⚠️ Same rule as `first_user`: a wildcard or `all_permissions` on a
   // `default` role goes to EVERY sign-up, so it is refused unless the
   // role sets `all_permissions_at_signup: true`.
-  bool default = 6;
+  bool default = 8;
 
   // all_permissions — runtime WILDCARD grant. A holder of this
   // role passes EVERY ACL permission check, regardless of what
@@ -270,7 +270,7 @@ message AclRole {
   // `include: ["*"]`, which materialises the CURRENT catalogue as seed
   // rows (a snapshot that does not follow future permissions); prefer
   // all_permissions for a durable full-access role.
-  bool all_permissions = 7;
+  bool all_permissions = 9;
 
   // activation — which plugin activation's RBAC tables this role is
   // seeded into, by `registered_as` (e.g. "admin_auth"). A domain may
@@ -293,7 +293,7 @@ message AclRole {
   //
   // Per role, not per catalogue: one domain may seed a bootstrap admin
   // into the admin realm and a default member role into the app realm.
-  string activation = 8;
+  string activation = 10;
 
   // no_permissions — the role grants NOTHING: a `Role` row and no
   // `RolePermission` rows. For a role that exists so something has a

@@ -45,9 +45,9 @@ type SqliteField struct {
 	// PG / MySQL emitters refuse if this field is set on a column they're
 	// emitting.
 	//
-	// Field number 10 matches PgField.custom_type / MysqlField.custom_type
+	// Field number 1 matches PgField.custom_type / MysqlField.custom_type
 	// for symmetry.
-	CustomType    string `protobuf:"bytes,10,opt,name=custom_type,json=customType,proto3" json:"custom_type,omitempty"`
+	CustomType    string `protobuf:"bytes,1,opt,name=custom_type,json=customType,proto3" json:"custom_type,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -111,11 +111,10 @@ var File_w17_sqlite_field_proto protoreflect.FileDescriptor
 const file_w17_sqlite_field_proto_rawDesc = "" +
 	"\n" +
 	"\x16w17/sqlite/field.proto\x12\n" +
-	"w17.sqlite\x1a google/protobuf/descriptor.proto\"F\n" +
+	"w17.sqlite\x1a google/protobuf/descriptor.proto\".\n" +
 	"\vSqliteField\x12\x1f\n" +
-	"\vcustom_type\x18\n" +
-	" \x01(\tR\n" +
-	"customTypeJ\x04\b\x01\x10\x02J\x04\b\x02\x10\x03J\x04\b\x03\x10\x04J\x04\b\x04\x10\x05:N\n" +
+	"\vcustom_type\x18\x01 \x01(\tR\n" +
+	"customType:N\n" +
 	"\x05field\x12\x1d.google.protobuf.FieldOptions\x18\xbd\x8e\x03 \x01(\v2\x17.w17.sqlite.SqliteFieldR\x05fieldB=Z;github.com/wandering-compiler/sdk/go/pb/w17/sqlite;sqlitepbb\x06proto3"
 
 var (
