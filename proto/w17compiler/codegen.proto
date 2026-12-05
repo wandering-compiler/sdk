@@ -641,6 +641,7 @@ message LockEditIntent {
     RemoveGrpcClientIntent remove_grpc_client = 29;
     RemoveBusinessBundleIntent remove_business_bundle = 30;
     SetCodegenVersionIntent set_codegen_version = 31;
+    RemovePbStubIntent remove_pb_stub = 32;
   }
 }
 
@@ -1092,6 +1093,16 @@ message SetPbStubIntent {
   string language = 1;
   string output_root = 2;
   string package = 3;
+}
+
+// RemovePbStubIntent drops the generated_code.pb_stubs[] entry of a language.
+// Refused when the lock declares none for it. From codegen 0.3 a Go project
+// needs no Go entry: the stubs are always written to the w17/stubs module,
+// the one Go surface hand-written code imports (contract review A12), and the
+// entry only keeps the deprecated srcgo/gen copy alive. The tree on disk is
+// the client's to delete: the lock stops generating it, it does not erase it.
+message RemovePbStubIntent {
+  string language = 1;
 }
 
 // SetDirLayoutIntent re-points the project's DIRECTORY fields after init.
