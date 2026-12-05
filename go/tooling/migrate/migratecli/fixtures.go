@@ -55,9 +55,9 @@ func runFixtures(ctx context.Context, args []string, opts Options, out io.Writer
 	// application transaction that never ends (an idle-in-transaction leak
 	// holding a row the seed upserts) it waited for ever, holding every row it
 	// had already written; a deadline makes that a failed step instead.
-	timeout := f.timeout
-	if !f.timeoutSet {
-		timeout = defaultSeedTimeout
+	timeout, err := seedTimeout(f, opts.getenv())
+	if err != nil {
+		return err
 	}
 	ctx, cancel := runContext(ctx, timeout)
 	defer cancel()
@@ -585,4 +585,28 @@ func sortedNames(set map[string]bool) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// seedTimeoutVar is the environment variable a deploy step sets to give a
+// seed a deadline other than the default: the generated deploy scripts run
+// `fixtures apply` without --timeout, and are not the operator's to edit.
+const seedTimeoutVar = "W17_SEED_TIMEOUT"
+
+// seedTimeout is a seed's deadline: --timeout when given, else
+// W17_SEED_TIMEOUT when set, else defaultSeedTimeout. 0 (either way) is no
+// deadline. A variable that is not a duration is refused rather than
+// replaced by the default, which would be a deadline nobody chose.
+func seedTimeout(f applyFlags, getenv func(string) string) (time.Duration, error) {
+	if f.timeoutSet {
+		return f.timeout, nil
+	}
+	v := strings.TrimSpace(getenv(seedTimeoutVar))
+	if v == "" {
+		return defaultSeedTimeout, nil
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d < 0 {
+		return 0, fmt.Errorf("fixtures: %s=%q is not a duration (e.g. 30m, 1h; 0 = no deadline)", seedTimeoutVar, v)
+	}
+	return d, nil
 }

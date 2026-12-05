@@ -230,8 +230,9 @@ files, so a half-applied group is a state no fixture describes.
   --connection CONN  which owned connection to seed (needed if the bundle serves
                      several and the render does not name the store)
   --dry-run          list what would be applied, apply nothing
-  --timeout DUR      deadline for the whole seed (default 10m; 0 = none): a
-                     seed waiting longer is blocked on another session's lock
+  --timeout DUR      deadline for the whole seed (default W17_SEED_TIMEOUT, else
+                     10m; 0 = none): a seed waiting longer is blocked on
+                     another session's lock
   --allow-stale      seed even when the rendered seeds no longer match the
                      fixtures beside them or the schema they were rendered
                      against (refused by default: a stale render seeds
@@ -373,7 +374,7 @@ func parseFlags(name string, args []string, out io.Writer) (applyFlags, error) {
 	fs.BoolVar(&f.exitCode, "exit-code", false, "status only: exit non-zero while anything is pending (for a deploy that can read an exit code, not the output)")
 	fs.IntVar(&f.parallel, "parallel", 0, "worker count for KV data migrations; 0 = the migration's own")
 	fs.DurationVar(&f.lockWait, "lock-wait", migrate.DefaultLockWait, "apply/rollback: how long to wait for another run's migration lock before giving up; 0 = fail at once")
-	fs.DurationVar(&f.timeout, "timeout", defaultRunTimeout, "apply/rollback/fixtures apply: deadline for the whole run, after which it stops (a long migration needs more; fixtures apply defaults to 10m); 0 = no deadline")
+	fs.DurationVar(&f.timeout, "timeout", defaultRunTimeout, "apply/rollback/fixtures apply: deadline for the whole run, after which it stops (a long migration needs more; fixtures apply defaults to W17_SEED_TIMEOUT, else 10m); 0 = no deadline")
 	if err := fs.Parse(args); err != nil {
 		return f, fmt.Errorf("migrate %s: %w", name, err)
 	}
