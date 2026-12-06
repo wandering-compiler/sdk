@@ -310,7 +310,7 @@ func (q *queue) admitDrop() bool {
 		if depth >= q.capacity {
 			return false
 		}
-		if rand.Float64()*float64(q.capacity-q.start) >= float64(q.capacity-depth) {
+		if rand.Float64()*float64(q.capacity-q.start) >= float64(q.capacity-depth) { //nolint:gosec // G404: load sampling, not a secret.
 			return false
 		}
 	}
