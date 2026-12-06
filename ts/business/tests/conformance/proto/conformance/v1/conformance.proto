@@ -112,6 +112,10 @@ service NoteService {
   rpc Echo(EchoRequest) returns (EchoResponse);
   // A file round trip on clients.store("notes-files"), see AttachFileRequest.
   rpc AttachFile(AttachFileRequest) returns (AttachFileResponse);
+  // A bidi stream: answers each request with Note{text} as it arrives, and
+  // ends when the caller half-closes. Its system event is KIND_STREAM with
+  // the two message counts.
+  rpc Relay(stream CreateNoteRequest) returns (stream Note);
 }
 
 message CreateNoteRequest {

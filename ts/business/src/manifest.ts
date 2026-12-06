@@ -224,6 +224,15 @@ export interface EnvLegacy {
   readonly legacy: readonly string[];
 }
 
+/**
+ * The optional `system_events` section: how this tier's system events are
+ * named. Absent or null: the service name is the bundle.
+ */
+export interface SystemEventsSpec {
+  /** The service name batches carry and the topic names (`sysevents.<service>`); "" → the bundle. */
+  readonly service: string;
+}
+
 export interface Manifest {
   readonly format: number;
   readonly domain: string;
@@ -245,6 +254,8 @@ export interface Manifest {
   readonly events: Events | null;
   readonly pluginHooks: readonly PluginHook[];
   readonly companion: Companion | null;
+  /** `system_events`; undefined or null when the manifest has none (the service is the bundle). */
+  readonly systemEvents?: SystemEventsSpec | null;
   /** The features the manifest needs (`requires`). */
   readonly requires: readonly string[];
   /** The renamed env variables with their 0.2 names (`env_legacy`). */
@@ -269,7 +280,7 @@ export function invalidatesOf(m: Manifest): readonly Invalidate[] {
 const TOP = new Set([
   "format", "domain", "bundle", "language", "sdk_version", "env_prefix", "listen", "reflection_env",
   "shutdown_timeout_seconds", "descriptor_set", "register", "services", "config", "storage", "events",
-  "plugin_hooks", "companion", "requires", "env_legacy",
+  "plugin_hooks", "companion", "requires", "env_legacy", "system_events",
 ]);
 
 type Obj = Record<string, unknown>;
@@ -784,6 +795,8 @@ export function fromObject(d: Obj, baseDir = "."): Manifest {
       invalidates,
     };
   }
+  const se = obj(d, "system_events", "");
+  const systemEvents: SystemEventsSpec | null = se === null ? null : { service: str(se.service) };
   const companion = companionOf(d);
   if (companion !== null && fmt < 2) {
     throw new ManifestError(`manifest: format ${fmt} has no companion section; a manifest with one is format 2`);
@@ -821,6 +834,7 @@ export function fromObject(d: Obj, baseDir = "."): Manifest {
     events,
     pluginHooks,
     companion,
+    systemEvents,
     requires,
     envLegacy,
     baseDir,

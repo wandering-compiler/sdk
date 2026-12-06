@@ -22,9 +22,9 @@ Where the unit tests live:
 
 | Language | Tests | Command |
 |---|---|---|
-| Python | `py/tests/test_*.py` (`test_distx`, `test_server`, `test_runtime`, `test_config`, `test_events`, `test_principal`, `test_companion`) | `make test-py` |
-| TypeScript | `ts/business/tests/*.test.ts` (test titles in quotes) | `make test-ts-business` |
-| Rust | `rs/w17-business/src/tests/*.rs` (`wire`, `distx`, `context`, `config`, `manifest`, `events`, `misc`), `rs/w17-business/build/src/lib.rs` | `make test-rs-business` |
+| Python | `py/tests/test_*.py` (`test_distx`, `test_server`, `test_runtime`, `test_config`, `test_events`, `test_principal`, `test_companion`, `test_sysevents`) | `make test-py` |
+| TypeScript | `ts/business/tests/*.test.ts` (test titles in quotes; `sysevents.test.ts` for B12) | `make test-ts-business` |
+| Rust | `rs/w17-business/src/tests/*.rs` (`wire`, `distx`, `context`, `config`, `manifest`, `events`, `misc`, `sysevents`), `rs/w17-business/build/src/lib.rs` | `make test-rs-business` |
 
 CI (`.github/workflows/ci.yml`) runs the Python and the TypeScript unit tests and conformance
 suites (jobs `py-business`, `ts-business`); the Rust business SDK's run with `make` only.
@@ -47,6 +47,7 @@ row does not apply to that language, with the reason.
 | B9 | Clients of storage and of the tier itself | `client.py` — `Conn`, `ServiceClient`; `client.ts` — `Conn`, `ServiceClient`; `channel.rs` — `Outbound` |
 | B10 | Drain | `runtime.py` — `App`; `runtime.ts` — `App`; `runtime.rs` |
 | B11 | Business companion clients | `files.py`, `egress.py`; `files.ts`, `egress.ts`; `files.rs`, `egress.rs` |
+| B12 | System events | `sysevents.py` — `Recorder`, `open_stream`; `sysevents.ts` — `Recorder`, `openStream`; `sysevents.rs` — `Recorder`, `open_stream`; hooked in each `server` and drained by each `runtime` |
 
 ## B1. Manifest
 
@@ -262,8 +263,50 @@ the storage transaction or the page position.
 
 **Deliberate limits.**
 - The conformance suite proves the drain (B10) and a streaming method's refusals (B3.6, B5.8)
-  per language only, through the unit tests above; it has no SIGTERM case and no streaming
-  method in its service.
+  per language only, through the unit tests above; it has no SIGTERM case. Its one streaming
+  method (`Relay`, bidi) is there for the system events (B12.4).
+
+## B12. System events
+
+**Purpose.** Record every call the tier serves as ONE `w17.sysevents.SystemEvent`, exactly as
+Go's recorder (`go/lib/sysevents`) records it, and write the batches to the domain's broker,
+where Go's subscriber (`go/lib/sysevents/subscriber`: telemetry, marketing, audit) reads them
+whatever language wrote them. The request path only hands the call's references (the request
+and response messages — Rust: their encoded frames —, the incoming metadata, the trace, the
+timing) to one in-process queue; serialization, the metadata filter and the batching happen
+in the background writer.
+
+**Configuration.** The broker is the manifest's: `events.nats.dsn_env` (NATS, or the Service
+Bus connection string in its place), else `events.redis_streams.dsn_env`, each resolved
+through the secrets chain, on a connection of the recorder's own. The service name is the
+manifest's optional `system_events.service`, else its `bundle`. The environment is Go's
+`ConfigFromEnv`: `W17_SYSEVENTS` (`on`/`off`, default on), `W17_SYSEVENTS_OVERLOAD`
+(`drop`/`slow`, default drop), `W17_SYSEVENTS_HARD_MAX` (65536), `W17_SYSEVENTS_START_THROTTLE`
+(half the hard max), `W17_SYSEVENTS_BATCH_BYTES` (256 KiB), `W17_SYSEVENTS_BATCH_WAIT` (a Go
+duration, `1s`), `W17_SYSEVENTS_QUEUES` (1).
+
+**Guarantees.**
+
+| ID | Guarantee | Python | TypeScript | Rust | Conformance |
+|---|---|---|---|---|---|
+| B12.1 | Every served call MUST be one `SystemEvent` (origin `business`) in a `SystemEvents` batch (`service`, the host name as `instance`) written to channel `w17-system`, topic `sysevents.<service>`, stamped with the manifest's domain, on a stream kept 24 hours (Go's `StreamMaxAge`); Go's subscriber MUST read it and name its method. | `test_one_unary_call_is_one_event`, `test_open_stream_shares_one_recorder_per_broker` | "a unary call: the request, the response, the caller's trace continued, storage its child", "open: off, no broker, and one queue per process" | `the_middleware_records_unary_calls_and_streams` | `TestSystemEventUnaryTraced`, `TestSystemEventRoot` |
+| B12.2 | The type id MUST be Go's `TypeID`: FNV-1a 64 of `/pkg.Service/Method` (the vectors of `TestTypeID_Vectors`). | `test_type_id_matches_go` | "are FNV-1a 64 of the full method, as Go's TypeID" | `type_ids_are_go_fnv1a_64` | every `TestSystemEvent*` |
+| B12.3 | The trace MUST continue an incoming W3C `traceparent` (its trace id, its span as the parent, its flags) and start a new sampled trace without one (or with a malformed one, Go's `ParseTraceparent` rules); every call MUST have its own span id, and the handler's own calls MUST carry `traceparent` naming it (OpenTelemetry's propagator, when it is on, sends its own). | `test_parse_traceparent`, `test_new_trace_continues_or_starts_one`, `test_a_served_tier_records_unary_and_streaming_calls` | "parses W3C traceparent as Go does", "continues the caller's trace with a span of its own, or starts a root", "a root call, and the handler reads its trace" | `traceparent_parses_as_go_does`, `a_call_continues_the_callers_trace_or_starts_one`, `the_event_carries_the_filtered_metadata_and_the_trace` | `TestSystemEventUnaryTraced`, `TestSystemEventRoot` |
+| B12.4 | A unary call MUST carry its request and, when it succeeded, its response, protobuf-encoded; every call MUST carry the code and status message its caller received (a deadline or cancel included); a streaming call (server, client or bidi) MUST be `KIND_STREAM` with the messages received and sent and no bodies; the metadata MUST be the incoming metadata filtered as an envelope's (B7.2). | `test_one_unary_call_is_one_event`, `test_a_failed_call_carries_its_status_and_no_response`, `test_a_served_tier_records_unary_and_streaming_calls`, `test_a_call_cut_off_by_its_deadline_records_it` | "a unary call: …", "a failed call: the code and message the caller got, no response", "a bidi stream: KIND_STREAM, the counts, no bodies", "filters the metadata as an event envelope's: no credential, no transaction key" | `the_middleware_records_unary_calls_and_streams`, `grpc_messages_are_counted_across_chunks`, `the_event_carries_the_filtered_metadata_and_the_trace`, `a_call_dropped_unfinished_is_cancelled` | `TestSystemEventUnaryTraced`, `TestSystemEventError`, `TestSystemEventStream` |
+| B12.5 | A batch MUST close at `W17_SYSEVENTS_BATCH_BYTES` or `W17_SYSEVENTS_BATCH_WAIT` after its first event; a failed write MUST be retried with backoff (100 ms doubling to 10 s); `W17_SYSEVENTS_QUEUES` MUST split the queue by type id, each queue with its writer. | `test_batches_close_by_size_and_by_time`, `test_close_drains_and_a_stuck_sink_is_abandoned`, `test_queues_split_by_type_id` | "closes a batch at BatchBytes", "closes a batch BatchWait after its first event", "splits the queue by type id", "retries a failed write with backoff" | `a_batch_closes_at_its_size_or_its_wait` | — |
+| B12.6 | Under `drop` an event MUST be kept with probability (hard max − depth) / (hard max − start throttle) from the start throttle and dropped at the hard max, the drops counted on the next batch (`SystemEvents.dropped`); under `slow` a call MUST wait for room before its handler, up to 50 ms, and then answer `RESOURCE_EXHAUSTED` without running it (a caller whose deadline ends the wait gets that). | `test_overload_drop_counts_on_the_next_batch`, `test_drop_samples_between_start_and_hard_max`, `test_overload_slow_refuses_before_the_handler`, `test_slow_waits_for_room` | "OverloadDrop: a full queue drops, and the count rides on the next batch", "OverloadSlow: a call waits SlowWait for room, then RESOURCE_EXHAUSTED before its handler", "OverloadSlow at a full queue answers RESOURCE_EXHAUSTED without running the handler" | `a_full_queue_drops_and_the_next_batch_says_so`, `the_slow_overload_refuses_before_the_handler_at_a_full_queue` | — |
+| B12.7 | The environment MUST be read as Go's `ConfigFromEnv` reads it (a value that does not parse is logged and takes its default); `W17_SYSEVENTS=off`, or a manifest naming no broker DSN, MUST record nothing and say so once. | `test_config_from_env`, `test_parse_go_duration`, `test_open_stream_is_off_without_a_dsn_or_when_disabled`, `test_manifest_system_events_section` | "reads Go's durations", "reads the W17_SYSEVENTS* environment as Go's ConfigFromEnv", "fills the defaults and clamps as Go's withDefaults", "the manifest's system_events names the service; absent, the bundle does", "open: off, no broker, and one queue per process" | `config_from_env_reads_what_go_reads`, `durations_parse_as_go_parses_them`, `system_events_name_the_service_or_default_to_the_bundle` | `run.sh` (`W17_SYSEVENTS_BATCH_WAIT=200ms`) |
+| B12.8 | The drain MUST write what is queued after the calls ended and before the buses close, within the drain budget; what it cannot write in time is counted dropped; after it a call only calls through. | `test_close_drains_and_a_stuck_sink_is_abandoned` | "close writes what is queued; a stuck sink is abandoned at the deadline and counted" | `close_writes_what_is_queued_or_drops_it_at_the_budget` | — |
+
+**Deliberate limits.**
+- The metadata's transport keys differ per language exactly as an envelope's do (B7's limit).
+- Only the methods the registry serves are recorded: the health and reflection services are
+  not (Go's interceptor sees every method of its server).
+- Go's recorder reads the OpenTelemetry span context on the handler's context when a call
+  carries no `traceparent`; the SDKs read the header alone (their OpenTelemetry server span is
+  started from that same header, so the two agree).
+- The recorder's own metrics (`w17.sysevents.enqueued`, `dropped`, `batches`,
+  `write_failures`) exist only while the SDK's OpenTelemetry metrics are on.
 
 ## The author API across the four SDKs (0.3)
 

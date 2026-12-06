@@ -34,8 +34,10 @@ the served service with its middleware. A direct call on your class skips the
 emit, and nothing fails — exactly the Go rule.
 
 Over the wire the runtime adds, outside that chain: the context (incoming
-metadata, deadline, method), an OpenTelemetry server span, and the mapping of
-exceptions to statuses (see ``errors``). No emit on a streaming method, as in Go.
+metadata, deadline, method), an OpenTelemetry server span, the mapping of
+exceptions to statuses (see ``errors``), and the call's system event
+(``sysevents``: one per served call, unary or streaming). No emit on a
+streaming method, as in Go.
 """
 
 from __future__ import annotations
@@ -51,7 +53,7 @@ import grpclib.const
 from grpclib.const import Cardinality, Status
 from grpclib.exceptions import GRPCError, ProtocolError
 
-from . import _grpclib, distx, events, observability, paging
+from . import _grpclib, distx, events, observability, paging, sysevents
 from . import _txscope as txscope
 from .config import ConfigError
 from .context import Context, Metadata
@@ -226,6 +228,9 @@ class Registry:
         self._allowed = None if services is None else frozenset(s.lstrip(".") for s in services)
         self._served: dict[str, Served] = {}
         self._shutdowns: list[Callable[[Context], Any]] = []
+        # The process's system-event recorder (runtime sets it); None records
+        # nothing.
+        self.sysevents: sysevents.Recorder | None = None
         self.draining = False
         self._inflight = 0
         self._idle = asyncio.Event()
@@ -371,6 +376,15 @@ def _to_status(e: BaseException, path: str, ctx: Context) -> GRPCError:
     return GRPCError(Status.INTERNAL, f"{path}: internal error")
 
 
+def _cut_off(ctx: Context) -> GRPCError:
+    """The status a call cut off by its deadline or its caller answers."""
+    from .context import CtxError
+
+    if ctx.err() is CtxError.DEADLINE_EXCEEDED:
+        return GRPCError(Status.DEADLINE_EXCEEDED, str(CtxError.DEADLINE_EXCEEDED))
+    return GRPCError(Status.CANCELLED, str(CtxError.CANCELED))
+
+
 ANSWERED_HEADER = "w17-answered"
 """The response header a served method's own ``UNAVAILABLE`` goes out with
 (Go: ``grpcerr.AnsweredHeader``)."""
@@ -406,22 +420,34 @@ def _handler(m: _Method, served: Served) -> grpclib.const.Handler:
     info, reg = m.info, m.registry
     path = info.path
 
-    async def guarded(stream, body: Callable[[Context], Any]) -> None:
+    streaming = info.client_streaming or info.server_streaming
+
+    async def guarded(stream, body: Callable[[Context, Any], Any]) -> None:
         if reg.draining:
             # Shutting down: refuse new work with the one code a client retries
             # elsewhere, rather than starting what the drain may cut off.
             raise GRPCError(Status.UNAVAILABLE, "server is shutting down")
         _grpclib.bound_received(stream)
         ctx = _context_for(stream, path)
+        # The call's system event: its pending entry, and the handler's ctx
+        # with the call's trace. Under the slow overload rule this may wait
+        # for room, or answer RESOURCE_EXHAUSTED before the handler runs.
+        call = None
+        rec = reg.sysevents
+        if rec is not None:
+            started = await rec.start(path, ctx, stream=streaming)
+            if started is not None:
+                call, ctx = started
+        code, message = 0, ""
         reg._enter()
         span = _span(ctx, path)
         try:
             if span is None:
-                await body(ctx)
+                await body(ctx, call)
             else:
                 with span as s:
                     try:
-                        await body(ctx)
+                        await body(ctx, call)
                     except BaseException as e:
                         from opentelemetry.trace import Status as OStatus, StatusCode
 
@@ -429,21 +455,31 @@ def _handler(m: _Method, served: Served) -> grpclib.const.Handler:
                         raise
         except (asyncio.CancelledError, TimeoutError):
             ctx.cancel()
+            if call is not None:
+                st = _cut_off(ctx)
+                code, message = st.status.value, st.message or ""
             raise
         except Exception as e:  # noqa: BLE001
             st = _to_status(e, path, ctx)
+            code, message = st.status.value, st.message or ""
             await _mark_answered(stream, st)
             raise st from e
         finally:
             reg._leave()
+            if call is not None and rec is not None:
+                rec.finish(call, code, message)
 
     if not info.client_streaming and not info.server_streaming:
 
         async def unary(stream) -> None:
-            async def body(ctx: Context) -> None:
+            async def body(ctx: Context, call) -> None:
                 req = await stream.recv_message()
+                if call is not None:
+                    call.req = req
                 ctx, headers = paging.with_response_headers(ctx)
                 resp = await m.invoke_unary(ctx, req)
+                if call is not None:
+                    call.resp = resp
                 if headers:
                     # The page position a forwarded storage call reported
                     # (paging._relay_position) answers as this method's own.
@@ -457,37 +493,47 @@ def _handler(m: _Method, served: Served) -> grpclib.const.Handler:
     if info.server_streaming and not info.client_streaming:
 
         async def unary_stream(stream) -> None:
-            async def body(ctx: Context) -> None:
+            async def body(ctx: Context, call) -> None:
                 req = await stream.recv_message()
+                if call is not None:
+                    call.n_in = 1
                 async for resp in m.fn(ctx, req):
                     await stream.send_message(resp)
+                    if call is not None:
+                        call.n_out += 1
 
             await guarded(stream, body)
 
         return grpclib.const.Handler(unary_stream, Cardinality.UNARY_STREAM, info.request, info.response)
 
-    async def requests(stream) -> AsyncIterator[Any]:
+    async def requests(stream, call) -> AsyncIterator[Any]:
         async for r in stream:
+            if call is not None:
+                call.n_in += 1
             yield r
 
     if info.client_streaming and not info.server_streaming:
 
         async def stream_unary(stream) -> None:
-            async def body(ctx: Context) -> None:
-                resp = await m.fn(ctx, requests(stream))
+            async def body(ctx: Context, call) -> None:
+                resp = await m.fn(ctx, requests(stream, call))
                 if resp is None:
                     raise GRPCError(Status.INTERNAL, f"{path}: handler returned no response")
                 await stream.send_message(resp)
+                if call is not None:
+                    call.n_out = 1
 
             await guarded(stream, body)
 
         return grpclib.const.Handler(stream_unary, Cardinality.STREAM_UNARY, info.request, info.response)
 
     async def stream_stream(stream) -> None:
-        async def body(ctx: Context) -> None:
+        async def body(ctx: Context, call) -> None:
             ctx = distx._mark_bidi(ctx)
-            async for resp in m.fn(ctx, requests(stream)):
+            async for resp in m.fn(ctx, requests(stream, call)):
                 await stream.send_message(resp)
+                if call is not None:
+                    call.n_out += 1
 
         await guarded(stream, body)
 

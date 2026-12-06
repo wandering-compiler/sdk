@@ -322,6 +322,16 @@ fn log(level: &str, text: &str) {
     }
 }
 
+/// Whether OpenTelemetry metrics are exported (the global meter provider is
+/// the SDK's).
+pub(crate) fn metrics_on() -> bool {
+    STATE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .is_some_and(|s| s.meter.is_some())
+}
+
 /// An informational log line.
 pub fn info(text: &str) {
     log("INFO", text);

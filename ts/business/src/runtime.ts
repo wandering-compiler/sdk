@@ -45,6 +45,7 @@ import { type Manifest, applyEnvLegacy, emitsOf, invalidatesOf, load, manifestPa
 import * as observability from "./observability.js";
 import * as principal from "./principal.js";
 import * as reflection from "./reflection.js";
+import * as sysevents from "./sysevents.js";
 import { type Env, newResolver } from "./secrets.js";
 import { RegistrationError, Registry, Served } from "./server.js";
 import * as tlsconfig from "./tlsconfig.js";
@@ -241,6 +242,9 @@ export class App {
   clients: Clients | undefined;
   registry: Registry | undefined;
   dispatcher: events.Dispatcher | undefined;
+  /** The system-event recorder, undefined when system events are off or no broker is named. */
+  recorder: sysevents.Recorder | undefined;
+  #closeRecorder: (timeoutMs: number) => Promise<void> = () => Promise.resolve();
   server: Server | undefined;
   readonly health = new HealthService();
   addr = "";
@@ -290,6 +294,7 @@ export class App {
     }
     this.#catalogs();
     this.dispatcher = await this.#bus();
+    await this.#sysevents();
     this.clients = new Clients(this.pool, m, this.env);
     this.registry = new Registry(this.pool, {
       emits: emitsOf(m),
@@ -297,6 +302,7 @@ export class App {
       invalidates: invalidatesOf(m),
       services: m.services.map((s) => s.name),
       txOutcome: this.clients.transactionOutcome(),
+      recorder: this.recorder,
     });
     this.#checkEvents();
     await this.#register();
@@ -367,6 +373,44 @@ export class App {
     }
     if (nats === undefined && redis === undefined) return undefined;
     return new events.Router(nats, redis, ev.redisChannels);
+  }
+
+  /**
+   * The system-event recorder (Go's sysevents.Open of origin business): on
+   * the broker the manifest's events section names — the NATS DSN (or a
+   * Service Bus connection string in its place), else the Redis one — over
+   * a connection of its own, unless W17_SYSEVENTS is off. Its service name is
+   * the manifest's `system_events.service`, else the bundle.
+   */
+  async #sysevents(): Promise<void> {
+    const m = this.manifest;
+    const service = m.systemEvents?.service || m.bundle;
+    const ev = m.events;
+    let natsDsn = "";
+    let redisDsn = "";
+    if (ev !== null && (ev.natsDsnEnv || ev.redisDsnEnv)) {
+      let res;
+      try {
+        res = await newResolver(this.env);
+      } catch (e) {
+        throw new BootError(`secrets: ${msgOf(e)}`);
+      }
+      natsDsn = ev.natsDsnEnv ? res.get(ev.natsDsnEnv) : "";
+      redisDsn = natsDsn || !ev.redisDsnEnv ? "" : res.get(ev.redisDsnEnv);
+    }
+    try {
+      const { recorder, close } = await sysevents.open(service, sysevents.ORIGIN_BUSINESS, {
+        natsDsn,
+        redisDsn,
+        domain: m.domain,
+        env: this.env,
+      });
+      this.recorder = recorder;
+      this.#closeRecorder = close;
+    } catch (e) {
+      const which = natsDsn ? ev!.natsDsnEnv : ev!.redisDsnEnv;
+      throw new BootError(`system events: ${which}: ${events.redactServiceBus(msgOf(e))}`);
+    }
   }
 
   async #register(): Promise<void> {
@@ -515,6 +559,13 @@ export class App {
       } catch (e) {
         observability.reportError(hooks, new Error(`runtime: shutdown hook ${i}: ${msgOf(e)}`));
       }
+    }
+    // The system events last: every call has ended and recorded itself.
+    // What is queued is written within the budget; the rest is dropped.
+    try {
+      await this.#closeRecorder(remaining());
+    } catch (e) {
+      observability.logger.warn(`system events close: ${msgOf(e)}`);
     }
     if (this.dispatcher !== undefined) {
       try {

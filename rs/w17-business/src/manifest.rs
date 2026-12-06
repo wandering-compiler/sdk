@@ -277,10 +277,32 @@ pub struct Manifest {
     pub requires: Vec<String>,
     /// The renamed env variables with their 0.2 names (`env_legacy`).
     pub env_legacy: Vec<EnvLegacy>,
+    /// The optional `system_events` section (see [`SystemEvents`]).
+    pub system_events: Option<SystemEvents>,
     pub base_dir: PathBuf,
 }
 
+/// The optional `system_events` section: how the tier's recorder names
+/// itself on the `w17-system` stream. Absent or null, the service is the
+/// manifest's bundle. Unknown keys are ignored; the broker is the events
+/// section's (`events.nats.dsn_env`, else `events.redis_streams.dsn_env`).
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct SystemEvents {
+    /// `SystemEvents.service` and the topic `sysevents.<service>`; "" → the
+    /// bundle.
+    pub service: String,
+}
+
 impl Manifest {
+    /// The service name system events are recorded under: the
+    /// `system_events.service`, else the bundle.
+    pub fn system_events_service(&self) -> &str {
+        match &self.system_events {
+            Some(s) if !s.service.is_empty() => &s.service,
+            _ => &self.bundle,
+        }
+    }
+
     /// A path of the manifest, resolved against its directory.
     pub fn path(&self, rel: &str) -> PathBuf {
         let p = Path::new(rel);
@@ -988,6 +1010,21 @@ pub fn from_value(v: &Value, base_dir: &Path) -> Result<Manifest, ManifestError>
             })
         }
     };
+    let system_events = match obj(d, "system_events", "")? {
+        None => None,
+        Some(se) => Some(SystemEvents {
+            service: match se.get("service") {
+                None | Some(Value::Null) => String::new(),
+                Some(Value::String(s)) => s.clone(),
+                Some(v) => {
+                    return err(format!(
+                        "manifest: system_events.service must be a string, not {}",
+                        show(v)
+                    ));
+                }
+            },
+        }),
+    };
     let companion = companion_of(d)?;
     if companion.is_some() && fmt < 2 {
         return err(format!(
@@ -1041,6 +1078,7 @@ pub fn from_value(v: &Value, base_dir: &Path) -> Result<Manifest, ManifestError>
         companion,
         requires,
         env_legacy,
+        system_events,
         base_dir: base_dir.to_path_buf(),
         domain,
         env_prefix: prefix,

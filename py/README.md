@@ -212,6 +212,23 @@ provider, since a cloud's backend has no `/metrics` to scrape.
 `OTEL_TRACES_EXPORTER=none` / `OTEL_METRICS_EXPORTER=none` switch one signal
 off; `OTEL_SERVICE_NAME` overrides the service name.
 
+System events: every call the tier serves (unary or streaming) becomes one
+`w17.sysevents.SystemEvent`, written in batches to the domain's broker —
+channel `w17-system`, topic `sysevents.<service>` — exactly as sdk/go's
+recorder writes them, for sdk/go's subscriber (telemetry, marketing, audit).
+The broker is the one the manifest's `events` section names (its own
+connection); the service is the manifest's `system_events.service`, else the
+bundle. The call only queues references; the background writer serializes,
+filters the metadata as an event envelope's and batches. Knobs, as Go's:
+`W17_SYSEVENTS` (`off` turns it off), `W17_SYSEVENTS_OVERLOAD` (`drop`, the
+default, or `slow`: wait up to 50 ms for room, then `RESOURCE_EXHAUSTED`),
+`W17_SYSEVENTS_HARD_MAX` (65536), `W17_SYSEVENTS_START_THROTTLE` (half of it),
+`W17_SYSEVENTS_BATCH_BYTES` (256 KiB), `W17_SYSEVENTS_BATCH_WAIT` (`1s`),
+`W17_SYSEVENTS_QUEUES` (1). A call continues an incoming `traceparent` (or
+starts a trace); `sysevents.trace_from_context(ctx)` is its trace, and its
+storage calls carry its span as their parent. The drain writes what is queued
+before the buses close.
+
 ## Tests
 
 - `make test-py` — unit tests (pytest, in Docker).

@@ -207,12 +207,19 @@ pub fn sb_message_headers(
 /// The Atom entry that creates a topic as Go's ensureTopic does. The
 /// elements keep TopicDescription's order (the service reads it as a data
 /// contract).
+#[cfg(test)]
 pub fn sb_topic_description() -> String {
+    sb_topic_description_ttl(SB_TOPIC_TTL)
+}
+
+/// [`sb_topic_description`] with its messages kept `ttl` (an ISO 8601
+/// duration, `PT86400S`): the system events' topic keeps a day.
+pub fn sb_topic_description_ttl(ttl: &str) -> String {
     format!(
         "<entry xmlns=\"http://www.w3.org/2005/Atom\"><content type=\"application/xml\">\
 <TopicDescription xmlns=\"http://schemas.microsoft.com/netservices/2010/10/servicebus/connect\" \
 xmlns:i=\"http://www.w3.org/2001/XMLSchema-instance\">\
-<DefaultMessageTimeToLive>{SB_TOPIC_TTL}</DefaultMessageTimeToLive>\
+<DefaultMessageTimeToLive>{ttl}</DefaultMessageTimeToLive>\
 <RequiresDuplicateDetection>true</RequiresDuplicateDetection>\
 <DuplicateDetectionHistoryTimeWindow>{SB_DUP_WINDOW}</DuplicateDetectionHistoryTimeWindow>\
 </TopicDescription></content></entry>"
@@ -240,6 +247,8 @@ pub struct ServiceBusPublisher {
     /// Whether a missing topic is created (not against the emulator).
     manage: bool,
     domain: String,
+    /// The created topics' message time to live (ISO 8601).
+    ttl: String,
     idle: Mutex<Vec<Conn>>,
 }
 
@@ -271,6 +280,7 @@ impl ServiceBusPublisher {
             tls,
             conn,
             domain: String::new(),
+            ttl: SB_TOPIC_TTL.to_string(),
             idle: Mutex::new(Vec::new()),
         })
     }
@@ -278,6 +288,13 @@ impl ServiceBusPublisher {
     /// Stamp every message with `domain` (`W17-Domain`).
     pub fn with_domain(mut self, domain: &str) -> Self {
         self.domain = domain.to_string();
+        self
+    }
+
+    /// Keep the messages of the topics this publisher creates `max_age`
+    /// (7 days unless set), as Go's ensureTopic takes the retention's MaxAge.
+    pub fn with_max_age(mut self, max_age: Duration) -> Self {
+        self.ttl = format!("PT{}S", max_age.as_secs());
         self
     }
 
@@ -391,7 +408,7 @@ impl ServiceBusPublisher {
                 channel,
                 "application/atom+xml;type=entry;charset=utf-8",
                 &[],
-                sb_topic_description().as_bytes(),
+                sb_topic_description_ttl(&self.ttl).as_bytes(),
             )
             .await
             .map_err(|e| format!("eventbus servicebus: create topic {channel}: {e}"))?;

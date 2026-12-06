@@ -11,7 +11,9 @@
 //!    value, stops the boot naming it), Sentry and OpenTelemetry;
 //! 4. the buses: NATS and/or Redis Streams, each DSN resolved through the
 //!    secrets chain; a bus whose DSN is empty is off and its events are
-//!    dropped, as Go leaves the dispatcher nil;
+//!    dropped, as Go leaves the dispatcher nil; the system-event recorder
+//!    ([`crate::sysevents`]) on its own connection to that broker, unless
+//!    `W17_SYSEVENTS=off` or no DSN is set;
 //! 5. the storage channel and, with a `companion` section, the companion's
 //!    (both dialled lazily);
 //! 6. `register_business(cfg, registry, clients)`; every method a plugin hook
@@ -23,8 +25,9 @@
 //!    give the in-flight calls `min(timeout, left)`, then CANCEL the ones
 //!    still running (their futures are dropped); the work committed
 //!    transactions still owe (events, `on_commit`) gets the rest of the
-//!    window, then the shutdown hooks, the bus close and the channels, each
-//!    bounded by what is left; the telemetry flush (at most 5 s) after.
+//!    window, then the shutdown hooks, the system events still queued, the
+//!    bus close and the channels, each bounded by what is left; the
+//!    telemetry flush (at most 5 s) after.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -57,7 +60,7 @@ use crate::{
     observability, principal,
     secrets::{self, Env},
     server::{Registry, Served, ShutdownHook},
-    tlsconfig, txscope,
+    sysevents, tlsconfig, txscope,
 };
 
 /// lifecycle.DefaultShutdownTimeout; the manifest's
@@ -328,6 +331,8 @@ pub(crate) struct App {
     registry: Registry,
     dispatcher: Option<Arc<dyn Dispatcher>>,
     remote: Option<RemoteCommits>,
+    /// The system-event stream's handle: the drain writes what is queued.
+    sysevents: Option<sysevents::Closer>,
     served: Option<Served>,
     health: Option<tonic_health::server::HealthReporter>,
     drain_timeout: Duration,
@@ -378,6 +383,7 @@ impl App {
         // are logged, a sentence without a catalog renders as its msgid.
         crate::i18n::load_from_env(&manifest.env_prefix, &env);
         let dispatcher = Self::bus(&manifest, resolver.as_ref()).await?;
+        let recorder = Self::system_events(&manifest, resolver.as_ref(), &env).await?;
         let clients = Clients::new(&pool, &manifest, &env)?;
         let services: Vec<String> = manifest.services.iter().map(|s| s.name.clone()).collect();
         let mut registry = Registry::new(
@@ -386,6 +392,11 @@ impl App {
             manifest.emits(),
             manifest.invalidates(),
         );
+        let (recorder, sysevents) = match recorder {
+            Some((r, c)) => (Some(r), Some(c)),
+            None => (None, None),
+        };
+        registry.set_recorder(recorder);
         for e in manifest.emits() {
             if pool.get_message_by_name(&e.envelope).is_none()
                 || pool.get_message_by_name(&e.event).is_none()
@@ -424,6 +435,7 @@ impl App {
             registry,
             dispatcher,
             remote: clients.remote_commits(),
+            sysevents,
             served: None,
             health: None,
             drain_timeout: DRAIN_TIMEOUT,
@@ -479,6 +491,47 @@ impl App {
             redis,
             redis_channels: ev.redis_channels.iter().cloned().collect(),
         })))
+    }
+
+    /// The system-event recorder: on the events section's broker (NATS or
+    /// Service Bus, else Redis Streams), named by `system_events.service`
+    /// (else the bundle), origin `business`; `None` when off or without a
+    /// DSN (said in the log).
+    async fn system_events(
+        m: &Manifest,
+        resolver: Option<&secrets::Resolver>,
+        env: &Env,
+    ) -> Result<Option<(sysevents::Recorder, sysevents::Closer)>, BootError> {
+        let get = |k: &str| {
+            if k.is_empty() {
+                String::new()
+            } else {
+                resolver.map(|r| r.get(k)).unwrap_or_default()
+            }
+        };
+        let (nats_env, redis_env) = match &m.events {
+            Some(ev) => (ev.nats_dsn_env.as_str(), ev.redis_dsn_env.as_str()),
+            None => ("", ""),
+        };
+        let nats_dsn = get(nats_env);
+        let redis_dsn = get(redis_env);
+        let dsn_env = if nats_dsn.is_empty() {
+            redis_env
+        } else {
+            nats_env
+        };
+        sysevents::open(
+            m.system_events_service(),
+            sysevents::ORIGIN_BUSINESS,
+            sysevents::StreamOptions {
+                nats_dsn: &nats_dsn,
+                redis_dsn: &redis_dsn,
+                domain: &m.domain,
+            },
+            |k| env.get(k).cloned().unwrap_or_default(),
+        )
+        .await
+        .map_err(|e| BootError::new(format!("system events: {dsn_env}: {e}")))
     }
 
     fn listen_addr(&self) -> String {
@@ -670,6 +723,13 @@ impl App {
         }
         let remaining = || left().max(Duration::from_millis(1));
         run_shutdown_hooks(self.registry.take_shutdowns(), budget, &left).await;
+        // The calls have ended and their events are queued: written before
+        // the buses close, within what is left (the rest is dropped).
+        if let Some(c) = self.sysevents.take()
+            && let Err(e) = c.close(remaining()).await
+        {
+            observability::warn(&e);
+        }
         if let Some(d) = &self.dispatcher
             && tokio::time::timeout(remaining(), d.close()).await.is_err()
         {

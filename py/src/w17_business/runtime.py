@@ -12,7 +12,9 @@ does what Go's generated business ``main`` does:
    logged and what parses of it is served, as in Go);
 4. the buses: NATS and/or Redis Streams, each DSN resolved through the
    secrets chain; a bus whose DSN is empty is off and its events are dropped,
-   as Go leaves the dispatcher nil;
+   as Go leaves the dispatcher nil; and the system-event recorder (see
+   ``sysevents``) on its own connection to the same broker — off with
+   ``W17_SYSEVENTS=off`` or without a broker DSN;
 5. the storage clients (one connection, dialled lazily) and, when the
    manifest has a ``companion`` section, the companion's: its egress clients
    and file stores (a second connection, also lazy);
@@ -27,8 +29,8 @@ does what Go's generated business ``main`` does:
    commit in progress), wait for the work committed transactions still owe
    (events, on_commit hooks, and the events still waiting for a transaction
    another process runs to commit), then run the shutdown hooks under one 30s
-   drain deadline (Go's shutdownDrainTimeout), close the buses and the
-   channels, flush telemetry. The whole drain is ONE budget, set when it
+   drain deadline (Go's shutdownDrainTimeout), write the system events still
+   queued, close the buses and the channels, flush telemetry. The whole drain is ONE budget, set when it
    starts: every step draws from what is left of it.
 """
 
@@ -50,7 +52,7 @@ from grpclib.health.check import ServiceStatus
 from grpclib.health.service import OVERALL, Health
 from grpclib.server import Server
 
-from . import _grpclib, events, i18n, observability, principal, tlsconfig
+from . import _grpclib, events, i18n, observability, principal, sysevents, tlsconfig
 from . import _txscope as txscope
 from .client import CompanionConn, Conn, ServiceClient, TxCoordinator, TxOutcomeClient, parse_addr
 from .config import Config, ConfigError
@@ -249,6 +251,7 @@ class App:
         self.clients: Clients | None = None
         self.registry: Registry | None = None
         self.dispatcher: events.Dispatcher | None = None
+        self.sysevents = sysevents.Opened(None)
         self.server: Server | None = None
         self.health_status = ServiceStatus()
         self.addr = ""
@@ -273,10 +276,12 @@ class App:
             raise BootError(f"observability: {e}") from e
         self._catalogs()
         self.dispatcher = await self._bus()
+        self.sysevents = await self._sysevents()
         self.clients = Clients(self.pool, m, self.env)
         self.registry = Registry(
             self.pool, m.emits, self.dispatcher, m.invalidates, services=tuple(s.name for s in m.services),
             tx_outcome=self.clients.transaction_outcome())
+        self.registry.sysevents = self.sysevents.recorder
         self._check_events()
         await self._register()
 
@@ -337,6 +342,26 @@ class App:
         if nats is None and redis is None:
             return None
         return events.Router(nats, redis, ev.redis_channels)
+
+    async def _sysevents(self) -> sysevents.Opened:
+        """The recorder, writing to the broker the events section names: its
+        NATS DSN (or the Service Bus connection string in its place), else its
+        Redis one."""
+        m = self.manifest
+        ev = m.events
+        nats_dsn = redis_dsn = ""
+        if ev is not None and (ev.nats_dsn_env or ev.redis_dsn_env):
+            try:
+                res = new_resolver(self.env)
+            except Exception as e:
+                raise BootError(f"secrets: {e}") from e
+            nats_dsn = (res.get(ev.nats_dsn_env) or "") if ev.nats_dsn_env else ""
+            redis_dsn = (res.get(ev.redis_dsn_env) or "") if ev.redis_dsn_env and not nats_dsn else ""
+        try:
+            return await sysevents.open_stream(m.system_events_service, nats_dsn=nats_dsn, redis_dsn=redis_dsn,
+                                               domain=m.domain, env=self.env)
+        except Exception as e:
+            raise BootError(f"system events: {e}") from e
 
     async def _register(self) -> None:
         m = self.manifest
@@ -494,6 +519,12 @@ class App:
                     await asyncio.wait_for(r, max(left(), 0.001))
             except Exception as e:  # noqa: BLE001
                 observability.report_error(hooks, RuntimeError(f"runtime: shutdown hook {i}: {e!r}"))
+        # Every call has ended: what they recorded is written before the
+        # buses close (the recorder's own connection with it).
+        try:
+            await self.sysevents.close(max(left(), 0.001))
+        except Exception as e:  # noqa: BLE001
+            log.warning("system events close: %s", e)
         if self.dispatcher is not None:
             try:
                 await asyncio.wait_for(self.dispatcher.close(), max(left(), 0.001))

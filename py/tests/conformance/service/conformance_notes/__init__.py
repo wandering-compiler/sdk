@@ -230,3 +230,7 @@ class NoteService:
                 read_back_equal=equal, not_found_after_delete=gone)
 
         return await distx.run(ctx, self.tx, distx.begin_request(connection_name=CONN), work)
+
+    async def Relay(self, ctx, requests):
+        async for r in requests:
+            yield self.Note(text=r.text)

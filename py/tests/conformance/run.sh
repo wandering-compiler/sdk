@@ -71,6 +71,7 @@ docker run -d --name "$BIZ" --network "$NET" \
 	-e NOTES_COMPANION_ADDR="$HARNESS:50071" \
 	-e NOTES_API_TOKEN=conformance \
 	-e NOTES_I18N_DIR=/app/service/i18n \
+	-e W17_SYSEVENTS_BATCH_WAIT=200ms \
 	"$IMAGE" >/dev/null
 
 rc=$(docker wait "$HARNESS")

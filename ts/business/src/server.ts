@@ -73,6 +73,7 @@ import type { Emit, Invalidate } from "./manifest.js";
 import * as observability from "./observability.js";
 import * as paging from "./paging.js";
 import { NoPrincipalError } from "./principal.js";
+import * as sysevents from "./sysevents.js";
 import * as txscope from "./txscope.js";
 
 /** The registry cannot serve what it was asked to; stops the boot. */
@@ -260,6 +261,11 @@ export class Registry {
   readonly pool: Pool;
   dispatcher: events.Dispatcher | undefined;
   /**
+   * The system-event recorder every call served over the wire is recorded
+   * through; undefined records nothing (system events off, or no broker).
+   */
+  recorder: sysevents.Recorder | undefined;
+  /**
    * The coordinator's `W17TransactionOutcome`, when the tier has one: an emit
    * of a method reached inside another process's transaction waits there for
    * its commit. Undefined (no coordinator configured): published at once.
@@ -282,10 +288,12 @@ export class Registry {
       invalidates?: readonly Invalidate[];
       services?: readonly string[];
       txOutcome?: TxOutcomeClient | undefined;
+      recorder?: sysevents.Recorder | undefined;
     } = {},
   ) {
     this.pool = pool;
     this.dispatcher = opts.dispatcher;
+    this.recorder = opts.recorder;
     this.txOutcome = opts.txOutcome;
     this.#emits = new Map((opts.emits ?? []).map((e) => [e.method, e]));
     for (const inv of opts.invalidates ?? []) {
@@ -548,34 +556,86 @@ function startSpan(ctx: Context, path: string): [Context, { end(err?: unknown): 
   ];
 }
 
+/**
+ * What a call's system event is built from, collected while it runs: the
+ * request and response messages (unary; references, encoded later by the
+ * recorder's writer) and a stream's message counts.
+ */
+interface CallRecord {
+  req?: unknown;
+  resp?: unknown;
+  in: number;
+  out: number;
+}
+
 async function guarded(
   call: AnyCall,
   reg: Registry,
-  path: string,
-  body: (ctx: Context) => Promise<void>,
+  info: MethodInfo,
+  body: (ctx: Context, rec: CallRecord) => Promise<void>,
   fail: (e: Partial<ServiceError>) => void,
 ): Promise<void> {
+  const path = info.path;
   if (reg.draining) {
     // Shutting down: refuse new work with the one code a client retries
     // elsewhere, rather than starting what the drain may cut off.
     fail({ code: Code.UNAVAILABLE, details: "server is shutting down" });
     return;
   }
-  const root = contextFor(call, path);
+  let root = contextFor(call, path);
   // grpc-js cancels a call whose deadline passed too: that reads as the
   // deadline, as in Go, not as a client's cancel.
   call.on("cancelled", () => cancelCall(root));
   reg.enter();
-  const [ctx, span] = startSpan(root, path);
+  const recorder = reg.recorder !== undefined && !reg.recorder.closed ? reg.recorder : undefined;
+  const rec: CallRecord = { in: 0, out: 0 };
+  let admitted: sysevents.Admitted | undefined;
+  let failed = false;
+  let code = 0;
+  let message = "";
   try {
-    await body(ctx);
-    span?.end();
-  } catch (e) {
-    span?.end(e);
-    const se = toServiceError(e, path, ctx);
-    markAnswered(call, se);
-    fail(se);
+    if (recorder !== undefined) {
+      // Under OverloadSlow a full queue answers RESOURCE_EXHAUSTED here,
+      // before the handler: a refused call has done nothing.
+      try {
+        admitted = await recorder.admit(path, root);
+      } catch (e) {
+        fail(toServiceError(e, path, root));
+        return;
+      }
+      // The handler's ctx carries the call's trace, and its own calls the
+      // call's span as their parent (traceparent).
+      root = sysevents.withTrace(root, admitted.trace);
+    }
+    const [ctx, span] = startSpan(root, path);
+    try {
+      await body(ctx, rec);
+      span?.end();
+    } catch (e) {
+      span?.end(e);
+      const se = toServiceError(e, path, ctx);
+      failed = true;
+      code = se.code;
+      message = se.details ?? "";
+      markAnswered(call, se);
+      fail(se);
+    }
   } finally {
+    if (recorder !== undefined && admitted !== undefined) {
+      const unary = !info.clientStreaming && !info.serverStreaming;
+      recorder.enqueue(admitted, {
+        kind: unary ? sysevents.KIND_UNARY : sysevents.KIND_STREAM,
+        req: unary ? (rec.req as Message | undefined) : undefined,
+        reqSchema: info.input,
+        resp: unary && !failed ? (rec.resp as Message | undefined) : undefined,
+        respSchema: info.output,
+        md: root.incoming,
+        code,
+        error: message,
+        in: rec.in,
+        out: rec.out,
+      });
+    }
     reg.leave();
   }
 }
@@ -603,10 +663,13 @@ async function writeAll(
   call: ServerWritableStream<unknown, unknown> | ServerDuplexStream<unknown, unknown>,
   ctx: Context,
   gen: AsyncIterable<unknown>,
+  rec?: CallRecord,
 ): Promise<void> {
   for await (const resp of gen) {
     if (ctx.isDone()) break;
-    if (!call.write(resp)) {
+    const flowing = call.write(resp);
+    if (rec !== undefined) rec.out++;
+    if (!flowing) {
       await new Promise<void>((r) => {
         const off = ctx.onDone(r);
         call.once("drain", () => {
@@ -660,6 +723,7 @@ const afterNextPoll = async () => {
 export async function* requests(
   call: ServerReadableStream<unknown, unknown> | ServerDuplexStream<unknown, unknown>,
   ctx: Context,
+  rec?: { in: number },
 ): AsyncGenerator<unknown> {
   // destroyOnReturn: false — a handler that stops reading (a `break` out of
   // its for-await) only stops reading, as Go's that stops calling Recv. The
@@ -683,6 +747,7 @@ export async function* requests(
         if (ctx.isDone()) throw cutShort(ctx);
         return;
       }
+      if (rec !== undefined) rec.in++;
       yield n.value;
     }
   } finally {
@@ -702,10 +767,12 @@ function handler(m: MethodImpl, reg: Registry): UntypedHandleCall {
       void guarded(
         call,
         reg,
-        path,
-        async (ctx) => {
+        info,
+        async (ctx, rec) => {
           const [c, headers] = paging.withResponseHeaders(ctx);
+          rec.req = call.request;
           const resp = await m.invokeUnary(c, call.request as Message);
+          rec.resp = resp;
           if (headers.size) {
             // The page position a forwarded storage call reported
             // (paging.relayPosition) answers as this method's own.
@@ -725,9 +792,10 @@ function handler(m: MethodImpl, reg: Registry): UntypedHandleCall {
       void guarded(
         call,
         reg,
-        path,
-        async (ctx) => {
-          await writeAll(call, ctx, m.fn(ctx, call.request) as AsyncIterable<unknown>);
+        info,
+        async (ctx, rec) => {
+          rec.in = 1;
+          await writeAll(call, ctx, m.fn(ctx, call.request) as AsyncIterable<unknown>, rec);
           call.end();
         },
         (e) => call.emit("error", e),
@@ -740,10 +808,11 @@ function handler(m: MethodImpl, reg: Registry): UntypedHandleCall {
       void guarded(
         call,
         reg,
-        path,
-        async (ctx) => {
-          const resp = (await m.fn(ctx, requests(call, ctx))) as unknown;
+        info,
+        async (ctx, rec) => {
+          const resp = (await m.fn(ctx, requests(call, ctx, rec))) as unknown;
           if (resp === undefined || resp === null) throw new StatusError(Code.INTERNAL, `${path}: handler returned no response`);
+          rec.out = 1;
           callback(null, resp);
         },
         (e) => callback(e, null),
@@ -755,10 +824,10 @@ function handler(m: MethodImpl, reg: Registry): UntypedHandleCall {
     void guarded(
       call,
       reg,
-      path,
-      async (served) => {
+      info,
+      async (served, rec) => {
         const ctx = markBidi(served);
-        await writeAll(call, ctx, m.fn(ctx, requests(call, ctx)) as AsyncIterable<unknown>);
+        await writeAll(call, ctx, m.fn(ctx, requests(call, ctx, rec)) as AsyncIterable<unknown>, rec);
         call.end();
       },
       (e) => call.emit("error", e),

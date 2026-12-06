@@ -15,6 +15,9 @@ spec ``bundles/business-manifest`` is the contract; this module is its reader:
 - ``env_legacy`` lists the env variables the 0.3 contract renamed, each with
   its 0.2 names: ``apply_env_legacy`` fills the new name from an old one at
   boot (saying once to rename it), before anything reads the environment;
+- ``system_events`` (optional, any format) names the tier's service on the
+  system-event stream: ``{"service": "<name>"}``; absent, null or without a
+  service, it is the bundle. The broker is the ``events`` section's;
 - a field is never repurposed, so unknown keys are ignored (kept in ``extra``);
 - ``null`` (or an empty list) means "this domain has none".
 
@@ -53,6 +56,7 @@ __all__ = [
     "FilePlacement",
     "FileStorage",
     "Companion",
+    "SystemEvents",
     "EnvLegacy",
     "Manifest",
     "KNOWN_FEATURES",
@@ -250,6 +254,14 @@ class Companion:
 
 
 @dataclass(frozen=True)
+class SystemEvents:
+    """The ``system_events`` section: the tier's name on the system-event
+    stream (``sysevents.<service>``); the bundle when the manifest names none."""
+
+    service: str
+
+
+@dataclass(frozen=True)
 class EnvLegacy:
     """One env variable the 0.3 contract renamed: ``env`` is the name read,
     ``legacy`` the names 0.2 read it under, in the order 0.2 preferred them."""
@@ -280,8 +292,14 @@ class Manifest:
     companion: Companion | None = None
     requires: tuple[str, ...] = ()
     env_legacy: tuple[EnvLegacy, ...] = ()
+    system_events: SystemEvents | None = None
     base_dir: str = "."
     extra: dict[str, Any] = field(default_factory=dict, compare=False, hash=False)
+
+    @property
+    def system_events_service(self) -> str:
+        """The tier's service name on the system-event stream."""
+        return self.system_events.service if self.system_events else self.bundle
 
     def path(self, rel: str) -> str:
         return rel if os.path.isabs(rel) else os.path.normpath(os.path.join(self.base_dir, rel))
@@ -298,7 +316,7 @@ class Manifest:
 _TOP = (
     "format", "domain", "bundle", "language", "sdk_version", "env_prefix", "listen", "reflection_env",
     "shutdown_timeout_seconds", "descriptor_set", "register", "services", "config", "storage", "events",
-    "plugin_hooks", "companion", "requires", "env_legacy",
+    "plugin_hooks", "companion", "requires", "env_legacy", "system_events",
 )
 
 
@@ -780,6 +798,8 @@ def from_dict(d: dict, base_dir: str = ".") -> Manifest:
         )
         for h in _objects(d, "plugin_hooks", "")
     )
+    se = _obj(d, "system_events", "")
+    system_events = SystemEvents(service=_str(se, "service", "system_events.") or bundle) if se is not None else None
     return Manifest(
         format=fmt,
         domain=domain,
@@ -801,6 +821,7 @@ def from_dict(d: dict, base_dir: str = ".") -> Manifest:
         companion=companion,
         requires=requires,
         env_legacy=env_legacy,
+        system_events=system_events,
         base_dir=base_dir,
         extra={k: v for k, v in d.items() if k not in _TOP},
     )

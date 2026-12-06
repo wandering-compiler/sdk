@@ -33,6 +33,10 @@
 //!   answers `INTERNAL` `"<method>: internal error"` and is reported;
 //! - the page position a forwarded storage call reported answers as the
 //!   method's own response headers.
+//! - a call from the network is recorded as one system event
+//!   ([`crate::sysevents`]): the request and response frames it already
+//!   holds (a stream's message counts), the status the caller reads, the
+//!   timing and the trace context, queued when the call ends.
 //!
 //! **Compose your own methods through [`Registry::self_channel`]**, an
 //! in-process channel into the served router with its middleware: a direct
@@ -74,6 +78,8 @@ use crate::{
     manifest::{Emit, Invalidate},
     metadata::Metadata,
     observability::{self, ServerSpan},
+    pb::w17::sysevents::Kind,
+    sysevents::{Call, Recorder, Tap},
     txscope::{self, Outcome},
 };
 
@@ -105,6 +111,9 @@ pub(crate) struct Shared {
     /// transaction parks its events with; `None` when this tier's storage
     /// runs no distributed transactions.
     pub(crate) remote: Option<RemoteCommits>,
+    /// Records every call served over the wire as one system event; `None`
+    /// when system events are off.
+    pub(crate) recorder: Option<Recorder>,
     pub(crate) draining: AtomicBool,
     /// Cancels every handler still running (the drain's last step).
     pub(crate) kill: CancellationToken,
@@ -160,6 +169,7 @@ pub struct Registry {
     methods: HashMap<String, MethodRt>,
     shutdowns: Vec<ShutdownHook>,
     served: Arc<OnceLock<Served>>,
+    recorder: Option<Recorder>,
 }
 
 impl Registry {
@@ -189,6 +199,7 @@ impl Registry {
             methods: HashMap::new(),
             shutdowns: Vec::new(),
             served: Arc::new(OnceLock::new()),
+            recorder: None,
         }
     }
 
@@ -304,6 +315,11 @@ impl Registry {
         self.methods.keys().map(String::as_str)
     }
 
+    /// The system-event recorder the served router records its calls with.
+    pub(crate) fn set_recorder(&mut self, recorder: Option<Recorder>) {
+        self.recorder = recorder;
+    }
+
     pub(crate) fn take_shutdowns(&mut self) -> Vec<ShutdownHook> {
         std::mem::take(&mut self.shutdowns)
     }
@@ -321,6 +337,7 @@ impl Registry {
             methods: std::mem::take(&mut self.methods),
             dispatcher,
             remote,
+            recorder: self.recorder.clone(),
             draining: AtomicBool::new(false),
             kill: CancellationToken::new(),
             inflight: AtomicUsize::new(0),
@@ -457,6 +474,8 @@ struct ServerBody {
     kill: Option<Pin<Box<tokio_util::sync::WaitForCancellationFutureOwned>>>,
     ended: bool,
     guards: CallGuards,
+    /// The call's system event, finished by the trailers the caller is sent.
+    call: Option<Call>,
 }
 
 /// The response header a served method's own `UNAVAILABLE` goes out with
@@ -500,6 +519,41 @@ impl HttpBody for ServerBody {
         cx: &mut TaskContext<'_>,
     ) -> Poll<Option<Result<Frame<Bytes>, Status>>> {
         let this = self.get_mut();
+        let r = this.poll_inner(cx);
+        if let Some(c) = this.call.as_mut() {
+            match &r {
+                Poll::Ready(Some(Ok(f))) => {
+                    if let Some(d) = f.data_ref() {
+                        c.observe_response(d);
+                    } else if let Some(t) = f.trailers_ref() {
+                        c.finish_trailers(t);
+                    }
+                }
+                Poll::Ready(Some(Err(st))) => c.finish(st.code(), st.message()),
+                Poll::Ready(None) => c.finish(
+                    tonic::Code::Internal,
+                    "server closed the stream without sending trailers",
+                ),
+                Poll::Pending => {}
+            }
+        }
+        r
+    }
+
+    fn is_end_stream(&self) -> bool {
+        // A trailers-only answer has an empty body: HTTP/2 must end the
+        // stream on its HEADERS frame, or a client reads the status as
+        // response headers and waits for trailers.
+        self.ended || self.inner.is_end_stream()
+    }
+}
+
+impl ServerBody {
+    fn poll_inner(
+        &mut self,
+        cx: &mut TaskContext<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, Status>>> {
+        let this = self;
         if this.ended {
             return Poll::Ready(None);
         }
@@ -564,12 +618,47 @@ impl HttpBody for ServerBody {
             f => f,
         }
     }
+}
+
+/// A request body whose data the call's system event observes as the
+/// handler reads it: the message count, and a unary call's message (the
+/// frames shared, not copied).
+struct TapBody {
+    inner: Body,
+    tap: Arc<Tap>,
+}
+
+impl HttpBody for TapBody {
+    type Data = Bytes;
+    type Error = Status;
+
+    fn poll_frame(
+        self: Pin<&mut Self>,
+        cx: &mut TaskContext<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, Status>>> {
+        let this = self.get_mut();
+        let r = Pin::new(&mut this.inner).poll_frame(cx);
+        if let Poll::Ready(Some(Ok(f))) = &r
+            && let Some(d) = f.data_ref()
+        {
+            this.tap.observe(d);
+        }
+        r
+    }
 
     fn is_end_stream(&self) -> bool {
-        // A trailers-only answer has an empty body: HTTP/2 must end the
-        // stream on its HEADERS frame, or a client reads the status as
-        // response headers and waits for trailers.
-        self.ended || self.inner.is_end_stream()
+        self.inner.is_end_stream()
+    }
+
+    fn size_hint(&self) -> http_body::SizeHint {
+        self.inner.size_hint()
+    }
+}
+
+/// Ends the call's system event with `st` (the status the caller reads).
+fn end_call(call: &mut Option<Call>, st: &Status) {
+    if let Some(c) = call.as_mut() {
+        c.finish(st.code(), st.message());
     }
 }
 
@@ -641,6 +730,34 @@ impl Served {
             }
         };
 
+        // The call's system event: admitted (the slow overload may refuse
+        // it here, before its handler runs), its trace on the context —
+        // the handler's own calls carry its span as their parent.
+        let mut call: Option<Call> = None;
+        let mut ctx = ctx;
+        if wire && let Some(rec) = &shared.recorder {
+            let kind = if method.client_streaming || method.server_streaming {
+                Kind::Stream
+            } else {
+                Kind::Unary
+            };
+            match rec.begin(&path, kind, &ctx).await {
+                Ok(Some(mut c)) => {
+                    ctx = ctx.with_sysevent_trace(c.trace());
+                    req.extensions_mut().insert(ctx.clone());
+                    c.set_ctx(ctx.clone());
+                    call = Some(c);
+                }
+                Ok(None) => {}
+                Err(st) => {
+                    if let Some(s) = guards.span.take() {
+                        s.end(Some(st.message()));
+                    }
+                    return st.into_http();
+                }
+            }
+        }
+
         let language = crate::i18n::language(&ctx);
 
         // What ends a call from the network before it answers: its deadline,
@@ -670,20 +787,36 @@ impl Served {
             let (parts, body) = req.into_parts();
             let collected = tokio::select! {
                 r = http_body_util::Limited::new(body, MAX_EMITTING_REQUEST).collect() => r,
-                st = &mut cut_off => return st.into_http(),
+                st = &mut cut_off => {
+                    end_call(&mut call, &st);
+                    return st.into_http();
+                }
             };
             let bytes = match collected {
                 Ok(b) => b.to_bytes(),
-                Err(e) => return limited_body_status(e).into_http(),
+                Err(e) => {
+                    let st = limited_body_status(e);
+                    end_call(&mut call, &st);
+                    return st.into_http();
+                }
             };
             req_msg = Some(frame_message(bytes.clone()));
+            if let (Some(c), Some(Ok(m))) = (call.as_mut(), &req_msg) {
+                c.set_request(m.clone());
+            }
             req = http::Request::from_parts(parts, Body::new(Full::new(bytes)));
+        } else if let Some(c) = &call {
+            let tap = c.request_tap();
+            req = req.map(|inner| Body::new(TapBody { inner, tap }));
         }
 
-        let call = AssertUnwindSafe(self.routes.clone().oneshot(req)).catch_unwind();
+        let handler = AssertUnwindSafe(self.routes.clone().oneshot(req)).catch_unwind();
         let outcome = tokio::select! {
-            r = call => r,
-            st = &mut cut_off => return answer(st),
+            r = handler => r,
+            st = &mut cut_off => {
+                end_call(&mut call, &st);
+                return answer(st);
+            }
         };
         let mut resp = match outcome {
             Ok(Ok(resp)) => resp,
@@ -693,7 +826,9 @@ impl Served {
                 if let Some(s) = guards.span.take() {
                     s.end(Some("panic"));
                 }
-                return Status::internal(format!("{path}: internal error")).into_http();
+                let st = Status::internal(format!("{path}: internal error"));
+                end_call(&mut call, &st);
+                return st.into_http();
             }
         };
 
@@ -703,9 +838,11 @@ impl Served {
                 s.end(Some(st.message()));
             }
             if let Some(user) = finish_for_user(&st, &path, &language) {
+                end_call(&mut call, &user);
                 return answer(user);
             }
             if st.code() == tonic::Code::Unavailable {
+                end_call(&mut call, &st);
                 return answer(st);
             }
         }
@@ -714,7 +851,10 @@ impl Served {
             let (parts, body) = resp.into_parts();
             let collected = match body.collect().await {
                 Ok(c) => c,
-                Err(st) => return st.into_http(),
+                Err(st) => {
+                    end_call(&mut call, &st);
+                    return st.into_http();
+                }
             };
             let trailers = collected.trailers().cloned();
             let data = collected.to_bytes();
@@ -752,7 +892,11 @@ impl Served {
                 set_metadata(resp.headers_mut(), &md);
             }
         }
-        if !wire || Status::from_header_map(resp.headers()).is_some() {
+        if !wire {
+            return resp;
+        }
+        if let Some(st) = Status::from_header_map(resp.headers()) {
+            end_call(&mut call, &st);
             return resp;
         }
         resp.map(|inner| {
@@ -764,6 +908,7 @@ impl Served {
                 kill: Some(Box::pin(shared.kill.clone().cancelled_owned())),
                 ended: false,
                 guards,
+                call,
             })
         })
     }

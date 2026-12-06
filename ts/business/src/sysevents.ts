@@ -1,0 +1,1012 @@
+/**
+ * System events: every call the tier serves becomes ONE `w17.sysevents.SystemEvent`
+ * — its request and response, timing, outcome, trace context and the
+ * gateway-verified metadata — batched into `SystemEvents` and written to the
+ * domain's broker, wire-compatible with sdk/go's recorder (go/lib/sysevents):
+ * channel `w17-system`, topic `sysevents.<service>`, stream max age 24h,
+ * origin `business`.
+ *
+ * The request path takes one step: the server hands the recorder the
+ * request and response messages, the incoming metadata, the trace and the
+ * timing — references, nothing encoded. One background writer per queue
+ * encodes each message, filters the metadata as an event envelope is
+ * filtered (`events.metadataFromContext`: no credential, no transaction
+ * key), closes a batch at `W17_SYSEVENTS_BATCH_BYTES` or
+ * `W17_SYSEVENTS_BATCH_WAIT` after its first event, and writes it, retrying
+ * with backoff while the broker fails. Meanwhile the queue fills and the
+ * overload rule (`W17_SYSEVENTS_OVERLOAD`) decides what a call does at a
+ * full queue: `drop` (the default) drops the event, `slow` waits up to 50 ms
+ * for room and then answers RESOURCE_EXHAUSTED without running the handler.
+ *
+ * One recorder per process: every node a process serves records into the
+ * same queue ({@link open} shares it).
+ */
+
+import { randomFillSync } from "node:crypto";
+import { hostname } from "node:os";
+import { performance } from "node:perf_hooks";
+import { create, toBinary, type DescMessage, type Message } from "@bufbuild/protobuf";
+import { BinaryWriter, WireType } from "@bufbuild/protobuf/wire";
+import { Context, type Metadata } from "./context.js";
+import { getDefaultPool } from "./descriptors.js";
+import { Code, StatusError } from "./errors.js";
+import * as events from "./events.js";
+import * as observability from "./observability.js";
+
+/** The eventbus channel of system events. */
+export const CHANNEL = "w17-system";
+/** Every system-event topic starts with it: `sysevents.<service>`. */
+export const TOPIC_PREFIX = "sysevents.";
+/** The topic a service's batches are written under. */
+export function topic(service: string): string {
+  return TOPIC_PREFIX + service;
+}
+/** How long the stream keeps an event (Go's StreamMaxAge), in ms. */
+export const STREAM_MAX_AGE_MS = 24 * 3600 * 1000;
+/** The origin every event of a business tier carries. */
+export const ORIGIN_BUSINESS = "business";
+/** The W3C trace context header. */
+export const TRACEPARENT_KEY = "traceparent";
+
+export const ENV_ENABLED = "W17_SYSEVENTS";
+export const ENV_OVERLOAD = "W17_SYSEVENTS_OVERLOAD";
+export const ENV_HARD_MAX = "W17_SYSEVENTS_HARD_MAX";
+export const ENV_START_THROTTLE = "W17_SYSEVENTS_START_THROTTLE";
+export const ENV_BATCH_BYTES = "W17_SYSEVENTS_BATCH_BYTES";
+export const ENV_BATCH_WAIT = "W17_SYSEVENTS_BATCH_WAIT";
+export const ENV_QUEUES = "W17_SYSEVENTS_QUEUES";
+
+export const DEFAULT_HARD_MAX = 65536;
+export const DEFAULT_SLOW_WAIT_MS = 50;
+export const DEFAULT_BATCH_BYTES = 256 << 10;
+export const DEFAULT_BATCH_WAIT_MS = 1000;
+export const DEFAULT_RETRY_MIN_MS = 100;
+export const DEFAULT_RETRY_MAX_MS = 10_000;
+/** Bounds one sink write; a timed-out attempt is retried like a failed one. */
+export const WRITE_TIMEOUT_MS = 30_000;
+
+/** The SystemEvent kinds (w17.sysevents.Kind). */
+export const KIND_UNARY = 1;
+export const KIND_STREAM = 2;
+
+export type Overload = "drop" | "slow";
+
+/** A recorder's configuration; a field left undefined (or 0) takes its default. */
+export interface Config {
+  service: string;
+  instance?: string;
+  origin?: string;
+  hardMax?: number;
+  startThrottle?: number;
+  queues?: number;
+  overload?: Overload;
+  slowWaitMs?: number;
+  batchBytes?: number;
+  batchWaitMs?: number;
+  retryMinMs?: number;
+  retryMaxMs?: number;
+}
+
+type Resolved = Required<Config>;
+
+/** cfg with its defaults filled and the inconsistent fields clamped (Go's withDefaults). */
+export function withDefaults(cfg: Config): Resolved {
+  const pos = (v: number | undefined) => (v !== undefined && v > 0 ? v : 0);
+  const hardMax = pos(cfg.hardMax) || DEFAULT_HARD_MAX;
+  let startThrottle = pos(cfg.startThrottle) || Math.trunc(hardMax / 2);
+  if (startThrottle > hardMax) startThrottle = hardMax;
+  let queues = pos(cfg.queues) || 1;
+  if (queues > hardMax) queues = hardMax;
+  const retryMinMs = pos(cfg.retryMinMs) || DEFAULT_RETRY_MIN_MS;
+  let retryMaxMs = pos(cfg.retryMaxMs) || DEFAULT_RETRY_MAX_MS;
+  if (retryMaxMs < retryMinMs) retryMaxMs = retryMinMs;
+  return {
+    service: cfg.service,
+    instance: cfg.instance || hostname(),
+    origin: cfg.origin ?? "",
+    hardMax,
+    startThrottle,
+    queues,
+    overload: cfg.overload === "slow" ? "slow" : "drop",
+    slowWaitMs: pos(cfg.slowWaitMs) || DEFAULT_SLOW_WAIT_MS,
+    batchBytes: pos(cfg.batchBytes) || DEFAULT_BATCH_BYTES,
+    batchWaitMs: pos(cfg.batchWaitMs) || DEFAULT_BATCH_WAIT_MS,
+    retryMinMs,
+    retryMaxMs,
+  };
+}
+
+// --- the environment (Go's ConfigFromEnv) -----------------------------------
+
+/**
+ * The Config of a tier named service from the W17_SYSEVENTS* environment,
+ * and whether system events are on (W17_SYSEVENTS is not "off"). A value
+ * that does not parse is logged and left at its default: telemetry settings
+ * never stop a tier from starting.
+ */
+export function configFromEnv(service: string, env: Readonly<Record<string, string | undefined>> = process.env): [Config, boolean] {
+  const get = (k: string) => (env[k] ?? "").trim();
+  const cfg: Config = { service };
+  let enabled = true;
+  const on = get(ENV_ENABLED).toLowerCase();
+  if (["off", "false", "0", "no"].includes(on)) enabled = false;
+  else if (!["", "on", "true", "1", "yes"].includes(on)) {
+    observability.logger.warn(`sysevents: ${ENV_ENABLED}=${JSON.stringify(on)} is neither on nor off; system events stay on`);
+  }
+  const ov = get(ENV_OVERLOAD).toLowerCase();
+  if (ov === "drop" || ov === "slow") cfg.overload = ov;
+  else if (ov !== "") observability.logger.warn(`sysevents: ${ENV_OVERLOAD}=${JSON.stringify(ov)} is neither drop nor slow; using drop`);
+  const int = (name: string): number | undefined => {
+    const v = get(name);
+    if (v === "") return undefined;
+    const n = /^[+-]?\d+$/.test(v) ? Number(v) : NaN;
+    if (!Number.isSafeInteger(n) || n <= 0) {
+      observability.logger.warn(`sysevents: ${name}=${JSON.stringify(v)} is not a positive integer; using the default`);
+      return undefined;
+    }
+    return n;
+  };
+  const hardMax = int(ENV_HARD_MAX);
+  const startThrottle = int(ENV_START_THROTTLE);
+  const batchBytes = int(ENV_BATCH_BYTES);
+  const queues = int(ENV_QUEUES);
+  if (hardMax !== undefined) cfg.hardMax = hardMax;
+  if (startThrottle !== undefined) cfg.startThrottle = startThrottle;
+  if (batchBytes !== undefined) cfg.batchBytes = batchBytes;
+  if (queues !== undefined) cfg.queues = queues;
+  const w = get(ENV_BATCH_WAIT);
+  if (w !== "") {
+    const ns = parseDuration(w);
+    if (ns !== undefined && ns > 0n) cfg.batchWaitMs = Number(ns) / 1e6;
+    else observability.logger.warn(`sysevents: ${ENV_BATCH_WAIT}=${JSON.stringify(w)} is not a positive duration; using the default`);
+  }
+  return [cfg, enabled];
+}
+
+const UNITS: Record<string, bigint> = {
+  ns: 1n,
+  us: 1_000n,
+  "µs": 1_000n, // U+00B5
+  "μs": 1_000n, // U+03BC
+  ms: 1_000_000n,
+  s: 1_000_000_000n,
+  m: 60_000_000_000n,
+  h: 3_600_000_000_000n,
+};
+const MAX_I64 = (1n << 63n) - 1n;
+
+/**
+ * Go's time.ParseDuration, in nanoseconds: `[-+]?([0-9]*(\.[0-9]*)?[a-z]+)+`
+ * ("300ms", "1.5h", "2h45m"), or "0"; undefined when it does not parse or
+ * overflows an int64.
+ */
+export function parseDuration(s: string): bigint | undefined {
+  let i = 0;
+  let neg = false;
+  if (s[0] === "-" || s[0] === "+") {
+    neg = s[0] === "-";
+    i = 1;
+  }
+  if (s.slice(i) === "0") return 0n;
+  if (i === s.length) return undefined;
+  let total = 0n;
+  while (i < s.length) {
+    const start = i;
+    let whole = 0n;
+    while (i < s.length && s[i]! >= "0" && s[i]! <= "9") whole = whole * 10n + BigInt(s.charCodeAt(i++) - 48);
+    const pre = i > start;
+    let frac = 0n;
+    let scale = 1n;
+    let post = false;
+    if (s[i] === ".") {
+      i++;
+      const fs = i;
+      while (i < s.length && s[i]! >= "0" && s[i]! <= "9") {
+        frac = frac * 10n + BigInt(s.charCodeAt(i++) - 48);
+        scale *= 10n;
+      }
+      post = i > fs;
+    }
+    if (!pre && !post) return undefined;
+    const us = i;
+    while (i < s.length && s[i] !== "." && !(s[i]! >= "0" && s[i]! <= "9")) i++;
+    const unit = UNITS[s.slice(us, i)];
+    if (unit === undefined) return undefined;
+    const v = whole * unit + (frac * unit) / scale;
+    total += v;
+    if (total > MAX_I64) return undefined;
+  }
+  return neg ? -total : total;
+}
+
+// --- the type id -------------------------------------------------------------
+
+const FNV_OFFSET = 0xcbf29ce484222325n;
+const FNV_PRIME = 0x100000001b3n;
+const MASK64 = (1n << 64n) - 1n;
+const ENCODER = new TextEncoder();
+
+/**
+ * The stable id of a method: FNV-1a 64 of its full name (`/pkg.Service/Method`)
+ * over its UTF-8 bytes — Go's sysevents.TypeID, the same on every build,
+ * replica and language.
+ */
+export function typeId(fullMethod: string): bigint {
+  let h = FNV_OFFSET;
+  for (const b of ENCODER.encode(fullMethod)) {
+    h ^= BigInt(b);
+    h = (h * FNV_PRIME) & MASK64;
+  }
+  return h;
+}
+
+const typeIds = new Map<string, bigint>();
+function typeIdCached(path: string): bigint {
+  let id = typeIds.get(path);
+  if (id === undefined) {
+    id = typeId(path);
+    typeIds.set(path, id);
+  }
+  return id;
+}
+
+// --- trace context -------------------------------------------------------------
+
+/** A call's W3C trace context. */
+export interface Trace {
+  /** 16 bytes: the caller's trace, or a new one at a root. */
+  readonly traceId: Uint8Array;
+  /** 8 bytes: the call's own span. */
+  readonly spanId: Uint8Array;
+  /** 8 bytes: the caller's span; all zero at a root. */
+  readonly parentSpanId: Uint8Array;
+  /** The W3C trace flags (01 = sampled). */
+  readonly flags: number;
+}
+
+function allZero(b: Uint8Array): boolean {
+  return b.every((x) => x === 0);
+}
+
+/** Whether t has no parent. */
+export function isRoot(t: Trace): boolean {
+  return allZero(t.parentSpanId);
+}
+
+/** The `traceparent` naming t's call as the parent: `00-<trace id>-<span id>-<flags>`. */
+export function traceparent(t: Trace): string {
+  const hex = (b: Uint8Array) => Buffer.from(b).toString("hex");
+  return `00-${hex(t.traceId)}-${hex(t.spanId)}-${t.flags.toString(16).padStart(2, "0")}`;
+}
+
+function lowerHex(dst: Uint8Array, s: string): boolean {
+  if (s.length !== dst.length * 2 || !/^[0-9a-f]*$/.test(s)) return false;
+  for (let i = 0; i < dst.length; i++) dst[i] = parseInt(s.slice(2 * i, 2 * i + 2), 16);
+  return true;
+}
+
+/**
+ * A W3C `traceparent` value read as Go's ParseTraceparent reads it: the
+ * returned Trace carries the SENDER's span in spanId. A malformed value,
+ * version ff, and an all-zero trace or span id are not a trace context.
+ */
+export function parseTraceparent(v: string): Trace | undefined {
+  if (v.length < 55 || v[2] !== "-" || v[35] !== "-" || v[52] !== "-") return undefined;
+  const ver = new Uint8Array(1);
+  if (!lowerHex(ver, v.slice(0, 2)) || ver[0] === 0xff) return undefined;
+  if (v.length > 55 && (ver[0] === 0 || v[55] !== "-")) return undefined;
+  const traceId = new Uint8Array(16);
+  const spanId = new Uint8Array(8);
+  const flags = new Uint8Array(1);
+  if (!lowerHex(traceId, v.slice(3, 35)) || !lowerHex(spanId, v.slice(36, 52)) || !lowerHex(flags, v.slice(53, 55))) return undefined;
+  if (allZero(traceId) || allZero(spanId)) return undefined;
+  return { traceId, spanId, parentSpanId: new Uint8Array(8), flags: flags[0]! };
+}
+
+function randomId(n: number): Uint8Array {
+  const b = new Uint8Array(n);
+  do randomFillSync(b);
+  while (allZero(b));
+  return b;
+}
+
+/**
+ * A call's trace context: the incoming `traceparent` (its trace, its span as
+ * the parent, its flags), else a new trace (sampled); a new span either way.
+ */
+export function newTrace(incoming: string | undefined): Trace {
+  const parent = incoming ? parseTraceparent(incoming) : undefined;
+  if (parent !== undefined) {
+    return { traceId: parent.traceId, spanId: randomId(8), parentSpanId: parent.spanId, flags: parent.flags };
+  }
+  return { traceId: randomId(16), spanId: randomId(8), parentSpanId: new Uint8Array(8), flags: 0x01 };
+}
+
+const TRACE = Symbol("w17.sysevents.trace");
+
+/** The trace context the recorder made for the call ctx serves (its spanId is the call's span). */
+export function traceFromContext(ctx: Context): Trace | undefined {
+  return ctx.value<Trace>(TRACE);
+}
+
+/**
+ * The handler's ctx: the call's trace on it ({@link traceFromContext}) and
+ * its `traceparent` on the outgoing metadata, so the handler's own calls
+ * carry this call as their parent (OpenTelemetry's propagation, when it is
+ * on, replaces it with its own span).
+ */
+export function withTrace(ctx: Context, t: Trace): Context {
+  return ctx.withValue(TRACE, t).withOutgoing(ctx.outgoing.withSet(TRACEPARENT_KEY, traceparent(t)));
+}
+
+// --- the sink -------------------------------------------------------------------
+
+/**
+ * Takes the recorder's batches, encoded `w17.sysevents.SystemEvents`. A
+ * rejection makes the writer retry the same batch with backoff.
+ */
+export interface Sink {
+  write(batch: Uint8Array, service: string): Promise<void>;
+  close?(): Promise<void>;
+}
+
+/** Writes each batch to the broker: channel `w17-system`, topic `sysevents.<service>`. */
+export class StreamSink implements Sink {
+  readonly dispatcher: events.Dispatcher;
+  constructor(dispatcher: events.Dispatcher) {
+    this.dispatcher = dispatcher;
+  }
+  write(batch: Uint8Array, service: string): Promise<void> {
+    return this.dispatcher.dispatch(new Context(), CHANNEL, topic(service), batch);
+  }
+  close(): Promise<void> {
+    return this.dispatcher.close();
+  }
+}
+
+/** Hands each batch to in-process subscribers (tests). */
+export class MemorySink implements Sink {
+  readonly batches: Uint8Array[] = [];
+  readonly #subs: ((b: Uint8Array) => void)[] = [];
+  subscribe(fn: (b: Uint8Array) => void): void {
+    this.#subs.push(fn);
+  }
+  write(batch: Uint8Array): Promise<void> {
+    this.batches.push(batch);
+    for (const fn of this.#subs) fn(batch);
+    return Promise.resolve();
+  }
+}
+
+// --- the recorder ------------------------------------------------------------------
+
+/** Counters since the recorder started. */
+export interface Stats {
+  enqueued: number;
+  dropped: number;
+  batches: number;
+  written: number;
+  writeFailures: number;
+}
+
+/** One call as the request path hands it over: references and scalars. */
+export interface Pending {
+  typeId: bigint;
+  kind: number;
+  /** The request and response messages with their schemas; undefined: none. */
+  req?: Message | undefined;
+  reqSchema?: DescMessage | undefined;
+  resp?: Message | undefined;
+  respSchema?: DescMessage | undefined;
+  md: Metadata;
+  startNs: bigint;
+  durNs: bigint;
+  code: number;
+  error: string;
+  trace: Trace;
+  in: number;
+  out: number;
+  origin: string;
+}
+
+type Waiter = { kind: "below" | "room"; resolve: (ok: boolean) => void };
+
+/** @internal One bounded queue and its overload state; depth = slots taken. */
+export class Queue {
+  readonly items: Pending[] = [];
+  head = 0;
+  depth = 0;
+  readonly capacity: number;
+  readonly start: number;
+  waiters: Waiter[] = [];
+  wake: (() => void) | undefined;
+
+  constructor(capacity: number, start: number) {
+    this.capacity = capacity;
+    this.start = start;
+  }
+
+  get length(): number {
+    return this.items.length - this.head;
+  }
+
+  push(p: Pending): void {
+    this.items.push(p);
+    const w = this.wake;
+    this.wake = undefined;
+    w?.();
+  }
+
+  take(): Pending | undefined {
+    if (this.head >= this.items.length) return undefined;
+    const p = this.items[this.head]!;
+    this.items[this.head++] = undefined as unknown as Pending;
+    if (this.head > 1024 && this.head * 2 > this.items.length) {
+      this.items.splice(0, this.head);
+      this.head = 0;
+    }
+    return p;
+  }
+
+  /** OverloadDrop's rule: under start a slot; in the band with probability (cap−depth)/(cap−start); full never. */
+  admitDrop(): boolean {
+    const d = this.depth;
+    if (d >= this.start) {
+      if (d >= this.capacity) return false;
+      if (Math.random() * (this.capacity - this.start) >= this.capacity - d) return false;
+    }
+    if (this.depth >= this.capacity) return false;
+    this.depth++;
+    return true;
+  }
+
+  /** Wait (until deadline, or ctx ends: its error) for a condition the releases satisfy. */
+  #wait(kind: Waiter["kind"], ctx: Context, deadline: number): Promise<boolean | "ctx"> {
+    const wait = deadline - performance.now();
+    if (wait <= 0) return Promise.resolve(false);
+    return new Promise((res) => {
+      let done = false;
+      const finish = (v: boolean | "ctx") => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        off();
+        this.waiters = this.waiters.filter((x) => x !== w);
+        res(v);
+      };
+      const w: Waiter = { kind, resolve: (ok) => finish(ok) };
+      const timer = setTimeout(() => finish(false), Math.ceil(wait));
+      const off = ctx.onDone(() => {
+        // A room waiter resolved first holds a slot: give it back.
+        if (!done) finish("ctx");
+      });
+      this.waiters.push(w);
+    });
+  }
+
+  /**
+   * OverloadSlow's rule: under start a slot at once; in the band wait (until
+   * deadline) for the depth to fall under start, then a slot; at capacity
+   * wait until deadline for one. "full" or the ctx error when there is none.
+   */
+  async admitSlow(ctx: Context, deadline: number): Promise<"ok" | "full" | "ctx"> {
+    if (this.depth >= this.start && this.depth < this.capacity) {
+      const r = await this.#wait("below", ctx, deadline);
+      if (r === "ctx") return "ctx";
+    }
+    if (this.depth < this.capacity) {
+      this.depth++;
+      return "ok";
+    }
+    const r = await this.#wait("room", ctx, deadline);
+    if (r === true) return "ok"; // release took the slot for it
+    return r === "ctx" ? "ctx" : "full";
+  }
+
+  /** Give a slot back; wake the slowed calls the new depth lets through. */
+  release(): void {
+    this.depth--;
+    if (!this.waiters.length) return;
+    for (const w of [...this.waiters]) {
+      if (w.kind === "room" && this.depth < this.capacity) {
+        this.depth++;
+        w.resolve(true);
+      } else if (w.kind === "below" && this.depth < this.start) {
+        w.resolve(true);
+      }
+    }
+  }
+}
+
+// Wall-clock nanoseconds off the monotonic clock: one anchor, then hrtime.
+const ANCHOR_WALL = BigInt(Date.now()) * 1_000_000n;
+const ANCHOR_HR = process.hrtime.bigint();
+
+/** Now, as unix nanoseconds (start_unix_nano) and as a monotonic reading. */
+export function now(): { wallNs: bigint; hr: bigint } {
+  const hr = process.hrtime.bigint();
+  return { wallNs: ANCHOR_WALL + (hr - ANCHOR_HR), hr };
+}
+
+class Instruments {
+  readonly #attrs: Record<string, string>;
+  readonly #c: Partial<Record<"enqueued" | "dropped" | "batches" | "writeFailures", { add(n: number, a: Record<string, string>): void }>> = {};
+  constructor(service: string) {
+    this.#attrs = { service };
+    const api = observability.otelApi();
+    if (api === undefined) return;
+    try {
+      const m = api.metrics.getMeter("@w17/business/sysevents");
+      this.#c.enqueued = m.createCounter("w17.sysevents.enqueued", { description: "System events queued.", unit: "{event}" });
+      this.#c.dropped = m.createCounter("w17.sysevents.dropped", { description: "System events dropped under overload or lost at shutdown.", unit: "{event}" });
+      this.#c.batches = m.createCounter("w17.sysevents.batches", { description: "System event batches written to the sink.", unit: "{batch}" });
+      this.#c.writeFailures = m.createCounter("w17.sysevents.write_failures", {
+        description: "Failed batch writes; each one is retried with backoff.",
+        unit: "{write}",
+      });
+    } catch {
+      // metrics never stop a call
+    }
+  }
+  add(k: "enqueued" | "dropped" | "batches" | "writeFailures", n: number): void {
+    if (n) this.#c[k]?.add(n, this.#attrs);
+  }
+}
+
+class Core {
+  readonly cfg: Resolved;
+  readonly sink: Sink;
+  readonly queues: Queue[];
+  readonly stats: Stats = { enqueued: 0, dropped: 0, batches: 0, written: 0, writeFailures: 0 };
+  readonly in: Instruments;
+  readonly eventSchema: DescMessage;
+  closed = false;
+  aborted = false;
+  #abort: (() => void) | undefined;
+  readonly #aborted: Promise<void>;
+  sinceBatch = 0;
+  readonly done: Promise<void>;
+
+  constructor(cfg: Resolved, sink: Sink) {
+    this.cfg = cfg;
+    this.sink = sink;
+    this.in = new Instruments(cfg.service);
+    this.eventSchema = getDefaultPool().schema("w17.sysevents.SystemEvent");
+    const capacity = Math.ceil(cfg.hardMax / cfg.queues);
+    const start = Math.trunc((cfg.startThrottle * capacity) / cfg.hardMax);
+    this.queues = Array.from({ length: cfg.queues }, () => new Queue(capacity, start));
+    this.#aborted = new Promise((r) => (this.#abort = r));
+    this.done = Promise.all(this.queues.map((q) => this.#run(q))).then(() => undefined);
+  }
+
+  drop(n: number): void {
+    this.stats.dropped += n;
+    this.sinceBatch += n;
+    this.in.add("dropped", n);
+  }
+
+  lost(n: number): void {
+    this.stats.dropped += n;
+    this.in.add("dropped", n);
+  }
+
+  abort(): void {
+    this.aborted = true;
+    this.#abort?.();
+    for (const q of this.queues) {
+      const w = q.wake;
+      q.wake = undefined;
+      w?.();
+    }
+  }
+
+  close(): void {
+    if (this.closed) return;
+    this.closed = true;
+    for (const q of this.queues) {
+      const w = q.wake;
+      q.wake = undefined;
+      w?.();
+    }
+  }
+
+  async #run(q: Queue): Promise<void> {
+    let batch: Uint8Array[] = [];
+    let size = 0;
+    let due: number | undefined;
+    const flush = async () => {
+      due = undefined;
+      const b = batch;
+      batch = [];
+      size = 0;
+      if (b.length) await this.#flush(b);
+    };
+    for (;;) {
+      if (due !== undefined && performance.now() >= due) {
+        await flush();
+        continue;
+      }
+      const p = q.take();
+      if (p === undefined) {
+        if (this.closed) {
+          await flush();
+          return;
+        }
+        await new Promise<void>((res) => {
+          const timer = due === undefined ? undefined : setTimeout(res, Math.max(due - performance.now(), 0));
+          q.wake = () => {
+            if (timer !== undefined) clearTimeout(timer);
+            res();
+          };
+        });
+        q.wake = undefined;
+        continue;
+      }
+      q.release();
+      if (this.aborted) {
+        this.lost(1);
+        continue;
+      }
+      let ev: Uint8Array;
+      try {
+        ev = this.event(p);
+      } catch (e) {
+        observability.logger.warn(`sysevents: ${this.cfg.service}: an event does not encode: ${observability.errorText(e, "message")}`);
+        this.lost(1);
+        continue;
+      }
+      if (!batch.length) due = performance.now() + this.cfg.batchWaitMs;
+      batch.push(ev);
+      size += 1 + varintLen(ev.length) + ev.length;
+      if (size >= this.cfg.batchBytes) await flush();
+    }
+  }
+
+  /** A call's SystemEvent, encoded: here, off the request path. */
+  event(p: Pending): Uint8Array {
+    const init: Record<string, unknown> = {
+      typeId: p.typeId,
+      kind: p.kind,
+      startUnixNano: p.startNs,
+      durationNanos: p.durNs,
+      code: p.code,
+      error: p.error,
+      traceId: p.trace.traceId,
+      spanId: p.trace.spanId,
+      messagesIn: p.in,
+      messagesOut: p.out,
+      origin: p.origin,
+    };
+    const req = p.req !== undefined && p.reqSchema !== undefined ? marshal(p.reqSchema, p.req) : undefined;
+    if (req !== undefined) init.request = req;
+    const resp = p.resp !== undefined && p.respSchema !== undefined ? marshal(p.respSchema, p.resp) : undefined;
+    if (resp !== undefined) init.response = resp;
+    if (!isRoot(p.trace)) init.parentSpanId = p.trace.parentSpanId;
+    if (p.md.size > 0) {
+      // The very filter an event envelope passes: no credential, no
+      // transaction key.
+      const md = events.metadataFromContext(new Context({ incoming: p.md }));
+      if (md !== undefined) init.metadata = md;
+    }
+    return toBinary(this.eventSchema, create(this.eventSchema, init));
+  }
+
+  /** One batch, retried with backoff while the sink fails; abandoned once close gave up. */
+  async #flush(evs: Uint8Array[]): Promise<void> {
+    if (this.aborted) {
+      this.lost(evs.length);
+      return;
+    }
+    const raw = encodeBatch(this.cfg.service, this.cfg.instance, evs, this.#takeDropped());
+    let backoff = this.cfg.retryMinMs;
+    for (let failures = 0; ; failures++) {
+      let timer: NodeJS.Timeout | undefined;
+      try {
+        await Promise.race([
+          this.sink.write(raw, this.cfg.service),
+          new Promise<never>((_, rej) => {
+            timer = setTimeout(() => rej(new Error(`timed out after ${WRITE_TIMEOUT_MS}ms`)), WRITE_TIMEOUT_MS);
+          }),
+          this.#aborted.then(() => Promise.reject(new Error("abandoned at shutdown"))),
+        ]);
+        clearTimeout(timer);
+        if (failures > 0) observability.logger.info(`sysevents: ${this.cfg.service}: the sink took the batch after ${failures} failed writes`);
+        this.stats.batches++;
+        this.stats.written += evs.length;
+        this.in.add("batches", 1);
+        return;
+      } catch (e) {
+        clearTimeout(timer);
+        if (this.aborted) {
+          this.lost(evs.length);
+          return;
+        }
+        this.stats.writeFailures++;
+        this.in.add("writeFailures", 1);
+        if (failures === 0) {
+          observability.logger.warn(
+            `sysevents: ${this.cfg.service}: writing a batch of ${evs.length} events failed, retrying with backoff: ${observability.errorText(e, "message")}`,
+          );
+        }
+      }
+      let t: NodeJS.Timeout | undefined;
+      await Promise.race([new Promise<void>((r) => (t = setTimeout(r, backoff))), this.#aborted]);
+      clearTimeout(t);
+      if (this.aborted) {
+        this.lost(evs.length);
+        return;
+      }
+      backoff = Math.min(2 * backoff, this.cfg.retryMaxMs);
+    }
+  }
+
+  #takeDropped(): number {
+    const n = this.sinceBatch;
+    const max = 0xffffffff;
+    if (n > max) {
+      this.sinceBatch = n - max;
+      return max;
+    }
+    this.sinceBatch = 0;
+    return n;
+  }
+}
+
+function marshal(schema: DescMessage, m: Message): Uint8Array | undefined {
+  try {
+    return toBinary(schema, m);
+  } catch {
+    return undefined;
+  }
+}
+
+function varintLen(n: number): number {
+  let l = 1;
+  while (n >= 0x80) {
+    n = Math.floor(n / 128);
+    l++;
+  }
+  return l;
+}
+
+/** SystemEvents{service, instance, events, dropped}, from the encoded events. */
+export function encodeBatch(service: string, instance: string, evs: readonly Uint8Array[], dropped: number): Uint8Array {
+  const w = new BinaryWriter();
+  if (service) w.tag(1, WireType.LengthDelimited).string(service);
+  if (instance) w.tag(2, WireType.LengthDelimited).string(instance);
+  for (const e of evs) w.tag(3, WireType.LengthDelimited).bytes(e);
+  if (dropped) w.tag(4, WireType.Varint).uint32(dropped);
+  return w.finish();
+}
+
+/** Set while {@link Recorder.withOrigin} builds a view. */
+let viewing: { core: Core; origin: string } | undefined;
+
+/** What a served call hands the recorder before its handler runs. */
+export interface Admitted {
+  readonly queue: Queue;
+  readonly slot: boolean;
+  readonly typeId: bigint;
+  readonly trace: Trace;
+  readonly start: { wallNs: bigint; hr: bigint };
+}
+
+/**
+ * Records every call the server hands it as one system event. A view of the
+ * process's one queue ({@link open}), stamping its own origin.
+ */
+export class Recorder {
+  readonly #core: Core;
+  readonly origin: string;
+
+  /** Starts the queues and one background writer per queue; {@link close} stops them. */
+  constructor(cfg: Config, sink: Sink) {
+    if (viewing !== undefined) {
+      this.#core = viewing.core;
+      this.origin = viewing.origin;
+      return;
+    }
+    const r = withDefaults(cfg);
+    this.#core = new Core(r, sink);
+    this.origin = r.origin;
+  }
+
+  /** A view whose events carry origin: the same queue, writers and counters. */
+  withOrigin(origin: string): Recorder {
+    viewing = { core: this.#core, origin };
+    try {
+      return new Recorder({ service: "" }, undefined as unknown as Sink);
+    } finally {
+      viewing = undefined;
+    }
+  }
+
+  get config(): Readonly<Resolved> {
+    return this.#core.cfg;
+  }
+
+  /** True once {@link close} started: calls only call through. */
+  get closed(): boolean {
+    return this.#core.closed;
+  }
+
+  stats(): Stats {
+    return { ...this.#core.stats };
+  }
+
+  /**
+   * The step before a call's handler: its queue, a slot under
+   * OverloadSlow (or the call's RESOURCE_EXHAUSTED / ctx error, thrown as a
+   * StatusError — the handler must not run), its trace.
+   */
+  async admit(path: string, ctx: Context): Promise<Admitted> {
+    const start = now();
+    const id = typeIdCached(path);
+    const core = this.#core;
+    const queue = core.queues[Number(id % BigInt(core.queues.length))]!;
+    let slot = false;
+    if (core.cfg.overload === "slow") {
+      const r = await queue.admitSlow(ctx, performance.now() + core.cfg.slowWaitMs);
+      if (r !== "ok") {
+        core.drop(1);
+        if (r === "full") throw new StatusError(Code.RESOURCE_EXHAUSTED, "the server is overloaded: try again later");
+        const err = ctx.err() ?? "context canceled";
+        throw new StatusError(err === "context deadline exceeded" ? Code.DEADLINE_EXCEEDED : Code.CANCELLED, err);
+      }
+      slot = true;
+    }
+    return { queue, slot, typeId: id, trace: newTrace(ctx.incoming.first(TRACEPARENT_KEY)), start };
+  }
+
+  /** Hands the call to its queue's writer; without a slot, OverloadDrop's rule decides. */
+  enqueue(a: Admitted, p: Omit<Pending, "typeId" | "startNs" | "durNs" | "trace" | "origin">): void {
+    const core = this.#core;
+    const q = a.queue;
+    if (core.closed) {
+      if (a.slot) q.release();
+      core.drop(1);
+      return;
+    }
+    if (!a.slot && !q.admitDrop()) {
+      core.drop(1);
+      return;
+    }
+    q.push({
+      ...p,
+      typeId: a.typeId,
+      startNs: a.start.wallNs,
+      durNs: process.hrtime.bigint() - a.start.hr,
+      trace: a.trace,
+      origin: this.origin,
+    });
+    core.stats.enqueued++;
+    core.in.add("enqueued", 1);
+  }
+
+  /**
+   * Stop taking events, write everything queued and resolve once it is
+   * written — or, after timeoutMs, abandon what is left (counted as dropped)
+   * and resolve false. May be called more than once.
+   */
+  async close(timeoutMs: number): Promise<boolean> {
+    const core = this.#core;
+    core.close();
+    let timer: NodeJS.Timeout | undefined;
+    const ok = await Promise.race([
+      core.done.then(() => true),
+      new Promise<boolean>((r) => {
+        timer = setTimeout(() => r(false), Math.max(timeoutMs, 0));
+      }),
+    ]);
+    clearTimeout(timer);
+    if (!ok) {
+      core.abort();
+      await core.done;
+    }
+    return ok;
+  }
+}
+
+// --- open: the one recorder of a process ---------------------------------------
+
+/** The broker system events ride: the project's own. */
+export interface StreamOptions {
+  /** NATS (or a Service Bus connection string); preferred. */
+  natsDsn?: string;
+  /** Redis Streams, used when natsDsn is empty. */
+  redisDsn?: string;
+  /** Stamps every batch (W17-Domain). */
+  domain?: string;
+  /** The environment the W17_SYSEVENTS* knobs are read from. */
+  env?: Readonly<Record<string, string | undefined>>;
+  /** @internal Tests: the sink instead of a broker connection. */
+  sink?: Sink;
+}
+
+/**
+ * Connects the sink: NATS (or Service Bus) when natsDsn is set, else Redis
+ * Streams; undefined when neither is. Its own connection, as Go's
+ * OpenStream opens its own bus, with the stream's 24h retention.
+ */
+export async function openSink(o: StreamOptions): Promise<Sink | undefined> {
+  const opts = { domain: o.domain ?? "", maxAgeMs: STREAM_MAX_AGE_MS };
+  if (o.natsDsn) {
+    const d = events.isServiceBusDsn(o.natsDsn)
+      ? await events.ServiceBusPublisher.connect(o.natsDsn, opts)
+      : await events.NatsPublisher.connect(o.natsDsn, opts);
+    return new StreamSink(d);
+  }
+  if (o.redisDsn) return new StreamSink(await events.RedisPublisher.connect(o.redisDsn, opts));
+  return undefined;
+}
+
+interface Shared {
+  rec: Recorder;
+  sink: Sink;
+  refs: number;
+}
+const shared = new Map<string, Shared>();
+
+/**
+ * Starts the tier's recorder: its Config from the environment, every event
+ * of origin, written to the broker o names. With system events off
+ * (W17_SYSEVENTS=off) or no broker DSN the recorder is undefined — it
+ * records nothing — and the log says why, once. A second open of the same
+ * broker and domain in this process shares the first one's queue. `close`
+ * writes what is queued within timeoutMs, then closes the connection; only
+ * the last open's close does.
+ */
+export async function open(
+  service: string,
+  origin: string,
+  o: StreamOptions,
+): Promise<{ recorder: Recorder | undefined; close: (timeoutMs: number) => Promise<void> }> {
+  const none = { recorder: undefined, close: () => Promise.resolve() };
+  const [cfg, on] = configFromEnv(service, o.env ?? process.env);
+  if (!on) {
+    observability.logger.info(`system events: ${ENV_ENABLED}=off — ${service} records no calls`);
+    return none;
+  }
+  const key = `${o.natsDsn ?? ""}\0${o.redisDsn ?? ""}\0${o.domain ?? ""}`;
+  let s = shared.get(key);
+  if (s !== undefined) {
+    s.refs++;
+    return { recorder: s.rec.withOrigin(origin), close: release(key, s) };
+  }
+  const sink = o.sink ?? (await openSink(o));
+  if (sink === undefined) {
+    observability.logger.info(`system events: no broker DSN is set — ${service} records no calls`);
+    return none;
+  }
+  // Another open may have finished meanwhile.
+  const other = shared.get(key);
+  if (other !== undefined) {
+    await sink.close?.();
+    other.refs++;
+    return { recorder: other.rec.withOrigin(origin), close: release(key, other) };
+  }
+  s = { rec: new Recorder({ ...cfg, origin }, sink), sink, refs: 1 };
+  shared.set(key, s);
+  return { recorder: s.rec, close: release(key, s) };
+}
+
+function release(key: string, s: Shared): (timeoutMs: number) => Promise<void> {
+  let once = false;
+  return async (timeoutMs: number) => {
+    if (once) return;
+    once = true;
+    if (--s.refs > 0) return;
+    if (shared.get(key) === s) shared.delete(key);
+    const start = performance.now();
+    const ok = await s.rec.close(timeoutMs);
+    if (!ok) {
+      observability.logger.warn(`system events: ${s.rec.config.service}: events still queued at the shutdown deadline were dropped`);
+    }
+    const left = Math.max(timeoutMs - (performance.now() - start), 1);
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([s.sink.close?.(), new Promise<void>((r) => (timer = setTimeout(r, left)))]).catch((e: unknown) =>
+      observability.logger.warn(`system events: close: ${observability.errorText(e, "message")}`),
+    );
+    clearTimeout(timer);
+  };
+}
