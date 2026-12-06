@@ -35,7 +35,7 @@ outside the compiler can resolve them** — which is what a plugin author needs.
 | `egress.proto`, `mail.proto` | egress clients (`w17ctl client generate`): the REST / SOAP call options, a client's check, and a mail client's message and receipt |
 | `egresscheck/check.proto` | the `EgressCheck` service a bundle serving egress clients answers (`<binary> check-clients`), in its own Go package |
 | `queuedwrite/row.proto` | `Row`, one accepted call of a queued write on its broker stream (`(w17.db.method).queued`), in its own Go package |
-| `sysevents/sysevents.proto` | `SystemEvent` / `SystemEvents`, one served call and one batch of them on the `w17-system` stream (`go/lib/sysevents`), in its own Go package |
+| `sysevents/sysevents.proto` | `SystemEvent` / `SystemEvents`, one served call (with its `origin` and, from an edge node, its `Edge`) and one batch of them on the `w17-system` stream (`go/lib/sysevents`, read by `go/lib/sysevents/subscriber`), in its own Go package |
 | `paging.proto`, `rpc.proto`, `mcp.proto`, `cli.proto`, `client.proto`, `error.proto`, `lock.proto` | the remaining surfaces |
 | `pg/`, `mysql/`, `sqlite/` | the per-dialect escape hatches — a native column type, a dialect-only module or project setting |
 

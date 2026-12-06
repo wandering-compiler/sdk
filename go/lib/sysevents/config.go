@@ -21,6 +21,13 @@
 // fails. Meanwhile the queue fills and the overload rule
 // ([Config.Overload]) decides what a call does at a full queue.
 //
+// Every node of a deployment records the calls it serves, each event
+// naming its node ([Config.Origin]). An HTTP edge records its requests
+// through [Recorder.HTTPMiddleware] into the same queues: the generated
+// handler describes the call through [CallFrom], and the event adds what
+// only the edge sees (SystemEvent.edge) — refused requests included. The
+// stream is read by package subscriber.
+//
 // A call is never answered differently because of telemetry, with one
 // declared exception: [OverloadSlow] answers RESOURCE_EXHAUSTED when the
 // queue stays full for [Config.SlowWait]. It decides that before the
@@ -51,6 +58,20 @@ const (
 	OverloadSlow Overload = "slow"
 )
 
+// The origins of a w17 deployment's nodes ([Config.Origin],
+// [HTTPOptions.Origin]): each gateway surface, and the storage and
+// business tiers. Another value is carried as given.
+const (
+	OriginREST     = "rest"
+	OriginAdmin    = "admin"
+	OriginMCP      = "mcp"
+	OriginRPC      = "rpc"
+	OriginCLI      = "cli"
+	OriginStorage  = "storage"
+	OriginBusiness = "business"
+	OriginEventbus = "eventbus"
+)
+
 // Defaults for a [Config] field left zero.
 const (
 	DefaultHardMax    = 65536
@@ -79,6 +100,11 @@ type Config struct {
 	Service string
 	// Instance is the replica (SystemEvents.instance). "" → the host name.
 	Instance string
+	// Origin is the node this binary is in a deployment — rest, admin,
+	// mcp, rpc, cli, storage, business, eventbus (the Origin* constants) —
+	// and every event the Recorder records carries it (SystemEvent.origin).
+	// An HTTP edge may name its own per middleware (HTTPOptions.Origin).
+	Origin string
 	// HardMax is the queue's capacity, in events, over all queues.
 	// 0 → DefaultHardMax.
 	HardMax int
