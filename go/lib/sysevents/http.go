@@ -42,6 +42,10 @@ type HTTPOptions struct {
 	// Origin is the surface's origin (OriginREST, OriginAdmin, …).
 	// "" → the Recorder's Config.Origin.
 	Origin string
+	// OriginOf, when set, chooses the origin per request — the generated
+	// command-line client's calls are origin cli ([OriginByUserAgent]);
+	// "" → Origin.
+	OriginOf func(r *http.Request) string
 	// TrustedProxies are the proxies whose X-Forwarded-For is believed
 	// when the client's address is read — as the rate limiter reads it
 	// (ratelimit.ClientIP).
@@ -49,8 +53,13 @@ type HTTPOptions struct {
 	// RequestIDHeader names the header carrying the request's id
 	// (Edge.request_id). "" → none is read.
 	RequestIDHeader string
+	// RequestIDFrom, when set, reads the request's id from its context —
+	// where an outer middleware that assigns one when the client sent none
+	// keeps it; a non-empty answer wins over RequestIDHeader.
+	RequestIDFrom func(ctx context.Context) string
 	// Purposes is what the request is recorded for (Edge.purposes); nil →
-	// none declared. Called once per request, before the handler.
+	// none declared. Called once per request, before the handler; the
+	// handler's [Call.SetPurposes] (or [Call.Describe]) replaces it.
 	Purposes func(r *http.Request) []Purpose
 }
 
@@ -75,6 +84,11 @@ type Call struct {
 	err       error
 	stream    atomic.Bool
 	in, out   atomic.Uint32
+	// purposes replace the middleware's when purposesSet.
+	purposes    []Purpose
+	purposesSet bool
+	// keepResponse: the described method records its response (SetResult).
+	keepResponse bool
 }
 
 type callKey struct{}
@@ -284,11 +298,20 @@ func (r *Recorder) HTTPMiddleware(opts HTTPOptions) func(http.Handler) http.Hand
 				referrer:  req.Referer(),
 				utm:       utmOf(req),
 			}
-			if opts.RequestIDHeader != "" {
+			if opts.RequestIDFrom != nil {
+				e.requestID = opts.RequestIDFrom(ctx)
+			}
+			if e.requestID == "" && opts.RequestIDHeader != "" {
 				e.requestID = req.Header.Get(opts.RequestIDHeader)
 			}
 			if opts.Purposes != nil {
 				e.purposes = opts.Purposes(req)
+			}
+			reqOrigin := origin
+			if opts.OriginOf != nil {
+				if o := opts.OriginOf(req); o != "" {
+					reqOrigin = o
+				}
 			}
 			md, _ := metadata.FromIncomingContext(ctx)
 			t := newTrace(ctx, req.Header.Get(TraceparentKey))
@@ -308,27 +331,7 @@ func (r *Recorder) HTTPMiddleware(opts HTTPOptions) func(http.Handler) http.Hand
 				default:
 					e.status = http.StatusInternalServerError
 				}
-				p := &pending{kind: syseventspb.Kind_KIND_UNARY, md: md, start: start, dur: time.Since(start), trace: t, origin: origin, edge: e}
-				c.mu.Lock()
-				p.typeID = c.typeID
-				e.route, e.consent, e.code = c.route, c.consent, c.code
-				e.refused = c.refused || c.method == ""
-				if c.req != nil {
-					p.req = c.req
-				}
-				if c.resp != nil {
-					p.resp = c.resp
-				}
-				if c.md != nil {
-					p.md = c.md
-				}
-				p.err = c.err
-				c.mu.Unlock()
-				if c.stream.Load() {
-					p.kind = syseventspb.Kind_KIND_STREAM
-					p.in, p.out = c.in.Load(), c.out.Load()
-				}
-				r.enqueue(q, p, slot)
+				r.enqueue(q, c.pending(md, start, t, reqOrigin, e), slot)
 			}()
 			next.ServeHTTP(sw, req.WithContext(hctx))
 			returned = true
