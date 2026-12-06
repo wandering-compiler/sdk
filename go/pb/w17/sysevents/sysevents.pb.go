@@ -31,6 +31,13 @@ const (
 	// KIND_STREAM — a streaming call, recorded once when it ended: counts,
 	// duration and code; no bodies.
 	Kind_KIND_STREAM Kind = 2
+	// KIND_METRICS — not a call: the recording process's metrics, cumulative
+	// since it started (SystemEvent.metrics). Emitted every metrics interval
+	// and once more at shutdown; never dropped by the overload rule.
+	Kind_KIND_METRICS Kind = 3
+	// KIND_CLIENT — an outbound call the process made (an egress call, a mail
+	// send): a child span of the call that made it (SystemEvent.outbound).
+	Kind_KIND_CLIENT Kind = 4
 )
 
 // Enum value maps for Kind.
@@ -39,11 +46,15 @@ var (
 		0: "KIND_UNSPECIFIED",
 		1: "KIND_UNARY",
 		2: "KIND_STREAM",
+		3: "KIND_METRICS",
+		4: "KIND_CLIENT",
 	}
 	Kind_value = map[string]int32{
 		"KIND_UNSPECIFIED": 0,
 		"KIND_UNARY":       1,
 		"KIND_STREAM":      2,
+		"KIND_METRICS":     3,
+		"KIND_CLIENT":      4,
 	}
 )
 
@@ -72,6 +83,62 @@ func (x Kind) Number() protoreflect.EnumNumber {
 // Deprecated: Use Kind.Descriptor instead.
 func (Kind) EnumDescriptor() ([]byte, []int) {
 	return file_w17_sysevents_sysevents_proto_rawDescGZIP(), []int{0}
+}
+
+// MetricKind is what a MetricSeries measures.
+type MetricKind int32
+
+const (
+	MetricKind_METRIC_KIND_UNSPECIFIED MetricKind = 0
+	// METRIC_KIND_COUNTER — a monotonic sum.
+	MetricKind_METRIC_KIND_COUNTER MetricKind = 1
+	// METRIC_KIND_HISTOGRAM — a distribution: bucket counts, sum and count.
+	MetricKind_METRIC_KIND_HISTOGRAM MetricKind = 2
+	// METRIC_KIND_GAUGE — the last value set.
+	MetricKind_METRIC_KIND_GAUGE MetricKind = 3
+)
+
+// Enum value maps for MetricKind.
+var (
+	MetricKind_name = map[int32]string{
+		0: "METRIC_KIND_UNSPECIFIED",
+		1: "METRIC_KIND_COUNTER",
+		2: "METRIC_KIND_HISTOGRAM",
+		3: "METRIC_KIND_GAUGE",
+	}
+	MetricKind_value = map[string]int32{
+		"METRIC_KIND_UNSPECIFIED": 0,
+		"METRIC_KIND_COUNTER":     1,
+		"METRIC_KIND_HISTOGRAM":   2,
+		"METRIC_KIND_GAUGE":       3,
+	}
+)
+
+func (x MetricKind) Enum() *MetricKind {
+	p := new(MetricKind)
+	*p = x
+	return p
+}
+
+func (x MetricKind) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (MetricKind) Descriptor() protoreflect.EnumDescriptor {
+	return file_w17_sysevents_sysevents_proto_enumTypes[1].Descriptor()
+}
+
+func (MetricKind) Type() protoreflect.EnumType {
+	return &file_w17_sysevents_sysevents_proto_enumTypes[1]
+}
+
+func (x MetricKind) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use MetricKind.Descriptor instead.
+func (MetricKind) EnumDescriptor() ([]byte, []int) {
+	return file_w17_sysevents_sysevents_proto_rawDescGZIP(), []int{1}
 }
 
 // Purpose is what a call is recorded for, as the surface or method
@@ -111,11 +178,11 @@ func (x Purpose) String() string {
 }
 
 func (Purpose) Descriptor() protoreflect.EnumDescriptor {
-	return file_w17_sysevents_sysevents_proto_enumTypes[1].Descriptor()
+	return file_w17_sysevents_sysevents_proto_enumTypes[2].Descriptor()
 }
 
 func (Purpose) Type() protoreflect.EnumType {
-	return &file_w17_sysevents_sysevents_proto_enumTypes[1]
+	return &file_w17_sysevents_sysevents_proto_enumTypes[2]
 }
 
 func (x Purpose) Number() protoreflect.EnumNumber {
@@ -124,7 +191,7 @@ func (x Purpose) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use Purpose.Descriptor instead.
 func (Purpose) EnumDescriptor() ([]byte, []int) {
-	return file_w17_sysevents_sysevents_proto_rawDescGZIP(), []int{1}
+	return file_w17_sysevents_sysevents_proto_rawDescGZIP(), []int{2}
 }
 
 // SystemEvent is one call.
@@ -174,7 +241,13 @@ type SystemEvent struct {
 	// edge — what only an edge node (a gateway surface) sees: the route,
 	// the HTTP status, the client, consent and the declared purposes. Unset
 	// on an inner node (storage, business).
-	Edge          *Edge `protobuf:"bytes,16,opt,name=edge,proto3" json:"edge,omitempty"`
+	Edge *Edge `protobuf:"bytes,16,opt,name=edge,proto3" json:"edge,omitempty"`
+	// metrics — the process's metrics snapshot; set on a KIND_METRICS event
+	// only.
+	Metrics *MetricsSnapshot `protobuf:"bytes,17,opt,name=metrics,proto3" json:"metrics,omitempty"`
+	// outbound — what a KIND_CLIENT event's outbound call was; unset on every
+	// other kind.
+	Outbound      *Outbound `protobuf:"bytes,18,opt,name=outbound,proto3" json:"outbound,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -321,6 +394,489 @@ func (x *SystemEvent) GetEdge() *Edge {
 	return nil
 }
 
+func (x *SystemEvent) GetMetrics() *MetricsSnapshot {
+	if x != nil {
+		return x.Metrics
+	}
+	return nil
+}
+
+func (x *SystemEvent) GetOutbound() *Outbound {
+	if x != nil {
+		return x.Outbound
+	}
+	return nil
+}
+
+// MetricsSnapshot is a process's metrics at one instant: every series'
+// cumulative value since start_unix_nano, so a lost or repeated snapshot
+// does not corrupt a total — the latest one per instance is the truth.
+type MetricsSnapshot struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// start_unix_nano — when the process (its metrics registry) started.
+	StartUnixNano int64 `protobuf:"varint,1,opt,name=start_unix_nano,json=startUnixNano,proto3" json:"start_unix_nano,omitempty"`
+	// time_unix_nano — when the snapshot was taken.
+	TimeUnixNano int64 `protobuf:"varint,2,opt,name=time_unix_nano,json=timeUnixNano,proto3" json:"time_unix_nano,omitempty"`
+	// series — one per instrument and attribute set.
+	Series        []*MetricSeries `protobuf:"bytes,3,rep,name=series,proto3" json:"series,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MetricsSnapshot) Reset() {
+	*x = MetricsSnapshot{}
+	mi := &file_w17_sysevents_sysevents_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MetricsSnapshot) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MetricsSnapshot) ProtoMessage() {}
+
+func (x *MetricsSnapshot) ProtoReflect() protoreflect.Message {
+	mi := &file_w17_sysevents_sysevents_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MetricsSnapshot.ProtoReflect.Descriptor instead.
+func (*MetricsSnapshot) Descriptor() ([]byte, []int) {
+	return file_w17_sysevents_sysevents_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *MetricsSnapshot) GetStartUnixNano() int64 {
+	if x != nil {
+		return x.StartUnixNano
+	}
+	return 0
+}
+
+func (x *MetricsSnapshot) GetTimeUnixNano() int64 {
+	if x != nil {
+		return x.TimeUnixNano
+	}
+	return 0
+}
+
+func (x *MetricsSnapshot) GetSeries() []*MetricSeries {
+	if x != nil {
+		return x.Series
+	}
+	return nil
+}
+
+// MetricSeries is one instrument at one attribute set.
+type MetricSeries struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// name — the instrument's name (w17.sysevents.enqueued, …).
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// unit — its UCUM unit (s, {event}, …); may be empty.
+	Unit string `protobuf:"bytes,2,opt,name=unit,proto3" json:"unit,omitempty"`
+	// kind — counter, histogram or gauge.
+	Kind MetricKind `protobuf:"varint,3,opt,name=kind,proto3,enum=w17.sysevents.MetricKind" json:"kind,omitempty"`
+	// attributes — the series' attributes.
+	Attributes map[string]string `protobuf:"bytes,4,rep,name=attributes,proto3" json:"attributes,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// description — the instrument's description.
+	Description string `protobuf:"bytes,5,opt,name=description,proto3" json:"description,omitempty"`
+	// value — a counter's or gauge's value, or a histogram's data.
+	//
+	// Types that are valid to be assigned to Value:
+	//
+	//	*MetricSeries_IntValue
+	//	*MetricSeries_DoubleValue
+	//	*MetricSeries_Histogram
+	Value         isMetricSeries_Value `protobuf_oneof:"value"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MetricSeries) Reset() {
+	*x = MetricSeries{}
+	mi := &file_w17_sysevents_sysevents_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MetricSeries) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MetricSeries) ProtoMessage() {}
+
+func (x *MetricSeries) ProtoReflect() protoreflect.Message {
+	mi := &file_w17_sysevents_sysevents_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MetricSeries.ProtoReflect.Descriptor instead.
+func (*MetricSeries) Descriptor() ([]byte, []int) {
+	return file_w17_sysevents_sysevents_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *MetricSeries) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *MetricSeries) GetUnit() string {
+	if x != nil {
+		return x.Unit
+	}
+	return ""
+}
+
+func (x *MetricSeries) GetKind() MetricKind {
+	if x != nil {
+		return x.Kind
+	}
+	return MetricKind_METRIC_KIND_UNSPECIFIED
+}
+
+func (x *MetricSeries) GetAttributes() map[string]string {
+	if x != nil {
+		return x.Attributes
+	}
+	return nil
+}
+
+func (x *MetricSeries) GetDescription() string {
+	if x != nil {
+		return x.Description
+	}
+	return ""
+}
+
+func (x *MetricSeries) GetValue() isMetricSeries_Value {
+	if x != nil {
+		return x.Value
+	}
+	return nil
+}
+
+func (x *MetricSeries) GetIntValue() int64 {
+	if x != nil {
+		if x, ok := x.Value.(*MetricSeries_IntValue); ok {
+			return x.IntValue
+		}
+	}
+	return 0
+}
+
+func (x *MetricSeries) GetDoubleValue() float64 {
+	if x != nil {
+		if x, ok := x.Value.(*MetricSeries_DoubleValue); ok {
+			return x.DoubleValue
+		}
+	}
+	return 0
+}
+
+func (x *MetricSeries) GetHistogram() *HistogramData {
+	if x != nil {
+		if x, ok := x.Value.(*MetricSeries_Histogram); ok {
+			return x.Histogram
+		}
+	}
+	return nil
+}
+
+type isMetricSeries_Value interface {
+	isMetricSeries_Value()
+}
+
+type MetricSeries_IntValue struct {
+	IntValue int64 `protobuf:"varint,6,opt,name=int_value,json=intValue,proto3,oneof"`
+}
+
+type MetricSeries_DoubleValue struct {
+	DoubleValue float64 `protobuf:"fixed64,7,opt,name=double_value,json=doubleValue,proto3,oneof"`
+}
+
+type MetricSeries_Histogram struct {
+	Histogram *HistogramData `protobuf:"bytes,8,opt,name=histogram,proto3,oneof"`
+}
+
+func (*MetricSeries_IntValue) isMetricSeries_Value() {}
+
+func (*MetricSeries_DoubleValue) isMetricSeries_Value() {}
+
+func (*MetricSeries_Histogram) isMetricSeries_Value() {}
+
+// HistogramData is a histogram's cumulative distribution.
+type HistogramData struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// bounds — the explicit upper bounds of the buckets, ascending.
+	Bounds []float64 `protobuf:"fixed64,1,rep,packed,name=bounds,proto3" json:"bounds,omitempty"`
+	// bucket_counts — len(bounds)+1 counts; the last is above every bound.
+	BucketCounts []uint64 `protobuf:"varint,2,rep,packed,name=bucket_counts,json=bucketCounts,proto3" json:"bucket_counts,omitempty"`
+	// sum — the sum of the recorded values.
+	Sum float64 `protobuf:"fixed64,3,opt,name=sum,proto3" json:"sum,omitempty"`
+	// count — how many values were recorded.
+	Count         uint64 `protobuf:"varint,4,opt,name=count,proto3" json:"count,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *HistogramData) Reset() {
+	*x = HistogramData{}
+	mi := &file_w17_sysevents_sysevents_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *HistogramData) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*HistogramData) ProtoMessage() {}
+
+func (x *HistogramData) ProtoReflect() protoreflect.Message {
+	mi := &file_w17_sysevents_sysevents_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use HistogramData.ProtoReflect.Descriptor instead.
+func (*HistogramData) Descriptor() ([]byte, []int) {
+	return file_w17_sysevents_sysevents_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *HistogramData) GetBounds() []float64 {
+	if x != nil {
+		return x.Bounds
+	}
+	return nil
+}
+
+func (x *HistogramData) GetBucketCounts() []uint64 {
+	if x != nil {
+		return x.BucketCounts
+	}
+	return nil
+}
+
+func (x *HistogramData) GetSum() float64 {
+	if x != nil {
+		return x.Sum
+	}
+	return 0
+}
+
+func (x *HistogramData) GetCount() uint64 {
+	if x != nil {
+		return x.Count
+	}
+	return 0
+}
+
+// Outbound is an outbound call as its KIND_CLIENT event records it.
+type Outbound struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// peer — the client (peer service) called: the egress client's name.
+	Peer string `protobuf:"bytes,1,opt,name=peer,proto3" json:"peer,omitempty"`
+	// method — the HTTP method, when the call is HTTP.
+	Method string `protobuf:"bytes,2,opt,name=method,proto3" json:"method,omitempty"`
+	// url_template — the destination's path template, never the raw URL.
+	UrlTemplate string `protobuf:"bytes,3,opt,name=url_template,json=urlTemplate,proto3" json:"url_template,omitempty"`
+	// server_address — the host called.
+	ServerAddress string `protobuf:"bytes,4,opt,name=server_address,json=serverAddress,proto3" json:"server_address,omitempty"`
+	// http_status — the last HTTP status answered; 0 when none was.
+	HttpStatus uint32 `protobuf:"varint,5,opt,name=http_status,json=httpStatus,proto3" json:"http_status,omitempty"`
+	// attempts — how many attempts the call took.
+	Attempts uint32 `protobuf:"varint,6,opt,name=attempts,proto3" json:"attempts,omitempty"`
+	// notes — what happened along the way: retry, token_renewed,
+	// decode_issue, token_request.
+	Notes []*Note `protobuf:"bytes,7,rep,name=notes,proto3" json:"notes,omitempty"`
+	// name — the call's span name ("<peer> <method> <url_template>").
+	Name string `protobuf:"bytes,8,opt,name=name,proto3" json:"name,omitempty"`
+	// attributes — further attributes of the call (the mail provider, the
+	// recipient count, …).
+	Attributes    map[string]string `protobuf:"bytes,9,rep,name=attributes,proto3" json:"attributes,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Outbound) Reset() {
+	*x = Outbound{}
+	mi := &file_w17_sysevents_sysevents_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Outbound) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Outbound) ProtoMessage() {}
+
+func (x *Outbound) ProtoReflect() protoreflect.Message {
+	mi := &file_w17_sysevents_sysevents_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Outbound.ProtoReflect.Descriptor instead.
+func (*Outbound) Descriptor() ([]byte, []int) {
+	return file_w17_sysevents_sysevents_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *Outbound) GetPeer() string {
+	if x != nil {
+		return x.Peer
+	}
+	return ""
+}
+
+func (x *Outbound) GetMethod() string {
+	if x != nil {
+		return x.Method
+	}
+	return ""
+}
+
+func (x *Outbound) GetUrlTemplate() string {
+	if x != nil {
+		return x.UrlTemplate
+	}
+	return ""
+}
+
+func (x *Outbound) GetServerAddress() string {
+	if x != nil {
+		return x.ServerAddress
+	}
+	return ""
+}
+
+func (x *Outbound) GetHttpStatus() uint32 {
+	if x != nil {
+		return x.HttpStatus
+	}
+	return 0
+}
+
+func (x *Outbound) GetAttempts() uint32 {
+	if x != nil {
+		return x.Attempts
+	}
+	return 0
+}
+
+func (x *Outbound) GetNotes() []*Note {
+	if x != nil {
+		return x.Notes
+	}
+	return nil
+}
+
+func (x *Outbound) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *Outbound) GetAttributes() map[string]string {
+	if x != nil {
+		return x.Attributes
+	}
+	return nil
+}
+
+// Note is one thing that happened during an outbound call.
+type Note struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// name — what happened (egress.retry, egress.token_renewed, …).
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// time_unix_nano — when.
+	TimeUnixNano int64 `protobuf:"varint,2,opt,name=time_unix_nano,json=timeUnixNano,proto3" json:"time_unix_nano,omitempty"`
+	// attrs — its attributes.
+	Attrs         map[string]string `protobuf:"bytes,3,rep,name=attrs,proto3" json:"attrs,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Note) Reset() {
+	*x = Note{}
+	mi := &file_w17_sysevents_sysevents_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Note) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Note) ProtoMessage() {}
+
+func (x *Note) ProtoReflect() protoreflect.Message {
+	mi := &file_w17_sysevents_sysevents_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Note.ProtoReflect.Descriptor instead.
+func (*Note) Descriptor() ([]byte, []int) {
+	return file_w17_sysevents_sysevents_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *Note) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *Note) GetTimeUnixNano() int64 {
+	if x != nil {
+		return x.TimeUnixNano
+	}
+	return 0
+}
+
+func (x *Note) GetAttrs() map[string]string {
+	if x != nil {
+		return x.Attrs
+	}
+	return nil
+}
+
 // Edge is what an edge node adds to the call it recorded.
 type Edge struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -341,14 +897,16 @@ type Edge struct {
 	// rate limit, captcha); the event's type_id is then 0.
 	Refused bool `protobuf:"varint,6,opt,name=refused,proto3" json:"refused,omitempty"`
 	// request_id — the request's id, as the edge read or assigned it.
-	RequestId     string `protobuf:"bytes,7,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	RequestId string `protobuf:"bytes,7,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	// http_method — the HTTP method of the request; empty off HTTP.
+	HttpMethod    string `protobuf:"bytes,8,opt,name=http_method,json=httpMethod,proto3" json:"http_method,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Edge) Reset() {
 	*x = Edge{}
-	mi := &file_w17_sysevents_sysevents_proto_msgTypes[1]
+	mi := &file_w17_sysevents_sysevents_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -360,7 +918,7 @@ func (x *Edge) String() string {
 func (*Edge) ProtoMessage() {}
 
 func (x *Edge) ProtoReflect() protoreflect.Message {
-	mi := &file_w17_sysevents_sysevents_proto_msgTypes[1]
+	mi := &file_w17_sysevents_sysevents_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -373,7 +931,7 @@ func (x *Edge) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Edge.ProtoReflect.Descriptor instead.
 func (*Edge) Descriptor() ([]byte, []int) {
-	return file_w17_sysevents_sysevents_proto_rawDescGZIP(), []int{1}
+	return file_w17_sysevents_sysevents_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *Edge) GetRoute() string {
@@ -425,6 +983,13 @@ func (x *Edge) GetRequestId() string {
 	return ""
 }
 
+func (x *Edge) GetHttpMethod() string {
+	if x != nil {
+		return x.HttpMethod
+	}
+	return ""
+}
+
 // Client is what a request says about its client.
 type Client struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -443,7 +1008,7 @@ type Client struct {
 
 func (x *Client) Reset() {
 	*x = Client{}
-	mi := &file_w17_sysevents_sysevents_proto_msgTypes[2]
+	mi := &file_w17_sysevents_sysevents_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -455,7 +1020,7 @@ func (x *Client) String() string {
 func (*Client) ProtoMessage() {}
 
 func (x *Client) ProtoReflect() protoreflect.Message {
-	mi := &file_w17_sysevents_sysevents_proto_msgTypes[2]
+	mi := &file_w17_sysevents_sysevents_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -468,7 +1033,7 @@ func (x *Client) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Client.ProtoReflect.Descriptor instead.
 func (*Client) Descriptor() ([]byte, []int) {
-	return file_w17_sysevents_sysevents_proto_rawDescGZIP(), []int{2}
+	return file_w17_sysevents_sysevents_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *Client) GetIp() string {
@@ -510,14 +1075,20 @@ type SystemEvents struct {
 	Events []*SystemEvent `protobuf:"bytes,3,rep,name=events,proto3" json:"events,omitempty"`
 	// dropped — events the replica dropped under overload since its previous
 	// batch.
-	Dropped       uint32 `protobuf:"varint,4,opt,name=dropped,proto3" json:"dropped,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Dropped uint32 `protobuf:"varint,4,opt,name=dropped,proto3" json:"dropped,omitempty"`
+	// environment — the deployment stage the replica runs in (W17_ENV);
+	// empty when unset.
+	Environment string `protobuf:"bytes,5,opt,name=environment,proto3" json:"environment,omitempty"`
+	// service_version — the replica's build (W17_SERVICE_VERSION); empty when
+	// unset.
+	ServiceVersion string `protobuf:"bytes,6,opt,name=service_version,json=serviceVersion,proto3" json:"service_version,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *SystemEvents) Reset() {
 	*x = SystemEvents{}
-	mi := &file_w17_sysevents_sysevents_proto_msgTypes[3]
+	mi := &file_w17_sysevents_sysevents_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -529,7 +1100,7 @@ func (x *SystemEvents) String() string {
 func (*SystemEvents) ProtoMessage() {}
 
 func (x *SystemEvents) ProtoReflect() protoreflect.Message {
-	mi := &file_w17_sysevents_sysevents_proto_msgTypes[3]
+	mi := &file_w17_sysevents_sysevents_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -542,7 +1113,7 @@ func (x *SystemEvents) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SystemEvents.ProtoReflect.Descriptor instead.
 func (*SystemEvents) Descriptor() ([]byte, []int) {
-	return file_w17_sysevents_sysevents_proto_rawDescGZIP(), []int{3}
+	return file_w17_sysevents_sysevents_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *SystemEvents) GetService() string {
@@ -573,11 +1144,25 @@ func (x *SystemEvents) GetDropped() uint32 {
 	return 0
 }
 
+func (x *SystemEvents) GetEnvironment() string {
+	if x != nil {
+		return x.Environment
+	}
+	return ""
+}
+
+func (x *SystemEvents) GetServiceVersion() string {
+	if x != nil {
+		return x.ServiceVersion
+	}
+	return ""
+}
+
 var File_w17_sysevents_sysevents_proto protoreflect.FileDescriptor
 
 const file_w17_sysevents_sysevents_proto_rawDesc = "" +
 	"\n" +
-	"\x1dw17/sysevents/sysevents.proto\x12\rw17.sysevents\"\xe0\x04\n" +
+	"\x1dw17/sysevents/sysevents.proto\x12\rw17.sysevents\"\xcf\x05\n" +
 	"\vSystemEvent\x12\x17\n" +
 	"\atype_id\x18\x01 \x01(\x06R\x06typeId\x12\x18\n" +
 	"\arequest\x18\x02 \x01(\fR\arequest\x12\x1a\n" +
@@ -596,10 +1181,60 @@ const file_w17_sysevents_sysevents_proto_rawDesc = "" +
 	"\fmessages_out\x18\r \x01(\rR\vmessagesOut\x12\x14\n" +
 	"\x05error\x18\x0e \x01(\tR\x05error\x12\x16\n" +
 	"\x06origin\x18\x0f \x01(\tR\x06origin\x12'\n" +
-	"\x04edge\x18\x10 \x01(\v2\x13.w17.sysevents.EdgeR\x04edge\x1a;\n" +
+	"\x04edge\x18\x10 \x01(\v2\x13.w17.sysevents.EdgeR\x04edge\x128\n" +
+	"\ametrics\x18\x11 \x01(\v2\x1e.w17.sysevents.MetricsSnapshotR\ametrics\x123\n" +
+	"\boutbound\x18\x12 \x01(\v2\x17.w17.sysevents.OutboundR\boutbound\x1a;\n" +
 	"\rMetadataEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xa1\x02\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x94\x01\n" +
+	"\x0fMetricsSnapshot\x12&\n" +
+	"\x0fstart_unix_nano\x18\x01 \x01(\x03R\rstartUnixNano\x12$\n" +
+	"\x0etime_unix_nano\x18\x02 \x01(\x03R\ftimeUnixNano\x123\n" +
+	"\x06series\x18\x03 \x03(\v2\x1b.w17.sysevents.MetricSeriesR\x06series\"\x9e\x03\n" +
+	"\fMetricSeries\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
+	"\x04unit\x18\x02 \x01(\tR\x04unit\x12-\n" +
+	"\x04kind\x18\x03 \x01(\x0e2\x19.w17.sysevents.MetricKindR\x04kind\x12K\n" +
+	"\n" +
+	"attributes\x18\x04 \x03(\v2+.w17.sysevents.MetricSeries.AttributesEntryR\n" +
+	"attributes\x12 \n" +
+	"\vdescription\x18\x05 \x01(\tR\vdescription\x12\x1d\n" +
+	"\tint_value\x18\x06 \x01(\x03H\x00R\bintValue\x12#\n" +
+	"\fdouble_value\x18\a \x01(\x01H\x00R\vdoubleValue\x12<\n" +
+	"\thistogram\x18\b \x01(\v2\x1c.w17.sysevents.HistogramDataH\x00R\thistogram\x1a=\n" +
+	"\x0fAttributesEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\a\n" +
+	"\x05value\"t\n" +
+	"\rHistogramData\x12\x16\n" +
+	"\x06bounds\x18\x01 \x03(\x01R\x06bounds\x12#\n" +
+	"\rbucket_counts\x18\x02 \x03(\x04R\fbucketCounts\x12\x10\n" +
+	"\x03sum\x18\x03 \x01(\x01R\x03sum\x12\x14\n" +
+	"\x05count\x18\x04 \x01(\x04R\x05count\"\x84\x03\n" +
+	"\bOutbound\x12\x12\n" +
+	"\x04peer\x18\x01 \x01(\tR\x04peer\x12\x16\n" +
+	"\x06method\x18\x02 \x01(\tR\x06method\x12!\n" +
+	"\furl_template\x18\x03 \x01(\tR\vurlTemplate\x12%\n" +
+	"\x0eserver_address\x18\x04 \x01(\tR\rserverAddress\x12\x1f\n" +
+	"\vhttp_status\x18\x05 \x01(\rR\n" +
+	"httpStatus\x12\x1a\n" +
+	"\battempts\x18\x06 \x01(\rR\battempts\x12)\n" +
+	"\x05notes\x18\a \x03(\v2\x13.w17.sysevents.NoteR\x05notes\x12\x12\n" +
+	"\x04name\x18\b \x01(\tR\x04name\x12G\n" +
+	"\n" +
+	"attributes\x18\t \x03(\v2'.w17.sysevents.Outbound.AttributesEntryR\n" +
+	"attributes\x1a=\n" +
+	"\x0fAttributesEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xb0\x01\n" +
+	"\x04Note\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12$\n" +
+	"\x0etime_unix_nano\x18\x02 \x01(\x03R\ftimeUnixNano\x124\n" +
+	"\x05attrs\x18\x03 \x03(\v2\x1e.w17.sysevents.Note.AttrsEntryR\x05attrs\x1a8\n" +
+	"\n" +
+	"AttrsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xc2\x02\n" +
 	"\x04Edge\x12\x14\n" +
 	"\x05route\x18\x01 \x01(\tR\x05route\x12\x1f\n" +
 	"\vhttp_status\x18\x02 \x01(\rR\n" +
@@ -609,7 +1244,9 @@ const file_w17_sysevents_sysevents_proto_rawDesc = "" +
 	"\bpurposes\x18\x05 \x03(\x0e2\x16.w17.sysevents.PurposeR\bpurposes\x12\x18\n" +
 	"\arefused\x18\x06 \x01(\bR\arefused\x12\x1d\n" +
 	"\n" +
-	"request_id\x18\a \x01(\tR\trequestIdB\x14\n" +
+	"request_id\x18\a \x01(\tR\trequestId\x12\x1f\n" +
+	"\vhttp_method\x18\b \x01(\tR\n" +
+	"httpMethodB\x14\n" +
 	"\x12_marketing_consent\"\xbd\x01\n" +
 	"\x06Client\x12\x0e\n" +
 	"\x02ip\x18\x01 \x01(\tR\x02ip\x12\x1d\n" +
@@ -619,17 +1256,27 @@ const file_w17_sysevents_sysevents_proto_rawDesc = "" +
 	"\x03utm\x18\x04 \x03(\v2\x1e.w17.sysevents.Client.UtmEntryR\x03utm\x1a6\n" +
 	"\bUtmEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x92\x01\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xdd\x01\n" +
 	"\fSystemEvents\x12\x18\n" +
 	"\aservice\x18\x01 \x01(\tR\aservice\x12\x1a\n" +
 	"\binstance\x18\x02 \x01(\tR\binstance\x122\n" +
 	"\x06events\x18\x03 \x03(\v2\x1a.w17.sysevents.SystemEventR\x06events\x12\x18\n" +
-	"\adropped\x18\x04 \x01(\rR\adropped*=\n" +
+	"\adropped\x18\x04 \x01(\rR\adropped\x12 \n" +
+	"\venvironment\x18\x05 \x01(\tR\venvironment\x12'\n" +
+	"\x0fservice_version\x18\x06 \x01(\tR\x0eserviceVersion*`\n" +
 	"\x04Kind\x12\x14\n" +
 	"\x10KIND_UNSPECIFIED\x10\x00\x12\x0e\n" +
 	"\n" +
 	"KIND_UNARY\x10\x01\x12\x0f\n" +
-	"\vKIND_STREAM\x10\x02*L\n" +
+	"\vKIND_STREAM\x10\x02\x12\x10\n" +
+	"\fKIND_METRICS\x10\x03\x12\x0f\n" +
+	"\vKIND_CLIENT\x10\x04*t\n" +
+	"\n" +
+	"MetricKind\x12\x1b\n" +
+	"\x17METRIC_KIND_UNSPECIFIED\x10\x00\x12\x17\n" +
+	"\x13METRIC_KIND_COUNTER\x10\x01\x12\x19\n" +
+	"\x15METRIC_KIND_HISTOGRAM\x10\x02\x12\x15\n" +
+	"\x11METRIC_KIND_GAUGE\x10\x03*L\n" +
 	"\aPurpose\x12\x17\n" +
 	"\x13PURPOSE_UNSPECIFIED\x10\x00\x12\x15\n" +
 	"\x11PURPOSE_MARKETING\x10\x01\x12\x11\n" +
@@ -647,31 +1294,49 @@ func file_w17_sysevents_sysevents_proto_rawDescGZIP() []byte {
 	return file_w17_sysevents_sysevents_proto_rawDescData
 }
 
-var file_w17_sysevents_sysevents_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_w17_sysevents_sysevents_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
+var file_w17_sysevents_sysevents_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
+var file_w17_sysevents_sysevents_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
 var file_w17_sysevents_sysevents_proto_goTypes = []any{
-	(Kind)(0),            // 0: w17.sysevents.Kind
-	(Purpose)(0),         // 1: w17.sysevents.Purpose
-	(*SystemEvent)(nil),  // 2: w17.sysevents.SystemEvent
-	(*Edge)(nil),         // 3: w17.sysevents.Edge
-	(*Client)(nil),       // 4: w17.sysevents.Client
-	(*SystemEvents)(nil), // 5: w17.sysevents.SystemEvents
-	nil,                  // 6: w17.sysevents.SystemEvent.MetadataEntry
-	nil,                  // 7: w17.sysevents.Client.UtmEntry
+	(Kind)(0),               // 0: w17.sysevents.Kind
+	(MetricKind)(0),         // 1: w17.sysevents.MetricKind
+	(Purpose)(0),            // 2: w17.sysevents.Purpose
+	(*SystemEvent)(nil),     // 3: w17.sysevents.SystemEvent
+	(*MetricsSnapshot)(nil), // 4: w17.sysevents.MetricsSnapshot
+	(*MetricSeries)(nil),    // 5: w17.sysevents.MetricSeries
+	(*HistogramData)(nil),   // 6: w17.sysevents.HistogramData
+	(*Outbound)(nil),        // 7: w17.sysevents.Outbound
+	(*Note)(nil),            // 8: w17.sysevents.Note
+	(*Edge)(nil),            // 9: w17.sysevents.Edge
+	(*Client)(nil),          // 10: w17.sysevents.Client
+	(*SystemEvents)(nil),    // 11: w17.sysevents.SystemEvents
+	nil,                     // 12: w17.sysevents.SystemEvent.MetadataEntry
+	nil,                     // 13: w17.sysevents.MetricSeries.AttributesEntry
+	nil,                     // 14: w17.sysevents.Outbound.AttributesEntry
+	nil,                     // 15: w17.sysevents.Note.AttrsEntry
+	nil,                     // 16: w17.sysevents.Client.UtmEntry
 }
 var file_w17_sysevents_sysevents_proto_depIdxs = []int32{
-	6, // 0: w17.sysevents.SystemEvent.metadata:type_name -> w17.sysevents.SystemEvent.MetadataEntry
-	0, // 1: w17.sysevents.SystemEvent.kind:type_name -> w17.sysevents.Kind
-	3, // 2: w17.sysevents.SystemEvent.edge:type_name -> w17.sysevents.Edge
-	4, // 3: w17.sysevents.Edge.client:type_name -> w17.sysevents.Client
-	1, // 4: w17.sysevents.Edge.purposes:type_name -> w17.sysevents.Purpose
-	7, // 5: w17.sysevents.Client.utm:type_name -> w17.sysevents.Client.UtmEntry
-	2, // 6: w17.sysevents.SystemEvents.events:type_name -> w17.sysevents.SystemEvent
-	7, // [7:7] is the sub-list for method output_type
-	7, // [7:7] is the sub-list for method input_type
-	7, // [7:7] is the sub-list for extension type_name
-	7, // [7:7] is the sub-list for extension extendee
-	0, // [0:7] is the sub-list for field type_name
+	12, // 0: w17.sysevents.SystemEvent.metadata:type_name -> w17.sysevents.SystemEvent.MetadataEntry
+	0,  // 1: w17.sysevents.SystemEvent.kind:type_name -> w17.sysevents.Kind
+	9,  // 2: w17.sysevents.SystemEvent.edge:type_name -> w17.sysevents.Edge
+	4,  // 3: w17.sysevents.SystemEvent.metrics:type_name -> w17.sysevents.MetricsSnapshot
+	7,  // 4: w17.sysevents.SystemEvent.outbound:type_name -> w17.sysevents.Outbound
+	5,  // 5: w17.sysevents.MetricsSnapshot.series:type_name -> w17.sysevents.MetricSeries
+	1,  // 6: w17.sysevents.MetricSeries.kind:type_name -> w17.sysevents.MetricKind
+	13, // 7: w17.sysevents.MetricSeries.attributes:type_name -> w17.sysevents.MetricSeries.AttributesEntry
+	6,  // 8: w17.sysevents.MetricSeries.histogram:type_name -> w17.sysevents.HistogramData
+	8,  // 9: w17.sysevents.Outbound.notes:type_name -> w17.sysevents.Note
+	14, // 10: w17.sysevents.Outbound.attributes:type_name -> w17.sysevents.Outbound.AttributesEntry
+	15, // 11: w17.sysevents.Note.attrs:type_name -> w17.sysevents.Note.AttrsEntry
+	10, // 12: w17.sysevents.Edge.client:type_name -> w17.sysevents.Client
+	2,  // 13: w17.sysevents.Edge.purposes:type_name -> w17.sysevents.Purpose
+	16, // 14: w17.sysevents.Client.utm:type_name -> w17.sysevents.Client.UtmEntry
+	3,  // 15: w17.sysevents.SystemEvents.events:type_name -> w17.sysevents.SystemEvent
+	16, // [16:16] is the sub-list for method output_type
+	16, // [16:16] is the sub-list for method input_type
+	16, // [16:16] is the sub-list for extension type_name
+	16, // [16:16] is the sub-list for extension extendee
+	0,  // [0:16] is the sub-list for field type_name
 }
 
 func init() { file_w17_sysevents_sysevents_proto_init() }
@@ -679,14 +1344,19 @@ func file_w17_sysevents_sysevents_proto_init() {
 	if File_w17_sysevents_sysevents_proto != nil {
 		return
 	}
-	file_w17_sysevents_sysevents_proto_msgTypes[1].OneofWrappers = []any{}
+	file_w17_sysevents_sysevents_proto_msgTypes[2].OneofWrappers = []any{
+		(*MetricSeries_IntValue)(nil),
+		(*MetricSeries_DoubleValue)(nil),
+		(*MetricSeries_Histogram)(nil),
+	}
+	file_w17_sysevents_sysevents_proto_msgTypes[6].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_w17_sysevents_sysevents_proto_rawDesc), len(file_w17_sysevents_sysevents_proto_rawDesc)),
-			NumEnums:      2,
-			NumMessages:   6,
+			NumEnums:      3,
+			NumMessages:   14,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
