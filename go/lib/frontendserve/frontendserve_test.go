@@ -142,13 +142,24 @@ func TestImmutable(t *testing.T) {
 // the manifest decides, and the shape is not guessed at all.
 func TestImmutableByTheManifest(t *testing.T) {
 	files := fstest.MapFS{
-		"index.html":                {Data: []byte(indexBody)},
-		"assets/index-abcdefgh.js":  {Data: []byte("x")}, // hashed, lower-case only
-		"assets/index-Bx12Cd34.css": {Data: []byte("x")}, // listed as css
-		"assets/logo-Zz99Yy88.png":  {Data: []byte("x")}, // listed as an asset
-		"assets/hero-Ab12Cd34.jpg":  {Data: []byte("x")}, // the shape, but copied from public/
+		"index.html":                   {Data: []byte(indexBody)},
+		"assets/index-D_axkgKH.js":     {Data: []byte("x")}, // hashed, no digit: the shape alone would not say
+		"assets/index-Bx12Cd34.css":    {Data: []byte("x")}, // listed as css
+		"assets/logo-Zz99Yy88.png":     {Data: []byte("x")}, // listed as an asset
+		"assets/hero-Ab12Cd34.jpg":     {Data: []byte("x")}, // the shape, but copied from public/
+		"widget.js":                    {Data: []byte("x")}, // entryFileNames: '[name].js'
+		"assets/style.css":             {Data: []byte("x")}, // assetFileNames without [hash]
+		"assets/logo-header2x.svg":     {Data: []byte("x")}, // without [hash], its source's own name
+		"assets/chunk-settings.js":     {Data: []byte("x")}, // a word, not a hash
+		"assets/vendor-20241231.js":    {Data: []byte("x")}, // a date, not a hash
+		"nested/deep/page-Qw3rTy9u.js": {Data: []byte("x")}, // hashed anywhere, when listed
 		".vite/manifest.json": {Data: []byte(`{
-			"index.html": {"file": "assets/index-abcdefgh.js", "css": ["assets/index-Bx12Cd34.css"], "assets": ["assets/logo-Zz99Yy88.png"], "isEntry": true}
+			"index.html": {"file": "assets/index-D_axkgKH.js", "src": "index.html", "css": ["assets/index-Bx12Cd34.css"], "assets": ["assets/logo-Zz99Yy88.png"], "isEntry": true},
+			"src/widget.ts": {"file": "widget.js", "src": "src/widget.ts", "css": ["assets/style.css"], "isEntry": true},
+			"src/logo-header2x.svg": {"file": "assets/logo-header2x.svg", "src": "src/logo-header2x.svg"},
+			"_settings.js": {"file": "assets/chunk-settings.js"},
+			"_vendor.js": {"file": "assets/vendor-20241231.js"},
+			"src/page.ts": {"file": "nested/deep/page-Qw3rTy9u.js", "src": "src/page.ts"}
 		}`)},
 	}
 	h, err := New(api, Options{Name: "web", Files: files, Hosts: []string{"example.com"}})
@@ -156,11 +167,17 @@ func TestImmutableByTheManifest(t *testing.T) {
 		t.Fatal(err)
 	}
 	for p, want := range map[string]string{
-		"/assets/index-abcdefgh.js":  "public, max-age=31536000, immutable",
-		"/assets/index-Bx12Cd34.css": "public, max-age=31536000, immutable",
-		"/assets/logo-Zz99Yy88.png":  "public, max-age=31536000, immutable",
-		"/assets/hero-Ab12Cd34.jpg":  "no-cache",
-		"/":                          "no-cache",
+		"/assets/index-D_axkgKH.js":     "public, max-age=31536000, immutable",
+		"/assets/index-Bx12Cd34.css":    "public, max-age=31536000, immutable",
+		"/assets/logo-Zz99Yy88.png":     "public, max-age=31536000, immutable",
+		"/nested/deep/page-Qw3rTy9u.js": "public, max-age=31536000, immutable",
+		"/assets/hero-Ab12Cd34.jpg":     "no-cache",
+		"/widget.js":                    "no-cache",
+		"/assets/style.css":             "no-cache",
+		"/assets/logo-header2x.svg":     "no-cache",
+		"/assets/chunk-settings.js":     "no-cache",
+		"/assets/vendor-20241231.js":    "no-cache",
+		"/":                             "no-cache",
 	} {
 		if cc := do(h, "GET", "example.com", p).hdr.Get("Cache-Control"); cc != want {
 			t.Errorf("GET %s Cache-Control = %q, want %q", p, cc, want)
@@ -310,6 +327,57 @@ func TestHSTSOnTheFrontendsHosts(t *testing.T) {
 	}
 }
 
+// A node frontend's hosts reach the gateway too — its WebSocket upgrades
+// through the edge (Host kept), its API calls through the app's proxy
+// (X-Forwarded-Host) — and get the same host-only HSTS there
+// (<P>_FRONTEND_HSTS_HOSTS); every other host keeps the gateway's.
+func TestHostOnlyHSTS(t *testing.T) {
+	gwHSTS := "max-age=31536000; includeSubDomains"
+	wrap := func(h http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Strict-Transport-Security", gwHSTS)
+			h.ServeHTTP(w, r)
+		})
+	}
+	env := map[string]string{"P_FRONTEND_HSTS_HOSTS": "example.com, shop.example.org:8443"}
+	hh, err := HostOnlyHSTS(api, "P", func(k string) string { return env[k] })
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := wrap(hh)
+	for _, c := range []struct {
+		host string
+		hdr  []string
+		want string
+	}{
+		{"example.com", nil, HSTS},
+		{"EXAMPLE.com.:443", nil, HSTS},
+		{"app-gateway:8080", []string{"X-Forwarded-Host", "example.com"}, HSTS},
+		{"app-gateway:8080", []string{"X-Forwarded-Host", "example.com, proxy.internal"}, HSTS},
+		{"shop.example.org:8443", nil, HSTS},
+		{"shop.example.org", nil, gwHSTS},
+		{"api.example.com", nil, gwHSTS},
+		{"app-gateway:8080", nil, gwHSTS},
+		{"app-gateway:8080", []string{"X-Forwarded-Host", "evil.example.com"}, gwHSTS},
+	} {
+		r := do(h, "GET", c.host, "/api/x", c.hdr...)
+		if got := r.hdr.Get("Strict-Transport-Security"); got != c.want {
+			t.Errorf("Host %q %v: HSTS = %q, want %q", c.host, c.hdr, got, c.want)
+		}
+		if r.code != http.StatusTeapot {
+			t.Errorf("Host %q: the request did not reach the gateway (%d)", c.host, r.code)
+		}
+	}
+	// Unset: the gateway's handler, as it was.
+	if got, err := HostOnlyHSTS(api, "P", func(string) string { return "" }); err != nil || fmt.Sprintf("%p", got) != fmt.Sprintf("%p", api) {
+		t.Errorf("no hosts: %v, %v — want next itself", got, err)
+	}
+	bad := map[string]string{"P_FRONTEND_HSTS_HOSTS": "https://example.com/"}
+	if _, err := HostOnlyHSTS(api, "P", func(k string) string { return bad[k] }); err == nil || !strings.Contains(err.Error(), "P_FRONTEND_HSTS_HOSTS") {
+		t.Errorf("a URL for a host: err = %v", err)
+	}
+}
+
 // The app's pages keep the gateway's framing refusal by default; an operator
 // may let the app frame its own pages (or name who may) and add a policy.
 func TestFramingAndCSPAreConfigurable(t *testing.T) {
@@ -353,6 +421,10 @@ func TestFramingAndCSPAreConfigurable(t *testing.T) {
 		{"P_FRONTEND_FRAME_ANCESTORS": "'self'; script-src *"},
 		{"P_FRONTEND_FRAME_ANCESTORS": "'self'\nX: y"},
 		{"P_FRONTEND_CSP": "default-src 'self'; frame-ancestors *"},
+		// A comma starts a second policy, whose frame-ancestors would win.
+		{"P_FRONTEND_CSP": "default-src 'self', frame-ancestors *"},
+		{"P_FRONTEND_CSP": "default-src 'self',frame-ancestors *"},
+		{"P_FRONTEND_CSP": "default-src 'self', script-src 'self'"},
 		{"P_FRONTEND_CSP": "default-src 'self'\r\nSet-Cookie: x"},
 	} {
 		env := map[string]string{"P_FRONTEND_HOSTS": "example.com"}
@@ -538,6 +610,10 @@ func TestContentType(t *testing.T) {
 		"a.css": "text/css; charset=utf-8", "a.svg": "image/svg+xml", "a.woff2": "font/woff2",
 		"a.wasm": "application/wasm", "a.webmanifest": "application/manifest+json",
 		"A.PNG": "image/png", "a.unknownext": "application/octet-stream",
+		".well-known/apple-app-site-association": "application/json",
+		".well-known/assetlinks.json":            "application/json",
+		"apple-app-site-association":             "application/json",
+		"LICENSE":                                "application/octet-stream",
 	} {
 		if got := ContentType(name); got != want {
 			t.Errorf("ContentType(%q) = %q, want %q", name, got, want)
@@ -612,6 +688,28 @@ func TestCompression(t *testing.T) {
 	// HEAD answers the same headers.
 	if r := do(h, "HEAD", "example.com", "/assets/app-Q9w8E7r6.js", "Accept-Encoding", "gzip"); r.code != 200 || r.hdr.Get("Content-Encoding") != "gzip" || r.body != "" {
 		t.Errorf("HEAD gzip = %d %q %q", r.code, r.hdr.Get("Content-Encoding"), r.body)
+	}
+	// A compressed representation's size is known: it is said, on GET and
+	// HEAD alike; a range of it says its own.
+	gzBody := do(h, "GET", "example.com", "/assets/app-Q9w8E7r6.js", "Accept-Encoding", "gzip").body
+	for _, c := range []struct {
+		method, path, ae string
+		want             int
+	}{
+		{"GET", "/assets/index-B1a2c3D4.js", "br", len("BROTLI")},
+		{"HEAD", "/assets/index-B1a2c3D4.js", "br", len("BROTLI")},
+		{"GET", "/assets/app-Q9w8E7r6.js", "gzip", len(gzBody)},
+		{"HEAD", "/assets/app-Q9w8E7r6.js", "gzip", len(gzBody)},
+	} {
+		if got := do(h, c.method, "example.com", c.path, "Accept-Encoding", c.ae).hdr.Get("Content-Length"); got != fmt.Sprint(c.want) {
+			t.Errorf("%s %s (%s) Content-Length = %q, want %d", c.method, c.path, c.ae, got, c.want)
+		}
+	}
+	if r := do(h, "GET", "example.com", "/assets/index-B1a2c3D4.js", "Accept-Encoding", "br", "Range", "bytes=0-1"); r.code != 206 || r.body != "BR" || r.hdr.Get("Content-Length") != "2" {
+		t.Errorf("a range of the br variant = %d %q Content-Length %q", r.code, r.body, r.hdr.Get("Content-Length"))
+	}
+	if r := do(h, "GET", "example.com", "/assets/index-B1a2c3D4.js", "Accept-Encoding", "br", "If-None-Match", brTag); r.code != 304 || r.hdr.Get("Content-Length") != "" {
+		t.Errorf("304 = %d Content-Length %q", r.code, r.hdr.Get("Content-Length"))
 	}
 }
 

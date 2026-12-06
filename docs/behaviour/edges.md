@@ -1936,8 +1936,8 @@ early return of the chain inside it: a CORS preflight, a 404, a recovered panic,
 
 ## E46. Static frontend serving
 
-**Code.** `go/lib/frontendserve/frontendserve.go` — `New`, `FromEnv`, `Config`, `Immutable`,
-`ContentType`, `PlaceholderMarker`.
+**Code.** `go/lib/frontendserve/frontendserve.go` — `New`, `FromEnv`, `Config`, `HostOnlyHSTS`,
+`Immutable`, `ContentType`, `PlaceholderMarker`.
 
 **Purpose.** A gateway serves a static frontend's built bundle (a Vite app) on the frontend's own
 hosts, from its own process, so the page and its API share one origin: no CORS, no second
@@ -1952,15 +1952,16 @@ when a frontend names the gateway's surface as its API.
 | `<PREFIX>_FRONTEND_DIR` | none | a directory served instead of the embedded bundle (the local loop); refused at boot when it cannot be opened |
 | `<PREFIX>_FRONTEND_HSTS_SUBDOMAINS` | `false` | `true` keeps `includeSubDomains` in the frontend hosts' `Strict-Transport-Security`; anything but `true`, `false`, `1`, `0` or empty is refused at boot |
 | `<PREFIX>_FRONTEND_FRAME_ANCESTORS` | none (`'none'`) | the CSP `frame-ancestors` source list of the app's responses: `'self'` (and `X-Frame-Options: SAMEORIGIN`), or origins (and no `X-Frame-Options`, which cannot list them); a `;`, a `,` or a control character is refused at boot |
-| `<PREFIX>_FRONTEND_CSP` | none | a `Content-Security-Policy` for the app's responses, before their `frame-ancestors`; one naming `frame-ancestors` itself, or holding a control character, is refused at boot |
+| `<PREFIX>_FRONTEND_CSP` | none | a `Content-Security-Policy` for the app's responses, before their `frame-ancestors`; one naming `frame-ancestors` itself, holding a `,` (a second policy, whose `frame-ancestors` would win) or a control character is refused at boot |
+| `<PREFIX>_FRONTEND_HSTS_HOSTS` | none | (`HostOnlyHSTS`) the hosts of the node frontends whose API this gateway is, comma-separated like `<PREFIX>_FRONTEND_HOSTS`: every response whose `Host` or first `X-Forwarded-Host` is one of them carries the host-only HSTS; a host it cannot match by is refused at boot |
 
 A host with a scheme, a path, a user or no name is refused by `New`, and so is a `WellKnown` path
 outside `/.well-known/`.
 
 **Shares.** Mounted inside `secheaders.Middleware` and around the gateway's router, so every answer
 it writes carries the security headers. It hands `/api`, `/api/*`, `/healthz` and the
-`/.well-known/` paths the gateway answers (`Config.WellKnown`: the OAuth server's metadata) to the
-router on every host, which keeps each API route and the gateway's own 404 for an unknown `/api`
+`/.well-known/` paths the gateway answers (`Config.WellKnown`; none today — kept for a gateway-owned
+`/.well-known/` route) to the router on every host, which keeps each API route and the gateway's own 404 for an unknown `/api`
 path. The app's paths go through `Config.Wrap` (the gateway's observability and panic recovery);
 the gateway's paths are not wrapped twice.
 
@@ -1974,24 +1975,28 @@ the gateway's paths are not wrapped twice.
 | E46.4 | `/` and a directory MUST answer its `index.html` | `TestRootIsIndexHTML`, `TestDirectoryIndex` |
 | E46.5 | A path that names no file MUST answer `index.html` with 200 when its last segment has no extension or the request accepts HTML; otherwise 404 (a missing script is never HTML) | `TestDeepLinkFallsBackToIndex`, `TestMissingAssetIsNotFound` |
 | E46.6 | Only GET and HEAD MUST be answered on the app's paths; every other method MUST get 405 with `Allow: GET, HEAD` | `TestOnlyGetAndHead` |
-| E46.7 | A file MUST be sent `public, max-age=31536000, immutable` when the bundle's Vite manifest (`.vite/manifest.json`) lists it as built or, with no manifest, when it is directly under the top-level `assets/` and its name ends in a token of exactly 8 base64url characters with a digit and a capital (`Immutable`); every other file, `index.html` and the fallback included, `no-cache` | `TestHashedAssetIsImmutable`, `TestUnhashedFileIsRevalidated`, `TestImmutable`, `TestImmutableByTheManifest` |
+| E46.7 | A file MUST be sent `public, max-age=31536000, immutable` when the bundle's Vite manifest (`.vite/manifest.json`) lists it as built (an entry's `file`, `css`, `assets`) and its name ends in a `-`/`.` token of 8 base64url characters that are neither all lower-case letters nor all digits, and is not its entry's source's own name (`widget.js` from `entryFileNames: '[name].js'` is not) or, with no manifest, when it is directly under the top-level `assets/` and its name ends in a token of exactly 8 base64url characters with a digit and a capital (`Immutable`); every other file, `index.html` and the fallback included, `no-cache` | `TestHashedAssetIsImmutable`, `TestUnhashedFileIsRevalidated`, `TestImmutable`, `TestImmutableByTheManifest` |
 | E46.8 | No path MUST reach a file outside the bundle, by `..` or (from a directory) by a symbolic link; a hidden file or directory (`.env`, `.vite/`) MUST NOT be served, except the top-level `.well-known/` (whose own hidden files stay hidden) | `TestNoTraversalAndNoHiddenFiles`, `TestDirModeStaysInsideAndSeesChanges`, `TestWellKnownIsTheAppsButTheGatewaysOwn` |
 | E46.9 | With `<PREFIX>_FRONTEND_DIR` set the directory MUST be served instead of the embedded bundle, a changed file on the next request | `TestDirModeStaysInsideAndSeesChanges` |
 | E46.10 | An embedded file MUST carry a strong ETag of its content and answer a matching `If-None-Match` with 304; a file on disk a weak one of its size and time | `TestEmbeddedIsRootedAndRevalidates`, `TestDirModeStaysInsideAndSeesChanges` |
 | E46.11 | The boot log MUST say when no host is configured, naming `<PREFIX>_FRONTEND_HOSTS` and `<PREFIX>_FRONTEND_DIR`, and when the embedded bundle is codegen's placeholder | `TestEmbeddedPlaceholderAndNoHostsAreSaid` |
-| E46.12 | A file's `Content-Type` MUST come from the extension (a fixed table, then the system's), `application/octet-stream` when neither knows it | `TestContentType` |
+| E46.12 | A file's `Content-Type` MUST come from its name (`apple-app-site-association` is `application/json`), then the extension (a fixed table, then the system's), `application/octet-stream` when none knows it | `TestContentType` |
 | E46.13 | A host the handler cannot match by, a missing handler or missing files MUST be refused at construction | `TestNewRefusesWhatItCannotMatch`, `TestDirModeRefusesAMissingDirectory` |
 | E46.14 | A `/.well-known/` path the gateway does not answer MUST be the bundle's file, and a 404 when the bundle has none (never `index.html`) | `TestWellKnownIsTheAppsButTheGatewaysOwn` |
 | E46.15 | Every response for a frontend host, the API's included, MUST carry `Strict-Transport-Security: max-age=31536000` without `includeSubDomains`, unless `<PREFIX>_FRONTEND_HSTS_SUBDOMAINS` is `true`; another host keeps the gateway's | `TestHSTSOnTheFrontendsHosts` |
 | E46.16 | The app's responses MUST keep `frame-ancestors 'none'` and `X-Frame-Options: DENY` unless `<PREFIX>_FRONTEND_FRAME_ANCESTORS` or `<PREFIX>_FRONTEND_CSP` says otherwise; the API on the same host MUST keep the gateway's | `TestFramingAndCSPAreConfigurable` |
-| E46.17 | A text file (script, style, HTML, JSON, SVG, wasm) MUST be sent as the build's precompressed variant (`.br`, then `.gz`) when the request accepts its coding, else gzipped when it is 1 KiB or more and the request accepts gzip; each representation MUST have its own ETag and `Vary: Accept-Encoding`; an image, a font or a small file goes as it is | `TestCompression` |
+| E46.17 | A text file (script, style, HTML, JSON, SVG, wasm) MUST be sent as the build's precompressed variant (`.br`, then `.gz`) when the request accepts its coding, else gzipped when it is 1 KiB or more and the request accepts gzip; each representation MUST have its own ETag and `Vary: Accept-Encoding`, and a full (200) one its `Content-Length`, on HEAD too; an image, a font or a small file goes as it is | `TestCompression` |
 | E46.18 | The app's requests MUST pass `Config.Wrap`; the gateway's paths MUST NOT | `TestWrapCoversTheAppOnly` |
+| E46.19 | `HostOnlyHSTS`: every response whose `Host`, or first `X-Forwarded-Host`, is one of `<PREFIX>_FRONTEND_HSTS_HOSTS` MUST carry `Strict-Transport-Security: max-age=31536000`, replacing the gateway's; another host keeps the gateway's; unset, the handler MUST be the gateway's own | `TestHostOnlyHSTS` |
 
 **Deliberate limits.**
 - Without a Vite manifest the hash is guessed from the name, towards `no-cache`: about a quarter of
   Vite's hashes (no digit or no capital in them) are revalidated rather than cached for a year, and
   a bundler with another shape (webpack's hex `[contenthash]`, a nested `assets/` tree) is not
-  recognised. `build.manifest: true` makes it exact.
+  recognised. `build.manifest: true` narrows it to what the build wrote, in any directory, and
+  takes any 8-character token that is not a word or a date: a listed name the build did not hash
+  (`[name].js`, an `assetFileNames` without `[hash]`) stays `no-cache`, unless its own name ends in
+  such a token. A manifest lists what Vite emitted, not what it hashed: the name is still read.
 - On-the-fly compression is gzip only; brotli is served when the build wrote `.br` files
   (`vite-plugin-compression` and the like). A file on disk is gzipped on every request (the local
   loop), an embedded one once.

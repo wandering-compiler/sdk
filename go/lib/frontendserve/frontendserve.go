@@ -8,7 +8,7 @@
 // it:
 //
 //   - passes /api and everything under it, /healthz and the /.well-known/
-//     paths the gateway answers itself (the OAuth server's metadata) to the
+//     paths the gateway answers itself (Config.WellKnown) to the
 //     gateway, so an API route is never shadowed and an unknown /api path
 //     stays the gateway's own 404, never the app's index.html; the rest of
 //     /.well-known/ is the app's (app-association files, security.txt);
@@ -26,9 +26,10 @@
 //
 // A file that never changes under its name is sent with `Cache-Control:
 // public, max-age=31536000, immutable`: one a Vite manifest
-// (`.vite/manifest.json`, `build.manifest: true`) lists as built, or — with
-// no manifest — one directly under the top-level assets/ whose name ends in
-// a token of Vite's default hash shape ([Immutable]). Everything else,
+// (`.vite/manifest.json`, `build.manifest: true`) lists as built and whose
+// name carries a hash (a build may emit `widget.js` under a fixed name), or
+// — with no manifest — one directly under the top-level assets/ whose name
+// ends in a token of Vite's default hash shape ([Immutable]). Everything else,
 // index.html and the SPA fallback included, is `no-cache`: the browser keeps
 // it but asks again every time, and an unchanged file answers 304 on its
 // ETag. A new deploy is therefore seen on the next load.
@@ -49,6 +50,9 @@
 // `Strict-Transport-Security: max-age=31536000` without includeSubDomains —
 // the host is often the environment's bare domain, and pinning every name
 // under it to https is the operator's call (`<PREFIX>_FRONTEND_HSTS_SUBDOMAINS`).
+// A node frontend's hosts, which the gateway does not serve but which reach
+// it (WebSocket upgrades, the app's API proxy), get the same from
+// [HostOnlyHSTS] (`<PREFIX>_FRONTEND_HSTS_HOSTS`).
 // The app's own responses keep the gateway's framing refusal
 // (`frame-ancestors 'none'`, `X-Frame-Options: DENY`) unless
 // `<PREFIX>_FRONTEND_FRAME_ANCESTORS` names who may frame them, and carry
@@ -102,7 +106,13 @@ const (
 	FrameAncestorsVar = "_FRONTEND_FRAME_ANCESTORS"
 	// CSPVar is a Content-Security-Policy for the app's responses, without
 	// frame-ancestors (FrameAncestorsVar says that): `default-src 'self'`.
+	// One policy: a comma, which would start another, is refused.
 	CSPVar = "_FRONTEND_CSP"
+	// HSTSHostsVar names the hosts of the frontends the gateway does not
+	// serve itself (serve: node, whose app proxies the API and whose edge
+	// sends WebSocket upgrades here), comma-separated like HostsVar: every
+	// response for one gets the host-only HSTS ([HostOnlyHSTS]).
+	HSTSHostsVar = "_FRONTEND_HSTS_HOSTS"
 )
 
 // HSTS is the Strict-Transport-Security a frontend's hosts get: the host
@@ -131,9 +141,9 @@ type Options struct {
 	Files fs.FS
 	// Hosts are the hosts the bundle is served on (see HostsVar).
 	Hosts []string
-	// WellKnown are the /.well-known/ paths the gateway answers itself (the
-	// OAuth server's metadata): they and every path under them reach the
-	// gateway; the rest of /.well-known/ is the bundle's.
+	// WellKnown are the /.well-known/ paths the gateway answers itself: they
+	// and every path under them reach the gateway; the rest of /.well-known/
+	// is the bundle's.
 	WellKnown []string
 	// HSTS, set, is the Strict-Transport-Security of every response for
 	// one of Hosts, the API's included; "" leaves the gateway's.
@@ -259,6 +269,42 @@ func FromEnv(next http.Handler, c Config) (http.Handler, error) {
 	return h, err
 }
 
+// HostOnlyHSTS wraps next so that every response for one of the hosts in
+// `<prefix>_FRONTEND_HSTS_HOSTS` (HSTSHostsVar) carries
+// `Strict-Transport-Security: max-age=31536000`, without includeSubDomains:
+// the hosts of a node frontend, which the gateway does not serve but which
+// reach it — the edge sends their WebSocket upgrades under /api/ here with
+// the Host kept, and the app's proxy forwards their API calls, naming the
+// host in X-Forwarded-Host. Either one matches (a forged X-Forwarded-Host
+// only weakens the requester's own HSTS). Like [New], it sits inside the
+// gateway's security headers and replaces their value. Unset, next comes
+// back as it is; a host it cannot match by is refused.
+func HostOnlyHSTS(next http.Handler, prefix string, getenv func(string) string) (http.Handler, error) {
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	var in []string
+	for _, h := range strings.Split(getenv(prefix+HSTSHostsVar), ",") {
+		if h = strings.TrimSpace(h); h != "" {
+			in = append(in, h)
+		}
+	}
+	if len(in) == 0 {
+		return next, nil
+	}
+	hosts, err := parseHosts(in)
+	if err != nil {
+		return nil, fmt.Errorf("frontendserve: %s%s: %w", prefix, HSTSHostsVar, err)
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fwd, _, _ := strings.Cut(r.Header.Get("X-Forwarded-Host"), ",")
+		if matchHost(hosts, r.Host) || (fwd != "" && matchHost(hosts, strings.TrimSpace(fwd))) {
+			w.Header().Set("Strict-Transport-Security", HSTS)
+		}
+		next.ServeHTTP(w, r)
+	}), nil
+}
+
 // framing is the Content-Security-Policy and X-Frame-Options of the app's
 // responses: "" and "" leave the gateway's. X-Frame-Options can say only
 // DENY or SAMEORIGIN, so a list of origins drops it (xfo "-") and the CSP
@@ -273,6 +319,9 @@ func framing(ancestors, policy string) (csp, xfo string, err error) {
 	}
 	if !headerSafe(policy) {
 		return "", "", fmt.Errorf("content security policy %q is not one header value", policy)
+	}
+	if strings.Contains(policy, ",") {
+		return "", "", fmt.Errorf("content security policy %q is more than one policy (a comma starts another, and a frame-ancestors in it would win) — give one policy, its directives separated by ';'", policy)
 	}
 	for _, d := range strings.Split(policy, ";") {
 		if f := strings.Fields(d); len(f) > 0 && strings.EqualFold(f[0], "frame-ancestors") {
@@ -361,8 +410,13 @@ func splitHostPort(h string) (host, port string) {
 }
 
 func (h *handler) matches(r *http.Request) bool {
-	host, port := splitHostPort(r.Host)
-	for _, m := range h.hosts {
+	return matchHost(h.hosts, r.Host)
+}
+
+// matchHost reports whether a Host header value is one of hosts.
+func matchHost(hosts []hostMatch, value string) bool {
+	host, port := splitHostPort(value)
+	for _, m := range hosts {
 		if m.host == host && (m.port == "" || m.port == port) {
 			return true
 		}
@@ -516,6 +570,9 @@ func (h *handler) serve(w http.ResponseWriter, r *http.Request, f fs.File, name 
 			}
 			if vf, vn, ok := h.open(name + v.ext); ok {
 				hd.Set("Content-Encoding", v.coding)
+				if vst, err := vf.Stat(); err == nil {
+					w = &fullLength{ResponseWriter: w, size: vst.Size()}
+				}
 				h.send(w, r, vf, vn)
 				_ = vf.Close()
 				return
@@ -527,7 +584,7 @@ func (h *handler) serve(w http.ResponseWriter, r *http.Request, f fs.File, name 
 				if tag, err := h.etag(name, st, f); err == nil && tag != "" {
 					hd.Set("ETag", variantTag(tag, "gzip"))
 				}
-				http.ServeContent(w, r, name, st.ModTime(), bytes.NewReader(b))
+				http.ServeContent(&fullLength{ResponseWriter: w, size: int64(len(b))}, r, name, st.ModTime(), bytes.NewReader(b))
 				return
 			}
 		}
@@ -556,6 +613,25 @@ func (h *handler) send(w http.ResponseWriter, r *http.Request, f fs.File, name s
 	}
 	http.ServeContent(w, r, name, st.ModTime(), rs)
 }
+
+// fullLength says the size of a compressed representation on a full (200)
+// response: http.ServeContent leaves Content-Length out whenever a
+// Content-Encoding is set (it cannot tell a coding the handler applied
+// beforehand from one a wrapper applies while writing), and here the bytes
+// are the representation. A range, a 304 and an error say their own.
+type fullLength struct {
+	http.ResponseWriter
+	size int64
+}
+
+func (w *fullLength) WriteHeader(code int) {
+	if code == http.StatusOK && w.Header().Get("Content-Length") == "" {
+		w.Header().Set("Content-Length", strconv.FormatInt(w.size, 10))
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *fullLength) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 // variantTag is an ETag of another representation of the same content.
 func variantTag(tag, coding string) string {
@@ -677,8 +753,16 @@ func (h *handler) immutable(name string) bool {
 }
 
 // manifestFiles is the set of files a Vite manifest (ManifestPath) lists as
-// built — every entry's file, css and assets; nil when the bundle has none,
-// one that does not parse, or one that lists nothing.
+// built (every entry's file, css and assets) whose name carries a hash: the
+// manifest lists what the build wrote, and a build may write a name of its
+// own choosing (`entryFileNames: '[name].js'` gives widget.js, an
+// assetFileNames without [hash] keeps a file's own name), which a deploy
+// changes under the same name. A listed name is taken as hashed when it
+// ends, before its extension, in a `-` or `.` and 8 characters of the
+// base64url alphabet that are neither all lower-case letters nor all digits
+// (a word, a date) — and not when it is the entry's own source's name. Nil
+// when the bundle has no manifest, one that does not parse, or one that
+// lists nothing.
 func manifestFiles(files fs.FS) map[string]bool {
 	b, err := fs.ReadFile(files, ManifestPath)
 	if err != nil {
@@ -686,21 +770,61 @@ func manifestFiles(files fs.FS) map[string]bool {
 	}
 	var m map[string]struct {
 		File   string   `json:"file"`
+		Src    string   `json:"src"`
 		CSS    []string `json:"css"`
 		Assets []string `json:"assets"`
 	}
 	if json.Unmarshal(b, &m) != nil || len(m) == 0 {
 		return nil
 	}
+	stem := func(p string) string { base := path.Base(p); return strings.TrimSuffix(base, path.Ext(base)) }
 	out := map[string]bool{}
 	for _, c := range m {
-		for _, f := range append(append([]string{c.File}, c.CSS...), c.Assets...) {
-			if f != "" {
-				out[strings.TrimPrefix(path.Clean("/"+f), "/")] = true
+		for i, f := range append(append([]string{c.File}, c.CSS...), c.Assets...) {
+			if f == "" || (i == 0 && c.Src != "" && stem(f) == stem(c.Src)) {
+				continue
+			}
+			if name := strings.TrimPrefix(path.Clean("/"+f), "/"); hashedName(name) {
+				out[name] = true
 			}
 		}
 	}
 	return out
+}
+
+// hashedName reports whether a built file's name ends, before its
+// extension, in a token a content hash has the shape of (looseHashToken).
+func hashedName(name string) bool {
+	stem := strings.TrimSuffix(path.Base(name), path.Ext(name))
+	for i := len(stem) - 1; i > 0; i-- {
+		if (stem[i] == '-' || stem[i] == '.') && looseHashToken(stem[i+1:]) {
+			return true
+		}
+	}
+	return false
+}
+
+// looseHashToken is a hash of a file the manifest lists: 8 characters of the
+// base64url alphabet, not all lower-case letters (a word) and not all digits
+// (a date).
+func looseHashToken(s string) bool {
+	if len(s) != 8 {
+		return false
+	}
+	word, number := true, true
+	for _, c := range s {
+		switch {
+		case c >= '0' && c <= '9':
+			word = false
+		case c >= 'a' && c <= 'z':
+			number = false
+		case c >= 'A' && c <= 'Z', c == '-', c == '_':
+			word, number = false, false
+		default:
+			return false
+		}
+	}
+	return !word && !number
 }
 
 // contentTypes are the types of the files a bundle carries, fixed here so
@@ -737,10 +861,20 @@ var contentTypes = map[string]string{
 	".mp3":         "audio/mpeg",
 }
 
+// contentTypesByName are the types of the extensionless files a bundle
+// serves: Apple's app-association file is JSON, and its validators want it
+// said.
+var contentTypesByName = map[string]string{
+	"apple-app-site-association": "application/json",
+}
+
 // ContentType is the Content-Type a bundle file is served with: the fixed
-// table, then the system's, then application/octet-stream (the gateway sends
+// names and table, then the system's, then application/octet-stream (the gateway sends
 // nosniff, so a type is never guessed from the bytes).
 func ContentType(name string) string {
+	if t, ok := contentTypesByName[path.Base(name)]; ok {
+		return t
+	}
 	ext := strings.ToLower(path.Ext(name))
 	if t, ok := contentTypes[ext]; ok {
 		return t
@@ -763,7 +897,8 @@ func ContentType(name string) string {
 // `photo-20241231`) is not one, and about a quarter of real hashes (those
 // with no digit or no capital) are not either — revalidated, never stale. A
 // bundle that carries Vite's manifest (`build.manifest: true`) is not
-// guessed at: the manifest names the hashed files ([New]).
+// guessed at the same way: the manifest names the built files, and a listed
+// name with a hash token of any letters is immutable ([New]).
 func Immutable(name string) bool {
 	dir, base := path.Split(name)
 	if dir != "assets/" {
