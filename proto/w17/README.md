@@ -32,15 +32,16 @@ outside the compiler can resolve them** — which is what a plugin author needs.
 | `packages.proto` | what an organization can be given: a domain's packages of methods and audiences |
 | `grant/hooks.proto` | the `GrantHooks` contract a product may implement (nothing calls it yet), in its own Go package |
 | `contrib.proto` | **plugin features** — the one a plugin author reaches for first |
-| `egress.proto`, `mail.proto` | egress clients (`w17ctl client generate`): the REST / SOAP call options, and a mail client's message and receipt |
+| `egress.proto`, `mail.proto` | egress clients (`w17ctl client generate`): the REST / SOAP call options, a client's check, and a mail client's message and receipt |
+| `egresscheck/check.proto` | the `EgressCheck` service a bundle serving egress clients answers (`<binary> check-clients`), in its own Go package |
 | `paging.proto`, `rpc.proto`, `mcp.proto`, `cli.proto`, `client.proto`, `error.proto`, `lock.proto` | the remaining surfaces |
 | `pg/`, `mysql/`, `sqlite/` | the per-dialect escape hatches — a native column type, a dialect-only module or project setting |
 
-**27 files.** The five under `pg/`, `mysql/` and `sqlite/` are easy to miss and
+**28 files.** The five under `pg/`, `mysql/` and `sqlite/` are easy to miss and
 are part of the contract: `(w17.pg.column)` and its siblings are what a project
 writes when it needs a type the portable vocabulary does not name. `grant/`
-holds a service contract, not vocabulary: its own Go package, so the
-vocabulary's does not link gRPC.
+and `egresscheck/` hold service contracts, not vocabulary: each its own Go
+package, so the vocabulary's does not link gRPC.
 
 They import nothing but each other and
 `google/protobuf/{descriptor,timestamp}.proto`, which every `protoc` and `buf`

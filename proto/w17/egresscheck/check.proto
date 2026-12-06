@@ -1,0 +1,75 @@
+syntax = "proto3";
+
+package w17.egresscheck;
+
+option go_package = "github.com/wandering-compiler/sdk/go/pb/w17/egresscheck;egresscheckpb";
+
+// EgressCheck — proves that the egress clients a bundle serves
+// (proto/clients/<name>/, sdk/go/lib/egress) are configured for the
+// environment the bundle runs in: each client's DSN parses, its host
+// resolves, TLS handshakes and the vendor accepts its credential. What a
+// client's check does is its `(w17.egress_client).check` (w17/egress.proto),
+// or the default for its kind.
+//
+// Served by the bundle that serves the clients, on the same in-process
+// connection (a Go business tier), or by the business companion of a
+// Python, TypeScript or Rust one. `<binary> check-clients` calls it; so does
+// a deploy, before traffic moves to the new version, and `w17ctl clients
+// check --env <env>`. Its own package, so w17pb (the vocabulary) does not
+// link gRPC.
+//
+// A check contacts the vendor: it is for an environment, never for CI.
+service EgressCheck {
+  // Check runs the checks, one client at a time, and answers every result —
+  // a failed check is a result, not an error.
+  rpc Check(EgressCheckRequest) returns (EgressCheckResponse);
+}
+
+message EgressCheckRequest {
+  // The clients to check, by name (`quotes`); empty = every client the
+  // bundle serves. A name the bundle does not serve is INVALID_ARGUMENT.
+  repeated string clients = 1;
+}
+
+message EgressCheckResponse {
+  // The environment the bundle runs in (its W17_ENV); empty when unset.
+  string environment = 1;
+  // One per client, by name.
+  repeated EgressCheckResult results = 2;
+}
+
+// EgressCheckResult — one client's verdict.
+message EgressCheckResult {
+  // The client's name (`quotes`).
+  string client = 1;
+  EgressCheckStatus status = 2;
+  // What failed, naming the client, the environment and the step (`client
+  // quotes in prod: TLS with api.example.com:443: certificate signed by
+  // unknown authority`). Empty when OK. Never a secret value.
+  string reason = 3;
+  // What the check did and found, one step a line: `dns: api.example.com
+  // resolves`, `HEAD /: HTTP 404 — the credential was not refused`.
+  repeated string notes = 4;
+  // How long it took, a duration string (`230ms`).
+  string duration = 5;
+}
+
+// EgressCheckStatus — a check's verdict.
+enum EgressCheckStatus {
+  EGRESS_CHECK_STATUS_UNSPECIFIED = 0;
+  // The client is configured: everything the check tried worked.
+  EGRESS_CHECK_STATUS_OK = 1;
+  // The configuration is wrong: a DSN that does not parse or does not match
+  // the client, a host that does not exist, a certificate that does not
+  // verify, a credential the vendor refused (401 / 403).
+  EGRESS_CHECK_STATUS_FAILED = 2;
+  // The vendor did not answer in a way that tells: a timeout, a refused or
+  // reset connection, a 5xx or a 429. Not proof of a misconfiguration —
+  // and not of a working one.
+  EGRESS_CHECK_STATUS_UNAVAILABLE = 3;
+  // The environment gives the client no DSN: every call answers
+  // FAILED_PRECONDITION naming the variable. A deployed environment holds
+  // an empty value only on purpose (`w17ctl secrets set --allow-empty`, a
+  // client it never calls), so nothing is checked and nothing fails.
+  EGRESS_CHECK_STATUS_UNCONFIGURED = 4;
+}

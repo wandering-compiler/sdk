@@ -12,6 +12,7 @@ import (
 
 	"github.com/wandering-compiler/sdk/go/core/envcompat"
 	"github.com/wandering-compiler/sdk/go/core/observx"
+	"github.com/wandering-compiler/sdk/go/lib/egress"
 	"github.com/wandering-compiler/sdk/go/service/bootstrap"
 	"github.com/wandering-compiler/sdk/go/service/healthcheck"
 	"github.com/wandering-compiler/sdk/go/service/runtime"
@@ -58,9 +59,19 @@ func ServiceName(cfg *Config) string { return cfg.Domain + "-business-companion"
 // [ShutdownTimeout].
 func Main() {
 	if err := run(context.Background(), os.Args[1:], os.Getenv); err != nil {
+		var code exitCodeError
+		if errors.As(err, &code) {
+			os.Exit(int(code))
+		}
 		log.Fatalf("business companion: %v", err)
 	}
 }
+
+// exitCodeError ends the process with a code of its own: `check-clients` has
+// three (egress.CheckExit*).
+type exitCodeError int
+
+func (c exitCodeError) Error() string { return fmt.Sprintf("exit status %d", int(c)) }
 
 func run(ctx context.Context, args []string, getenv func(string) string) error {
 	path := getenv(ManifestEnv)
@@ -75,6 +86,22 @@ func run(ctx context.Context, args []string, getenv func(string) string) error {
 	// names in the process environment before anything reads it.
 	envcompat.Apply(cfg.EnvLegacy)
 	addr := ListenAddr(cfg, getenv)
+	// `<binary> check-clients` — the egress clients' checks
+	// (egress.DispatchCheck), run where the companion runs:
+	// its environment, its secrets, its network. Ahead of `health`, whose
+	// dispatcher is this binary's whole command table.
+	if handled, code := egress.DispatchCheck(ctx, args, func(reg grpc.ServiceRegistrar) error {
+		secrets, err := secret.NewResolver()
+		if err != nil {
+			return fmt.Errorf("secrets: %w", err)
+		}
+		return RegisterCheck(reg, cfg, secrets.Lookup, egress.WithEnvironment(getenv("W17_ENV")))
+	}, os.Stdout); handled {
+		if code != egress.CheckExitOK {
+			return exitCodeError(code)
+		}
+		return nil
+	}
 	if handled, err := healthcheck.Dispatch(ctx, args, healthcheck.Options{
 		Probes: []healthcheck.Probe{healthcheck.GRPC("grpc", addr)},
 		Getenv: getenv,

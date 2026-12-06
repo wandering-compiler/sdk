@@ -744,3 +744,26 @@ func TestMainRefusals(t *testing.T) {
 		t.Fatalf("format 1: %v", err)
 	}
 }
+
+func TestMainChecksClients(t *testing.T) {
+	path := writeManifest(t, 2, companionSection())
+	getenv := func(k string) string {
+		if k == ManifestEnv {
+			return path
+		}
+		return ""
+	}
+	// The DSN is read through the secret chain, and no file store is opened
+	// for the check. Empty here: reported, nothing checked, nothing failed.
+	t.Setenv("W17_CLIENT_ECHO_DSN", "")
+	if err := run(context.Background(), []string{"check-clients", "--client", "echo"}, getenv); err != nil {
+		t.Fatalf("an unconfigured client: %v", err)
+	}
+	// One that does not parse fails the check, with the exit code saying so.
+	t.Setenv("W17_CLIENT_ECHO_DSN", "https://127.0.0.1:1?auth=bearer")
+	err := run(context.Background(), []string{"check-clients"}, getenv)
+	var code exitCodeError
+	if !errors.As(err, &code) || code != 1 {
+		t.Fatalf("a DSN without its token: %v", err)
+	}
+}

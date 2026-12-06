@@ -5547,8 +5547,17 @@ type GenerateEgressClientRequest struct {
 	// operations' requests leave the parameter out. Implies
 	// per_call_credential.
 	CredentialPathParam string `protobuf:"bytes,12,opt,name=credential_path_param,json=credentialPathParam,proto3" json:"credential_path_param,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	// The client's check ((w17.egress_client).check, w17/egress.proto):
+	// `client generate --check <X>`,
+	// recorded in client.yaml so `client update` keeps it. X is a method of
+	// the client's service the check calls (`GetAccount`), `connect`,
+	// `config`, or empty / `default` for the default of the client's kind.
+	// Honoured for a project on codegen v0.3 or newer; refused before.
+	Check string `protobuf:"bytes,13,opt,name=check,proto3" json:"check,omitempty"`
+	// The check's timeout, a duration string (`5s`); empty = the default.
+	CheckTimeout  string `protobuf:"bytes,14,opt,name=check_timeout,json=checkTimeout,proto3" json:"check_timeout,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *GenerateEgressClientRequest) Reset() {
@@ -5661,6 +5670,20 @@ func (x *GenerateEgressClientRequest) GetMail() bool {
 func (x *GenerateEgressClientRequest) GetCredentialPathParam() string {
 	if x != nil {
 		return x.CredentialPathParam
+	}
+	return ""
+}
+
+func (x *GenerateEgressClientRequest) GetCheck() string {
+	if x != nil {
+		return x.Check
+	}
+	return ""
+}
+
+func (x *GenerateEgressClientRequest) GetCheckTimeout() string {
+	if x != nil {
+		return x.CheckTimeout
 	}
 	return ""
 }
@@ -13795,7 +13818,7 @@ const file_w17compiler_codegen_proto_rawDesc = "" +
 	"\x05prior\x18\x03 \x01(\fR\x05prior\x12\x1a\n" +
 	"\bunsigned\x18\x04 \x01(\fR\bunsigned\"-\n" +
 	"\x13SignAclLockResponse\x12\x16\n" +
-	"\x06signed\x18\x01 \x01(\fR\x06signed\"\x96\x04\n" +
+	"\x06signed\x18\x01 \x01(\fR\x06signed\"\xd1\x04\n" +
 	"\x1bGenerateEgressClientRequest\x12\x12\n" +
 	"\x04lock\x18\x01 \x01(\fR\x04lock\x12\x16\n" +
 	"\x06source\x18\x02 \x01(\tR\x06source\x12\x12\n" +
@@ -13813,7 +13836,9 @@ const file_w17compiler_codegen_proto_rawDesc = "" +
 	"\x14per_call_destination\x18\n" +
 	" \x01(\bR\x12perCallDestination\x12\x12\n" +
 	"\x04mail\x18\v \x01(\bR\x04mail\x122\n" +
-	"\x15credential_path_param\x18\f \x01(\tR\x13credentialPathParam\x1a:\n" +
+	"\x15credential_path_param\x18\f \x01(\tR\x13credentialPathParam\x12\x14\n" +
+	"\x05check\x18\r \x01(\tR\x05check\x12#\n" +
+	"\rcheck_timeout\x18\x0e \x01(\tR\fcheckTimeout\x1a:\n" +
 	"\fImportsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\fR\x05value:\x028\x01\"\xd1\x02\n" +

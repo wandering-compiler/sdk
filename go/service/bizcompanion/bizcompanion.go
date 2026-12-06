@@ -440,6 +440,26 @@ func (c *Companion) check(files *protoregistry.Files) error {
 	return nil
 }
 
+// RegisterCheck serves cfg's egress clients and their check
+// (w17.egresscheck.EgressCheck, [egress.RegisterCheck]) on reg, each
+// configured from its DSN through lookup: what `<binary> check-clients`
+// checks over. No file store is opened and no upstream is contacted here.
+func RegisterCheck(reg grpc.ServiceRegistrar, cfg *Config, lookup func(string) (string, bool), opts ...egress.Option) error {
+	var targets []egress.CheckTarget
+	if cfg != nil && cfg.Companion != nil {
+		for _, e := range cfg.Companion.Egress {
+			if e.descriptor == nil {
+				return fmt.Errorf("companion: egress client %s was not resolved — build the Config with Load", e.Client)
+			}
+			if err := egress.RegisterClientFromEnv(reg, e.descriptor, e.Client, e.DSNEnv, lookup, opts...); err != nil {
+				return fmt.Errorf("companion: egress client %s: %w", e.Client, err)
+			}
+			targets = append(targets, egress.CheckTarget{Service: e.descriptor, Client: e.Client, Env: e.DSNEnv})
+		}
+	}
+	return egress.RegisterCheck(reg, targets, lookup, opts...)
+}
+
 // Register serves cfg's companion on reg: every egress client
 // ([egress.RegisterClientFromEnv], its DSN read through lookup — the secret chain,
 // secret.NewResolver().Lookup) and, when the domain has upload connections,

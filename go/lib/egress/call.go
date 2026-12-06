@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/tls"
 	"encoding/hex"
 	"errors"
 	"io"
@@ -90,9 +91,12 @@ type callEnv struct {
 	tokenParams            url.Values
 }
 
-func newCaller(client string, dsn *DSN, rt http.RoundTripper) *caller {
+func newCaller(client string, dsn *DSN, rt http.RoundTripper, tlsConf *tls.Config) *caller {
 	if rt == nil {
 		t := http.DefaultTransport.(*http.Transport).Clone()
+		if tlsConf != nil {
+			t.TLSClientConfig = tlsConf.Clone()
+		}
 		// The proxy is the DSN's or none: the environment's HTTP_PROXY is
 		// not this client's configuration.
 		t.Proxy = nil

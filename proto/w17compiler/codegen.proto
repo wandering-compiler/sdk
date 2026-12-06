@@ -1429,6 +1429,16 @@ message GenerateEgressClientRequest {
   // operations' requests leave the parameter out. Implies
   // per_call_credential.
   string credential_path_param = 12;
+
+  // The client's check ((w17.egress_client).check, w17/egress.proto):
+  // `client generate --check <X>`,
+  // recorded in client.yaml so `client update` keeps it. X is a method of
+  // the client's service the check calls (`GetAccount`), `connect`,
+  // `config`, or empty / `default` for the default of the client's kind.
+  // Honoured for a project on codegen v0.3 or newer; refused before.
+  string check = 13;
+  // The check's timeout, a duration string (`5s`); empty = the default.
+  string check_timeout = 14;
 }
 
 // GenerateEgressClientResponse — the signed client.
