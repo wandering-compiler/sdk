@@ -22,8 +22,6 @@
 // CHECK violation, a request that no longer validates, a malformed row) is
 // [eventbus.Permanent] and dead-letters it at once — trying it again cannot
 // help, and the caller was answered long ago.
-//
-// Spec: docs/specs/storage/queued-writes.md (platform repository).
 package queuedwrite
 
 import (
