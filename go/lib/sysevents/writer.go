@@ -80,6 +80,8 @@ func (r *Recorder) event(p *pending) *syseventspb.SystemEvent {
 		SpanId:        append([]byte(nil), p.trace.SpanID[:]...),
 		MessagesIn:    p.in,
 		MessagesOut:   p.out,
+		Origin:        p.origin,
+		Edge:          p.edge.proto(),
 	}
 	if !p.trace.IsRoot() {
 		ev.ParentSpanId = append([]byte(nil), p.trace.ParentSpanID[:]...)
@@ -88,6 +90,8 @@ func (r *Recorder) event(p *pending) *syseventspb.SystemEvent {
 		st := status.Convert(p.err)
 		ev.Code = uint32(st.Code())
 		ev.Error = st.Message()
+	} else if p.edge != nil {
+		ev.Code = uint32(p.edge.code)
 	}
 	if len(p.md) > 0 {
 		// The very filter an event envelope passes: the verified principal,

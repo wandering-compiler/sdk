@@ -107,10 +107,20 @@ func TraceFromContext(ctx context.Context) (Trace, bool) {
 // the span context already on ctx (while the OTel SDK is still linked),
 // else a new trace; a new span id either way.
 func callTrace(ctx context.Context, md metadata.MD) Trace {
+	var tp string
+	if vs := md[TraceparentKey]; len(vs) > 0 {
+		tp = vs[0]
+	}
+	return newTrace(ctx, tp)
+}
+
+// newTrace is callTrace from a `traceparent` value ("" when there is
+// none): the HTTP edge reads it from the request's header.
+func newTrace(ctx context.Context, traceparent string) Trace {
 	var t Trace
 	parent, ok := Trace{}, false
-	if vs := md[TraceparentKey]; len(vs) > 0 {
-		parent, ok = ParseTraceparent(vs[0])
+	if traceparent != "" {
+		parent, ok = ParseTraceparent(traceparent)
 	}
 	if ok {
 		t.TraceID, t.ParentSpanID, t.Flags = parent.TraceID, parent.SpanID, parent.Flags

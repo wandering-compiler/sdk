@@ -74,6 +74,59 @@ func (Kind) EnumDescriptor() ([]byte, []int) {
 	return file_w17_sysevents_sysevents_proto_rawDescGZIP(), []int{0}
 }
 
+// Purpose is what a call is recorded for, as the surface or method
+// declares it.
+type Purpose int32
+
+const (
+	Purpose_PURPOSE_UNSPECIFIED Purpose = 0
+	// PURPOSE_MARKETING — read by the marketing subscriber.
+	Purpose_PURPOSE_MARKETING Purpose = 1
+	// PURPOSE_AUDIT — read by the audit subscriber.
+	Purpose_PURPOSE_AUDIT Purpose = 2
+)
+
+// Enum value maps for Purpose.
+var (
+	Purpose_name = map[int32]string{
+		0: "PURPOSE_UNSPECIFIED",
+		1: "PURPOSE_MARKETING",
+		2: "PURPOSE_AUDIT",
+	}
+	Purpose_value = map[string]int32{
+		"PURPOSE_UNSPECIFIED": 0,
+		"PURPOSE_MARKETING":   1,
+		"PURPOSE_AUDIT":       2,
+	}
+)
+
+func (x Purpose) Enum() *Purpose {
+	p := new(Purpose)
+	*p = x
+	return p
+}
+
+func (x Purpose) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (Purpose) Descriptor() protoreflect.EnumDescriptor {
+	return file_w17_sysevents_sysevents_proto_enumTypes[1].Descriptor()
+}
+
+func (Purpose) Type() protoreflect.EnumType {
+	return &file_w17_sysevents_sysevents_proto_enumTypes[1]
+}
+
+func (x Purpose) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use Purpose.Descriptor instead.
+func (Purpose) EnumDescriptor() ([]byte, []int) {
+	return file_w17_sysevents_sysevents_proto_rawDescGZIP(), []int{1}
+}
+
 // SystemEvent is one call.
 type SystemEvent struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -112,7 +165,16 @@ type SystemEvent struct {
 	// messages_out — a stream's messages sent to the caller.
 	MessagesOut uint32 `protobuf:"varint,13,opt,name=messages_out,json=messagesOut,proto3" json:"messages_out,omitempty"`
 	// error — the status message, on error.
-	Error         string `protobuf:"bytes,14,opt,name=error,proto3" json:"error,omitempty"`
+	Error string `protobuf:"bytes,14,opt,name=error,proto3" json:"error,omitempty"`
+	// origin — the node that recorded the call, like an OTel resource:
+	// rest, admin, mcp, rpc, cli, storage, business, eventbus, … Every node
+	// of a deployment records the calls it serves; one trace's events from
+	// several nodes share its trace_id.
+	Origin string `protobuf:"bytes,15,opt,name=origin,proto3" json:"origin,omitempty"`
+	// edge — what only an edge node (a gateway surface) sees: the route,
+	// the HTTP status, the client, consent and the declared purposes. Unset
+	// on an inner node (storage, business).
+	Edge          *Edge `protobuf:"bytes,16,opt,name=edge,proto3" json:"edge,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -245,6 +307,198 @@ func (x *SystemEvent) GetError() string {
 	return ""
 }
 
+func (x *SystemEvent) GetOrigin() string {
+	if x != nil {
+		return x.Origin
+	}
+	return ""
+}
+
+func (x *SystemEvent) GetEdge() *Edge {
+	if x != nil {
+		return x.Edge
+	}
+	return nil
+}
+
+// Edge is what an edge node adds to the call it recorded.
+type Edge struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// route — the route template ("/api/v1/notes/{id}"), never the raw path.
+	Route string `protobuf:"bytes,1,opt,name=route,proto3" json:"route,omitempty"`
+	// http_status — the HTTP status answered; 0 for a non-HTTP edge (rpc,
+	// cli).
+	HttpStatus uint32 `protobuf:"varint,2,opt,name=http_status,json=httpStatus,proto3" json:"http_status,omitempty"`
+	// client — what the request says about its client.
+	Client *Client `protobuf:"bytes,3,opt,name=client,proto3" json:"client,omitempty"`
+	// marketing_consent — the client's marketing consent, when the surface
+	// knows it.
+	MarketingConsent *bool `protobuf:"varint,4,opt,name=marketing_consent,json=marketingConsent,proto3,oneof" json:"marketing_consent,omitempty"`
+	// purposes — what the surface or method declares the call is recorded
+	// for.
+	Purposes []Purpose `protobuf:"varint,5,rep,packed,name=purposes,proto3,enum=w17.sysevents.Purpose" json:"purposes,omitempty"`
+	// refused — the request was refused before a handler ran (auth, geo,
+	// rate limit, captcha); the event's type_id is then 0.
+	Refused bool `protobuf:"varint,6,opt,name=refused,proto3" json:"refused,omitempty"`
+	// request_id — the request's id, as the edge read or assigned it.
+	RequestId     string `protobuf:"bytes,7,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Edge) Reset() {
+	*x = Edge{}
+	mi := &file_w17_sysevents_sysevents_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Edge) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Edge) ProtoMessage() {}
+
+func (x *Edge) ProtoReflect() protoreflect.Message {
+	mi := &file_w17_sysevents_sysevents_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Edge.ProtoReflect.Descriptor instead.
+func (*Edge) Descriptor() ([]byte, []int) {
+	return file_w17_sysevents_sysevents_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *Edge) GetRoute() string {
+	if x != nil {
+		return x.Route
+	}
+	return ""
+}
+
+func (x *Edge) GetHttpStatus() uint32 {
+	if x != nil {
+		return x.HttpStatus
+	}
+	return 0
+}
+
+func (x *Edge) GetClient() *Client {
+	if x != nil {
+		return x.Client
+	}
+	return nil
+}
+
+func (x *Edge) GetMarketingConsent() bool {
+	if x != nil && x.MarketingConsent != nil {
+		return *x.MarketingConsent
+	}
+	return false
+}
+
+func (x *Edge) GetPurposes() []Purpose {
+	if x != nil {
+		return x.Purposes
+	}
+	return nil
+}
+
+func (x *Edge) GetRefused() bool {
+	if x != nil {
+		return x.Refused
+	}
+	return false
+}
+
+func (x *Edge) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// Client is what a request says about its client.
+type Client struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// ip — the client's address, read through the trusted proxies.
+	Ip string `protobuf:"bytes,1,opt,name=ip,proto3" json:"ip,omitempty"`
+	// user_agent — the User-Agent header.
+	UserAgent string `protobuf:"bytes,2,opt,name=user_agent,json=userAgent,proto3" json:"user_agent,omitempty"`
+	// referrer — the Referer header.
+	Referrer string `protobuf:"bytes,3,opt,name=referrer,proto3" json:"referrer,omitempty"`
+	// utm — the request's utm_* query parameters as sent (utm_source,
+	// utm_medium, …), the first value of each.
+	Utm           map[string]string `protobuf:"bytes,4,rep,name=utm,proto3" json:"utm,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Client) Reset() {
+	*x = Client{}
+	mi := &file_w17_sysevents_sysevents_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Client) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Client) ProtoMessage() {}
+
+func (x *Client) ProtoReflect() protoreflect.Message {
+	mi := &file_w17_sysevents_sysevents_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Client.ProtoReflect.Descriptor instead.
+func (*Client) Descriptor() ([]byte, []int) {
+	return file_w17_sysevents_sysevents_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *Client) GetIp() string {
+	if x != nil {
+		return x.Ip
+	}
+	return ""
+}
+
+func (x *Client) GetUserAgent() string {
+	if x != nil {
+		return x.UserAgent
+	}
+	return ""
+}
+
+func (x *Client) GetReferrer() string {
+	if x != nil {
+		return x.Referrer
+	}
+	return ""
+}
+
+func (x *Client) GetUtm() map[string]string {
+	if x != nil {
+		return x.Utm
+	}
+	return nil
+}
+
 // SystemEvents is one batch on the stream.
 type SystemEvents struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -263,7 +517,7 @@ type SystemEvents struct {
 
 func (x *SystemEvents) Reset() {
 	*x = SystemEvents{}
-	mi := &file_w17_sysevents_sysevents_proto_msgTypes[1]
+	mi := &file_w17_sysevents_sysevents_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -275,7 +529,7 @@ func (x *SystemEvents) String() string {
 func (*SystemEvents) ProtoMessage() {}
 
 func (x *SystemEvents) ProtoReflect() protoreflect.Message {
-	mi := &file_w17_sysevents_sysevents_proto_msgTypes[1]
+	mi := &file_w17_sysevents_sysevents_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -288,7 +542,7 @@ func (x *SystemEvents) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SystemEvents.ProtoReflect.Descriptor instead.
 func (*SystemEvents) Descriptor() ([]byte, []int) {
-	return file_w17_sysevents_sysevents_proto_rawDescGZIP(), []int{1}
+	return file_w17_sysevents_sysevents_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *SystemEvents) GetService() string {
@@ -323,7 +577,7 @@ var File_w17_sysevents_sysevents_proto protoreflect.FileDescriptor
 
 const file_w17_sysevents_sysevents_proto_rawDesc = "" +
 	"\n" +
-	"\x1dw17/sysevents/sysevents.proto\x12\rw17.sysevents\"\x9f\x04\n" +
+	"\x1dw17/sysevents/sysevents.proto\x12\rw17.sysevents\"\xe0\x04\n" +
 	"\vSystemEvent\x12\x17\n" +
 	"\atype_id\x18\x01 \x01(\x06R\x06typeId\x12\x18\n" +
 	"\arequest\x18\x02 \x01(\fR\arequest\x12\x1a\n" +
@@ -340,8 +594,30 @@ const file_w17_sysevents_sysevents_proto_rawDesc = "" +
 	"\vmessages_in\x18\f \x01(\rR\n" +
 	"messagesIn\x12!\n" +
 	"\fmessages_out\x18\r \x01(\rR\vmessagesOut\x12\x14\n" +
-	"\x05error\x18\x0e \x01(\tR\x05error\x1a;\n" +
+	"\x05error\x18\x0e \x01(\tR\x05error\x12\x16\n" +
+	"\x06origin\x18\x0f \x01(\tR\x06origin\x12'\n" +
+	"\x04edge\x18\x10 \x01(\v2\x13.w17.sysevents.EdgeR\x04edge\x1a;\n" +
 	"\rMetadataEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xa1\x02\n" +
+	"\x04Edge\x12\x14\n" +
+	"\x05route\x18\x01 \x01(\tR\x05route\x12\x1f\n" +
+	"\vhttp_status\x18\x02 \x01(\rR\n" +
+	"httpStatus\x12-\n" +
+	"\x06client\x18\x03 \x01(\v2\x15.w17.sysevents.ClientR\x06client\x120\n" +
+	"\x11marketing_consent\x18\x04 \x01(\bH\x00R\x10marketingConsent\x88\x01\x01\x122\n" +
+	"\bpurposes\x18\x05 \x03(\x0e2\x16.w17.sysevents.PurposeR\bpurposes\x12\x18\n" +
+	"\arefused\x18\x06 \x01(\bR\arefused\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\a \x01(\tR\trequestIdB\x14\n" +
+	"\x12_marketing_consent\"\xbd\x01\n" +
+	"\x06Client\x12\x0e\n" +
+	"\x02ip\x18\x01 \x01(\tR\x02ip\x12\x1d\n" +
+	"\n" +
+	"user_agent\x18\x02 \x01(\tR\tuserAgent\x12\x1a\n" +
+	"\breferrer\x18\x03 \x01(\tR\breferrer\x120\n" +
+	"\x03utm\x18\x04 \x03(\v2\x1e.w17.sysevents.Client.UtmEntryR\x03utm\x1a6\n" +
+	"\bUtmEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x92\x01\n" +
 	"\fSystemEvents\x12\x18\n" +
@@ -353,7 +629,11 @@ const file_w17_sysevents_sysevents_proto_rawDesc = "" +
 	"\x10KIND_UNSPECIFIED\x10\x00\x12\x0e\n" +
 	"\n" +
 	"KIND_UNARY\x10\x01\x12\x0f\n" +
-	"\vKIND_STREAM\x10\x02BCZAgithub.com/wandering-compiler/sdk/go/pb/w17/sysevents;syseventspbb\x06proto3"
+	"\vKIND_STREAM\x10\x02*L\n" +
+	"\aPurpose\x12\x17\n" +
+	"\x13PURPOSE_UNSPECIFIED\x10\x00\x12\x15\n" +
+	"\x11PURPOSE_MARKETING\x10\x01\x12\x11\n" +
+	"\rPURPOSE_AUDIT\x10\x02BCZAgithub.com/wandering-compiler/sdk/go/pb/w17/sysevents;syseventspbb\x06proto3"
 
 var (
 	file_w17_sysevents_sysevents_proto_rawDescOnce sync.Once
@@ -367,23 +647,31 @@ func file_w17_sysevents_sysevents_proto_rawDescGZIP() []byte {
 	return file_w17_sysevents_sysevents_proto_rawDescData
 }
 
-var file_w17_sysevents_sysevents_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_w17_sysevents_sysevents_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
+var file_w17_sysevents_sysevents_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
+var file_w17_sysevents_sysevents_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
 var file_w17_sysevents_sysevents_proto_goTypes = []any{
 	(Kind)(0),            // 0: w17.sysevents.Kind
-	(*SystemEvent)(nil),  // 1: w17.sysevents.SystemEvent
-	(*SystemEvents)(nil), // 2: w17.sysevents.SystemEvents
-	nil,                  // 3: w17.sysevents.SystemEvent.MetadataEntry
+	(Purpose)(0),         // 1: w17.sysevents.Purpose
+	(*SystemEvent)(nil),  // 2: w17.sysevents.SystemEvent
+	(*Edge)(nil),         // 3: w17.sysevents.Edge
+	(*Client)(nil),       // 4: w17.sysevents.Client
+	(*SystemEvents)(nil), // 5: w17.sysevents.SystemEvents
+	nil,                  // 6: w17.sysevents.SystemEvent.MetadataEntry
+	nil,                  // 7: w17.sysevents.Client.UtmEntry
 }
 var file_w17_sysevents_sysevents_proto_depIdxs = []int32{
-	3, // 0: w17.sysevents.SystemEvent.metadata:type_name -> w17.sysevents.SystemEvent.MetadataEntry
+	6, // 0: w17.sysevents.SystemEvent.metadata:type_name -> w17.sysevents.SystemEvent.MetadataEntry
 	0, // 1: w17.sysevents.SystemEvent.kind:type_name -> w17.sysevents.Kind
-	1, // 2: w17.sysevents.SystemEvents.events:type_name -> w17.sysevents.SystemEvent
-	3, // [3:3] is the sub-list for method output_type
-	3, // [3:3] is the sub-list for method input_type
-	3, // [3:3] is the sub-list for extension type_name
-	3, // [3:3] is the sub-list for extension extendee
-	0, // [0:3] is the sub-list for field type_name
+	3, // 2: w17.sysevents.SystemEvent.edge:type_name -> w17.sysevents.Edge
+	4, // 3: w17.sysevents.Edge.client:type_name -> w17.sysevents.Client
+	1, // 4: w17.sysevents.Edge.purposes:type_name -> w17.sysevents.Purpose
+	7, // 5: w17.sysevents.Client.utm:type_name -> w17.sysevents.Client.UtmEntry
+	2, // 6: w17.sysevents.SystemEvents.events:type_name -> w17.sysevents.SystemEvent
+	7, // [7:7] is the sub-list for method output_type
+	7, // [7:7] is the sub-list for method input_type
+	7, // [7:7] is the sub-list for extension type_name
+	7, // [7:7] is the sub-list for extension extendee
+	0, // [0:7] is the sub-list for field type_name
 }
 
 func init() { file_w17_sysevents_sysevents_proto_init() }
@@ -391,13 +679,14 @@ func file_w17_sysevents_sysevents_proto_init() {
 	if File_w17_sysevents_sysevents_proto != nil {
 		return
 	}
+	file_w17_sysevents_sysevents_proto_msgTypes[1].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_w17_sysevents_sysevents_proto_rawDesc), len(file_w17_sysevents_sysevents_proto_rawDesc)),
-			NumEnums:      1,
-			NumMessages:   3,
+			NumEnums:      2,
+			NumMessages:   6,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

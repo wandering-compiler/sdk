@@ -1,0 +1,389 @@
+package sysevents
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"net"
+	"net/http"
+	"net/netip"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/wandering-compiler/sdk/go/lib/ratelimit"
+	syseventspb "github.com/wandering-compiler/sdk/go/pb/w17/sysevents"
+)
+
+// HTTP edges (REST, admin, MCP over HTTP): the middleware around the
+// surface sees the request's client, its route's status and the requests
+// refused before any handler ran; the generated handler inside it knows
+// the method, the messages and the outcome, and tells the request's
+// [Call]. One request is one event, enqueued when the request ends into
+// the same queues, under the same overload rule and batching, as the
+// Recorder's gRPC calls.
+
+// Purpose is what a call is recorded for (Edge.purposes).
+type Purpose = syseventspb.Purpose
+
+// The purposes a surface or method declares.
+const (
+	PurposeMarketing = syseventspb.Purpose_PURPOSE_MARKETING
+	PurposeAudit     = syseventspb.Purpose_PURPOSE_AUDIT
+)
+
+// HTTPOptions configure [Recorder.HTTPMiddleware].
+type HTTPOptions struct {
+	// Origin is the surface's origin (OriginREST, OriginAdmin, …).
+	// "" → the Recorder's Config.Origin.
+	Origin string
+	// TrustedProxies are the proxies whose X-Forwarded-For is believed
+	// when the client's address is read — as the rate limiter reads it
+	// (ratelimit.ClientIP).
+	TrustedProxies []netip.Prefix
+	// RequestIDHeader names the header carrying the request's id
+	// (Edge.request_id). "" → none is read.
+	RequestIDHeader string
+	// Purposes is what the request is recorded for (Edge.purposes); nil →
+	// none declared. Called once per request, before the handler.
+	Purposes func(r *http.Request) []Purpose
+}
+
+// Call is one HTTP request as its handler describes it to the middleware.
+// [CallFrom] gives it to the handler; its methods are safe on a nil *Call
+// (no middleware, or system events off), so a handler calls them
+// unconditionally.
+//
+// The messages are kept as pointers and marshalled in the background
+// after the request ended, as the gRPC interceptors' are: a handler must
+// not change a request or response after handing it over.
+type Call struct {
+	mu        sync.Mutex
+	method    string
+	typeID    uint64
+	route     string
+	req, resp proto.Message
+	code      codes.Code
+	consent   *bool
+	refused   bool
+	stream    atomic.Bool
+	in, out   atomic.Uint32
+}
+
+type callKey struct{}
+
+// CallFrom is the request's Call; nil when no middleware recorded the
+// request.
+func CallFrom(ctx context.Context) *Call {
+	c, _ := ctx.Value(callKey{}).(*Call)
+	return c
+}
+
+// SetMethod names the method serving the request (`/pkg.Service/Method`);
+// it sets the event's type id. A request whose handler never calls it was
+// refused before a handler ran (Edge.refused, type id 0).
+func (c *Call) SetMethod(fullMethod string) {
+	if c == nil {
+		return
+	}
+	id := TypeID(fullMethod)
+	c.mu.Lock()
+	c.method, c.typeID = fullMethod, id
+	c.mu.Unlock()
+}
+
+// SetRoute sets the route template ("/api/v1/notes/{id}"), never the raw
+// path.
+func (c *Call) SetRoute(tmpl string) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.route = tmpl
+	c.mu.Unlock()
+}
+
+// SetRequest hands over the decoded request.
+func (c *Call) SetRequest(msg proto.Message) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.req = msg
+	c.mu.Unlock()
+}
+
+// SetResponse hands over the response.
+func (c *Call) SetResponse(msg proto.Message) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.resp = msg
+	c.mu.Unlock()
+}
+
+// SetCode sets the call's gRPC status code (SystemEvent.code). Unset, the
+// event's code is OK: the HTTP status is Edge.http_status either way.
+func (c *Call) SetCode(code codes.Code) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.code = code
+	c.mu.Unlock()
+}
+
+// SetConsent sets the client's marketing consent (Edge.marketing_consent).
+func (c *Call) SetConsent(marketing bool) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.consent = &marketing
+	c.mu.Unlock()
+}
+
+// Refused marks the request refused before its handler ran (auth, geo,
+// rate limit, captcha) although a method was already named.
+func (c *Call) Refused() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.refused = true
+	c.mu.Unlock()
+}
+
+// CountIn counts one message received from the client on a stream (SSE,
+// WebSocket); the event is then a KIND_STREAM one.
+func (c *Call) CountIn() {
+	if c == nil {
+		return
+	}
+	c.stream.Store(true)
+	c.in.Add(1)
+}
+
+// CountOut counts one message sent to the client on a stream.
+func (c *Call) CountOut() {
+	if c == nil {
+		return
+	}
+	c.stream.Store(true)
+	c.out.Add(1)
+}
+
+// edgeCall is what an HTTP request hands the writer: strings, scalars and
+// the client's utm map, read before the handler; marshalled into an Edge
+// in the background.
+type edgeCall struct {
+	route, ip, userAgent, referrer, requestID string
+	utm                                       map[string]string
+	status                                    int
+	consent                                   *bool
+	purposes                                  []Purpose
+	refused                                   bool
+	code                                      codes.Code
+}
+
+// proto builds the event's Edge; nil on a gRPC call.
+func (e *edgeCall) proto() *syseventspb.Edge {
+	if e == nil {
+		return nil
+	}
+	out := &syseventspb.Edge{
+		Route:            e.route,
+		HttpStatus:       uint32(e.status), //nolint:gosec // G115: an HTTP status is a small positive int.
+		MarketingConsent: e.consent,
+		Purposes:         e.purposes,
+		Refused:          e.refused,
+		RequestId:        e.requestID,
+	}
+	if e.ip != "" || e.userAgent != "" || e.referrer != "" || len(e.utm) > 0 {
+		out.Client = &syseventspb.Client{Ip: e.ip, UserAgent: e.userAgent, Referrer: e.referrer, Utm: e.utm}
+	}
+	return out
+}
+
+// HTTPMiddleware records every request as one event: the client (through
+// opts.TrustedProxies), the trace context (the incoming `traceparent`
+// header, else a new root), the status written and what the handler told
+// the request's [Call]. The handler's ctx carries the Call ([CallFrom])
+// and the call's trace ([TraceFromContext], and `traceparent` on its
+// outgoing gRPC metadata), so the storage call it makes is this event's
+// child.
+//
+// A request whose handler named no method (SetMethod) is recorded refused
+// with type id 0, so audit sees requests refused before any handler. An
+// SSE or WebSocket request is one event too, enqueued when it ends, with
+// its message counts. Under OverloadSlow a request may be answered 429
+// before the handler when the queue stays full, as a gRPC call is
+// answered RESOURCE_EXHAUSTED.
+//
+// A nil Recorder, or one without a Sink, returns next unchanged.
+func (r *Recorder) HTTPMiddleware(opts HTTPOptions) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		if r == nil || r.closed.Load() {
+			return next
+		}
+		origin := opts.Origin
+		if origin == "" {
+			origin = r.cfg.Origin
+		}
+		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			if r.closed.Load() {
+				next.ServeHTTP(w, req)
+				return
+			}
+			start := time.Now()
+			// The method is not known yet: the request's queue is picked
+			// by its path, which spreads the edge's events over the queues.
+			q := r.queueFor(TypeID(req.URL.Path))
+			ctx := req.Context()
+			slot, err := r.admit(ctx, q, start)
+			if err != nil {
+				http.Error(w, "the server is overloaded: try again later", http.StatusTooManyRequests)
+				return
+			}
+			e := &edgeCall{
+				ip:        clientIP(req, opts.TrustedProxies),
+				userAgent: req.UserAgent(),
+				referrer:  req.Referer(),
+				utm:       utmOf(req),
+			}
+			if opts.RequestIDHeader != "" {
+				e.requestID = req.Header.Get(opts.RequestIDHeader)
+			}
+			if opts.Purposes != nil {
+				e.purposes = opts.Purposes(req)
+			}
+			md, _ := metadata.FromIncomingContext(ctx)
+			t := newTrace(ctx, req.Header.Get(TraceparentKey))
+			c := &Call{}
+			sw := &statusWriter{ResponseWriter: w, call: c}
+			hctx := context.WithValue(withTrace(ctx, t), callKey{}, c)
+			// A handler that panics is still recorded: the deferred enqueue
+			// runs while the panic unwinds through here, and the panic goes
+			// on unrecovered to whatever answers it.
+			returned := false
+			defer func() {
+				e.status = sw.status
+				switch {
+				case e.status != 0:
+				case returned:
+					e.status = http.StatusOK
+				default:
+					e.status = http.StatusInternalServerError
+				}
+				p := &pending{kind: syseventspb.Kind_KIND_UNARY, md: md, start: start, dur: time.Since(start), trace: t, origin: origin, edge: e}
+				c.mu.Lock()
+				p.typeID = c.typeID
+				e.route, e.consent, e.code = c.route, c.consent, c.code
+				e.refused = c.refused || c.method == ""
+				if c.req != nil {
+					p.req = c.req
+				}
+				if c.resp != nil {
+					p.resp = c.resp
+				}
+				c.mu.Unlock()
+				if c.stream.Load() {
+					p.kind = syseventspb.Kind_KIND_STREAM
+					p.in, p.out = c.in.Load(), c.out.Load()
+				}
+				r.enqueue(q, p, slot)
+			}()
+			next.ServeHTTP(sw, req.WithContext(hctx))
+			returned = true
+		})
+	}
+}
+
+// clientIP is the client's address: the peer, or, behind a trusted proxy,
+// the first untrusted hop of X-Forwarded-For (ratelimit.ClientIP). ""
+// when the peer's address does not parse.
+func clientIP(r *http.Request, trusted []netip.Prefix) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	peer, err := netip.ParseAddr(host)
+	if err != nil {
+		return ""
+	}
+	ip := ratelimit.ClientIP(peer, r.Header.Values("X-Forwarded-For"), trusted)
+	if !ip.IsValid() {
+		return ""
+	}
+	return ip.Unmap().String()
+}
+
+// utmOf is the request's utm_* query parameters, keyed as sent
+// (utm_source), the first value of each; nil when there are none.
+func utmOf(r *http.Request) map[string]string {
+	if !strings.Contains(r.URL.RawQuery, "utm_") {
+		return nil
+	}
+	var out map[string]string
+	for k, v := range r.URL.Query() {
+		if len(k) > len("utm_") && strings.HasPrefix(k, "utm_") && len(v) > 0 {
+			if out == nil {
+				out = map[string]string{}
+			}
+			out[k] = v[0]
+		}
+	}
+	return out
+}
+
+// statusWriter remembers the status and keeps what the writer it wraps can
+// do: flushing (server-sent events), hijacking (WebSocket, which makes the
+// call a stream), and Unwrap for http.ResponseController.
+type statusWriter struct {
+	http.ResponseWriter
+	status int
+	call   *Call
+}
+
+func (w *statusWriter) WriteHeader(code int) {
+	if w.status == 0 {
+		w.status = code
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *statusWriter) Write(b []byte) (int, error) {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	return w.ResponseWriter.Write(b)
+}
+
+func (w *statusWriter) Flush() {
+	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+		if w.status == 0 {
+			w.status = http.StatusOK
+		}
+		f.Flush()
+	}
+}
+
+func (w *statusWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	h, ok := w.ResponseWriter.(http.Hijacker)
+	if !ok {
+		return nil, nil, errors.New("sysevents: the response writer cannot be hijacked")
+	}
+	if w.status == 0 {
+		w.status = http.StatusSwitchingProtocols
+	}
+	w.call.stream.Store(true)
+	return h.Hijack()
+}
+
+func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }

@@ -1,0 +1,459 @@
+// Package subscriber reads system events: ONE subscriber (one consumer
+// group on the `w17-system` channel) reads each batch the recorders wrote
+// ONCE, decodes and redacts every event in it once, and hands the batch,
+// in one iteration, to every registered [Consumer] — marketing, audit,
+// telemetry, the project's own.
+//
+// Each consumer filters for itself: by origin (Raw.Origin), by method, or
+// by a chain (the events of one trace, rest + storage, share
+// [Event.TraceID]). A consumer that wants none of a batch's events returns
+// at once; it is still handed every batch.
+//
+// # Strategies
+//
+// A [Slow] consumer (the default) is called synchronously in the
+// iteration: a slow one slows the whole subscriber, the batches wait in
+// the stream meanwhile, and more subscriber replicas are the remedy. Its
+// error fails the delivery, which the channel's retry redelivers — so a
+// consumer that already succeeded sees the batch again, and every
+// consumer must be idempotent on (trace_id, span_id). The other consumers
+// are still handed the batch in that iteration: one broken consumer does
+// not keep the batch from the others.
+//
+// A [Drop] consumer gets its own bounded buffer (DropBuffer batches)
+// drained by its own goroutine. When the buffer is full, the batch is
+// dropped for THAT consumer and counted (w17.sysevents.consumer_dropped);
+// nobody else waits. A Drop consumer never fails a delivery: its error is
+// logged.
+//
+// # Redaction
+//
+// A consumer never sees a sensitive field. The request and response are
+// decoded with the method's types, re-encoded through the generated
+// redaction plans ([redact.Default]: `sensitive` and credential fields
+// left out) and decoded again; [Event.Request] and [Event.Response] are
+// that result. A message type without a plan is left nil (deny by
+// default). [Event.Raw] is the event as written with its request and
+// response bytes CLEARED, so the unredacted bodies cannot be misused.
+package subscriber
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"time"
+
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/reflect/protoregistry"
+	"google.golang.org/protobuf/types/dynamicpb"
+
+	"github.com/wandering-compiler/sdk/go/lib/eventbus"
+	"github.com/wandering-compiler/sdk/go/lib/redact"
+	"github.com/wandering-compiler/sdk/go/lib/sysevents"
+	syseventspb "github.com/wandering-compiler/sdk/go/pb/w17/sysevents"
+)
+
+// Consumer takes the subscriber's batches. The batch is shared by every
+// consumer and read concurrently by the Drop ones: Consume must not
+// modify it, nor keep using it after it returned unless it only reads.
+type Consumer interface {
+	Consume(ctx context.Context, batch *Batch) error
+}
+
+// ConsumerFunc is a function as a Consumer.
+type ConsumerFunc func(ctx context.Context, batch *Batch) error
+
+// Consume calls f.
+func (f ConsumerFunc) Consume(ctx context.Context, batch *Batch) error { return f(ctx, batch) }
+
+// Strategy is how a consumer is handed the batches.
+type Strategy int
+
+const (
+	// Slow (the default): called in the iteration; its error fails the
+	// delivery, which is redelivered.
+	Slow Strategy = iota
+	// Drop: its own bounded buffer and goroutine; a full buffer drops the
+	// batch for it alone, counted.
+	Drop
+)
+
+// String names the strategy.
+func (s Strategy) String() string {
+	if s == Drop {
+		return "drop"
+	}
+	return "slow"
+}
+
+// DefaultDropBuffer is a Drop consumer's buffer, in batches, when
+// Registered.DropBuffer is zero.
+const DefaultDropBuffer = 64
+
+// DrainTimeout bounds Run's shutdown: the deliveries in flight, then the
+// Drop consumers' buffers.
+const DrainTimeout = 30 * time.Second
+
+// Batch is one batch a replica wrote, decoded.
+type Batch struct {
+	// Service and Instance are the writing binary and its replica.
+	Service, Instance string
+	// Dropped counts the events that replica dropped under overload since
+	// its previous batch.
+	Dropped uint32
+	// Events are the batch's calls, in the order they were queued.
+	Events []*Event
+}
+
+// Event is one call, decoded and redacted.
+type Event struct {
+	// Raw is the event as written, with its request and response bytes
+	// CLEARED: they are unredacted, so they are not handed on. Read the
+	// bodies from Request and Response.
+	Raw *syseventspb.SystemEvent
+	// Method is the full method (`/pkg.Service/Method`); "" when the type
+	// id is not one of the subscriber's methods (or the event is a refused
+	// request, type id 0).
+	Method string
+	// Request and Response are the decoded and REDACTED messages; nil when
+	// the method is unknown, on a stream, when the call failed (Response),
+	// or when the message type has no redaction plan.
+	Request, Response proto.Message
+}
+
+// TraceID is the event's W3C trace id; zero when it carries none.
+func (e *Event) TraceID() [16]byte {
+	var id [16]byte
+	copy(id[:], e.Raw.GetTraceId())
+	return id
+}
+
+// Registered is one consumer as Run registers it.
+type Registered struct {
+	// Name names the consumer in metrics and logs.
+	Name string
+	// Strategy is Slow (the default) or Drop.
+	Strategy Strategy
+	// DropBuffer is a Drop consumer's buffer, in batches.
+	// 0 → DefaultDropBuffer.
+	DropBuffer int
+	// Consumer takes the batches.
+	Consumer Consumer
+}
+
+// Options configure [Run].
+type Options struct {
+	// Factory opens the subscription of channel sysevents.Channel. Its bus
+	// is the domain's broker, with the subscriber's durable prefix: all
+	// the replicas of one subscriber share one consumer group.
+	Factory eventbus.SubscriberFactory
+	// Consumers are handed every batch, in this order.
+	Consumers []Registered
+	// Files are the descriptors the type ids are resolved against: every
+	// method of every service. nil → protoregistry.GlobalFiles (the pb
+	// packages the binary links).
+	Files *protoregistry.Files
+	// Types give a message's Go type; a message missing from them is
+	// decoded dynamically. nil → protoregistry.GlobalTypes.
+	Types *protoregistry.Types
+	// Concurrency is how many deliveries Run handles at once. 0 → 1. The
+	// broker delivers that many only when Factory's bus was opened with
+	// ChannelConcurrency[sysevents.Channel] at least this; Run never
+	// handles more than this whatever the bus delivers. Above one, Slow
+	// consumers are called concurrently and batches no longer arrive in
+	// stream order.
+	Concurrency int
+}
+
+// Run subscribes to the system events and hands every batch to the
+// consumers until ctx ends; it then drains — the deliveries in flight
+// finish and the Drop consumers empty their buffers, within DrainTimeout
+// — and returns the drain's error (nil on a clean shutdown).
+func Run(ctx context.Context, opts Options) error {
+	s, err := newRunner(opts)
+	if err != nil {
+		return err
+	}
+	if opts.Factory == nil {
+		return errors.New("subscriber: no SubscriberFactory")
+	}
+	// Deliveries run with a ctx that outlives Run's: a batch in flight at
+	// shutdown finishes during the drain instead of failing.
+	live := context.WithoutCancel(ctx)
+	s.start(live)
+	sub, err := opts.Factory.Subscriber(ctx, sysevents.Channel)
+	if err == nil {
+		err = sub.Subscribe(live, "**", s.handle)
+	}
+	if err != nil {
+		_ = s.stop(live) // nothing was delivered: the Drop buffers are empty
+		return fmt.Errorf("subscriber: subscribe to %s: %w", sysevents.Channel, err)
+	}
+	<-ctx.Done()
+	dctx, cancel := context.WithTimeout(live, DrainTimeout)
+	defer cancel()
+	derr := sub.Drain(dctx)
+	return errors.Join(derr, s.stop(dctx))
+}
+
+// runner is one Run: the type table, the consumers and their buffers.
+type runner struct {
+	methods   map[uint64]protoreflect.MethodDescriptor
+	types     *protoregistry.Types
+	consumers []*consumer
+	sem       chan struct{}
+	in        *instruments
+	// abandon ends the Drop consumers' ctx once stop returns: one it gave
+	// up waiting for is told to stop.
+	abandon context.CancelFunc
+}
+
+type consumer struct {
+	Registered
+	buf   chan *Batch
+	done  chan struct{}
+	attrs metric.MeasurementOption // consumer=<Name>
+}
+
+func newRunner(opts Options) (*runner, error) {
+	files := opts.Files
+	if files == nil {
+		files = protoregistry.GlobalFiles
+	}
+	types := opts.Types
+	if types == nil {
+		types = protoregistry.GlobalTypes
+	}
+	conc := opts.Concurrency
+	if conc < 1 {
+		conc = 1
+	}
+	s := &runner{methods: methodTable(files), types: types, sem: make(chan struct{}, conc), in: newInstruments()}
+	seen := map[string]bool{}
+	for i, reg := range opts.Consumers {
+		if reg.Consumer == nil {
+			return nil, fmt.Errorf("subscriber: consumer %d (%q) has no Consumer", i, reg.Name)
+		}
+		if reg.Name == "" {
+			return nil, fmt.Errorf("subscriber: consumer %d has no Name", i)
+		}
+		if seen[reg.Name] {
+			return nil, fmt.Errorf("subscriber: two consumers are named %q", reg.Name)
+		}
+		seen[reg.Name] = true
+		c := &consumer{Registered: reg, attrs: s.in.attrs(reg.Name)}
+		if reg.Strategy == Drop {
+			n := reg.DropBuffer
+			if n <= 0 {
+				n = DefaultDropBuffer
+			}
+			c.buf = make(chan *Batch, n)
+			c.done = make(chan struct{})
+		}
+		s.consumers = append(s.consumers, c)
+	}
+	return s, nil
+}
+
+// methodTable is the type-id table of files: TypeID(`/pkg.Service/Method`) →
+// the method, for every method of every service.
+func methodTable(files *protoregistry.Files) map[uint64]protoreflect.MethodDescriptor {
+	out := map[uint64]protoreflect.MethodDescriptor{}
+	files.RangeFiles(func(fd protoreflect.FileDescriptor) bool {
+		svcs := fd.Services()
+		for i := 0; i < svcs.Len(); i++ {
+			svc := svcs.Get(i)
+			ms := svc.Methods()
+			for j := 0; j < ms.Len(); j++ {
+				m := ms.Get(j)
+				out[sysevents.TypeID("/"+string(svc.FullName())+"/"+string(m.Name()))] = m
+			}
+		}
+		return true
+	})
+	return out
+}
+
+// start runs the Drop consumers' goroutines.
+func (s *runner) start(ctx context.Context) {
+	ctx, s.abandon = context.WithCancel(ctx)
+	for _, c := range s.consumers {
+		if c.buf == nil {
+			continue
+		}
+		go func(c *consumer) {
+			defer close(c.done)
+			for b := range c.buf {
+				s.consumeDrop(ctx, c, b)
+			}
+		}(c)
+	}
+}
+
+// stop closes the Drop buffers and waits, until ctx ends, for their
+// goroutines to consume what is left. Called once, after the drain: no
+// delivery is in flight.
+func (s *runner) stop(ctx context.Context) error {
+	for _, c := range s.consumers {
+		if c.buf != nil {
+			close(c.buf)
+		}
+	}
+	var errs []error
+	for _, c := range s.consumers {
+		if c.done == nil {
+			continue
+		}
+		select {
+		case <-c.done:
+		case <-ctx.Done():
+			errs = append(errs, fmt.Errorf("subscriber: consumer %q: %d batches not consumed: %w", c.Name, len(c.buf), ctx.Err()))
+		}
+	}
+	// What is still running is told to stop.
+	s.abandon()
+	return errors.Join(errs...)
+}
+
+func (s *runner) consumeDrop(ctx context.Context, c *consumer, b *Batch) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("subscriber: consumer %q panicked: %v", c.Name, r)
+		}
+	}()
+	if err := c.Consumer.Consume(ctx, b); err != nil {
+		log.Printf("subscriber: consumer %q (drop) failed a batch of %d events from %s: %v", c.Name, len(b.Events), b.Service, err)
+		return
+	}
+	s.in.add(s.in.consumed, len(b.Events), c.attrs)
+}
+
+// handle is the delivery handler: decode the batch once, hand it to every
+// consumer in registration order.
+func (s *runner) handle(ctx context.Context, _ string, envelope []byte) error {
+	select {
+	case s.sem <- struct{}{}:
+		defer func() { <-s.sem }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	var raw syseventspb.SystemEvents
+	if err := proto.Unmarshal(envelope, &raw); err != nil {
+		// No retry decodes it: dead-letter it at once.
+		return eventbus.Permanent(fmt.Errorf("subscriber: not a SystemEvents batch: %w", err))
+	}
+	b := s.decode(&raw)
+	var errs []error
+	for _, c := range s.consumers {
+		if c.buf != nil {
+			select {
+			case c.buf <- b:
+			default:
+				s.in.add(s.in.dropped, len(b.Events), c.attrs)
+			}
+			continue
+		}
+		if err := c.Consumer.Consume(ctx, b); err != nil {
+			errs = append(errs, fmt.Errorf("consumer %q: %w", c.Name, err))
+			continue
+		}
+		s.in.add(s.in.consumed, len(b.Events), c.attrs)
+	}
+	if len(errs) > 0 {
+		return fmt.Errorf("subscriber: batch of %d events from %s: %w", len(b.Events), raw.GetService(), errors.Join(errs...))
+	}
+	return nil
+}
+
+// decode turns a written batch into the consumers' one.
+func (s *runner) decode(raw *syseventspb.SystemEvents) *Batch {
+	b := &Batch{Service: raw.GetService(), Instance: raw.GetInstance(), Dropped: raw.GetDropped(), Events: make([]*Event, len(raw.GetEvents()))}
+	for i, ev := range raw.GetEvents() {
+		b.Events[i] = s.event(ev)
+	}
+	return b
+}
+
+func (s *runner) event(ev *syseventspb.SystemEvent) *Event {
+	out := &Event{Raw: ev}
+	req, resp := ev.GetRequest(), ev.GetResponse()
+	ev.Request, ev.Response = nil, nil
+	m, ok := s.methods[ev.GetTypeId()]
+	if !ok || ev.GetTypeId() == 0 {
+		return out
+	}
+	out.Method = "/" + string(m.Parent().FullName()) + "/" + string(m.Name())
+	if ev.GetKind() == syseventspb.Kind_KIND_STREAM {
+		return out
+	}
+	// A gRPC call always carries its request, and its response unless it
+	// failed (an empty message encodes to no bytes); an HTTP edge carries
+	// only what its handler handed over.
+	grpcCall := ev.GetEdge() == nil
+	if len(req) > 0 || grpcCall {
+		out.Request = s.redacted(m.Input(), req)
+	}
+	if ev.GetCode() == 0 && (len(resp) > 0 || grpcCall) {
+		out.Response = s.redacted(m.Output(), resp)
+	}
+	return out
+}
+
+// redacted decodes b as md, and returns the message re-encoded through
+// its redaction plan and decoded again; nil when b does not decode or the
+// type has no plan.
+func (s *runner) redacted(md protoreflect.MessageDescriptor, b []byte) proto.Message {
+	m := s.newMessage(md)
+	if err := proto.Unmarshal(b, m); err != nil {
+		return nil
+	}
+	clean, _, err := redact.Default.Append(nil, m, 0)
+	if err != nil {
+		return nil
+	}
+	out := s.newMessage(md)
+	if err := proto.Unmarshal(clean, out); err != nil {
+		return nil
+	}
+	return out
+}
+
+func (s *runner) newMessage(md protoreflect.MessageDescriptor) proto.Message {
+	if mt, err := s.types.FindMessageByName(md.FullName()); err == nil {
+		return mt.New().Interface()
+	}
+	return dynamicpb.NewMessage(md)
+}
+
+// instruments are the subscriber's metrics, on the global meter provider:
+//
+//	w17.sysevents.consumed          events a consumer took
+//	w17.sysevents.consumer_dropped  events a Drop consumer's full buffer dropped
+//
+// each carrying `consumer`.
+type instruments struct {
+	consumed, dropped metric.Int64Counter
+}
+
+func newInstruments() *instruments {
+	m := otel.Meter("github.com/wandering-compiler/sdk/go/lib/sysevents/subscriber")
+	in := &instruments{}
+	in.consumed, _ = m.Int64Counter("w17.sysevents.consumed", metric.WithDescription("System events a consumer took."), metric.WithUnit("{event}"))
+	in.dropped, _ = m.Int64Counter("w17.sysevents.consumer_dropped", metric.WithDescription("System events a Drop consumer's full buffer dropped."), metric.WithUnit("{event}"))
+	return in
+}
+
+func (in *instruments) attrs(name string) metric.MeasurementOption {
+	return metric.WithAttributes(attribute.String("consumer", name))
+}
+
+func (in *instruments) add(c metric.Int64Counter, n int, attrs metric.MeasurementOption) {
+	if c != nil && n != 0 {
+		c.Add(context.Background(), int64(n), attrs)
+	}
+}

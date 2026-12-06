@@ -142,6 +142,9 @@ type pending struct {
 	err       error
 	trace     Trace
 	in, out   uint32
+	origin    string
+	// edge is what an HTTP edge saw; nil on a gRPC call.
+	edge *edgeCall
 }
 
 // UnaryServerInterceptor records each unary call: request, response,
@@ -164,7 +167,7 @@ func (r *Recorder) UnaryServerInterceptor() grpc.UnaryServerInterceptor {
 		md, _ := metadata.FromIncomingContext(ctx)
 		t := callTrace(ctx, md)
 		resp, err := handler(withTrace(ctx, t), req)
-		p := &pending{typeID: id, kind: syseventspb.Kind_KIND_UNARY, req: req, md: md, start: start, dur: time.Since(start), err: err, trace: t}
+		p := &pending{typeID: id, kind: syseventspb.Kind_KIND_UNARY, req: req, md: md, start: start, dur: time.Since(start), err: err, trace: t, origin: r.cfg.Origin}
 		if err == nil {
 			p.resp = resp
 		}
@@ -196,7 +199,7 @@ func (r *Recorder) StreamServerInterceptor() grpc.StreamServerInterceptor {
 		err = handler(srv, ws)
 		r.enqueue(q, &pending{
 			typeID: id, kind: syseventspb.Kind_KIND_STREAM, md: md, start: start, dur: time.Since(start), err: err, trace: t,
-			in: ws.in.Load(), out: ws.out.Load(),
+			in: ws.in.Load(), out: ws.out.Load(), origin: r.cfg.Origin,
 		}, slot)
 		return err
 	}
