@@ -118,9 +118,9 @@ func WriteText(w io.Writer, series []*syseventspb.MetricSeries) error {
 			return labelString(f.series[i].GetAttributes(), "", "") < labelString(f.series[j].GetAttributes(), "", "")
 		})
 		if f.help != "" {
-			bw.WriteString("# HELP " + n + " " + escapeHelp(f.help) + "\n")
+			_, _ = bw.WriteString("# HELP " + n + " " + escapeHelp(f.help) + "\n")
 		}
-		bw.WriteString("# TYPE " + n + " " + f.typ + "\n")
+		_, _ = bw.WriteString("# TYPE " + n + " " + f.typ + "\n")
 		for _, s := range f.series {
 			writeSeries(bw, n, s)
 		}
@@ -142,9 +142,9 @@ func writeSeries(w *bufio.Writer, name string, s *syseventspb.MetricSeries) {
 	attrs := s.GetAttributes()
 	switch v := s.GetValue().(type) {
 	case *syseventspb.MetricSeries_IntValue:
-		w.WriteString(name + labelString(attrs, "", "") + " " + strconv.FormatInt(v.IntValue, 10) + "\n")
+		_, _ = w.WriteString(name + labelString(attrs, "", "") + " " + strconv.FormatInt(v.IntValue, 10) + "\n")
 	case *syseventspb.MetricSeries_DoubleValue:
-		w.WriteString(name + labelString(attrs, "", "") + " " + formatFloat(v.DoubleValue) + "\n")
+		_, _ = w.WriteString(name + labelString(attrs, "", "") + " " + formatFloat(v.DoubleValue) + "\n")
 	case *syseventspb.MetricSeries_Histogram:
 		h := v.Histogram
 		var cum uint64
@@ -154,10 +154,10 @@ func writeSeries(w *bufio.Writer, name string, s *syseventspb.MetricSeries) {
 			if i < len(h.GetBounds()) {
 				le = formatFloat(h.GetBounds()[i])
 			}
-			w.WriteString(name + "_bucket" + labelString(attrs, "le", le) + " " + strconv.FormatUint(cum, 10) + "\n")
+			_, _ = w.WriteString(name + "_bucket" + labelString(attrs, "le", le) + " " + strconv.FormatUint(cum, 10) + "\n")
 		}
-		w.WriteString(name + "_sum" + labelString(attrs, "", "") + " " + formatFloat(h.GetSum()) + "\n")
-		w.WriteString(name + "_count" + labelString(attrs, "", "") + " " + strconv.FormatUint(h.GetCount(), 10) + "\n")
+		_, _ = w.WriteString(name + "_sum" + labelString(attrs, "", "") + " " + formatFloat(h.GetSum()) + "\n")
+		_, _ = w.WriteString(name + "_count" + labelString(attrs, "", "") + " " + strconv.FormatUint(h.GetCount(), 10) + "\n")
 	}
 }
 

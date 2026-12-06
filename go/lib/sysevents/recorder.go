@@ -149,7 +149,7 @@ func (r *Recorder) Close(ctx context.Context) error {
 		if r.metricsStop != nil {
 			close(r.metricsStop)
 			<-r.metricsDone
-			r.recordMetrics(ctx)
+			r.recordMetrics(ctx, true)
 		}
 		r.mu.Lock()
 		r.closed.Store(true)
@@ -196,7 +196,7 @@ func (r *Recorder) metricsLoop() {
 	for {
 		select {
 		case <-t.C:
-			r.recordMetrics(nil)
+			r.recordMetrics(context.Background(), false)
 		case <-r.metricsStop:
 			return
 		}
@@ -207,9 +207,9 @@ func (r *Recorder) metricsLoop() {
 // cumulative snapshot. The overload rule does not apply — a snapshot is
 // never sampled away — but a full queue has no room for it: without wait
 // it is skipped (the next tick's snapshot carries the same totals, and
-// more); with wait it waits for room until wait ends. It reports whether
+// more); with wait it waits for room until ctx ends. It reports whether
 // the snapshot was queued.
-func (r *Recorder) recordMetrics(wait context.Context) bool {
+func (r *Recorder) recordMetrics(ctx context.Context, wait bool) bool {
 	if r == nil || len(r.queues) == 0 {
 		return false
 	}
@@ -220,12 +220,12 @@ func (r *Recorder) recordMetrics(wait context.Context) bool {
 		StartUnixNano: now.UnixNano(),
 		Metrics:       r.cfg.Metrics.Snapshot(),
 	}
-	return r.enqueueBuilt(r.queues[0], ev, wait)
+	return r.enqueueBuilt(ctx, r.queues[0], ev, wait)
 }
 
 // enqueueBuilt queues an event built already, outside the overload rule:
-// a free slot, else (with wait) a slot once one frees up before wait ends.
-func (r *Recorder) enqueueBuilt(q *queue, ev *syseventspb.SystemEvent, wait context.Context) bool {
+// a free slot, else (with wait) a slot once one frees up before ctx ends.
+func (r *Recorder) enqueueBuilt(ctx context.Context, q *queue, ev *syseventspb.SystemEvent, wait bool) bool {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	if r.closed.Load() {
@@ -234,12 +234,12 @@ func (r *Recorder) enqueueBuilt(q *queue, ev *syseventspb.SystemEvent, wait cont
 	select {
 	case q.slots <- struct{}{}:
 	default:
-		if wait == nil {
+		if !wait {
 			return false
 		}
 		select {
 		case q.slots <- struct{}{}:
-		case <-wait.Done():
+		case <-ctx.Done():
 			return false
 		}
 	}

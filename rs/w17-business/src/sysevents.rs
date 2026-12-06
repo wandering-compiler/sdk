@@ -774,6 +774,10 @@ impl Core {
             error: p.error,
             origin: p.origin.to_string(),
             edge: None,
+            // The Go recorder's metrics snapshots and outbound calls; this
+            // recorder records neither yet.
+            metrics: None,
+            outbound: None,
         }
     }
 
@@ -838,6 +842,8 @@ impl Core {
             instance: self.cfg.instance.clone(),
             events,
             dropped: self.take_dropped(),
+            environment: String::new(),
+            service_version: String::new(),
         };
         let mut backoff = self.cfg.retry_min;
         let mut failures = 0u64;

@@ -3,7 +3,6 @@ package observx
 import (
 	"context"
 	"net/http"
-	"sync"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus/promhttp"
@@ -44,7 +43,7 @@ func init() {
 	otelhook.HTTPHandler = func(next http.Handler, operation string) http.Handler {
 		return otelhttp.NewHandler(next, operation)
 	}
-	otelhook.MetricsHandler = func() http.Handler { return promhttp.Handler() }
+	otelhook.MetricsHandler = promhttp.Handler
 	metrics.Default.SetMirror(otelMirror{})
 	otelhook.SpanContext = func(ctx context.Context) (string, any, bool) {
 		sc := trace.SpanContextFromContext(ctx)
@@ -85,9 +84,6 @@ func emitRequestLog(r otelhook.RequestLog) {
 	}
 	requestlog.Logger().Emit(ctx, lr)
 }
-
-// tracers are the OTel tracers of the runtime's instrumentation scopes.
-var tracers sync.Map // scope → trace.Tracer
 
 // startSpan opens a span through the global tracer provider, under the
 // scope of the runtime package that asked (the in-process transport, an

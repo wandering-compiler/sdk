@@ -52,6 +52,9 @@ func TestOpenAndServe_Redis(t *testing.T) {
 	if err != nil || r == nil {
 		t.Fatalf("Open: %v %v", r, err)
 	}
+	if sysevents.Process() != r {
+		t.Fatal("Open did not make its Recorder the process's")
+	}
 	call := r.UnaryServerInterceptor()
 	for range calls {
 		if _, err := call(context.Background(), newReq("t", "p", "n", "k"), &grpc.UnaryServerInfo{FullMethod: createMethod}, func(context.Context, any) (any, error) {
@@ -62,6 +65,9 @@ func TestOpenAndServe_Redis(t *testing.T) {
 	}
 	if err := closeFn(context.Background()); err != nil {
 		t.Fatal(err)
+	}
+	if sysevents.Process() != nil {
+		t.Fatal("the closed Recorder is still the process's")
 	}
 	select {
 	case <-done:
