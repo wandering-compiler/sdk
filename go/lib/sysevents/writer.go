@@ -1,0 +1,176 @@
+package sysevents
+
+import (
+	"context"
+	"log"
+	"math"
+	"time"
+
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/encoding/protowire"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/wandering-compiler/sdk/go/lib/eventbus"
+	syseventspb "github.com/wandering-compiler/sdk/go/pb/w17/sysevents"
+)
+
+// writeTimeout bounds one Sink.Write attempt; a timed-out attempt is
+// retried like a failed one.
+const writeTimeout = 30 * time.Second
+
+// write is one queue's writer: it turns pending calls into events, closes
+// a batch at BatchBytes or BatchWait after its first event, and writes
+// it. It returns once Close closed the queue and the last batch is
+// written (or abandoned, when Close's ctx ended).
+func (r *Recorder) write(q *queue) {
+	defer r.wg.Done()
+	var (
+		batch  []*syseventspb.SystemEvent
+		size   int
+		timer  = time.NewTimer(time.Hour)
+		timerC <-chan time.Time
+	)
+	timer.Stop()
+	flush := func() {
+		timer.Stop()
+		timerC = nil
+		if len(batch) > 0 {
+			r.flush(batch)
+		}
+		batch, size = nil, 0
+	}
+	for {
+		select {
+		case p, ok := <-q.items:
+			if !ok {
+				flush()
+				return
+			}
+			q.release()
+			ev := r.event(p)
+			if len(batch) == 0 {
+				timer.Reset(r.cfg.BatchWait)
+				timerC = timer.C
+			}
+			batch = append(batch, ev)
+			n := proto.Size(ev)
+			size += protowire.SizeTag(3) + protowire.SizeBytes(n)
+			if size >= r.cfg.BatchBytes {
+				flush()
+			}
+		case <-timerC:
+			flush()
+		}
+	}
+}
+
+// event builds a call's SystemEvent: here, off the request path, each
+// message is marshalled once and the metadata filtered as an event
+// envelope's is.
+func (r *Recorder) event(p *pending) *syseventspb.SystemEvent {
+	ev := &syseventspb.SystemEvent{
+		TypeId:        p.typeID,
+		Kind:          p.kind,
+		StartUnixNano: p.start.UnixNano(),
+		DurationNanos: int64(p.dur),
+		Request:       marshal(p.req),
+		Response:      marshal(p.resp),
+		TraceId:       append([]byte(nil), p.trace.TraceID[:]...),
+		SpanId:        append([]byte(nil), p.trace.SpanID[:]...),
+		MessagesIn:    p.in,
+		MessagesOut:   p.out,
+	}
+	if !p.trace.IsRoot() {
+		ev.ParentSpanId = append([]byte(nil), p.trace.ParentSpanID[:]...)
+	}
+	if p.err != nil {
+		st := status.Convert(p.err)
+		ev.Code = uint32(st.Code())
+		ev.Error = st.Message()
+	}
+	if len(p.md) > 0 {
+		// The very filter an event envelope passes: the verified principal,
+		// scopes, labels, locale and trace keys; never a credential or a
+		// transport-internal key (eventbus.ReservedMetadataKey).
+		ev.Metadata = eventbus.MetadataFromContext(metadata.NewIncomingContext(context.Background(), p.md))
+	}
+	return ev
+}
+
+// marshal encodes a request or response; anything that is not a protobuf
+// message (or does not encode) is carried as no bytes.
+func marshal(m any) []byte {
+	pm, ok := m.(proto.Message)
+	if !ok || pm == nil {
+		return nil
+	}
+	b, err := proto.Marshal(pm)
+	if err != nil {
+		return nil
+	}
+	return b
+}
+
+// flush writes one batch, retrying with backoff while the sink fails —
+// the queue fills meanwhile and the overload rule applies. The drops since
+// the previous batch ride on it. Once Close's ctx ended, the batch is
+// abandoned and its events count as dropped.
+func (r *Recorder) flush(events []*syseventspb.SystemEvent) {
+	if r.abortCtx.Err() != nil {
+		r.lost(len(events))
+		return
+	}
+	batch := &syseventspb.SystemEvents{
+		Service:  r.cfg.Service,
+		Instance: r.cfg.Instance,
+		Events:   events,
+		Dropped:  r.takeDropped(),
+	}
+	backoff := r.cfg.RetryMin
+	for failures := 0; ; failures++ {
+		ctx, cancel := context.WithTimeout(r.abortCtx, writeTimeout)
+		err := r.cfg.Sink.Write(ctx, batch)
+		cancel()
+		if err == nil {
+			if failures > 0 {
+				log.Printf("sysevents: %s: the sink took the batch after %d failed writes", r.cfg.Service, failures)
+			}
+			r.batches.Add(1)
+			r.written.Add(uint64(len(events)))
+			r.in.add(r.in.batches, 1)
+			return
+		}
+		r.writeFailures.Add(1)
+		r.in.add(r.in.writeFailure, 1)
+		if failures == 0 {
+			log.Printf("sysevents: %s: writing a batch of %d events failed, retrying with backoff: %v", r.cfg.Service, len(events), err)
+		}
+		t := time.NewTimer(backoff)
+		select {
+		case <-t.C:
+		case <-r.abortCtx.Done():
+			t.Stop()
+			r.lost(len(events))
+			return
+		}
+		backoff = min(2*backoff, r.cfg.RetryMax)
+	}
+}
+
+// takeDropped is the drop count the next batch reports, reset to what
+// does not fit in it.
+func (r *Recorder) takeDropped() uint32 {
+	n := r.sinceBatch.Swap(0)
+	if n > math.MaxUint32 {
+		r.sinceBatch.Add(n - math.MaxUint32)
+		return math.MaxUint32
+	}
+	return uint32(n)
+}
+
+// lost counts events abandoned at Close: no batch follows to report them.
+func (r *Recorder) lost(n int) {
+	r.dropped.Add(uint64(n))
+	r.in.add(r.in.dropped, int64(n))
+}
