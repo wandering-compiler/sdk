@@ -1,4 +1,4 @@
-package aggwrite
+package batchwrite
 
 import (
 	"context"

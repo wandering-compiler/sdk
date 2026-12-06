@@ -643,13 +643,13 @@ message Method {
   // unparseable value is refused.
   string timeout = 7;
 
-  // aggregate — write this single-row INSERT in batches. Each call hands
+  // batched — write this single-row INSERT in batches. Each call hands
   // its row to an in-memory buffer of the storage service and waits;
   // background writers write the rows of concurrent callers as ONE
   // multi-row INSERT (the `[*]` splat's statement) and answer every
-  // caller after it. Many small writes become a few large ones — for a
-  // write path that is hot (telemetry, events, audit entries) where one
-  // statement per call is what limits the throughput.
+  // caller after it. Many calls become one write — for a write path
+  // that is hot (telemetry, events, audit entries) where one statement
+  // per call is what limits the throughput.
   //
   // Unset = the ordinary method, one statement per call. Needs a v0.3
   // codegen pin. The method must be one INSERT of one row into a table
@@ -659,13 +659,13 @@ message Method {
   // only values the caller supplied. A call made inside a caller's
   // transaction (`w17-tx-id`) is refused (FAILED_PRECONDITION) — the
   // batch commits with other callers' rows. See the DQL guide, "Many
-  // small writes — aggregate them".
-  Aggregate aggregate = 8;
+  // small writes — batch them".
+  Batched batched = 8;
 }
 
-// Aggregate — `(w17.db.method).aggregate`: how an aggregated INSERT
-// batches. Every field has a default, so `aggregate: {}` turns it on.
-message Aggregate {
+// Batched — `(w17.db.method).batched`: how a batched INSERT batches.
+// Every field has a default, so `batched: {}` turns it on.
+message Batched {
   // max_rows — a batch is written when it holds this many rows. 0 = 500.
   // Lowered at runtime so rows × bound values per row stays within one
   // statement's limit (32 766).
@@ -680,20 +680,21 @@ message Aggregate {
   // many database connections the method holds at most. 0 = 2.
   uint32 writers = 3;
 
-  // mode — when the caller is answered. UNSPECIFIED = SYNC.
-  Mode mode = 4;
+  // ack — when the caller is answered. UNSPECIFIED = AFTER_COMMIT.
+  Ack ack = 4;
 
-  // Mode — when an aggregated call answers.
-  enum Mode {
-    // MODE_UNSPECIFIED — SYNC.
-    MODE_UNSPECIFIED = 0;
-    // MODE_SYNC — after the statement holding the row returned: the
-    // answer is the row's own (written, or its own error).
-    MODE_SYNC = 1;
-    // MODE_ASYNC — at once, before the row is written, with a public
-    // "written" event after the commit. Reserved: codegen refuses it
-    // until it is built (the DQL guide says what it will do).
-    MODE_ASYNC = 2;
+  // Ack — when a batched call answers.
+  enum Ack {
+    // ACK_UNSPECIFIED — AFTER_COMMIT.
+    ACK_UNSPECIFIED = 0;
+    // ACK_AFTER_COMMIT — after the statement holding the row committed:
+    // the answer is the row's own (written, or its own error).
+    ACK_AFTER_COMMIT = 1;
+    // ACK_ON_ACCEPT — at once, when the row is accepted into the buffer,
+    // before it is written, with a public "written" event after the
+    // commit. Reserved: codegen refuses it until it is built (the DQL
+    // guide says what it will do).
+    ACK_ON_ACCEPT = 2;
   }
 }
 

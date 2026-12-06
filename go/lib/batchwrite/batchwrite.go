@@ -1,5 +1,5 @@
-// Package aggwrite is the runtime of an aggregated storage write —
-// `(w17.db.method).aggregate` on a single-row INSERT method.
+// Package batchwrite is the runtime of a batched storage write —
+// `(w17.db.method).batched` on a single-row INSERT method.
 //
 // The generated handler validates the request, checks the caller's scope,
 // builds the row's bind values exactly as the single-row method would, and
@@ -26,8 +26,8 @@
 // Its row may still be written — the id makes the retry safe.
 //
 // The package is called by generated code only; the w17 DQL guide's
-// "Many small writes — aggregate them" is its user documentation.
-package aggwrite
+// "Many small writes — batch them" is its user documentation.
+package batchwrite
 
 import (
 	"context"
@@ -59,17 +59,17 @@ const (
 // ErrClosed answers a row handed to a buffer that is shutting down. The
 // generated handler maps it to UNAVAILABLE: the request was not taken and
 // may be sent again (to this replica's successor).
-var ErrClosed = errors.New("aggwrite: the aggregated writer is shutting down")
+var ErrClosed = errors.New("batchwrite: the batched writer is shutting down")
 
 // ErrConflict reports a row whose id is already stored with different
 // values, when the flush could not obtain the database's own error for it.
 // [SQLInsert] reports the database's unique violation instead, so this is
 // what a custom [FlushFunc] returns.
-var ErrConflict = errors.New("aggwrite: a row with this id already exists with different values")
+var ErrConflict = errors.New("batchwrite: a row with this id already exists with different values")
 
 // ErrResult reports a [FlushFunc] that returned a per-row result of the
 // wrong length — a bug in the flush, never in the caller's row.
-var ErrResult = errors.New("aggwrite: the flush answered a different number of rows than it was given")
+var ErrResult = errors.New("batchwrite: the flush answered a different number of rows than it was given")
 
 // Row is one caller's row.
 type Row struct {
@@ -90,7 +90,7 @@ type Row struct {
 // statement error is that row's answer.
 type FlushFunc func(ctx context.Context, rows []Row) (perRow []error, err error)
 
-// Config configures one aggregated method.
+// Config configures one batched method.
 type Config struct {
 	// Method is the method's `<Service>.<Method>` — log lines and metrics.
 	Method string
@@ -127,7 +127,7 @@ func Splittable(err error) bool {
 }
 
 // InCallerTx reports whether the call carries a caller's transaction
-// (`w17-tx-id`). An aggregated write commits with the rows of other
+// (`w17-tx-id`). A batched write commits with the rows of other
 // callers, outside any one caller's transaction, so the generated handler
 // refuses such a call (FAILED_PRECONDITION) instead of writing outside the
 // transaction the caller believes it is in.
@@ -151,7 +151,7 @@ type pending struct {
 	done  chan error // buffered 1
 }
 
-// Buffer collects the rows of one aggregated method and writes them in
+// Buffer collects the rows of one batched method and writes them in
 // batches. Build it with [New]; stop it with [Buffer.Close].
 type Buffer struct {
 	cfg     Config
@@ -177,9 +177,9 @@ type Buffer struct {
 func New(cfg Config) *Buffer {
 	b := &Buffer{cfg: cfg, stop: make(chan struct{}), finished: make(chan struct{})}
 	if cfg.Flush == nil {
-		b.err = fmt.Errorf("aggwrite %s: no Flush", cfg.Method)
+		b.err = fmt.Errorf("batchwrite %s: no Flush", cfg.Method)
 	} else if cfg.TupleSize < 0 || cfg.MaxRows < 0 || cfg.Writers < 0 || cfg.MaxWait < 0 {
-		b.err = fmt.Errorf("aggwrite %s: negative setting", cfg.Method)
+		b.err = fmt.Errorf("batchwrite %s: negative setting", cfg.Method)
 	}
 	if b.err != nil {
 		return refused(b.err)
@@ -417,8 +417,8 @@ func (b *Buffer) flush(rows []Row) (perRow []error, err error) {
 	defer cancel()
 	defer func() {
 		if r := recover(); r != nil {
-			log.Printf("aggwrite %s: flush panicked: %v\n%s", b.cfg.Method, r, debug.Stack())
-			perRow, err = nil, fmt.Errorf("aggwrite %s: flush panicked: %v", b.cfg.Method, r)
+			log.Printf("batchwrite %s: flush panicked: %v\n%s", b.cfg.Method, r, debug.Stack())
+			perRow, err = nil, fmt.Errorf("batchwrite %s: flush panicked: %v", b.cfg.Method, r)
 		}
 	}()
 	b.stats.statements.Add(1)

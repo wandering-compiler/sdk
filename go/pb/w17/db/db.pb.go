@@ -839,59 +839,60 @@ func (DeletionRule) EnumDescriptor() ([]byte, []int) {
 	return file_w17_db_proto_rawDescGZIP(), []int{9}
 }
 
-// Mode — when an aggregated call answers.
-type Aggregate_Mode int32
+// Ack — when a batched call answers.
+type Batched_Ack int32
 
 const (
-	// MODE_UNSPECIFIED — SYNC.
-	Aggregate_MODE_UNSPECIFIED Aggregate_Mode = 0
-	// MODE_SYNC — after the statement holding the row returned: the
-	// answer is the row's own (written, or its own error).
-	Aggregate_MODE_SYNC Aggregate_Mode = 1
-	// MODE_ASYNC — at once, before the row is written, with a public
-	// "written" event after the commit. Reserved: codegen refuses it
-	// until it is built (the DQL guide says what it will do).
-	Aggregate_MODE_ASYNC Aggregate_Mode = 2
+	// ACK_UNSPECIFIED — AFTER_COMMIT.
+	Batched_ACK_UNSPECIFIED Batched_Ack = 0
+	// ACK_AFTER_COMMIT — after the statement holding the row committed:
+	// the answer is the row's own (written, or its own error).
+	Batched_ACK_AFTER_COMMIT Batched_Ack = 1
+	// ACK_ON_ACCEPT — at once, when the row is accepted into the buffer,
+	// before it is written, with a public "written" event after the
+	// commit. Reserved: codegen refuses it until it is built (the DQL
+	// guide says what it will do).
+	Batched_ACK_ON_ACCEPT Batched_Ack = 2
 )
 
-// Enum value maps for Aggregate_Mode.
+// Enum value maps for Batched_Ack.
 var (
-	Aggregate_Mode_name = map[int32]string{
-		0: "MODE_UNSPECIFIED",
-		1: "MODE_SYNC",
-		2: "MODE_ASYNC",
+	Batched_Ack_name = map[int32]string{
+		0: "ACK_UNSPECIFIED",
+		1: "ACK_AFTER_COMMIT",
+		2: "ACK_ON_ACCEPT",
 	}
-	Aggregate_Mode_value = map[string]int32{
-		"MODE_UNSPECIFIED": 0,
-		"MODE_SYNC":        1,
-		"MODE_ASYNC":       2,
+	Batched_Ack_value = map[string]int32{
+		"ACK_UNSPECIFIED":  0,
+		"ACK_AFTER_COMMIT": 1,
+		"ACK_ON_ACCEPT":    2,
 	}
 )
 
-func (x Aggregate_Mode) Enum() *Aggregate_Mode {
-	p := new(Aggregate_Mode)
+func (x Batched_Ack) Enum() *Batched_Ack {
+	p := new(Batched_Ack)
 	*p = x
 	return p
 }
 
-func (x Aggregate_Mode) String() string {
+func (x Batched_Ack) String() string {
 	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
 }
 
-func (Aggregate_Mode) Descriptor() protoreflect.EnumDescriptor {
+func (Batched_Ack) Descriptor() protoreflect.EnumDescriptor {
 	return file_w17_db_proto_enumTypes[10].Descriptor()
 }
 
-func (Aggregate_Mode) Type() protoreflect.EnumType {
+func (Batched_Ack) Type() protoreflect.EnumType {
 	return &file_w17_db_proto_enumTypes[10]
 }
 
-func (x Aggregate_Mode) Number() protoreflect.EnumNumber {
+func (x Batched_Ack) Number() protoreflect.EnumNumber {
 	return protoreflect.EnumNumber(x)
 }
 
-// Deprecated: Use Aggregate_Mode.Descriptor instead.
-func (Aggregate_Mode) EnumDescriptor() ([]byte, []int) {
+// Deprecated: Use Batched_Ack.Descriptor instead.
+func (Batched_Ack) EnumDescriptor() ([]byte, []int) {
 	return file_w17_db_proto_rawDescGZIP(), []int{5, 0}
 }
 
@@ -1398,13 +1399,13 @@ type Method struct {
 	// context untouched). Millisecond precision; a negative or
 	// unparseable value is refused.
 	Timeout string `protobuf:"bytes,7,opt,name=timeout,proto3" json:"timeout,omitempty"`
-	// aggregate — write this single-row INSERT in batches. Each call hands
+	// batched — write this single-row INSERT in batches. Each call hands
 	// its row to an in-memory buffer of the storage service and waits;
 	// background writers write the rows of concurrent callers as ONE
 	// multi-row INSERT (the `[*]` splat's statement) and answer every
-	// caller after it. Many small writes become a few large ones — for a
-	// write path that is hot (telemetry, events, audit entries) where one
-	// statement per call is what limits the throughput.
+	// caller after it. Many calls become one write — for a write path
+	// that is hot (telemetry, events, audit entries) where one statement
+	// per call is what limits the throughput.
 	//
 	// Unset = the ordinary method, one statement per call. Needs a v0.3
 	// codegen pin. The method must be one INSERT of one row into a table
@@ -1414,8 +1415,8 @@ type Method struct {
 	// only values the caller supplied. A call made inside a caller's
 	// transaction (`w17-tx-id`) is refused (FAILED_PRECONDITION) — the
 	// batch commits with other callers' rows. See the DQL guide, "Many
-	// small writes — aggregate them".
-	Aggregate     *Aggregate `protobuf:"bytes,8,opt,name=aggregate,proto3" json:"aggregate,omitempty"`
+	// small writes — batch them".
+	Batched       *Batched `protobuf:"bytes,8,opt,name=batched,proto3" json:"batched,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1499,16 +1500,16 @@ func (x *Method) GetTimeout() string {
 	return ""
 }
 
-func (x *Method) GetAggregate() *Aggregate {
+func (x *Method) GetBatched() *Batched {
 	if x != nil {
-		return x.Aggregate
+		return x.Batched
 	}
 	return nil
 }
 
-// Aggregate — `(w17.db.method).aggregate`: how an aggregated INSERT
-// batches. Every field has a default, so `aggregate: {}` turns it on.
-type Aggregate struct {
+// Batched — `(w17.db.method).batched`: how a batched INSERT batches.
+// Every field has a default, so `batched: {}` turns it on.
+type Batched struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// max_rows — a batch is written when it holds this many rows. 0 = 500.
 	// Lowered at runtime so rows × bound values per row stays within one
@@ -1521,26 +1522,26 @@ type Aggregate struct {
 	// writers — how many batches are written at the same time, i.e. how
 	// many database connections the method holds at most. 0 = 2.
 	Writers uint32 `protobuf:"varint,3,opt,name=writers,proto3" json:"writers,omitempty"`
-	// mode — when the caller is answered. UNSPECIFIED = SYNC.
-	Mode          Aggregate_Mode `protobuf:"varint,4,opt,name=mode,proto3,enum=w17.db.Aggregate_Mode" json:"mode,omitempty"`
+	// ack — when the caller is answered. UNSPECIFIED = AFTER_COMMIT.
+	Ack           Batched_Ack `protobuf:"varint,4,opt,name=ack,proto3,enum=w17.db.Batched_Ack" json:"ack,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *Aggregate) Reset() {
-	*x = Aggregate{}
+func (x *Batched) Reset() {
+	*x = Batched{}
 	mi := &file_w17_db_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *Aggregate) String() string {
+func (x *Batched) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*Aggregate) ProtoMessage() {}
+func (*Batched) ProtoMessage() {}
 
-func (x *Aggregate) ProtoReflect() protoreflect.Message {
+func (x *Batched) ProtoReflect() protoreflect.Message {
 	mi := &file_w17_db_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -1552,37 +1553,37 @@ func (x *Aggregate) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use Aggregate.ProtoReflect.Descriptor instead.
-func (*Aggregate) Descriptor() ([]byte, []int) {
+// Deprecated: Use Batched.ProtoReflect.Descriptor instead.
+func (*Batched) Descriptor() ([]byte, []int) {
 	return file_w17_db_proto_rawDescGZIP(), []int{5}
 }
 
-func (x *Aggregate) GetMaxRows() uint32 {
+func (x *Batched) GetMaxRows() uint32 {
 	if x != nil {
 		return x.MaxRows
 	}
 	return 0
 }
 
-func (x *Aggregate) GetMaxWait() string {
+func (x *Batched) GetMaxWait() string {
 	if x != nil {
 		return x.MaxWait
 	}
 	return ""
 }
 
-func (x *Aggregate) GetWriters() uint32 {
+func (x *Batched) GetWriters() uint32 {
 	if x != nil {
 		return x.Writers
 	}
 	return 0
 }
 
-func (x *Aggregate) GetMode() Aggregate_Mode {
+func (x *Batched) GetAck() Batched_Ack {
 	if x != nil {
-		return x.Mode
+		return x.Ack
 	}
-	return Aggregate_MODE_UNSPECIFIED
+	return Batched_ACK_UNSPECIFIED
 }
 
 // Materialize — override knobs for the bounded-materialization
@@ -3684,7 +3685,7 @@ const file_w17_db_proto_rawDesc = "" +
 	"\x05locks\x18\x01 \x03(\v2\x11.w17.db.LockEntryR\x05locks\"M\n" +
 	"\tLockEntry\x12\x1a\n" +
 	"\bresource\x18\x01 \x01(\tR\bresource\x12$\n" +
-	"\x04kind\x18\x02 \x01(\x0e2\x10.w17.db.LockKindR\x04kind\"\xca\x02\n" +
+	"\x04kind\x18\x02 \x01(\x0e2\x10.w17.db.LockKindR\x04kind\"\xc4\x02\n" +
 	"\x06Method\x12#\n" +
 	"\x03ops\x18\x01 \x03(\v2\x11.w17.db.OperationR\x03ops\x12%\n" +
 	"\x0eexecution_plan\x18\x02 \x03(\x05R\rexecutionPlan\x12\x1d\n" +
@@ -3693,18 +3694,17 @@ const file_w17_db_proto_rawDesc = "" +
 	"\ftx_isolation\x18\x04 \x01(\x0e2\x13.w17.db.TxIsolationR\vtxIsolation\x12\x1b\n" +
 	"\tkv_atomic\x18\x05 \x01(\bR\bkvAtomic\x125\n" +
 	"\vmaterialize\x18\x06 \x01(\v2\x13.w17.db.MaterializeR\vmaterialize\x12\x18\n" +
-	"\atimeout\x18\a \x01(\tR\atimeout\x12/\n" +
-	"\taggregate\x18\b \x01(\v2\x11.w17.db.AggregateR\taggregate\"\xc4\x01\n" +
-	"\tAggregate\x12\x19\n" +
+	"\atimeout\x18\a \x01(\tR\atimeout\x12)\n" +
+	"\abatched\x18\b \x01(\v2\x0f.w17.db.BatchedR\abatched\"\xc5\x01\n" +
+	"\aBatched\x12\x19\n" +
 	"\bmax_rows\x18\x01 \x01(\rR\amaxRows\x12\x19\n" +
 	"\bmax_wait\x18\x02 \x01(\tR\amaxWait\x12\x18\n" +
-	"\awriters\x18\x03 \x01(\rR\awriters\x12*\n" +
-	"\x04mode\x18\x04 \x01(\x0e2\x16.w17.db.Aggregate.ModeR\x04mode\";\n" +
-	"\x04Mode\x12\x14\n" +
-	"\x10MODE_UNSPECIFIED\x10\x00\x12\r\n" +
-	"\tMODE_SYNC\x10\x01\x12\x0e\n" +
-	"\n" +
-	"MODE_ASYNC\x10\x02\"\x9d\x02\n" +
+	"\awriters\x18\x03 \x01(\rR\awriters\x12%\n" +
+	"\x03ack\x18\x04 \x01(\x0e2\x13.w17.db.Batched.AckR\x03ack\"C\n" +
+	"\x03Ack\x12\x13\n" +
+	"\x0fACK_UNSPECIFIED\x10\x00\x12\x14\n" +
+	"\x10ACK_AFTER_COMMIT\x10\x01\x12\x11\n" +
+	"\rACK_ON_ACCEPT\x10\x02\"\x9d\x02\n" +
 	"\vMaterialize\x12\x1d\n" +
 	"\n" +
 	"batch_size\x18\x01 \x01(\rR\tbatchSize\x122\n" +
@@ -3939,14 +3939,14 @@ var file_w17_db_proto_goTypes = []any{
 	(NullsOrder)(0),                       // 7: w17.db.NullsOrder
 	(DbType)(0),                           // 8: w17.db.DbType
 	(DeletionRule)(0),                     // 9: w17.db.DeletionRule
-	(Aggregate_Mode)(0),                   // 10: w17.db.Aggregate.Mode
+	(Batched_Ack)(0),                      // 10: w17.db.Batched.Ack
 	(Materialize_Strategy)(0),             // 11: w17.db.Materialize.Strategy
 	(*Scope)(nil),                         // 12: w17.db.Scope
 	(*ScopeEntry)(nil),                    // 13: w17.db.ScopeEntry
 	(*Lock)(nil),                          // 14: w17.db.Lock
 	(*LockEntry)(nil),                     // 15: w17.db.LockEntry
 	(*Method)(nil),                        // 16: w17.db.Method
-	(*Aggregate)(nil),                     // 17: w17.db.Aggregate
+	(*Batched)(nil),                       // 17: w17.db.Batched
 	(*Materialize)(nil),                   // 18: w17.db.Materialize
 	(*Operation)(nil),                     // 19: w17.db.Operation
 	(*OnPresent)(nil),                     // 20: w17.db.OnPresent
@@ -3975,8 +3975,8 @@ var file_w17_db_proto_depIdxs = []int32{
 	19, // 4: w17.db.Method.ops:type_name -> w17.db.Operation
 	2,  // 5: w17.db.Method.tx_isolation:type_name -> w17.db.TxIsolation
 	18, // 6: w17.db.Method.materialize:type_name -> w17.db.Materialize
-	17, // 7: w17.db.Method.aggregate:type_name -> w17.db.Aggregate
-	10, // 8: w17.db.Aggregate.mode:type_name -> w17.db.Aggregate.Mode
+	17, // 7: w17.db.Method.batched:type_name -> w17.db.Batched
+	10, // 8: w17.db.Batched.ack:type_name -> w17.db.Batched.Ack
 	11, // 9: w17.db.Materialize.force:type_name -> w17.db.Materialize.Strategy
 	21, // 10: w17.db.Operation.on_empty:type_name -> w17.db.OnEmpty
 	20, // 11: w17.db.Operation.on_present:type_name -> w17.db.OnPresent

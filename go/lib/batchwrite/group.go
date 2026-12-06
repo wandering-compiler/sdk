@@ -1,4 +1,4 @@
-package aggwrite
+package batchwrite
 
 import (
 	"context"
@@ -7,7 +7,7 @@ import (
 )
 
 // Group holds the buffers of one generated storage server — one per
-// aggregated method, started on the method's first call. Its zero value is
+// batched method, started on the method's first call. Its zero value is
 // ready to use, so the server struct carries it without a constructor
 // argument.
 type Group struct {

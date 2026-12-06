@@ -1,4 +1,4 @@
-package aggwrite
+package batchwrite
 
 import (
 	"context"
@@ -12,10 +12,10 @@ import (
 // instruments are the OpenTelemetry metrics of one buffer, on the global
 // meter provider (observx installs it; without one they cost nothing):
 //
-//	w17.aggwrite.rows        rows answered, by outcome (written / failed)
-//	w17.aggwrite.batch.size  rows per batch written
-//	w17.aggwrite.wait        a caller's wait, hand-in to answer (seconds)
-//	w17.aggwrite.splits      failed statements written again in halves
+//	w17.batchwrite.rows        rows answered, by outcome (written / failed)
+//	w17.batchwrite.batch.size  rows per batch written
+//	w17.batchwrite.wait        a caller's wait, hand-in to answer (seconds)
+//	w17.batchwrite.splits      failed statements written again in halves
 //
 // every one carrying `method` = `<Service>.<Method>`.
 type instruments struct {
@@ -28,7 +28,7 @@ type instruments struct {
 }
 
 func newInstruments(method string) *instruments {
-	m := otel.Meter("github.com/wandering-compiler/sdk/go/lib/aggwrite")
+	m := otel.Meter("github.com/wandering-compiler/sdk/go/lib/batchwrite")
 	in := &instruments{
 		method: metric.WithAttributes(attribute.String("method", method)),
 		ok:     metric.WithAttributes(attribute.String("method", method), attribute.String("outcome", "written")),
@@ -36,10 +36,10 @@ func newInstruments(method string) *instruments {
 	}
 	// An instrument the provider refuses is a no-op one: metrics never stop
 	// a write.
-	in.rows, _ = m.Int64Counter("w17.aggwrite.rows", metric.WithDescription("Rows of aggregated writes answered, by outcome."))
-	in.size, _ = m.Int64Histogram("w17.aggwrite.batch.size", metric.WithDescription("Rows per aggregated batch written."))
-	in.waitH, _ = m.Float64Histogram("w17.aggwrite.wait", metric.WithUnit("s"), metric.WithDescription("A caller's wait from hand-in to answer."))
-	in.splits, _ = m.Int64Counter("w17.aggwrite.splits", metric.WithDescription("Failed batch statements written again in halves."))
+	in.rows, _ = m.Int64Counter("w17.batchwrite.rows", metric.WithDescription("Rows of batched writes answered, by outcome."))
+	in.size, _ = m.Int64Histogram("w17.batchwrite.batch.size", metric.WithDescription("Rows per batch written."))
+	in.waitH, _ = m.Float64Histogram("w17.batchwrite.wait", metric.WithUnit("s"), metric.WithDescription("A caller's wait from hand-in to answer."))
+	in.splits, _ = m.Int64Counter("w17.batchwrite.splits", metric.WithDescription("Failed batch statements written again in halves."))
 	return in
 }
 

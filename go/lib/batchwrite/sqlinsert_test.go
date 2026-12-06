@@ -1,4 +1,4 @@
-package aggwrite
+package batchwrite
 
 import (
 	"context"
@@ -62,7 +62,7 @@ func pgCase(t *testing.T) (dialectCase, bool) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	table := fmt.Sprintf("aggwrite_%d", time.Now().UnixNano())
+	table := fmt.Sprintf("batchwrite_%d", time.Now().UnixNano())
 	if _, err := db.Exec(`CREATE TABLE "` + table + `" ("id" uuid PRIMARY KEY, "sensor" text NOT NULL, "value" bigint NOT NULL CHECK ("value" >= 0))`); err != nil {
 		t.Fatal(err)
 	}

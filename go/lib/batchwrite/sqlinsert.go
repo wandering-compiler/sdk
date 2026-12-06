@@ -1,4 +1,4 @@
-package aggwrite
+package batchwrite
 
 import (
 	"context"
@@ -115,4 +115,4 @@ func (s SQLInsert) conflict(ctx context.Context, r Row) error {
 func normKey(k string) string { return strings.ToLower(strings.TrimSpace(k)) }
 
 // String names the statement in a log line.
-func (s SQLInsert) String() string { return fmt.Sprintf("aggwrite.SQLInsert(%s)", s.Insert) }
+func (s SQLInsert) String() string { return fmt.Sprintf("batchwrite.SQLInsert(%s)", s.Insert) }
