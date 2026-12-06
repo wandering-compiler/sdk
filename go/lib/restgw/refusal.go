@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/go-chi/chi/v5"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -236,4 +237,41 @@ func WriteUnauthorizedCtx(ctx context.Context, w http.ResponseWriter, scheme str
 		operator = "no auth method handles credential scheme " + scheme
 	}
 	WriteRefusal(ctx, w, codes.Unauthenticated, operator)
+}
+
+// NotFound answers a path no route serves with the error envelope every
+// other refusal uses: 404, NOT_FOUND and the code's sentence in the
+// caller's language. A router's own default is a plain-text body that a
+// client parsing every error as the envelope cannot read.
+func NotFound() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		writeRefusalStatus(r.Context(), w, http.StatusNotFound, codes.NotFound, "")
+	}
+}
+
+// MethodNotAllowed answers a route that does not serve the request's method
+// with the error envelope: 405 and UNIMPLEMENTED, with the Allow header
+// naming the methods the route does serve (a chi router hands a custom
+// handler none, so it is read back from the routes).
+func MethodNotAllowed() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if rctx := chi.RouteContext(r.Context()); rctx != nil && rctx.Routes != nil {
+			path := r.URL.RawPath
+			if path == "" {
+				path = r.URL.Path
+			}
+			for _, m := range allowCandidates {
+				if rctx.Routes.Match(chi.NewRouteContext(), m, path) {
+					w.Header().Add("Allow", m)
+				}
+			}
+		}
+		writeRefusalStatus(r.Context(), w, http.StatusMethodNotAllowed, codes.Unimplemented, "")
+	}
+}
+
+// allowCandidates are the methods MethodNotAllowed probes the routes with.
+var allowCandidates = []string{
+	http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut,
+	http.MethodPatch, http.MethodDelete, http.MethodOptions,
 }
