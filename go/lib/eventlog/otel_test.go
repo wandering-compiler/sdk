@@ -9,7 +9,7 @@ import (
 	sdklog "go.opentelemetry.io/otel/sdk/log"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 
-	"github.com/wandering-compiler/sdk/go/core/observx"
+	"github.com/wandering-compiler/sdk/go/core/observx/requestlog"
 	w17pb "github.com/wandering-compiler/sdk/go/pb/w17"
 )
 
@@ -35,8 +35,8 @@ func (e *collectingExporter) ForceFlush(context.Context) error { return nil }
 func TestTelemetrySink_EmitsTheRecordJoinedToItsSpan(t *testing.T) {
 	exp := &collectingExporter{}
 	lp := sdklog.NewLoggerProvider(sdklog.WithProcessor(sdklog.NewSimpleProcessor(exp)))
-	observx.UseRequestLogger(lp)
-	t.Cleanup(func() { observx.UseRequestLogger(nil); _ = lp.Shutdown(context.Background()) })
+	requestlog.Use(lp)
+	t.Cleanup(func() { requestlog.Use(nil); _ = lp.Shutdown(context.Background()) })
 
 	tp := sdktrace.NewTracerProvider()
 	ctx, span := tp.Tracer("t").Start(context.Background(), "request")
@@ -69,7 +69,7 @@ func TestTelemetrySink_EmitsTheRecordJoinedToItsSpan(t *testing.T) {
 
 // Without a sink, nothing is rendered: the record does not even ask.
 func TestTelemetrySink_OffWithoutASink(t *testing.T) {
-	observx.UseRequestLogger(nil)
+	requestlog.Use(nil)
 	r, _ := newTestRecorder(t, map[w17pb.RequestApi]Purposes{w17pb.RequestApi_REQUEST_API_REST: {Audit: true}})
 	rec := r.Surface(w17pb.RequestApi_REQUEST_API_REST).Start(testMethod)
 	rec.Finish(context.Background(), 200)

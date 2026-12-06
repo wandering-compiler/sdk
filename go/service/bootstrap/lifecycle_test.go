@@ -16,7 +16,7 @@ import (
 
 	"go.opentelemetry.io/otel"
 
-	"github.com/wandering-compiler/sdk/go/core/observx"
+	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
 	"github.com/wandering-compiler/sdk/go/service/bootstrap"
 )
 
@@ -45,8 +45,8 @@ func TestRun_CleanEarlyReturnCancelsSiblings(t *testing.T) {
 // they have finished — also when a component failed at boot. A supervisor
 // with a different Config is refused while it is held, so it probes both.
 func TestRun_ObservabilityReleasedAfterComponentsFinish(t *testing.T) {
-	obs := observx.Config{ServiceName: "bootstrap-flush-order"}
-	other := observx.Config{ServiceName: "bootstrap-flush-other"}
+	obs := obscore.Config{ServiceName: "bootstrap-flush-order"}
+	other := obscore.Config{ServiceName: "bootstrap-flush-other"}
 	noop := bootstrap.Func(func(context.Context) error { return nil })
 
 	var duringDrain error
@@ -152,7 +152,7 @@ func TestRun_ObservabilityFlushIsBoundedAtFiveSeconds(t *testing.T) {
 		}
 	}()
 
-	obs := observx.Config{ServiceName: "bootstrap-flush-bound", OTelEndpoint: l.Addr().String(), OTelTLS: "off"}
+	obs := obscore.Config{ServiceName: "bootstrap-flush-bound", OTelEndpoint: l.Addr().String(), OTelTLS: "off"}
 	traced := bootstrap.Func(func(ctx context.Context) error {
 		_, span := otel.Tracer("bootstrap-test").Start(ctx, "pending-at-shutdown")
 		span.End()

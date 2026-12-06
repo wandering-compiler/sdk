@@ -1,25 +1,23 @@
-// HTTP-side OpenTelemetry + Prometheus surface for generated
-// REST gateways.
-// OTel boot itself (TracerProvider + MeterProvider + W3C
-// propagator) lives in `lib/observx` — this file only carries
-// the HTTP-specific bits:
+// HTTP-side observability surface for generated REST gateways. It links
+// no OpenTelemetry: code generated for w17 0.3 records each request as a
+// system event (sysevents.Recorder.HTTPMiddleware) and serves its
+// in-process metrics (lib/metrics) on /metrics; code generated for w17 0.2
+// and older imports package observx, whose init installs the OTel
+// instrumentation these functions then apply (internal/otelhook):
 //
-//   - **ObservabilityMiddleware**: combines otelhttp wrap +
-//     RequestID generation/echo + request_id-as-span-attribute
-//     One wrap, one ctx mutation, span
-//     attribute set in the same hop — generated gateway uses
-//     this instead of two separate middlewares.
-//   - **OTelMiddleware**: standalone otelhttp wrap. Kept for
-//     non-gateway callers (custom HTTP servers that want OTel
-//     but not the request-ID convention).
-//   - **MetricsHandler / MountMetricsListener**: exposes the
-//     Prometheus collectors observx populated when
-//     `EnableMetrics: true` was passed to MustInit.
+//   - **ObservabilityMiddleware**: RequestID generation/echo, plus — with
+//     observx linked — the otelhttp wrap and the request_id span
+//     attribute. One wrap, one ctx mutation.
+//   - **OTelMiddleware**: the standalone otelhttp wrap (observx linked),
+//     else a pass-through.
+//   - **MetricsHandler / MountMetricsListener**: the Prometheus text
+//     exposition of the process's metrics — the OTel Prometheus exporter's
+//     registry with observx linked, else lib/metrics' registry.
 //
 // ENV surface (gateway main.go):
 //
-//	W17_OTEL_ENDPOINT=...             — observx wires OTLP/gRPC exporter
-//	W17_SENTRY_DSN=...                — observx wires Sentry
+//	W17_OTEL_ENDPOINT=...             — observx wires OTLP/gRPC exporter (0.2)
+//	W17_SENTRY_DSN=...                — Sentry
 //	<PREFIX>_METRICS_PORT=9090        — restgw exposes /metrics on
 //	                                    a separate listener (kept off
 //	                                    the public mux to keep
@@ -34,22 +32,16 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/prometheus/client_golang/prometheus/promhttp"
-	// otelgrpc is referenced from the generated gateway
-	// `main.go` template (gRPC backend client tracing
-	// hookup); blank-importing it here pins the dep as a
-	// direct require so `go mod tidy` doesn't drop it from
-	// the compiler's go.mod. The version flows through DepVersions
-	// into each emitted gateway bundle's go.mod (per
-	// `feedback_verify_tool_versions` — no hardcoded values).
-	_ "go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
-	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/trace"
+
+	"github.com/wandering-compiler/sdk/go/internal/otelhook"
+	"github.com/wandering-compiler/sdk/go/lib/metrics"
 )
 
-// ObservabilityMiddleware combines OTel HTTP instrumentation +
-// request-ID handling into a single wrap. Sequence per request:
+// ObservabilityMiddleware combines request-ID handling with the OTel HTTP
+// instrumentation, when package observx installed it (code generated for
+// w17 0.2 and older); without it, it is [RequestIDMiddleware] with the
+// URL-credential redaction the gateway's other middlewares rely on.
+// Sequence per request with OTel:
 //
 //  1. otelhttp.NewHandler wraps the chain — span starts on
 //     entry; otelhttp emits standard `http.server.*` attrs +
@@ -78,6 +70,13 @@ import (
 // is removed so header propagation cannot carry it to the backend
 // (see [dropMalformedRequestID]).
 func ObservabilityMiddleware(next http.Handler, serviceName string, requestIDCfg RequestIDConfig) http.Handler {
+	wrap := otelhook.HTTPHandler
+	if wrap == nil {
+		plain := RequestIDMiddleware(requestIDCfg, next)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			plain.ServeHTTP(w, withCredentialRedactor(r))
+		})
+	}
 	header := requestIDCfg.Header
 	if header == "" {
 		header = DefaultRequestIDHeader
@@ -97,15 +96,15 @@ func ObservabilityMiddleware(next http.Handler, serviceName string, requestIDCfg
 			}
 			w.Header().Set(header, id)
 			r = withRequestID(r, header, id)
-			if span := trace.SpanFromContext(r.Context()); span.IsRecording() {
-				span.SetAttributes(attribute.String("request_id", id))
+			if set := otelhook.SetSpanAttributes; set != nil {
+				set(r.Context(), otelhook.KV{Key: "request_id", Value: id})
 			}
 		} else {
 			r = dropMalformedRequestID(r, header)
 		}
 		next.ServeHTTP(w, r)
 	})
-	traced := otelhttp.NewHandler(inner, serviceName)
+	traced := wrap(inner, serviceName)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		traced.ServeHTTP(w, withCredentialRedactor(r))
 	})
@@ -118,33 +117,35 @@ func ObservabilityMiddleware(next http.Handler, serviceName string, requestIDCfg
 // it via r.Pattern); manual override possible via
 // WithSpanNameFormatter on the otelhttp.NewHandler call.
 //
-// Always wrap — when observx didn't wire an OTel exporter
-// the global TracerProvider is the SDK noop, so the wrap is
-// a near-zero-cost pass-through. Operators flip OTel on/off
-// via `W17_OTEL_ENDPOINT` (empty = noop) without touching
-// the gateway code.
+// Without package observx linked it returns next unchanged.
 //
 // Generated gateways prefer [ObservabilityMiddleware] which
 // also folds in request-ID handling; this standalone form
 // stays for non-gateway callers (custom HTTP servers that
 // want OTel without the request-ID convention).
 func OTelMiddleware(next http.Handler, serviceName string) http.Handler {
-	return otelhttp.NewHandler(next, serviceName)
+	if wrap := otelhook.HTTPHandler; wrap != nil {
+		return wrap(next, serviceName)
+	}
+	return next
 }
 
-// MetricsHandler exposes the Prometheus collector observx
-// registered (when MustInit ran with `EnableMetrics: true`).
-// main.go mounts this on a separate listener port
-// (<PREFIX>_METRICS_PORT) so the metrics endpoint doesn't
-// show up on the public mux.
+// MetricsHandler exposes the process's metrics in the Prometheus text
+// format. main.go mounts this on a separate listener port
+// (<PREFIX>_METRICS_PORT) so the metrics endpoint doesn't show up on the
+// public mux.
 //
-// When observx didn't enable metrics the handler returns
-// whatever the global default Prometheus registry has
-// (typically the Go runtime collectors only) — still a
-// valid response, just without the per-request HTTP
-// histograms.
+// With package observx linked (w17 0.2 and older) it is the Prometheus
+// collector observx registered (when MustInit ran with `EnableMetrics:
+// true`; otherwise the default registry's Go runtime collectors), which
+// also carries the in-process metrics observx mirrors onto the OTel
+// meter. Without it, it is the in-process registry itself
+// (metrics.Handler): no Prometheus client library is linked.
 func MetricsHandler() http.Handler {
-	return promhttp.Handler()
+	if h := otelhook.MetricsHandler; h != nil {
+		return h()
+	}
+	return metrics.Handler()
 }
 
 // MountMetricsListener serves the Prometheus exporter on

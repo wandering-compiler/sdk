@@ -11,7 +11,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	grpcerrgen "github.com/wandering-compiler/sdk/go/core/grpcerr/gen"
-	"github.com/wandering-compiler/sdk/go/core/observx"
+	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
 )
 
 // recoveryUnaryInterceptor is the process-wide gRPC panic net. It is
@@ -30,19 +30,19 @@ import (
 // "not noise" per quality.md §Sentry.
 //
 // Being outermost, it is also where the request gets its own error-tracker
-// scope ([observx.WithRequestScope]), so breadcrumbs recorded while serving
+// scope ([obscore.WithRequestScope]), so breadcrumbs recorded while serving
 // it stay with it, and where the request is recorded for an error report to
-// carry ([observx.WithRequest]).
+// carry ([obscore.WithRequest]).
 func recoveryUnaryInterceptor(
 	ctx context.Context,
 	req any,
 	info *grpc.UnaryServerInfo,
 	handler grpc.UnaryHandler,
 ) (resp any, err error) {
-	ctx = observx.WithRequestScope(ctx)
+	ctx = obscore.WithRequestScope(ctx)
 	defer func() {
 		if r := recover(); r != nil {
-			observx.ReportError(ctx, fmt.Errorf("PANIC %s: %v\n%s", info.FullMethod, r, debug.Stack()))
+			obscore.ReportError(ctx, fmt.Errorf("PANIC %s: %v\n%s", info.FullMethod, r, debug.Stack()))
 			err = status.Errorf(codes.Internal, "%s: internal error", info.FullMethod)
 		}
 	}()
@@ -52,7 +52,7 @@ func recoveryUnaryInterceptor(
 	// The request, for an error reported while serving it to carry
 	// (redacted, and only then encoded).
 	if m, ok := req.(proto.Message); ok {
-		ctx = observx.WithRequest(ctx, info.FullMethod, m)
+		ctx = obscore.WithRequest(ctx, info.FullMethod, m)
 	}
 	resp, err = handler(ctx, req)
 	// An UNAVAILABLE the handler (or an interceptor) returned is its
@@ -73,12 +73,12 @@ func recoveryStreamInterceptor(
 	info *grpc.StreamServerInfo,
 	handler grpc.StreamHandler,
 ) (err error) {
-	if ctx := observx.WithRequestScope(ss.Context()); ctx != ss.Context() {
+	if ctx := obscore.WithRequestScope(ss.Context()); ctx != ss.Context() {
 		ss = scopedStream{ServerStream: ss, ctx: ctx}
 	}
 	defer func() {
 		if r := recover(); r != nil {
-			observx.ReportError(ss.Context(), fmt.Errorf("PANIC %s: %v\n%s", info.FullMethod, r, debug.Stack()))
+			obscore.ReportError(ss.Context(), fmt.Errorf("PANIC %s: %v\n%s", info.FullMethod, r, debug.Stack()))
 			err = status.Errorf(codes.Internal, "%s: internal error", info.FullMethod)
 		}
 	}()

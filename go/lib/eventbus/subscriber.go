@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/wandering-compiler/sdk/go/core/observx"
+	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
 )
 
 // Shutdown gates, shared by both broker adapters. Teardown is
@@ -147,7 +147,7 @@ func recoverHandler(h HandlerFunc) HandlerFunc {
 	return func(ctx context.Context, topic string, envelope []byte) (err error) {
 		defer func() {
 			if r := recover(); r != nil {
-				observx.ReportError(ctx, fmt.Errorf("PANIC event handler %q: %v\n%s", topic, r, debug.Stack()))
+				obscore.ReportError(ctx, fmt.Errorf("PANIC event handler %q: %v\n%s", topic, r, debug.Stack()))
 				err = fmt.Errorf("event handler panic on %q: %v", topic, r)
 			}
 		}()
@@ -164,7 +164,7 @@ func recoverHandler(h HandlerFunc) HandlerFunc {
 // statement of the per-iteration work: `defer recoverLoopTick(ctx, label)`.
 func recoverLoopTick(ctx context.Context, label string) {
 	if r := recover(); r != nil {
-		observx.ReportError(ctx, fmt.Errorf("PANIC %s: %v\n%s", label, r, debug.Stack()))
+		obscore.ReportError(ctx, fmt.Errorf("PANIC %s: %v\n%s", label, r, debug.Stack()))
 	}
 }
 

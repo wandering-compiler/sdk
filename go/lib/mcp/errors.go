@@ -9,7 +9,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/wandering-compiler/sdk/go/core/observx"
+	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 	w17pb "github.com/wandering-compiler/sdk/go/pb/w17"
 )
@@ -72,13 +72,13 @@ func refusal(ctx context.Context, c codes.Code, operator error) error {
 // request and goes to the non-exception channel.
 func report(ctx context.Context, c codes.Code, err error) {
 	if restgw.IsServerFault(c) {
-		if observx.AlreadyReported(err) {
+		if obscore.AlreadyReported(err) {
 			return // reported by the tier that failed, with its cause
 		}
-		observx.ReportError(ctx, err)
+		obscore.ReportError(ctx, err)
 		return
 	}
-	observx.ReportRefusal(ctx, err)
+	obscore.ReportRefusal(ctx, err)
 }
 
 // toolErrorResult is how a failed tool call reaches the client: a tool

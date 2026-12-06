@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/wandering-compiler/sdk/go/core/observx"
+	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
 )
 
 // Memory is the single-instance in-memory implementation of
@@ -476,7 +476,7 @@ func (m *Memory) watchTimeout(ctx context.Context, txID string) {
 	// against a future driver/wrapper whose Rollback could panic.
 	defer func() {
 		if r := recover(); r != nil {
-			observx.ReportError(ctx, fmt.Errorf("PANIC txregistry watchTimeout %s: %v\n%s", txID, r, debug.Stack()))
+			obscore.ReportError(ctx, fmt.Errorf("PANIC txregistry watchTimeout %s: %v\n%s", txID, r, debug.Stack()))
 		}
 	}()
 	<-ctx.Done()
@@ -586,7 +586,7 @@ func runAfterCommit(ctx context.Context, txID string, hooks []func()) {
 		defer close(done)
 		for i, fn := range hooks {
 			if p := runHook(fn); p != nil {
-				observx.ReportError(reportCtx, fmt.Errorf(
+				obscore.ReportError(reportCtx, fmt.Errorf(
 					"txregistry: after-commit work #%d of committed transaction %s panicked: %v\n%s",
 					i+1, txID, p.value, p.stack))
 			}
@@ -730,7 +730,7 @@ func (m *Memory) rollbackDrained(ctx context.Context, txID string, entry txEntry
 		defer entry.cancel()
 	}
 	if err := entry.tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
-		observx.ReportError(context.WithoutCancel(ctx), fmt.Errorf(
+		obscore.ReportError(context.WithoutCancel(ctx), fmt.Errorf(
 			"txregistry: rollback of doomed transaction %s: %w", txID, err))
 	}
 }

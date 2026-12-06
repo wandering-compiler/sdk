@@ -69,6 +69,9 @@ func (r *Recorder) write(q *queue) {
 // message is marshalled once and the metadata filtered as an event
 // envelope's is.
 func (r *Recorder) event(p *pending) *syseventspb.SystemEvent {
+	if p.ev != nil {
+		return p.ev
+	}
 	ev := &syseventspb.SystemEvent{
 		TypeId:        p.typeID,
 		Kind:          p.kind,
@@ -133,6 +136,9 @@ func (r *Recorder) flush(events []*syseventspb.SystemEvent) {
 		Instance: r.cfg.Instance,
 		Events:   events,
 		Dropped:  r.takeDropped(),
+
+		Environment:    r.cfg.Environment,
+		ServiceVersion: r.cfg.ServiceVersion,
 	}
 	backoff := r.cfg.RetryMin
 	for failures := 0; ; failures++ {

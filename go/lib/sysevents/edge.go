@@ -266,7 +266,7 @@ func (r *Recorder) StartEdge(ctx context.Context, s EdgeStart) (context.Context,
 	if err != nil {
 		return ctx, func() {}, err
 	}
-	t := callTrace(ctx, md)
+	t := callTrace(md)
 	c := &Call{}
 	e := &edgeCall{ip: s.ClientIP, userAgent: s.UserAgent, referrer: s.Referrer, requestID: s.RequestID, purposes: s.Purposes}
 	var once atomic.Bool

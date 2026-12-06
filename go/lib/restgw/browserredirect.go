@@ -8,7 +8,7 @@ import (
 
 	"google.golang.org/grpc/codes"
 
-	"github.com/wandering-compiler/sdk/go/core/observx"
+	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
 )
 
 // WriteBrowserRedirect answers a request the BROWSER is walking with a
@@ -69,7 +69,7 @@ func writeBrowserRedirect(w http.ResponseWriter, r *http.Request, target, fallba
 		// The reason is about this gateway and its handler, so it is the
 		// operator's; the browser's user gets the code's catalog sentence.
 		ctx := r.Context()
-		observx.ReportError(ctx, fmt.Errorf(
+		obscore.ReportError(ctx, fmt.Errorf(
 			"restgw: the handler returned a redirect target this gateway will not send a browser to: %q", dest))
 		WriteError(w, http.StatusBadGateway, GRPCCodeName(codes.Internal), ClientSentence(ctx, codes.Internal))
 		return

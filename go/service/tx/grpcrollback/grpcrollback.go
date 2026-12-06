@@ -61,7 +61,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
-	"github.com/wandering-compiler/sdk/go/core/observx"
+	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
 	"github.com/wandering-compiler/sdk/go/service/tx/txregistry"
 )
 
@@ -210,11 +210,11 @@ func Interceptor(roller TxRoller) grpc.UnaryServerInterceptor {
 		switch {
 		case rerr == nil, errors.Is(rerr, txregistry.ErrUnknownTxID):
 		case errors.Is(rerr, txregistry.ErrTxDoomed):
-			observx.ReportError(rctx, fmt.Errorf(
+			obscore.ReportError(rctx, fmt.Errorf(
 				"grpcrollback: %s failed inside transaction %s; the transaction is doomed and will roll back when the call still holding it finishes: %w",
 				info.FullMethod, txID, rerr))
 		default:
-			observx.ReportError(rctx, fmt.Errorf(
+			obscore.ReportError(rctx, fmt.Errorf(
 				"grpcrollback: %s failed inside transaction %s and the automatic rollback failed: %w",
 				info.FullMethod, txID, rerr))
 		}

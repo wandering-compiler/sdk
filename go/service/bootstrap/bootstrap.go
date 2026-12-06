@@ -3,8 +3,13 @@
 // transport(s). It owns the cross-cutting lifecycle every binary
 // otherwise re-rolls by hand:
 //
-//   - observability: a single [observx.MustInit] for the whole
-//     process (+ a bounded flush on the way down);
+//   - observability: a single [obscore.Acquire] for the whole
+//     process (+ a bounded flush on the way down). The supervisor links
+//     no OpenTelemetry: code generated for w17 0.3 records its calls as
+//     system events. Code generated for w17 0.2 and older imports
+//     package observx (its Config is obscore's), whose init installs the
+//     OTel providers this init then starts — the same traces and metrics
+//     as before;
 //   - OS signals: one SIGINT/SIGTERM/SIGHUP handler that cancels a
 //     shared context — components never install their own; a second
 //     signal during the drain exits at once;
@@ -39,7 +44,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/wandering-compiler/sdk/go/core/observx"
+	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
 )
 
 // Component is one long-running unit of a process. Run blocks until
@@ -78,7 +83,7 @@ func (f Func) Run(ctx context.Context) error { return f(ctx) }
 // the deadline, or Run returns an error naming it without waiting for
 // them. A second SIGINT/SIGTERM/SIGHUP while shutting down exits the
 // process immediately with status 1.
-func Run(parent context.Context, obs observx.Config, comps ...Component) error {
+func Run(parent context.Context, obs obscore.Config, comps ...Component) error {
 	return RunGraceful(parent, obs, nil, comps...)
 }
 
@@ -109,14 +114,14 @@ func Run(parent context.Context, obs observx.Config, comps ...Component) error {
 // already owns its own teardown inside Run (e.g. runtime.GRPCComponent
 // closes DB pools in its post-GracefulStop shutdown hooks), so the
 // ordering is intra-component there and needs no phase here.
-func RunGraceful(parent context.Context, obs observx.Config, resources []func(context.Context) error, comps ...Component) error {
+func RunGraceful(parent context.Context, obs obscore.Config, resources []func(context.Context) error, comps ...Component) error {
 	deadline := shutdownDeadline(os.Getenv)
 	// A hold, not a plain init: a second supervisor in the same process
 	// (a test binary, a composed binary) shares the setup when its
 	// Config is the same and is refused when it differs, instead of
 	// swapping the providers under the first one's running components.
 	// The last supervisor to finish flushes and shuts down.
-	releaseObs, err := observx.Acquire(obs)
+	releaseObs, err := obscore.Acquire(obs)
 	if err != nil {
 		return err
 	}
@@ -166,7 +171,7 @@ func RunGraceful(parent context.Context, obs observx.Config, resources []func(co
 			defer func() {
 				if r := recover(); r != nil {
 					err := fmt.Errorf("component panic: %v\n%s", r, debug.Stack())
-					observx.ReportError(ctx, err)
+					obscore.ReportError(ctx, err)
 					errCh <- err
 				}
 			}()
@@ -201,7 +206,7 @@ func RunGraceful(parent context.Context, obs observx.Config, resources []func(co
 		// The process is about to exit, which releases them anyway; what is
 		// lost by skipping is a clean close, and that is reported.
 		if held := gate.reasons(); len(held) > 0 && len(resources) > 0 {
-			observx.ReportError(context.Background(), fmt.Errorf("bootstrap: resource teardown skipped, request work still running: %s", strings.Join(held, "; ")))
+			obscore.ReportError(context.Background(), fmt.Errorf("bootstrap: resource teardown skipped, request work still running: %s", strings.Join(held, "; ")))
 		} else if len(resources) > 0 {
 			drainCtx, dcancel := closerContext(teardownCtx, gate)
 			for i, closeRes := range resources {
@@ -213,7 +218,7 @@ func RunGraceful(parent context.Context, obs observx.Config, resources []func(co
 				// change Run's result (the components already decided that);
 				// it is reported so a failed pool close or bus flush is seen.
 				if err := closeRes(drainCtx); err != nil {
-					observx.ReportError(drainCtx, fmt.Errorf("bootstrap: resource closer %d: %w", i, err))
+					obscore.ReportError(drainCtx, fmt.Errorf("bootstrap: resource closer %d: %w", i, err))
 				}
 				closing.Store(-1)
 			}
@@ -233,7 +238,7 @@ func RunGraceful(parent context.Context, obs observx.Config, resources []func(co
 				err = fmt.Errorf("%w; resource closer %d was still running", err, i)
 			}
 			teardownCancel()
-			observx.ReportError(context.Background(), err)
+			obscore.ReportError(context.Background(), err)
 			return errors.Join(firstQueued(errCh), err)
 		}
 	}

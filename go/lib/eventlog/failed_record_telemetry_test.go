@@ -6,7 +6,7 @@ import (
 
 	sdklog "go.opentelemetry.io/otel/sdk/log"
 
-	"github.com/wandering-compiler/sdk/go/core/observx"
+	"github.com/wandering-compiler/sdk/go/core/observx/requestlog"
 	w17pb "github.com/wandering-compiler/sdk/go/pb/w17"
 )
 
@@ -17,8 +17,8 @@ import (
 func TestRecorder_ARefusedRecordIsNotRenderedToTelemetry(t *testing.T) {
 	exp := &collectingExporter{}
 	lp := sdklog.NewLoggerProvider(sdklog.WithProcessor(sdklog.NewSimpleProcessor(exp)))
-	observx.UseRequestLogger(lp)
-	t.Cleanup(func() { observx.UseRequestLogger(nil); _ = lp.Shutdown(context.Background()) })
+	requestlog.Use(lp)
+	t.Cleanup(func() { requestlog.Use(nil); _ = lp.Shutdown(context.Background()) })
 
 	r, c := newTestRecorder(t, map[w17pb.RequestApi]Purposes{w17pb.RequestApi_REQUEST_API_REST: {Audit: true}})
 	s := r.Surface(w17pb.RequestApi_REQUEST_API_REST)

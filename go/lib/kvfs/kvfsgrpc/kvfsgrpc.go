@@ -35,7 +35,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/wandering-compiler/sdk/go/core/observx"
+	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
 	"github.com/wandering-compiler/sdk/go/lib/kvfs"
 	filespb "github.com/wandering-compiler/sdk/go/pb/common/files"
 )
@@ -321,7 +321,7 @@ func storeError(ctx context.Context, op, connection string, err error) error {
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return status.FromContextError(ctxErr).Err()
 	}
-	observx.ReportError(ctx, fmt.Errorf("kvfsgrpc: %s on connection %s: %w", op, connection, err))
+	obscore.ReportError(ctx, fmt.Errorf("kvfsgrpc: %s on connection %s: %w", op, connection, err))
 	code := codes.Internal
 	if transportFailure(err) {
 		code = codes.Unavailable

@@ -19,7 +19,6 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 	goredis "github.com/redis/go-redis/v9"
-	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
@@ -27,7 +26,8 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/wandering-compiler/sdk/go/core/observx"
+	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
+	"github.com/wandering-compiler/sdk/go/internal/otelhook"
 	"github.com/wandering-compiler/sdk/go/lib/dsnredact"
 	"github.com/wandering-compiler/sdk/go/lib/redact"
 	w17pb "github.com/wandering-compiler/sdk/go/pb/w17"
@@ -232,7 +232,7 @@ func NewRecorder(ctx context.Context, cfg RecorderConfig) (*Recorder, error) {
 		err := ensure(ectx)
 		cancel()
 		if err != nil {
-			observx.ReportError(ctx, fmt.Errorf("eventlog: domain %s: the request stream is not ready yet, creating it on first publish: %w", cfg.Domain, err))
+			obscore.ReportError(ctx, fmt.Errorf("eventlog: domain %s: the request stream is not ready yet, creating it on first publish: %w", cfg.Domain, err))
 		}
 		if mp := NATSBatchBytes(cfg.NC); mp > 64 {
 			batchBytes = mp
@@ -407,7 +407,7 @@ type Record struct {
 
 	userID, orgID, kind, traceID, requestID string
 	callerService                           string
-	span                                    trace.SpanContext
+	span                                    any  // the OTel span context (otelhook.SpanContext)
 	otel                                    bool // sampled for the telemetry sink
 	consent, consentKnown                   bool
 	purposes                                uint8 // bit 0 audit, bit 1 marketing
@@ -700,12 +700,13 @@ func (rec *Record) Finish(ctx context.Context, httpStatus int) {
 	s := rec.s
 	rec.dur = time.Since(rec.start)
 	rec.httpStatus = int32(httpStatus)
-	if sc := trace.SpanContextFromContext(ctx); sc.HasTraceID() {
-		rec.traceID = sc.TraceID().String()
-		rec.span = sc
+	if spanOf := otelhook.SpanContext; spanOf != nil {
+		if id, sc, ok := spanOf(ctx); ok {
+			rec.traceID, rec.span = id, sc
+		}
 	}
 	// The telemetry sink: W17_OBSERVX_REQUEST_DATA=all, sampled.
-	rec.otel = observx.SampleRequestTelemetry()
+	rec.otel = otelhook.SampleRequestLog != nil && otelhook.SampleRequestLog()
 	if s.purposes.Audit {
 		rec.purposes |= purposeAudit
 	}
@@ -1011,7 +1012,7 @@ func (r *Recorder) reportFailure(f Failure) {
 	}
 	now := time.Now().UnixNano()
 	if last := r.reported.Load(); now-last >= int64(time.Second) && r.reported.CompareAndSwap(last, now) {
-		observx.ReportError(context.Background(), fmt.Errorf("eventlog: %d request record(s) not delivered (%d so far): %w", f.Count, total, f.Err))
+		obscore.ReportError(context.Background(), fmt.Errorf("eventlog: %d request record(s) not delivered (%d so far): %w", f.Count, total, f.Err))
 	}
 }
 
@@ -1020,7 +1021,7 @@ func (r *Recorder) reportFailure(f Failure) {
 func (r *Recorder) reportSyncLate(method string, err error) {
 	now := time.Now().UnixNano()
 	if last := r.syncLate.Load(); now-last >= int64(time.Minute) && r.syncLate.CompareAndSwap(last, now) {
-		observx.ReportError(context.Background(), fmt.Errorf(
+		obscore.ReportError(context.Background(), fmt.Errorf(
 			"eventlog: domain %s: a sync audit record of %s was not acknowledged within %s — the request went on, the record stays queued: %w",
 			r.domain, method, r.syncWait, err))
 	}

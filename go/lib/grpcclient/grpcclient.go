@@ -7,10 +7,11 @@
 //     all-or-nothing property of the whole deployment (see
 //     [TLSDialOption]); the dial helper reads one global env var,
 //     so no service can silently diverge from its neighbours.
-//   - W3C trace context propagates across every dial out of the
-//     box via the standard `otelgrpc.NewClientHandler()` stats
-//     handler — spans chain into whatever OTel pipeline
-//     `lib/observx` configured at boot.
+//   - W3C trace context propagates across every dial: the system-event
+//     recorder puts the call's `traceparent` on the outgoing metadata,
+//     and with package observx linked (code generated for w17 0.2 and
+//     older) the standard `otelgrpc.NewClientHandler()` stats handler
+//     chains the spans into the OTel pipeline observx configured.
 //   - resiliency is ON by default and uniform across every w17
 //     client: a retry service config ([DefaultServiceConfig])
 //     replays an RPC that failed `UNAVAILABLE` before any handler
@@ -60,11 +61,12 @@ import (
 	"strings"
 	"time"
 
-	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/keepalive"
+
+	"github.com/wandering-compiler/sdk/go/internal/otelhook"
 )
 
 // DefaultServiceConfig is the channel-level gRPC service config
@@ -235,12 +237,15 @@ func Dial(addr string, lookup LookupFunc, opts ...grpc.DialOption) (*grpc.Client
 	if err != nil {
 		return nil, err
 	}
-	dialOpts := append([]grpc.DialOption{
-		tlsOpt,
-		grpc.WithStatsHandler(otelgrpc.NewClientHandler()),
+	dialOpts := []grpc.DialOption{tlsOpt}
+	if h := otelhook.GRPCClientStatsHandler; h != nil {
+		dialOpts = append(dialOpts, grpc.WithStatsHandler(h()))
+	}
+	dialOpts = append(dialOpts,
 		grpc.WithDefaultServiceConfig(DefaultServiceConfig),
 		grpc.WithKeepaliveParams(DefaultClientKeepalive),
-	}, opts...)
+	)
+	dialOpts = append(dialOpts, opts...)
 	return grpc.NewClient(addr, dialOpts...)
 }
 

@@ -53,6 +53,10 @@ type recorderCore struct {
 	// sinceBatch counts the drops the next batch reports.
 	sinceBatch atomic.Uint64
 
+	// metricsStop ends the metrics loop; metricsDone is closed once it
+	// returned. nil without a metrics interval.
+	metricsStop, metricsDone chan struct{}
+
 	enqueued, dropped, batches, written, writeFailures atomic.Uint64
 }
 
@@ -106,6 +110,10 @@ func New(cfg Config) *Recorder {
 		r.wg.Add(1)
 		go r.write(q)
 	}
+	if cfg.MetricsInterval > 0 {
+		r.metricsStop, r.metricsDone = make(chan struct{}), make(chan struct{})
+		go r.metricsLoop()
+	}
 	go func() {
 		r.wg.Wait()
 		abort()
@@ -136,6 +144,13 @@ func (r *Recorder) Close(ctx context.Context) error {
 		return nil
 	}
 	r.closeOnce.Do(func() {
+		// The last metrics snapshot goes in before the queue closes: it
+		// waits for room (the writers are still draining) until ctx ends.
+		if r.metricsStop != nil {
+			close(r.metricsStop)
+			<-r.metricsDone
+			r.recordMetrics(ctx)
+		}
 		r.mu.Lock()
 		r.closed.Store(true)
 		for _, q := range r.queues {
@@ -167,6 +182,71 @@ type pending struct {
 	origin    string
 	// edge is what an HTTP edge saw; nil on a gRPC call.
 	edge *edgeCall
+	// ev is an event built already (a metrics snapshot, an outbound
+	// call); the writer takes it as it is.
+	ev *syseventspb.SystemEvent
+}
+
+// metricsLoop records the metrics snapshot every MetricsInterval until
+// Close.
+func (r *Recorder) metricsLoop() {
+	defer close(r.metricsDone)
+	t := time.NewTicker(r.cfg.MetricsInterval)
+	defer t.Stop()
+	for {
+		select {
+		case <-t.C:
+			r.recordMetrics(nil)
+		case <-r.metricsStop:
+			return
+		}
+	}
+}
+
+// recordMetrics enqueues one KIND_METRICS event: the registry's
+// cumulative snapshot. The overload rule does not apply — a snapshot is
+// never sampled away — but a full queue has no room for it: without wait
+// it is skipped (the next tick's snapshot carries the same totals, and
+// more); with wait it waits for room until wait ends. It reports whether
+// the snapshot was queued.
+func (r *Recorder) recordMetrics(wait context.Context) bool {
+	if r == nil || len(r.queues) == 0 {
+		return false
+	}
+	now := time.Now()
+	ev := &syseventspb.SystemEvent{
+		Kind:          syseventspb.Kind_KIND_METRICS,
+		Origin:        r.cfg.Origin,
+		StartUnixNano: now.UnixNano(),
+		Metrics:       r.cfg.Metrics.Snapshot(),
+	}
+	return r.enqueueBuilt(r.queues[0], ev, wait)
+}
+
+// enqueueBuilt queues an event built already, outside the overload rule:
+// a free slot, else (with wait) a slot once one frees up before wait ends.
+func (r *Recorder) enqueueBuilt(q *queue, ev *syseventspb.SystemEvent, wait context.Context) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if r.closed.Load() {
+		return false
+	}
+	select {
+	case q.slots <- struct{}{}:
+	default:
+		if wait == nil {
+			return false
+		}
+		select {
+		case q.slots <- struct{}{}:
+		case <-wait.Done():
+			return false
+		}
+	}
+	q.items <- &pending{ev: ev} // never blocks: a slot is held for it
+	r.enqueued.Add(1)
+	r.in.add(r.in.enqueued, 1)
+	return true
 }
 
 // UnaryServerInterceptor records each unary call: request, response,
@@ -187,7 +267,7 @@ func (r *Recorder) UnaryServerInterceptor() grpc.UnaryServerInterceptor {
 			return nil, err
 		}
 		md, _ := metadata.FromIncomingContext(ctx)
-		t := callTrace(ctx, md)
+		t := callTrace(md)
 		resp, err := handler(withTrace(ctx, t), req)
 		p := &pending{typeID: id, kind: syseventspb.Kind_KIND_UNARY, req: req, md: md, start: start, dur: time.Since(start), err: err, trace: t, origin: r.origin}
 		if err == nil {
@@ -216,7 +296,7 @@ func (r *Recorder) StreamServerInterceptor() grpc.StreamServerInterceptor {
 			return err
 		}
 		md, _ := metadata.FromIncomingContext(ctx)
-		t := callTrace(ctx, md)
+		t := callTrace(md)
 		ws := &countingStream{ServerStream: ss, ctx: withTrace(ctx, t)}
 		err = handler(srv, ws)
 		r.enqueue(q, &pending{

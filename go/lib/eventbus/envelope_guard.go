@@ -8,7 +8,7 @@ import (
 
 	"google.golang.org/protobuf/encoding/protowire"
 
-	"github.com/wandering-compiler/sdk/go/core/observx"
+	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
 )
 
 // EnvelopeMetadataField is the field number of an event envelope's
@@ -106,7 +106,7 @@ func refuseTransactionKeys(h HandlerFunc) HandlerFunc {
 	return func(ctx context.Context, topic string, envelope []byte) error {
 		if k := envelopeTransactionKey(envelope); k != "" {
 			err := fmt.Errorf("%w (%q on topic %q)", ErrTransactionKeyInEnvelope, k, topic)
-			observx.ReportError(ctx, err)
+			obscore.ReportError(ctx, err)
 			return err
 		}
 		return h(ctx, topic, envelope)

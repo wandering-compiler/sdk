@@ -12,7 +12,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/wandering-compiler/sdk/go/core/observx"
+	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
 )
 
 // natsSchedForwarder is the durable consumer that forwards fired delayed
@@ -305,7 +305,7 @@ func (b *NatsBus) forwardFired(channel string, m jetstream.Msg) {
 
 func (b *NatsBus) forwardFailed(channel, topic string, err error) {
 	log.Printf("eventbus nats: delayed event on %s.%s not forwarded (retried after the ack wait): %v", channel, topic, err)
-	observx.ReportError(context.Background(), fmt.Errorf("eventbus nats: forward delayed event %s.%s: %w", channel, topic, err))
+	obscore.ReportError(context.Background(), fmt.Errorf("eventbus nats: forward delayed event %s.%s: %w", channel, topic, err))
 }
 
 // stopSchedForward stops every forward of the bus (Close).

@@ -276,7 +276,9 @@ func TestUnary_ErrorCarriesCodeNotResponse(t *testing.T) {
 	}
 }
 
-func TestTrace_RootAndOTelParent(t *testing.T) {
+// The w17 runtime owns the trace context: a span some tracing SDK left on
+// ctx is not a parent — only the incoming `traceparent` is.
+func TestTrace_RootAndNoOTelFallback(t *testing.T) {
 	sink := newCollect()
 	r := New(Config{Service: "orders", Sink: sink})
 	var outgoing []string
@@ -304,11 +306,11 @@ func TestTrace_RootAndOTelParent(t *testing.T) {
 		t.Fatalf("root outgoing %v vs %v", outgoing, root)
 	}
 	otel := evs[1]
-	if tid := sc.TraceID(); string(otel.GetTraceId()) != string(tid[:]) {
-		t.Fatalf("otel trace: %x", otel.GetTraceId())
+	if tid := sc.TraceID(); string(otel.GetTraceId()) == string(tid[:]) {
+		t.Fatalf("the OTel span context on ctx became the call's trace: %x", otel.GetTraceId())
 	}
-	if want := sc.SpanID(); string(otel.GetParentSpanId()) != string(want[:]) {
-		t.Fatalf("otel parent: %x", otel.GetParentSpanId())
+	if len(otel.GetParentSpanId()) != 0 {
+		t.Fatalf("a call without a traceparent has a parent: %x", otel.GetParentSpanId())
 	}
 }
 

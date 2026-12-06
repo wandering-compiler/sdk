@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/wandering-compiler/sdk/go/core/observx"
+	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/connectivity"
 )
@@ -389,7 +389,7 @@ func (p *Pool) healthLoop(interval time.Duration, stop <-chan struct{}) {
 func (p *Pool) checkConnectionsSafe() {
 	defer func() {
 		if r := recover(); r != nil {
-			observx.ReportError(context.Background(), fmt.Errorf("PANIC grpcx healthLoop: %v\n%s", r, debug.Stack()))
+			obscore.ReportError(context.Background(), fmt.Errorf("PANIC grpcx healthLoop: %v\n%s", r, debug.Stack()))
 		}
 	}()
 	p.checkConnections()

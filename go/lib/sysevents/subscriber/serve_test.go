@@ -11,6 +11,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoregistry"
 
 	"github.com/wandering-compiler/sdk/go/lib/sysevents"
+	syseventspb "github.com/wandering-compiler/sdk/go/pb/w17/sysevents"
 )
 
 // A project whose bus is Redis alone: the Recorder Open starts writes to
@@ -74,6 +75,11 @@ func TestOpenAndServe_Redis(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	for _, e := range got {
+		if e.Raw.GetKind() == syseventspb.Kind_KIND_METRICS {
+			// The process's metrics snapshot (W17_SYSEVENTS_METRICS_INTERVAL,
+			// and one at close): not a call.
+			continue
+		}
 		if e.Raw.GetOrigin() != sysevents.OriginBusiness || e.Method != createMethod {
 			t.Fatalf("event: %v", e.Raw)
 		}

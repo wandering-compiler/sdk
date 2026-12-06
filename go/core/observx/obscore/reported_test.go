@@ -1,4 +1,4 @@
-package observx
+package obscore
 
 import (
 	"errors"

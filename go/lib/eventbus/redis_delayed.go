@@ -11,7 +11,7 @@ import (
 	goredis "github.com/redis/go-redis/v9"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/wandering-compiler/sdk/go/core/observx"
+	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
 )
 
 // redisDelayedVersion heads every member of the delayed set. A member is
@@ -121,7 +121,7 @@ func (b *RedisBus) startDelayedMover(channel string) {
 			case err != nil && !errors.Is(err, context.Canceled) && !failing:
 				failing = true
 				log.Printf("eventbus redis: delayed events of %q not moved (retrying every %s): %v", channel, DelayedForwardInterval, err)
-				observx.ReportError(context.Background(), fmt.Errorf("eventbus redis: move delayed events of %q: %w", channel, err))
+				obscore.ReportError(context.Background(), fmt.Errorf("eventbus redis: move delayed events of %q: %w", channel, err))
 			case err == nil && failing:
 				failing = false
 				log.Printf("eventbus redis: delayed events of %q moving again", channel)

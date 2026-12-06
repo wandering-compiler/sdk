@@ -10,19 +10,19 @@ import (
 	"google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
 
-	"github.com/wandering-compiler/sdk/go/core/observx"
+	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 )
 
 // One failure, one exception. An INTERNAL that a tier behind the gateway
-// already reported (observx.MarkReported, as grpcerr.Wrap does for a database
+// already reported (obscore.MarkReported, as grpcerr.Wrap does for a database
 // failure) is written to the caller as before but not reported again: the
 // second event had no cause and was triaged as a second incident. An
 // unmarked INTERNAL (a transport error, a handler bug) is still reported, and
 // so is a marked one the handler wrapped on its way out.
 func TestWriteGRPCError_ReportsAFailureOnce(t *testing.T) {
 	t.Setenv("W17_OBSERVX_DEBUG", "")
-	marked := observx.MarkReported(grpcstatus.Error(codes.Internal, "Notes.Erase: internal error"))
+	marked := obscore.MarkReported(grpcstatus.Error(codes.Internal, "Notes.Erase: internal error"))
 
 	for _, tc := range []struct {
 		name   string

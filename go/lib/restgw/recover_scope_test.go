@@ -9,7 +9,7 @@ import (
 
 	"github.com/getsentry/sentry-go"
 
-	"github.com/wandering-compiler/sdk/go/core/observx"
+	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 )
 
@@ -17,13 +17,13 @@ import (
 // scope, so breadcrumbs one request records never reach another request's
 // report.
 func TestRecoverPanicMiddleware_GivesEachRequestItsOwnScope(t *testing.T) {
-	if err := observx.MustInit(observx.Config{ServiceName: "svc", SentryDSN: "https://abc123@127.0.0.1/1"}); err != nil {
+	if err := obscore.MustInit(obscore.Config{ServiceName: "svc", SentryDSN: "https://abc123@127.0.0.1/1"}); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
-		_ = observx.Shutdown(ctx)
+		_ = obscore.Shutdown(ctx)
 	})
 
 	var hubs []*sentry.Hub

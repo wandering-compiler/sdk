@@ -49,7 +49,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/wandering-compiler/sdk/go/core/observx"
+	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
 	"github.com/wandering-compiler/sdk/go/lib/fileref"
 	"github.com/wandering-compiler/sdk/go/lib/i18n"
 	"github.com/wandering-compiler/sdk/go/lib/imagevariant"
@@ -317,7 +317,7 @@ func WriteUploadErrorCtx(ctx context.Context, w http.ResponseWriter, err error) 
 		// credentials (`restgw: driver put: …`) or absolute FS paths
 		// (`restgw: mkdir/create/close tmp: …`). Log it and return a
 		// generic message, matching WriteGRPCError / ServeDownload.
-		observx.ReportError(ctx, err)
+		obscore.ReportError(ctx, err)
 		WriteError(w, http.StatusInternalServerError, "INTERNAL", internalSentence(ctx))
 		return
 	}

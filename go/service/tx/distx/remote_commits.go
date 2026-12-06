@@ -11,7 +11,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
-	"github.com/wandering-compiler/sdk/go/core/observx"
+	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
 	distxpb "github.com/wandering-compiler/sdk/go/pb/common/distx"
 	"github.com/wandering-compiler/sdk/go/service/tx/txregistry"
 )
@@ -120,7 +120,7 @@ func (r *RemoteCommits) DeferRemote(ctx context.Context, txID string, fn func())
 		return txregistry.EmitNow
 	case distxpb.TxOutcome_TX_OUTCOME_NOT_COMMITTED:
 		cancel()
-		observx.ReportError(reportCtx, fmt.Errorf(
+		obscore.ReportError(reportCtx, fmt.Errorf(
 			"distx: dropped the deferred announcement of tx %q: the transaction ended without committing before the emit registered", txID))
 		return txregistry.EmitDropped
 	}
@@ -141,7 +141,7 @@ func awaitRemote(ctx context.Context, txID string, stream distxpb.W17Transaction
 	for {
 		msg, err := stream.Recv()
 		if err != nil {
-			observx.ReportError(ctx, fmt.Errorf(
+			obscore.ReportError(ctx, fmt.Errorf(
 				"distx: dropped the deferred announcement of tx %q: the coordinator stopped answering before the transaction ended (%w), so whether it committed is unknown", txID, err))
 			return
 		}
@@ -161,7 +161,7 @@ func awaitRemote(ctx context.Context, txID string, stream distxpb.W17Transaction
 func runRemoteHook(ctx context.Context, txID string, fn func()) {
 	defer func() {
 		if p := recover(); p != nil {
-			observx.ReportError(ctx, fmt.Errorf(
+			obscore.ReportError(ctx, fmt.Errorf(
 				"distx: after-commit work of committed transaction %s panicked: %v\n%s", txID, p, debug.Stack()))
 		}
 	}()
@@ -175,7 +175,7 @@ func settleUnwatched(ctx context.Context, txID string, err error) txregistry.Def
 		// A coordinator older than the outcome service: it cannot be asked,
 		// and dropping every event in such a mixed deployment would be a
 		// regression nobody asked for. Announced now, as before — said.
-		observx.ReportError(ctx, fmt.Errorf(
+		obscore.ReportError(ctx, fmt.Errorf(
 			"distx: announcing inside transaction %q before it commits: its coordinator does not serve W17TransactionOutcome (upgrade the storage bundle), so the event cannot wait for the commit", txID))
 		return txregistry.EmitNow
 	}
@@ -183,7 +183,7 @@ func settleUnwatched(ctx context.Context, txID string, err error) txregistry.Def
 	if errors.Is(err, context.Canceled) || status.Code(err) == codes.Canceled {
 		reason = fmt.Sprintf("the coordinator did not confirm the wait within %s", registerWait)
 	}
-	observx.ReportError(ctx, fmt.Errorf(
+	obscore.ReportError(ctx, fmt.Errorf(
 		"distx: dropped the deferred announcement of tx %q: its coordinator could not be asked how the transaction ends (%s)", txID, reason))
 	return txregistry.EmitDropped
 }

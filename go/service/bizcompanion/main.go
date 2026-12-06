@@ -11,7 +11,7 @@ import (
 	"google.golang.org/grpc"
 
 	"github.com/wandering-compiler/sdk/go/core/envcompat"
-	"github.com/wandering-compiler/sdk/go/core/observx"
+	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
 	"github.com/wandering-compiler/sdk/go/lib/egress"
 	"github.com/wandering-compiler/sdk/go/service/bootstrap"
 	"github.com/wandering-compiler/sdk/go/service/healthcheck"
@@ -112,7 +112,7 @@ func run(ctx context.Context, args []string, getenv func(string) string) error {
 	if cfg.Companion == nil {
 		return fmt.Errorf("%s has no companion section: the %s business tier needs no companion", path, cfg.Domain)
 	}
-	return bootstrap.Run(ctx, observx.Config{
+	return bootstrap.Run(ctx, obscore.Config{
 		ServiceName:    ServiceName(cfg),
 		ServiceVersion: getenv("W17_SERVICE_VERSION"),
 		Environment:    getenv("W17_ENV"),

@@ -30,9 +30,6 @@ import (
 	"fmt"
 	"sync"
 
-	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/metric"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
@@ -41,6 +38,7 @@ import (
 	"github.com/wandering-compiler/sdk/go/core/grpcerr/dialect"
 	"github.com/wandering-compiler/sdk/go/lib/batchwrite"
 	"github.com/wandering-compiler/sdk/go/lib/eventbus"
+	"github.com/wandering-compiler/sdk/go/lib/metrics"
 	queuedwritepb "github.com/wandering-compiler/sdk/go/pb/w17/queuedwrite"
 )
 
@@ -231,10 +229,21 @@ const (
 	outcomeDeadLetter outcome = "dead_letter"
 )
 
+// The queued write's metrics, on the process registry (metrics.Default),
+// each carrying `method`:
+//
+//	w17.queuedwrite.accepted    calls, by whether the broker accepted the row (ok)
+//	w17.queuedwrite.deliveries  deliveries, by outcome (stored, retry, dead_letter)
+const scope = "github.com/wandering-compiler/sdk/go/lib/queuedwrite"
+
+var (
+	acceptedC = metrics.Default.Counter("w17.queuedwrite.accepted", "{row}", "Calls of a queued write, by whether the broker accepted the row.", metrics.Scope(scope))
+	settledC  = metrics.Default.Counter("w17.queuedwrite.deliveries", "{delivery}", "Deliveries of accepted rows to the storing consumer, by outcome: stored, retry (redelivered with backoff) or dead_letter.", metrics.Scope(scope))
+)
+
 type instruments struct {
-	method   attribute.KeyValue
-	accepted metric.Int64Counter
-	settled  metric.Int64Counter
+	acceptedOK, acceptedFailed    *metrics.BoundCounter
+	stored, retried, deadLettered *metrics.BoundCounter
 }
 
 // byMethod caches each method's instruments: Accept runs on every call.
@@ -244,22 +253,33 @@ func instrumentsFor(method string) *instruments {
 	if in, ok := byMethod.Load(method); ok {
 		return in.(*instruments)
 	}
-	m := otel.GetMeterProvider().Meter("github.com/wandering-compiler/sdk/go/lib/queuedwrite")
-	in := &instruments{method: attribute.String("method", method)}
-	in.accepted, _ = m.Int64Counter("w17.queuedwrite.accepted", metric.WithDescription("Calls of a queued write, by whether the broker accepted the row."), metric.WithUnit("{row}"))
-	in.settled, _ = m.Int64Counter("w17.queuedwrite.deliveries", metric.WithDescription("Deliveries of accepted rows to the storing consumer, by outcome: stored, retry (redelivered with backoff) or dead_letter."), metric.WithUnit("{delivery}"))
+	m := metrics.A("method", method)
+	in := &instruments{
+		acceptedOK:     acceptedC.With(m, metrics.A("ok", "true")),
+		acceptedFailed: acceptedC.With(m, metrics.A("ok", "false")),
+		stored:         settledC.With(m, metrics.A("outcome", string(outcomeStored))),
+		retried:        settledC.With(m, metrics.A("outcome", string(outcomeRetry))),
+		deadLettered:   settledC.With(m, metrics.A("outcome", string(outcomeDeadLetter))),
+	}
 	actual, _ := byMethod.LoadOrStore(method, in)
 	return actual.(*instruments)
 }
 
 func (in *instruments) accept(ok bool) {
-	if in.accepted != nil {
-		in.accepted.Add(context.Background(), 1, metric.WithAttributes(in.method, attribute.Bool("ok", ok)))
+	if ok {
+		in.acceptedOK.Add(1)
+	} else {
+		in.acceptedFailed.Add(1)
 	}
 }
 
 func (in *instruments) settle(o outcome) {
-	if in.settled != nil {
-		in.settled.Add(context.Background(), 1, metric.WithAttributes(in.method, attribute.String("outcome", string(o))))
+	switch o {
+	case outcomeStored:
+		in.stored.Add(1)
+	case outcomeRetry:
+		in.retried.Add(1)
+	case outcomeDeadLetter:
+		in.deadLettered.Add(1)
 	}
 }

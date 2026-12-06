@@ -117,6 +117,9 @@ func Open(service, origin string, o StreamOptions) (r *Recorder, closeFn func(co
 	cfg.Origin = origin
 	cfg.Sink = StreamSink{Dispatcher: bus}
 	s := &openStream{rec: New(cfg), bus: bus, refs: 1}
+	// The process's Recorder, for the libraries that record without
+	// plumbing (StartOutbound): the first stream opened.
+	process.CompareAndSwap(nil, s.rec)
 	if shared.byKey == nil {
 		shared.byKey = map[string]*openStream{}
 	}
@@ -151,6 +154,7 @@ func (s *openStream) release(key string) func(context.Context) error {
 			if s.refs == 0 {
 				last = true
 				delete(shared.byKey, key)
+				process.CompareAndSwap(s.rec, nil)
 			}
 			shared.mu.Unlock()
 		})
