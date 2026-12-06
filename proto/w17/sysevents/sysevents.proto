@@ -76,6 +76,71 @@ message SystemEvent {
 
   // error — the status message, on error.
   string error = 14;
+
+  // origin — the node that recorded the call, like an OTel resource:
+  // rest, admin, mcp, rpc, cli, storage, business, eventbus, … Every node
+  // of a deployment records the calls it serves; one trace's events from
+  // several nodes share its trace_id.
+  string origin = 15;
+
+  // edge — what only an edge node (a gateway surface) sees: the route,
+  // the HTTP status, the client, consent and the declared purposes. Unset
+  // on an inner node (storage, business).
+  Edge edge = 16;
+}
+
+// Edge is what an edge node adds to the call it recorded.
+message Edge {
+  // route — the route template ("/api/v1/notes/{id}"), never the raw path.
+  string route = 1;
+
+  // http_status — the HTTP status answered; 0 for a non-HTTP edge (rpc,
+  // cli).
+  uint32 http_status = 2;
+
+  // client — what the request says about its client.
+  Client client = 3;
+
+  // marketing_consent — the client's marketing consent, when the surface
+  // knows it.
+  optional bool marketing_consent = 4;
+
+  // purposes — what the surface or method declares the call is recorded
+  // for.
+  repeated Purpose purposes = 5;
+
+  // refused — the request was refused before a handler ran (auth, geo,
+  // rate limit, captcha); the event's type_id is then 0.
+  bool refused = 6;
+
+  // request_id — the request's id, as the edge read or assigned it.
+  string request_id = 7;
+}
+
+// Client is what a request says about its client.
+message Client {
+  // ip — the client's address, read through the trusted proxies.
+  string ip = 1;
+
+  // user_agent — the User-Agent header.
+  string user_agent = 2;
+
+  // referrer — the Referer header.
+  string referrer = 3;
+
+  // utm — the request's utm_* query parameters as sent (utm_source,
+  // utm_medium, …), the first value of each.
+  map<string, string> utm = 4;
+}
+
+// Purpose is what a call is recorded for, as the surface or method
+// declares it.
+enum Purpose {
+  PURPOSE_UNSPECIFIED = 0;
+  // PURPOSE_MARKETING — read by the marketing subscriber.
+  PURPOSE_MARKETING = 1;
+  // PURPOSE_AUDIT — read by the audit subscriber.
+  PURPOSE_AUDIT = 2;
 }
 
 // SystemEvents is one batch on the stream.

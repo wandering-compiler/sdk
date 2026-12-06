@@ -943,6 +943,44 @@ previous one, so no batch waits in the process while its `AckWait` runs.
 
 ---
 
+## I21a. Request consumers on system events (go/lib/eventlog `SystemEvents*`)
+
+**Purpose.** On the 0.3 contract the request event stream is retired: every
+node records the calls it serves as system events (`go/lib/sysevents`), and
+ONE subscriber per domain (`go/lib/sysevents/subscriber`) reads each batch
+once. The adapter keeps every consumer written against this package working
+unchanged: `MarketingSystemEvents`, `AuditSystemEvents` and
+`SystemEventsConsumer` turn one consumer into a `subscriber.Consumer`, and
+`Consumers.SystemEvents(opts)` turns every registered one into the
+`[]subscriber.Registered` the subscriber runs (each named
+`<purpose>-<name>`, a Slow consumer).
+
+**What a record is.** One edge event (a REST, rpc, cli, MCP or admin call —
+`SystemEvent.edge` set) whose purposes include the consumer's:
+- `api` from the origin (rest → REST, rpc and cli → RPC, mcp → MCP,
+  admin → ADMIN); `domain` from `SystemEventsOptions.Domain`; the subject
+  `w17.requests.<domain>.<api>`, one `ConsumedBatch` per subject, in the
+  order the events were recorded;
+- `method` the subscriber's resolved method, `route`, `http_status`,
+  `grpc_code`, `start`, `duration_micros`, `trace_id` (hex), `request_id`,
+  the message counts, the client (utm keys without `utm_`);
+- the caller from the event's verified metadata: `user_id` (field 2 of the
+  stamped auth response), `membership_kind` and — when the edge set none —
+  `marketing_consent` at the `AuthFields` numbers, `org_id` from
+  `x-w17-scope-org_id` (else the response's scopes), `caller_service` from a
+  private surface's `x-w17-caller` / `x-w17-caller-domain`;
+- `Request` / `Response`: the subscriber's REDACTED messages; `RequestRaw` /
+  `ResponseRaw` their encoding. No envelope numbers, never truncated.
+
+**Guarantees.**
+
+| ID | Guarantee | Test |
+|---|---|---|
+| I21a.1 | A consumer MUST receive only edge events whose purposes include its own; marketing only signed-in calls (a user id). | `TestSystemEvents_Marketing`, `TestSystemEvents_AuditSubjectsAndErrors` |
+| I21a.2 | A record's id MUST be derived from the event's trace and span ids, and a batch's from its records', so a redelivered batch carries the same ids. | `TestSystemEvents_Marketing` |
+| I21a.3 | A consumer's error MUST fail the delivery (the subscriber redelivers it); subjects MUST stay under `w17.requests.` and filter as NATS subjects. | `TestSystemEvents_AuditSubjectsAndErrors`, `TestMatchSubject` |
+| I21a.4 | `Consumers.SystemEvents` MUST hand every registered consumer to the subscriber, named `<purpose>-<name>`. | `TestConsumers_SystemEvents` |
+
 ## I22. Plugin hooks
 
 **Code.** `go/lib/pluginhook/pluginhook.go` — `Conn`, `Lazy`, `Late`, `Conn.Set`, `Unary`, `ErrNotConnected`

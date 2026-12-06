@@ -22,6 +22,16 @@ import (
 // A nil *Recorder, and one built without a Sink, records nothing: its
 // interceptors only call through.
 type Recorder struct {
+	*recorderCore
+	// origin stamps this view's events: several views share one core —
+	// one queue per process — when a binary folds several nodes
+	// ([Recorder.WithOrigin], [Open]).
+	origin string
+}
+
+// recorderCore is the queue, its writers and their counters: one per
+// process however many nodes the binary folds.
+type recorderCore struct {
 	cfg    Config
 	queues []*queue
 	in     *instruments
@@ -80,7 +90,7 @@ func (r *Recorder) Stats() Stats {
 func New(cfg Config) *Recorder {
 	cfg = cfg.withDefaults()
 	abortCtx, abort := context.WithCancel(context.Background())
-	r := &Recorder{cfg: cfg, in: newInstruments(cfg.Service), done: make(chan struct{}), abortCtx: abortCtx, abort: abort}
+	r := &Recorder{recorderCore: &recorderCore{cfg: cfg, in: newInstruments(cfg.Service), done: make(chan struct{}), abortCtx: abortCtx, abort: abort}, origin: cfg.Origin}
 	if cfg.Sink == nil {
 		r.closed.Store(true)
 		close(r.done)
@@ -102,6 +112,18 @@ func New(cfg Config) *Recorder {
 		close(r.done)
 	}()
 	return r
+}
+
+// WithOrigin is a view of r whose events carry origin: the same queue,
+// writers and counters — a binary that folds several nodes (a composed
+// server's gateway and tiers) records them all through one queue. Closing
+// any view closes the shared queue; [Open] counts its views and closes on
+// the last. nil stays nil.
+func (r *Recorder) WithOrigin(origin string) *Recorder {
+	if r == nil {
+		return nil
+	}
+	return &Recorder{recorderCore: r.recorderCore, origin: origin}
 }
 
 // Close stops taking events — the interceptors then only call through —
@@ -142,6 +164,9 @@ type pending struct {
 	err       error
 	trace     Trace
 	in, out   uint32
+	origin    string
+	// edge is what an HTTP edge saw; nil on a gRPC call.
+	edge *edgeCall
 }
 
 // UnaryServerInterceptor records each unary call: request, response,
@@ -164,7 +189,7 @@ func (r *Recorder) UnaryServerInterceptor() grpc.UnaryServerInterceptor {
 		md, _ := metadata.FromIncomingContext(ctx)
 		t := callTrace(ctx, md)
 		resp, err := handler(withTrace(ctx, t), req)
-		p := &pending{typeID: id, kind: syseventspb.Kind_KIND_UNARY, req: req, md: md, start: start, dur: time.Since(start), err: err, trace: t}
+		p := &pending{typeID: id, kind: syseventspb.Kind_KIND_UNARY, req: req, md: md, start: start, dur: time.Since(start), err: err, trace: t, origin: r.origin}
 		if err == nil {
 			p.resp = resp
 		}
@@ -196,7 +221,7 @@ func (r *Recorder) StreamServerInterceptor() grpc.StreamServerInterceptor {
 		err = handler(srv, ws)
 		r.enqueue(q, &pending{
 			typeID: id, kind: syseventspb.Kind_KIND_STREAM, md: md, start: start, dur: time.Since(start), err: err, trace: t,
-			in: ws.in.Load(), out: ws.out.Load(),
+			in: ws.in.Load(), out: ws.out.Load(), origin: r.origin,
 		}, slot)
 		return err
 	}

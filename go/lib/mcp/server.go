@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/wandering-compiler/sdk/go/lib/eventlog"
+	"github.com/wandering-compiler/sdk/go/lib/sysevents"
 	"log"
 	"net/http"
 	"net/netip"
@@ -60,6 +61,12 @@ type Server struct {
 	// request event stream (SetRequestEvents); nil = off.
 	requestEvents       *eventlog.Surface
 	requestEventMethods map[string]*eventlog.Method
+
+	// sysEvents + sysEventTools record every tool call as a system event
+	// (SetSystemEvents); nil = off.
+	sysEvents      *sysevents.Recorder
+	sysEventTools  map[string]*sysevents.Method
+	sysEventsField int32
 
 	// permResolver + toolPerms drive permission gating. Both empty/nil
 	// => no gate (every tool open). When set, a connection sees + can
@@ -665,6 +672,18 @@ func (s *Server) SetRequestEvents(surface *eventlog.Surface, methods map[string]
 	s.requestEvents, s.requestEventMethods = surface, methods
 }
 
+// SetSystemEvents records every tool call as one system event, origin
+// mcp: r is the process's recorder (nil: record nothing), tools each tool's
+// method by tool name (its backend method, purposes and whether the
+// response is kept), consentField the auth response's marketing_consent
+// field (0: none). The event carries the caller the auth method verified —
+// the metadata stamped for the backend call — and the call's outcome; a call
+// refused before it reached the backend is recorded too. Call it before
+// serving.
+func (s *Server) SetSystemEvents(r *sysevents.Recorder, tools map[string]*sysevents.Method, consentField int32) {
+	s.sysEvents, s.sysEventTools, s.sysEventsField = r, tools, consentField
+}
+
 // CallUnary is the generic dispatcher used by every generated
 // tool handler. It decodes the MCP arguments JSON into reqMsg,
 // runs the auth translator, attaches metadata to the outgoing
@@ -708,6 +727,31 @@ func (s *Server) CallUnary(
 		defer func() {
 			rec.SetResult(respRecorded, callErr)
 			rec.Finish(ctx, 0)
+		}()
+	}
+	// The call's system event (SetSystemEvents): begun here, so a refused
+	// call is recorded too, and recorded with whatever the call returns.
+	var sysCall *sysevents.Call
+	if s.sysEvents != nil {
+		ua := ""
+		if conn.HTTPHeaders != nil {
+			ua = conn.HTTPHeaders.Get("User-Agent")
+		}
+		sctx, end, err := s.sysEvents.StartEdge(ctx, sysevents.EdgeStart{Origin: sysevents.OriginMCP, ClientIP: conn.ClientAddr, UserAgent: ua})
+		if err != nil {
+			return nil, err
+		}
+		ctx = sctx
+		sysCall = sysevents.CallFrom(ctx)
+		m := s.sysEventTools[req.Params.Name]
+		if m == nil && conn.Method != "" {
+			// A tool the map does not list: its backend method, no purpose.
+			m = &sysevents.Method{FullMethod: conn.Method}
+		}
+		sysCall.Describe(m)
+		defer func() {
+			sysCall.SetResult(respRecorded, callErr)
+			end()
 		}()
 	}
 
@@ -755,6 +799,7 @@ func (s *Server) CallUnary(
 		ctx = metadata.NewOutgoingContext(ctx, md)
 	}
 	rec.SetCallerOutgoing(ctx)
+	sysCall.SetCaller(ctx, s.sysEventsField)
 
 	// Decode only after authz passes.
 	if raw := req.GetRawArguments(); raw != nil {
@@ -768,6 +813,7 @@ func (s *Server) CallUnary(
 	}
 
 	rec.SetRequest(reqMsg)
+	sysCall.SetRequest(reqMsg)
 	respMsg, err := invoke(ctx, reqMsg)
 	if err != nil {
 		return nil, publicError(ctx, err)
