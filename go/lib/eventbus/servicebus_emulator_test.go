@@ -247,3 +247,94 @@ func (o *dropObserver) OnDrop(_, _, reason string) {
 		o.drops.Add(1)
 	}
 }
+
+// With ChannelConcurrency N the subscription runs N handlers at once and
+// never more, each message settled on its own; Drain waits for all of them.
+func TestServiceBus_ChannelConcurrencyOverlapsAndDrains(t *testing.T) {
+	drainSB(t, "sb-concurrent", "app-sb-concurrent")
+	const n = 4
+	b := openSB(t, eventbus.NatsBusOptions{ChannelConcurrency: map[string]int{"sb-concurrent": n}})
+	sub, err := b.Subscriber(context.Background(), "sb-concurrent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var g gauge
+	var mu sync.Mutex
+	seen := map[string]int{}
+	if err := sub.Subscribe(context.Background(), "**", func(_ context.Context, _ string, raw []byte) error {
+		g.enter()
+		defer g.leave()
+		time.Sleep(time.Second)
+		mu.Lock()
+		seen[value(raw)]++
+		mu.Unlock()
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	const total = 2 * n
+	for i := 0; i < total; i++ {
+		if err := b.Dispatch(context.Background(), "sb-concurrent", "job.run", wrapperspb.String(string(rune('a'+i)))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waitFor(t, 60*time.Second, "n handlers at once", func() bool { return g.max.Load() == n })
+	if err := sub.Drain(timeout(t, 30*time.Second)); err != nil {
+		t.Fatalf("Drain: %v", err)
+	}
+	if now := g.now.Load(); now != 0 {
+		t.Fatalf("Drain returned with %d handlers still running", now)
+	}
+	if got := g.max.Load(); got != n {
+		t.Errorf("%d handlers at once, want %d", got, n)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for v, c := range seen {
+		if c != 1 {
+			t.Errorf("event %s handled %d times", v, c)
+		}
+	}
+}
+
+// A Permanent handler error dead-letters the message on its first attempt,
+// with the same reason and drop as MaxDeliver exhaustion.
+func TestServiceBus_PermanentDeadLettersAtOnce(t *testing.T) {
+	drainSB(t, "sb-permanent", "app-sb-permanent")
+	var drops atomic.Int32
+	b := openSB(t, eventbus.NatsBusOptions{
+		DefaultMaxDeliver: 3, DefaultAckWait: 5 * time.Second, Observer: &dropObserver{drops: &drops},
+		ChannelConcurrency: map[string]int{"sb-permanent": 2},
+	})
+	var attempts atomic.Int32
+	subscribeSB(t, b, "sb-permanent", func(sbDelivery) error {
+		attempts.Add(1)
+		return eventbus.Permanent(errFailing)
+	})
+	if err := b.Dispatch(context.Background(), "sb-permanent", "bad.event", wrapperspb.String("x")); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, 60*time.Second, "the drop", func() bool { return drops.Load() == 1 })
+	time.Sleep(2 * time.Second)
+	if attempts.Load() != 1 {
+		t.Fatalf("%d attempts, want 1", attempts.Load())
+	}
+	c, err := azservicebus.NewClientFromConnectionString(serviceBusDSN(t), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.Close(context.Background()) }()
+	r, err := c.NewReceiverForSubscription("sb-permanent", "app-sb-permanent", &azservicebus.ReceiverOptions{SubQueue: azservicebus.SubQueueDeadLetter, ReceiveMode: azservicebus.ReceiveModeReceiveAndDelete})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	msgs, err := r.ReceiveMessages(ctx, 1, nil)
+	if err != nil || len(msgs) != 1 {
+		t.Fatalf("dead-letter queue: %v, %d messages", err, len(msgs))
+	}
+	if msgs[0].DeadLetterReason == nil || *msgs[0].DeadLetterReason != eventbus.DropReasonMaxDeliverExceeded {
+		t.Errorf("dead-letter reason %v", msgs[0].DeadLetterReason)
+	}
+}

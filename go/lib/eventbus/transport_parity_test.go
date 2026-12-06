@@ -109,6 +109,18 @@ func TestBusConstruction_RefusesInvalidNames(t *testing.T) {
 	}); !errors.Is(err, eventbus.ErrInvalidChannel) {
 		t.Errorf("NewRedisBus(ChannelRetries[a.b]) err = %v, want ErrInvalidChannel", err)
 	}
+	if _, err := eventbus.NewNatsBus(eventbus.NatsBusOptions{
+		DSN: "nats://127.0.0.1:1", DurablePrefix: "p",
+		ChannelConcurrency: map[string]int{"a.b": 4},
+	}); !errors.Is(err, eventbus.ErrInvalidChannel) {
+		t.Errorf("NewNatsBus(ChannelConcurrency[a.b]) err = %v, want ErrInvalidChannel", err)
+	}
+	if _, err := eventbus.NewRedisBus(eventbus.RedisBusOptions{
+		DSN: "redis://127.0.0.1:1", GroupPrefix: "p",
+		ChannelConcurrency: map[string]int{"a.b": 4},
+	}); !errors.Is(err, eventbus.ErrInvalidChannel) {
+		t.Errorf("NewRedisBus(ChannelConcurrency[a.b]) err = %v, want ErrInvalidChannel", err)
+	}
 }
 
 type ctxKey struct{}
