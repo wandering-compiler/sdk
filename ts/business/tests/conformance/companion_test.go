@@ -280,9 +280,13 @@ func TestCompanionStalledBodyStoresNothing(t *testing.T) {
 			}
 			_, err := env.call(ctx, "AttachFile",
 				set(env.msg("AttachFileRequest"), map[string]any{"case": "body_stalls"}), "AttachFileResponse")
+			// The caller's own ending, or Unavailable when the transport is
+			// torn down under the stalled stream first: which of the two
+			// reaches the caller is a race, and the guarantee checked here
+			// (nothing stored) holds either way.
 			want := map[string]codes.Code{"deadline": codes.DeadlineExceeded, "cancel": codes.Canceled}[end]
-			if code := statusOf(t, err).Code(); code != want {
-				t.Fatalf("got %v, want %s", err, want)
+			if code := statusOf(t, err).Code(); code != want && code != codes.Unavailable {
+				t.Fatalf("got %v, want %s (or Unavailable)", err, want)
 			}
 			// The stalled body would finish after 10 s: a companion that
 			// is still waiting for it then would store it.
