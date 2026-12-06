@@ -276,9 +276,10 @@ stderr (the exit status stays 0). Test files (`*.test.ts`, `*.spec.ts`) and
 | `Clients.egress(name)`, `Clients.store(connection)` → `FileStore.put / open / read / stat / delete` | the companion's egress clients and file stores (above) |
 | `egress.errorInfo(err)` → `{ domain, reason, metadata }` or `undefined`, `egress.upstreamStatus(err)` → the upstream's HTTP status or `undefined`, `files.isNotFound(err)` | reading a companion error |
 | `Registry.register / self / registerShutdown`, `Registry.pool.message(name)` | serving, composing, drain hooks, message types |
+| `sysevents.traceFromContext(ctx)` → `{ traceId, spanId, parentSpanId, flags }`, `sysevents.typeId(method)`, `sysevents.parseTraceparent / traceparent` | the call's system-event trace context (below), and the stream's type ids |
 
 Only what this table and the namespaces (`distx`, `egress`, `files`, `i18n`,
-`paging`, `principal`, `observability.reportError / logger`) export is the
+`paging`, `principal`, `sysevents`, `observability.reportError / logger`) export is the
 API; the runtime's own modules (event publishers, the transaction scope, the
 status codec) are not reachable from `@w17/business`.
 
@@ -324,6 +325,51 @@ if that is longer; the telemetry flush (Sentry, at most 5 s) comes after it.
 Give the container a termination grace longer than that.
 `cfg.int(name)` is a `number` and refuses a value beyond 2^53;
 `cfg.bigint(name)` reads any 64-bit value.
+
+## System events
+
+Every call the tier serves over the wire becomes ONE system event
+(`w17.sysevents.SystemEvent`), exactly as sdk/go's recorder
+(`go/lib/sysevents`) records a Go tier's: the method's type id (FNV-1a 64 of
+`/pkg.Service/Method`), a unary call's request and response (the response only
+on success), a stream's message counts instead (`KIND_STREAM`), the start
+time and the handler's duration, the status code and message the caller
+received, the W3C trace context and the incoming metadata filtered as an event
+envelope's is (no credential, no transaction key), with origin `business`.
+The events of one process go into one in-memory queue; a background writer
+encodes them, batches them into `SystemEvents` and writes each batch to the
+broker the manifest's `events` section names (the NATS DSN, a Service Bus
+connection string in its place, else the Redis Streams DSN) over a connection
+of its own: channel `w17-system`, topic `sysevents.<service>`, kept 24 h,
+stamped with the domain. `<service>` is the manifest's
+`system_events.service`, else the bundle name. Without a broker DSN, or with
+`W17_SYSEVENTS=off`, nothing is recorded (the log says why, once).
+
+The call's trace continues the caller's `traceparent` (a new trace when there
+is none) with a span of its own; `sysevents.traceFromContext(ctx)` reads it,
+and the handler's own calls carry it as their parent (`traceparent`; with
+OpenTelemetry on, its span replaces it).
+
+A call is never answered differently because of telemetry, with one declared
+exception. The knobs, as Go's `sysevents.ConfigFromEnv` reads them (a value
+that does not parse is logged and left at its default):
+
+| | default | |
+|---|---|---|
+| `W17_SYSEVENTS` | `on` | `off` records nothing |
+| `W17_SYSEVENTS_OVERLOAD` | `drop` | `drop`: between the throttle and the hard maximum an event is kept with probability (max − depth) / (max − throttle), at a full queue dropped (counted on the next batch). `slow`: a call waits up to 50 ms for room, then answers `RESOURCE_EXHAUSTED` without running its handler |
+| `W17_SYSEVENTS_HARD_MAX` | 65536 | the queue's capacity, in events |
+| `W17_SYSEVENTS_START_THROTTLE` | half of it | where the overload rule starts |
+| `W17_SYSEVENTS_BATCH_BYTES` | 262144 | a batch closes at this size |
+| `W17_SYSEVENTS_BATCH_WAIT` | `1s` | … or this long after its first event (a Go duration) |
+| `W17_SYSEVENTS_QUEUES` | 1 | the queue split by type id, each with its own writer |
+
+A failed write is retried with backoff (100 ms doubling to 10 s); the queue
+fills meanwhile and the overload rule applies. The drain writes what is
+queued after the calls ended and before the event bus closes, within its
+budget; what is left then is dropped. With OpenTelemetry metrics on, the
+counters `w17.sysevents.enqueued`, `dropped`, `batches` and `write_failures`
+are exported.
 
 ## Tests
 

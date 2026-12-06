@@ -142,6 +142,15 @@ impl Outbound {
                 headers.remove(k);
             }
         }
+        // The call's own span is the parent of the calls it makes (Go's
+        // sysevents withTrace); OpenTelemetry's context, when it is on,
+        // replaces it below.
+        if let Some(t) = ctx.sysevent_trace()
+            && !headers.contains_key(crate::sysevents::TRACEPARENT_KEY)
+            && let Ok(v) = http::HeaderValue::from_str(&t.traceparent())
+        {
+            headers.insert(crate::sysevents::TRACEPARENT_KEY, v);
+        }
         observability::inject_trace(ctx, headers);
         headers.remove("grpc-timeout");
         if let Some(rem) = ctx.time_remaining() {

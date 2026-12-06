@@ -64,6 +64,23 @@ fn insert(text: impl Into<String>) -> v1::InsertNoteRequest {
 
 #[tonic::async_trait]
 impl NoteService for Notes {
+    type RelayStream = futures::stream::BoxStream<'static, Result<v1::Note, Status>>;
+
+    // Answers each request as it arrives; ends when the caller half-closes.
+    async fn relay(
+        &self,
+        req: Request<tonic::Streaming<v1::CreateNoteRequest>>,
+    ) -> Result<Response<Self::RelayStream>, Status> {
+        use futures::StreamExt as _;
+        let out = req.into_inner().map(|r| {
+            r.map(|c| v1::Note {
+                id: 0,
+                text: c.text,
+            })
+        });
+        Ok(Response::new(out.boxed()))
+    }
+
     async fn create_note(
         &self,
         req: Request<v1::CreateNoteRequest>,

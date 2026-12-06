@@ -72,6 +72,9 @@ struct Inner {
     paging_forwarded: bool,
     response_headers: Option<HeaderSink>,
     trace: Option<opentelemetry::Context>,
+    /// The call's system-event trace context (see [`crate::sysevents`]):
+    /// its outgoing calls carry its span as their parent.
+    sysevent: Option<crate::sysevents::Trace>,
     bidi: bool,
     /// When each cancellation of the chain from the root to this context was
     /// cancelled through the SDK (its own last): `err` keeps the first cause,
@@ -141,6 +144,7 @@ impl Ctx {
             paging_forwarded: false,
             response_headers: None,
             trace: None,
+            sysevent: None,
             bidi: false,
             clocks: Arc::new(vec![CancelClock::default()]),
         }))
@@ -316,6 +320,7 @@ impl Ctx {
             paging_forwarded: false,
             response_headers: sink,
             trace: None,
+            sysevent: None,
             bidi,
             clocks: Arc::new(vec![clock]),
         }))
@@ -347,6 +352,14 @@ impl Ctx {
 
     pub(crate) fn with_trace(&self, trace: opentelemetry::Context) -> Self {
         self.with(|i| i.trace = Some(trace))
+    }
+
+    pub(crate) fn sysevent_trace(&self) -> Option<crate::sysevents::Trace> {
+        self.0.sysevent
+    }
+
+    pub(crate) fn with_sysevent_trace(&self, t: crate::sysevents::Trace) -> Self {
+        self.with(|i| i.sysevent = Some(t))
     }
 
     pub(crate) fn is_bidi(&self) -> bool {

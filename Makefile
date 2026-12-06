@@ -93,12 +93,13 @@ test-py:
 		python -m pytest -q -p no:cacheprovider tests
 
 # The w17 messages the Python runtime speaks itself (ErrorDetail, Paging,
-# InvalidateEvent, the transaction coordinator, the companion's W17Files), as
+# InvalidateEvent, the transaction coordinator, the companion's W17Files, the
+# system events' SystemEvents), as
 # one descriptor set.
 py-descriptors: protoc-image
 	$(PROTOC_DESC) --proto_path=proto --descriptor_set_out=py/src/w17_business/sdk_descriptors.binpb \
 		w17/error.proto w17/paging.proto w17/client.proto common/distx/distributed_tx.proto \
-		common/files/files.proto
+		common/files/files.proto w17/sysevents/sysevents.proto
 
 check-py-descriptors: py-descriptors
 	@if [ -n "$$(git status --porcelain -- py/src/w17_business/sdk_descriptors.binpb)" ]; then \
@@ -144,12 +145,13 @@ test-ts-business:
 	$(NODE_RUN) npm test
 
 # The w17 messages the TypeScript runtime speaks itself (ErrorDetail, Paging,
-# InvalidateEvent, the transaction coordinator, the companion's W17Files), as
+# InvalidateEvent, the transaction coordinator, the companion's W17Files, the
+# system events' SystemEvents), as
 # one descriptor set — the same inputs as py-descriptors.
 ts-descriptors: protoc-image
 	$(PROTOC_DESC) --proto_path=proto --descriptor_set_out=ts/business/src/sdk_descriptors.binpb \
 		w17/error.proto w17/paging.proto w17/client.proto common/distx/distributed_tx.proto \
-		common/files/files.proto
+		common/files/files.proto w17/sysevents/sysevents.proto
 
 check-ts-descriptors: ts-descriptors
 	@if [ -n "$$(git status --porcelain -- ts/business/src/sdk_descriptors.binpb)" ]; then \

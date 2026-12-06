@@ -170,6 +170,9 @@ class NoteService {
   async AttachFile(): Promise<AnyMessage> {
     throw new StatusError(Code.UNIMPLEMENTED, "no companion here");
   }
+  async *Relay(_ctx: Context, requests: AsyncIterable<AnyMessage>): AsyncGenerator<AnyMessage> {
+    for await (const r of requests) yield this.M("Note")({ text: r.text });
+  }
 }
 
 async function listen(reg: Registry): Promise<[Server, number]> {

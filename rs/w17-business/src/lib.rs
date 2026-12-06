@@ -46,6 +46,7 @@ pub mod runtime;
 pub mod secrets;
 pub mod server;
 pub(crate) mod servicebus;
+pub mod sysevents;
 pub(crate) mod tlsconfig;
 pub(crate) mod txscope;
 

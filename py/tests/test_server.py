@@ -171,6 +171,10 @@ class NoteService:
     async def AttachFile(self, ctx, req):
         raise GRPCError(Status.UNIMPLEMENTED, "no companion here")
 
+    async def Relay(self, ctx, requests):
+        async for r in requests:
+            yield self.M("Note")(text=r.text)
+
 
 @pytest.fixture
 async def stack(pool):

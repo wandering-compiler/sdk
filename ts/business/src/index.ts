@@ -24,6 +24,7 @@ export * as files from "./api/files.js";
 export * as i18n from "./api/i18n.js";
 export * as paging from "./api/paging.js";
 export * as principal from "./principal.js";
+export * as sysevents from "./api/sysevents.js";
 export * as observability from "./api/observability.js";
 
 export { Clients, App, BootError } from "./runtime.js";

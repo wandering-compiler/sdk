@@ -234,7 +234,12 @@ fn context_md(ctx: &Ctx) -> Option<&Metadata> {
 /// `Event.metadata` — gateway-owned keys keep their FIRST value, every other
 /// key its LAST non-empty one; transaction keys and credentials are dropped.
 pub fn metadata_from_context(ctx: &Ctx) -> Option<HashMap<String, String>> {
-    let md = context_md(ctx)?;
+    Some(flatten_metadata(context_md(ctx)?))
+}
+
+/// [`metadata_from_context`] of one side's metadata: what a system event
+/// carries of the call's incoming metadata.
+pub(crate) fn flatten_metadata(md: &Metadata) -> HashMap<String, String> {
     let mut flat = HashMap::new();
     for (k, vs) in md.iter() {
         if vs.is_empty() || reserved_metadata_key(k) {
@@ -251,7 +256,7 @@ pub fn metadata_from_context(ctx: &Ctx) -> Option<HashMap<String, String>> {
         };
         flat.insert(k.to_string(), v.clone());
     }
-    Some(flat)
+    flat
 }
 
 /// eventbus.LabelsFromContext: `w17-label-*` with the prefix stripped,
@@ -896,6 +901,7 @@ pub struct NatsPublisher {
     js: async_nats::jetstream::Context,
     streams: Mutex<HashSet<String>>,
     domain: String,
+    max_age: Duration,
 }
 
 impl NatsPublisher {
@@ -929,6 +935,7 @@ impl NatsPublisher {
                         js,
                         streams: Mutex::new(HashSet::new()),
                         domain: String::new(),
+                        max_age: DEFAULT_STREAM_MAX_AGE,
                     });
                 }
                 Err(e) if tokio::time::Instant::now() >= deadline => {
@@ -942,6 +949,14 @@ impl NatsPublisher {
     /// Stamp every publish with `domain` (see the module doc).
     pub fn with_domain(mut self, domain: &str) -> Self {
         self.domain = domain.to_string();
+        self
+    }
+
+    /// The age past which the streams this publisher creates drop a
+    /// message ([`DEFAULT_STREAM_MAX_AGE`] unless set; the system events'
+    /// stream keeps a day).
+    pub fn with_max_age(mut self, max_age: Duration) -> Self {
+        self.max_age = max_age;
         self
     }
 
@@ -959,7 +974,7 @@ impl NatsPublisher {
             subjects: vec![format!("{channel}.>")],
             retention: async_nats::jetstream::stream::RetentionPolicy::Limits,
             discard: async_nats::jetstream::stream::DiscardPolicy::Old,
-            max_age: DEFAULT_STREAM_MAX_AGE,
+            max_age: self.max_age,
             max_messages: -1,
             ..Default::default()
         };
@@ -1133,6 +1148,7 @@ enum RedisConn {
 pub struct RedisPublisher {
     conn: RedisConn,
     domain: String,
+    max_age: Duration,
 }
 
 impl RedisPublisher {
@@ -1194,6 +1210,7 @@ impl RedisPublisher {
         let p = Self {
             conn,
             domain: String::new(),
+            max_age: DEFAULT_STREAM_MAX_AGE,
         };
         let ping = redis::cmd("PING");
         tokio::time::timeout(Duration::from_secs(5), p.query::<String>(ping))
@@ -1205,6 +1222,13 @@ impl RedisPublisher {
     /// Stamp every entry with `domain` (see the module doc).
     pub fn with_domain(mut self, domain: &str) -> Self {
         self.domain = domain.to_string();
+        self
+    }
+
+    /// The age past which an append trims the stream
+    /// ([`DEFAULT_STREAM_MAX_AGE`] unless set).
+    pub fn with_max_age(mut self, max_age: Duration) -> Self {
+        self.max_age = max_age;
         self
     }
 
@@ -1235,7 +1259,7 @@ impl Dispatcher for RedisPublisher {
             let now = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap_or_default();
-            let min = now.saturating_sub(DEFAULT_STREAM_MAX_AGE).as_millis();
+            let min = now.saturating_sub(self.max_age).as_millis();
             let cmd = redis_xadd_cmd(channel, topic, payload, &self.domain, &format!("{min}-0"));
             self.query::<redis::Value>(cmd)
                 .await

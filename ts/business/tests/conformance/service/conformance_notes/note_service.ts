@@ -246,4 +246,9 @@ export class NoteService {
       });
     });
   }
+
+  /** Bidi: each request answered with Note{text} as it arrives. */
+  async *Relay(_ctx: Context, requests: AsyncIterable<AnyMessage>): AsyncGenerator<AnyMessage> {
+    for await (const r of requests) yield this.M("Note")({ text: r.text });
+  }
 }

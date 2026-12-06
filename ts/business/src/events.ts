@@ -512,7 +512,10 @@ export class NatsPublisher implements Dispatcher {
    * Connect, retrying an unreachable broker for connectWaitMs
    * (eventbus.DefaultConnectWait: a broker started in the same deploy).
    */
-  static async connect(dsn: string, opts: { connectWaitMs?: number; publishTimeoutMs?: number; domain?: string } = {}): Promise<NatsPublisher> {
+  static async connect(
+    dsn: string,
+    opts: { connectWaitMs?: number; publishTimeoutMs?: number; maxAgeMs?: number; domain?: string } = {},
+  ): Promise<NatsPublisher> {
     const o = natsConnectOptions(dsn);
     return new NatsPublisher(await natsJetStream(o, opts.connectWaitMs ?? 30_000), opts);
   }
@@ -793,7 +796,7 @@ export class RedisPublisher implements Dispatcher {
   }
 
   /** `redis://` / `rediss://`; `cluster=true` selects a cluster client (lib/redisdsn). */
-  static async connect(dsn: string, opts: { publishTimeoutMs?: number; domain?: string } = {}): Promise<RedisPublisher> {
+  static async connect(dsn: string, opts: { publishTimeoutMs?: number; maxAgeMs?: number; domain?: string } = {}): Promise<RedisPublisher> {
     const u = new URL(dsn);
     if (u.protocol !== "redis:" && u.protocol !== "rediss:") {
       throw new RangeError(`redis DSN: scheme ${JSON.stringify(u.protocol.replace(/:$/, ""))}, want redis or rediss`);
@@ -975,7 +978,7 @@ export class ServiceBusPublisher implements Dispatcher {
   }
 
   /** Opens the clients for a connection string; nothing is dialled until the first send. */
-  static async connect(dsn: string, opts: { publishTimeoutMs?: number; domain?: string } = {}): Promise<ServiceBusPublisher> {
+  static async connect(dsn: string, opts: { publishTimeoutMs?: number; maxAgeMs?: number; domain?: string } = {}): Promise<ServiceBusPublisher> {
     if (!isServiceBusDsn(dsn)) throw new RangeError("Service Bus DSN must be a connection string (Endpoint=sb://…)");
     const cs = dsn.trim();
     const sb = await import("@azure/service-bus");

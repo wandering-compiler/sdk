@@ -106,6 +106,24 @@ func TestTypeID_IsFNV1a64(t *testing.T) {
 	}
 }
 
+// TestTypeID_Vectors pins the ids the Python, TypeScript and Rust recorders
+// compute for the same names (their unit tests carry these vectors): a
+// subscriber resolves every language's events through one table.
+func TestTypeID_Vectors(t *testing.T) {
+	for name, want := range map[string]uint64{
+		"":                                       0xcbf29ce484222325,
+		"/conformance.v1.NoteService/CreateNote": 0x177f9ae8d08cca94,
+		"/conformance.v1.NoteService/Relay":      0x7e4513eebba3e01d,
+		"/acme.v1.Orders/Watch":                  0xd78293085625080e,
+		"/pkg.Service/Method":                    0x895d02c6de72e5cb,
+		"/ünï.Cödé/Méthod":                       0x343bde597951b854,
+	} {
+		if got := TypeID(name); got != want {
+			t.Errorf("TypeID(%q) = %#x, want %#x", name, got, want)
+		}
+	}
+}
+
 func TestConfigFromEnv(t *testing.T) {
 	env := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
 

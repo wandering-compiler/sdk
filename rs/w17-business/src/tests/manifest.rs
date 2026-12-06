@@ -454,3 +454,28 @@ fn apply_env_legacy_fills_the_new_names_saying_so_once() {
         ]
     );
 }
+
+#[test]
+fn system_events_name_the_service_or_default_to_the_bundle() {
+    let m = from_value(&min(json!({})), Path::new(".")).unwrap();
+    assert_eq!(m.system_events, None);
+    assert_eq!(m.system_events_service(), "d-business");
+    let m = from_value(&min(json!({"system_events": null})), Path::new(".")).unwrap();
+    assert_eq!(m.system_events_service(), "d-business");
+    let m = from_value(
+        &min(json!({"bundle": "b", "system_events": {"service": "", "later": 1}})),
+        Path::new("."),
+    )
+    .unwrap();
+    assert_eq!(m.system_events_service(), "b");
+    let m = from_value(
+        &min(json!({"system_events": {"service": "notes-api"}})),
+        Path::new("."),
+    )
+    .unwrap();
+    assert_eq!(m.system_events_service(), "notes-api");
+    assert!(
+        refused(min(json!({"system_events": {"service": 3}}))).contains("system_events.service")
+    );
+    assert!(refused(min(json!({"system_events": "x"}))).contains("system_events"));
+}

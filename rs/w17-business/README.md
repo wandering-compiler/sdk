@@ -331,7 +331,31 @@ OpenTelemetry exports traces and pushes metrics (every
 off; `OTEL_SERVICE_NAME` overrides the service name. On SIGTERM the tier drains under ONE budget, `max(30 s,
 shutdown_timeout_seconds)`: NOT_SERVING, the in-flight calls finish, the ones
 still running are cancelled, the work committed transactions owe, the
-shutdown hooks and the bus close, each bounded by what is left.
+shutdown hooks, the system events still queued and the bus close, each
+bounded by what is left.
+
+### System events
+
+Every call the tier serves over the wire is one `w17.sysevents.SystemEvent`
+(origin `business`), exactly as Go's recorder (`go/lib/sysevents`) writes it:
+type id (FNV-1a 64 of `/pkg.Service/Method`), the request and response
+frames of a unary call (the response only on `OK`), a stream's message counts
+(`KIND_STREAM`, no bodies), the code and status message the caller read, the
+timing, the trace context — the caller's `traceparent` as the parent, else a
+new trace; a new span per call, which the handler's own calls carry as their
+parent (`sysevents::trace_from_ctx`) — and the incoming metadata filtered as
+an event envelope's (no credentials, no transaction keys). The middleware
+only queues references (one queue per process); a background writer batches
+the events into `SystemEvents` and writes them to the events section's broker
+(NATS or Service Bus, else Redis Streams) on its own connection: channel
+`w17-system`, topic `sysevents.<service>` (the manifest's optional
+`system_events.service`, else the bundle), kept 24 h, stamped with the
+domain. Without a broker DSN, or with `W17_SYSEVENTS=off`, nothing is
+recorded (said once in the log). `W17_SYSEVENTS_OVERLOAD` (`drop`, the
+default, or `slow`: `RESOURCE_EXHAUSTED` after 50 ms at a full queue, before
+the handler runs), `_HARD_MAX` (65536), `_START_THROTTLE` (half of it),
+`_BATCH_BYTES` (256 KiB), `_BATCH_WAIT` (a Go duration, `1s`) and `_QUEUES`
+(1) are read as Go reads them; the drain writes what is queued.
 
 ## Tests
 

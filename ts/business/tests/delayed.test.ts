@@ -385,6 +385,10 @@ class Notes {
   async AttachFile(): Promise<AnyMessage> {
     throw new StatusError(Code.UNIMPLEMENTED, "not here");
   }
+  // eslint-disable-next-line require-yield
+  async *Relay(): AsyncGenerator<AnyMessage> {
+    throw new StatusError(Code.UNIMPLEMENTED, "not here");
+  }
 }
 
 describe("the emit path", () => {
