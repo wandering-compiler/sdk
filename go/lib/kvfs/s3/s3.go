@@ -140,6 +140,12 @@ func New(ctx context.Context, dsn string) (*Driver, error) {
 		o.UsePathStyle = cfg.PathStyle
 		if cfg.Endpoint != "" {
 			o.BaseEndpoint = aws.String(cfg.Endpoint)
+			// An S3-compatible store (MinIO, SeaweedFS, R2, …) may answer
+			// without a response checksum, and the SDK's default then logs a
+			// WARN on every read. Checksums only where the operation requires
+			// them, as the SDK documents for third-party stores.
+			o.RequestChecksumCalculation = aws.RequestChecksumCalculationWhenRequired
+			o.ResponseChecksumValidation = aws.ResponseChecksumValidationWhenRequired
 		}
 	})
 	return &Driver{cli: cli, bucket: cfg.Bucket, prefix: cfg.Prefix}, nil
