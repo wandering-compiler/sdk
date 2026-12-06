@@ -416,3 +416,34 @@ func TestManyCallersFanOut(t *testing.T) {
 		t.Fatalf("stats %+v — 5000 callers must share statements", st)
 	}
 }
+
+// A database that keeps refusing (UNAVAILABLE) gets fewer statements at
+// once: the adaptive limit backs off from Writers, and the callers are
+// still answered.
+func TestWritersBackOffWhenTheDatabaseRefuses(t *testing.T) {
+	var flushes atomic.Int32
+	b := New(Config{Method: "T.M", MaxRows: 2, MaxWait: time.Millisecond, Writers: 8, TupleSize: 1,
+		Flush: func(context.Context, []Row) ([]error, error) {
+			flushes.Add(1)
+			time.Sleep(time.Millisecond)
+			return nil, status.Error(codes.Unavailable, "too many connections")
+		}})
+	defer func() { _ = b.Close(context.Background()) }()
+	if got := b.Stats().WriteLimit; got != 8 {
+		t.Fatalf("starts at %d, want Writers 8", got)
+	}
+	var wg sync.WaitGroup
+	for i := range 200 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := b.Submit(context.Background(), Row{Key: fmt.Sprint(i), Args: []any{i}}); err == nil {
+				t.Error("a refused statement answered success")
+			}
+		}()
+	}
+	wg.Wait()
+	if got := b.Stats().WriteLimit; got >= 8 {
+		t.Fatalf("WriteLimit %d after %d refused statements, want it backed off", got, flushes.Load())
+	}
+}

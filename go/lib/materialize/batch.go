@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/wandering-compiler/sdk/go/core/observx"
+	"github.com/wandering-compiler/sdk/go/lib/adaptive"
 	"github.com/wandering-compiler/sdk/go/service/tx/txregistry"
 )
 
@@ -86,6 +87,10 @@ func FetchBatches[B any, T any](
 
 	results := make([][]T, len(windows))
 	sem := make(chan struct{}, par)
+	// The pool's fan-outs share one adaptive limit: par is what this
+	// method may run at once, the limit how many windows every fan-out on
+	// the pool may run together while the database stays healthy.
+	lim := poolLimiter(pool)
 	var (
 		wg       sync.WaitGroup
 		mu       sync.Mutex
@@ -120,7 +125,15 @@ func FetchBatches[B any, T any](
 			if ctx.Err() != nil {
 				return
 			}
+			var tok *adaptive.Token
+			if lim != nil {
+				var aerr error
+				if tok, aerr = lim.Acquire(ctx); aerr != nil {
+					return // ctx ended: the parent or a failed sibling
+				}
+			}
 			r, err := fn(ctx, ids[w.lo:w.hi])
+			tok.Done(err)
 			if err != nil {
 				mu.Lock()
 				if firstErr == nil {
@@ -193,4 +206,29 @@ func effectiveParallel(maxParallel int, pool *sql.DB) int {
 		}
 	}
 	return maxParallel
+}
+
+// poolLimiters holds one adaptive limit per pool (*sql.DB → *adaptive.Limiter).
+var poolLimiters sync.Map
+
+// unlimitedPoolCeiling caps the shared limit of a pool without
+// MaxOpenConnections.
+const unlimitedPoolCeiling = 32
+
+// poolLimiter is the adaptive limit every parallel fan-out on pool shares:
+// at most the pool's connections less the one effectiveParallel reserves.
+// Nil for a nil pool.
+func poolLimiter(pool *sql.DB) *adaptive.Limiter {
+	if pool == nil {
+		return nil
+	}
+	if l, ok := poolLimiters.Load(pool); ok {
+		return l.(*adaptive.Limiter)
+	}
+	ceiling := unlimitedPoolCeiling
+	if m := pool.Stats().MaxOpenConnections; m > 0 {
+		ceiling = m - 1
+	}
+	l, _ := poolLimiters.LoadOrStore(pool, adaptive.New(adaptive.Config{Name: "materialize", Min: 1, Max: ceiling}))
+	return l.(*adaptive.Limiter)
 }
