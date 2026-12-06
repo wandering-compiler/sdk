@@ -241,7 +241,30 @@ type Subscription struct {
 	//
 	// Presence-aware merge: unset fields fall through to the
 	// channel/event/domain cascade (see `Event.retry`).
-	Retry         *RetryPolicy `protobuf:"bytes,5,opt,name=retry,proto3" json:"retry,omitempty"`
+	Retry *RetryPolicy `protobuf:"bytes,5,opt,name=retry,proto3" json:"retry,omitempty"`
+	// scope_from — run the handler in the organization a payload field
+	// names: the top-level string field of the event message holding the
+	// organization's id. Unset (the default), a handler runs as the call
+	// that emitted the event, with that call's organization scope.
+	//
+	// For work an emitter outside any organization hands to
+	// organization-scoped handlers (an admin action across organizations,
+	// an internal job). The handler's calls are then held to the named
+	// organization under every organization scope of the domain. Guarded
+	// at run time, per delivery (dead-lettered at once on failure, never
+	// retried):
+	//   - an emitter that carried an organization scope must name the
+	//     same organization in the payload — a customer's request cannot
+	//     steer work into another organization;
+	//   - an emitter without one must have been an authenticated
+	//     principal — an anonymous call never names the organization.
+	// And at codegen: every method emitting the event either opts out of
+	// the organization scope (`(w17.db.bypass_scope)`) or is served on no
+	// REST / MCP / RPC surface, and none is reachable without sign-in.
+	// The domain must have organization-scoped models. Business code you
+	// write that calls an emitting method is yours to keep to the same
+	// rule.
+	ScopeFrom     string `protobuf:"bytes,6,opt,name=scope_from,json=scopeFrom,proto3" json:"scope_from,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -311,6 +334,13 @@ func (x *Subscription) GetRetry() *RetryPolicy {
 	return nil
 }
 
+func (x *Subscription) GetScopeFrom() string {
+	if x != nil {
+		return x.ScopeFrom
+	}
+	return ""
+}
+
 var file_w17_event_subscribers_proto_extTypes = []protoimpl.ExtensionInfo{
 	{
 		ExtendedType:  (*descriptorpb.FileOptions)(nil),
@@ -346,13 +376,15 @@ const file_w17_event_subscribers_proto_rawDesc = "" +
 	"\tcolocated\x18\x02 \x01(\bR\tcolocated\x12B\n" +
 	"\x11request_consumers\x18\x03 \x01(\v2\x15.w17.RequestConsumersR\x10requestConsumers\".\n" +
 	"\x10RequestConsumers\x12\x1a\n" +
-	"\bregister\x18\x01 \x01(\tR\bregister\"\xa3\x01\n" +
+	"\bregister\x18\x01 \x01(\tR\bregister\"\xc2\x01\n" +
 	"\fSubscription\x12\x14\n" +
 	"\x05event\x18\x01 \x01(\tR\x05event\x12\x18\n" +
 	"\achannel\x18\x02 \x01(\tR\achannel\x12!\n" +
 	"\ftopic_filter\x18\x03 \x01(\tR\vtopicFilter\x12\x18\n" +
 	"\ahandler\x18\x04 \x01(\tR\ahandler\x12&\n" +
-	"\x05retry\x18\x05 \x01(\v2\x10.w17.RetryPolicyR\x05retry:b\n" +
+	"\x05retry\x18\x05 \x01(\v2\x10.w17.RetryPolicyR\x05retry\x12\x1d\n" +
+	"\n" +
+	"scope_from\x18\x06 \x01(\tR\tscopeFrom:b\n" +
 	"\x11event_subscribers\x12\x1c.google.protobuf.FileOptions\x18ԇ\x03 \x01(\v2\x15.w17.EventSubscribersR\x10eventSubscribersB3Z1github.com/wandering-compiler/sdk/go/pb/w17;w17pbb\x06proto3"
 
 var (
