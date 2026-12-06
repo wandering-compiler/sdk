@@ -76,7 +76,7 @@ func TestNATSStore_ReportAndView(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	defer func() { _ = store.Close() }()
 
 	now := time.Now()
 	for _, s := range []loadstat.Sample{
