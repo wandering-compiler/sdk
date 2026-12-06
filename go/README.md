@@ -104,7 +104,9 @@ sdk/go/
 │   │                gRPC lifecycle it composes lives in service/internal/server.
 │   ├── bootstrap/   the Component supervisor for composed `-server` binaries.
 │   │                RunGraceful drains the transport, THEN closes resources.
-│   ├── bizcompanion/ the business companion: egress clients + file storage
+│   ├── bizcompanion/ package companion for code generated before codegen 0.3,
+│   │                with OpenTelemetry (a 0.3 companion imports companion/).
+│   ├── companion/   the business companion: egress clients + file storage
 │   │                served over gRPC to a Python / TypeScript business tier.
 │   │                Main is the split bundle's whole main; Load + Register
 │   │                fold it into a composed binary.

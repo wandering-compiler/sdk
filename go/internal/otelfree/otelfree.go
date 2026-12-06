@@ -23,7 +23,7 @@ package otelfree
 //   - gateway (REST, rpc, MCP): restgw, dpopgw, grpcclient, grpcx, mcp,
 //     acllock, captcha, dpop, dpopstore, fileref, geoip, imagevariant,
 //     oauthas, paging, principal, privatesurface, ratelimit, secheaders,
-//     redisdsn, lifecycle, healthz, envcompat, grpcerr, bizcompanion;
+//     redisdsn, lifecycle, healthz, envcompat, grpcerr, companion;
 //   - admin: restgw, listsort, paging, randstr, typere, redact;
 //   - eventbus subscriber binary: bootstrap, eventbus, grpcclient;
 //   - the e2e runner bundle: tooling/e2e/runner.
@@ -83,7 +83,7 @@ var V03Packages = []string{
 	"lib/sysevents/subscriber",
 	"lib/sysevents/telemetry",
 	"lib/typere",
-	"service/bizcompanion",
+	"service/companion",
 	"service/bootstrap",
 	"service/healthcheck",
 	"service/inprocgrpc",

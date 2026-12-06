@@ -13,7 +13,7 @@
 // as one a Go tier stored: the same function made it.
 //
 // The server reads no environment and no manifest; it is handed the opened
-// stores and the placements (the business companion, go/service/bizcompanion,
+// stores and the placements (the business companion, go/service/companion,
 // builds them from the manifest). Every refusal is a status carrying a
 // google.rpc.ErrorInfo with domain [Domain]; no message ever contains a store
 // root, a bucket URL or a credential — a driver's own error text is reported

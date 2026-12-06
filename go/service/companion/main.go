@@ -1,4 +1,4 @@
-package bizcompanion
+package companion
 
 import (
 	"context"
