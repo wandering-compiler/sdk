@@ -84,6 +84,20 @@ type NatsBusOptions struct {
 	// ([ValidateChannel]); NewNatsBus refuses one that is not.
 	ChannelRetries map[string]ChannelRetry
 
+	// ChannelConcurrency caps, per channel, how many deliveries one
+	// subscription of that channel runs its handler for at once. A channel
+	// missing from the map, or set to 0 or 1, is delivered one message after
+	// another, as before the option existed. With N > 1 the subscription keeps
+	// up to N deliveries in flight — what a handler that waits for something
+	// shared by several deliveries (a batch writer committing them together)
+	// needs. Every delivery still settles on its own: ack, retry and backoff,
+	// dead letter, Observer callbacks, attempt deadline. Messages are still
+	// pulled one per request, and the next pull goes out only once a slot is
+	// free, so no message waits in the client while its AckWait runs. Ordering
+	// within the channel is gone at N > 1. Keys must be valid channel names
+	// ([ValidateChannel]); the constructor refuses one that is not.
+	ChannelConcurrency map[string]int
+
 	// Retention bounds every channel stream this bus creates (JetStream
 	// MaxAge / MaxMsgs, oldest discarded first). Zero value -> messages
 	// older than [DefaultStreamMaxAge] are removed, no count limit. The
@@ -221,6 +235,9 @@ func NewNatsBus(opts NatsBusOptions) (*NatsBus, error) {
 		}
 	}
 	if err := validateChannelKeys("NatsBusOptions.ChannelRetries", opts.ChannelRetries); err != nil {
+		return nil, err
+	}
+	if err := validateChannelKeys("NatsBusOptions.ChannelConcurrency", opts.ChannelConcurrency); err != nil {
 		return nil, err
 	}
 	if err := validateDomain("NatsBusOptions", opts.Domain); err != nil {
@@ -749,6 +766,37 @@ func (s *natsSubscriber) deadLetterFinal(bgCtx context.Context, msg jetstream.Ms
 	_ = msg.Nak()
 }
 
+// deadLetterPermanent settles a delivery whose handler returned a
+// [Permanent] error before the delivery cap: into the DLQ at once, through
+// the same claim and deadLetterFinal the cap uses. The claim matters even
+// here: a delivery of the same message that overran AckWait may be running on
+// another replica, and if that one already owns the outcome this one only
+// settles its client side. A claim that errors proceeds unclaimed, as at the
+// cap.
+func (s *natsSubscriber) deadLetterPermanent(bgCtx context.Context, msg jetstream.Msg, topic, consumerName string, meta *jetstream.MsgMetadata, metaErr error, plan retryPlan) {
+	if meta == nil || metaErr != nil {
+		// Not a JetStream delivery (cannot reach a consumer); settle it
+		// without the bookkeeping that needs its sequence.
+		dlqCtx, cancel := context.WithTimeout(bgCtx, 10*time.Second)
+		ok := s.routeToDLQDirect(dlqCtx, topic, msg.Data())
+		cancel()
+		if ok {
+			_ = msg.Ack()
+			return
+		}
+		_ = msg.Nak()
+		return
+	}
+	claimCtx, claimCancel := context.WithTimeout(bgCtx, 10*time.Second)
+	owned, claimErr := s.claimPoisonOutcome(claimCtx, consumerName, meta.Sequence.Stream, natsDLQClaimRoleDelivery)
+	claimCancel()
+	if claimErr == nil && !owned {
+		_ = msg.Ack()
+		return
+	}
+	s.deadLetterFinal(bgCtx, msg, topic, consumerName, meta, plan, claimErr == nil && owned)
+}
+
 // natsFanOutInactiveThreshold is how long the server keeps a fan-out
 // consumer that has stopped pulling. It only has to outlive a transient
 // disconnect: the consumer belongs to ONE process and its state (which
@@ -939,28 +987,9 @@ func (s *natsSubscriber) Subscribe(ctx context.Context, topicFilter string, h Ha
 
 	prefix := s.channel + "."
 	bgCtx := context.WithoutCancel(ctx)
-	onMsg := func(msg jetstream.Msg) {
-		// Same belt the Redis loops wear. The handler itself is
-		// recover-wrapped, but everything AROUND it here — the observer
-		// callbacks, the DLQ routing, the client plumbing — is not, and
-		// nats.go carries no recover() of its own: a panic in any of it
-		// takes the whole process down from a detached dispatch goroutine.
-		defer recoverLoopTick(bgCtx, "eventbus nats consume")
-		// Gate new work on the draining flag under the subscriber mutex so
-		// the wg.Add below is atomic with the flag check — once Drain has
-		// set draining (also under mu) no further Add fires, so it can't
-		// race Drain's wg.Wait at the zero counter. A message that
-		// slips in mid-drain is Nak'd for redelivery, not silently acked.
-		s.mu.Lock()
-		if s.draining {
-			s.mu.Unlock()
-			_ = msg.Nak()
-			return
-		}
-		s.wg.Add(1)
-		s.mu.Unlock()
-		defer s.wg.Done()
-
+	// deliver runs one delivery to its settlement. onMsg below (or, with a
+	// ChannelConcurrency above one, concurrentOnMsg) admits it.
+	deliver := func(msg jetstream.Msg) {
 		// The consumer reads the subjects the filter can match
 		// (natsFilterSubjects), a superset when the filter has no exact
 		// subject form, so the subscription's own topic filter is applied
@@ -1064,6 +1093,12 @@ func (s *natsSubscriber) Subscribe(ctx context.Context, topicFilter string, h Ha
 				s.deadLetterFinal(bgCtx, msg, topic, consumerName, meta, plan, claimed)
 				return
 			}
+			// A permanent error has no attempt worth making: dead-letter
+			// it now, as at the cap (see deadLetterPermanent).
+			if IsPermanent(err) {
+				s.deadLetterPermanent(bgCtx, msg, topic, consumerName, meta, metaErr, plan)
+				return
+			}
 			// Nak triggers redelivery up to MaxDeliver per the consumer
 			// config; once exhausted, the server fires a MAX_DELIVERIES
 			// advisory the per-handle subscription below surfaces (the
@@ -1083,6 +1118,32 @@ func (s *natsSubscriber) Subscribe(ctx context.Context, topicFilter string, h Ha
 		}
 		s.bus.opts.Observer.OnDeliverSuccess(s.channel, topic)
 		_ = msg.Ack()
+	}
+	onMsg := func(msg jetstream.Msg) {
+		// Same belt the Redis loops wear. The handler itself is
+		// recover-wrapped, but everything AROUND it here — the observer
+		// callbacks, the DLQ routing, the client plumbing — is not, and
+		// nats.go carries no recover() of its own: a panic in any of it
+		// takes the whole process down from a detached dispatch goroutine.
+		defer recoverLoopTick(bgCtx, "eventbus nats consume")
+		// Gate new work on the draining flag under the subscriber mutex so
+		// the wg.Add below is atomic with the flag check — once Drain has
+		// set draining (also under mu) no further Add fires, so it can't
+		// race Drain's wg.Wait at the zero counter. A message that
+		// slips in mid-drain is Nak'd for redelivery, not silently acked.
+		s.mu.Lock()
+		if s.draining {
+			s.mu.Unlock()
+			_ = msg.Nak()
+			return
+		}
+		s.wg.Add(1)
+		s.mu.Unlock()
+		defer s.wg.Done()
+		deliver(msg)
+	}
+	if n := channelConcurrency(s.bus.opts.ChannelConcurrency, s.channel); n > 1 {
+		onMsg = s.concurrentOnMsg(bgCtx, n, deliver)
 	}
 
 	// startConsume creates (or re-creates) the consumer and starts pulling
@@ -1123,7 +1184,10 @@ func (s *natsSubscriber) Subscribe(ctx context.Context, topicFilter string, h Ha
 		// ever being started, was redelivered, and ran twice although it
 		// never failed. With one message per pull, the next is requested
 		// only after the previous callback returned, so no delivery waits
-		// in the client: AckWait measures the handler's own attempt.
+		// in the client: AckWait measures the handler's own attempt. A
+		// channel with a ChannelConcurrency above one keeps this: its
+		// callback hands the message to a goroutine and returns only once a
+		// slot is free again (concurrentOnMsg).
 		cctx, err := consumer.Consume(onMsg, errHandler, jetstream.PullMaxMessages(natsPullBatch))
 		if err != nil {
 			return nil, fmt.Errorf("nats consume: %w", err)
@@ -1182,7 +1246,55 @@ func (s *natsSubscriber) Subscribe(ctx context.Context, topicFilter string, h Ha
 // natsPullBatch is how many messages one pull asks for: one, so no message
 // sits in the client's buffer while its AckWait runs (see startConsume). The
 // cost is one broker round trip per message.
+//
+// It stays one under ChannelConcurrency too. The client asks for more as soon
+// as the messages it holds have been handed to the callback, not when their
+// handlers finish, so a larger pull would bring messages in while every slot
+// is still busy — exactly the wait this constant exists to prevent. One per
+// pull, with the pull held back until a slot is free, is "as many as there
+// are free slots" without that race.
 const natsPullBatch = 1
+
+// concurrentOnMsg is the consume callback of a subscription whose channel has
+// a ChannelConcurrency of n > 1. It admits a message as onMsg does (Nak'd once
+// draining, counted in the subscriber's WaitGroup, which Drain waits on) and
+// hands it to deliver on a goroutine of its own, holding one of n slots for
+// as long as deliver runs. It then returns only once a slot is free again:
+// the client sends its next one-message pull when the callback returns, so
+// the message that pull brings starts at once instead of waiting, its AckWait
+// running, for a handler to finish.
+//
+// The WaitGroup's Add happens here, before the goroutine starts, under the
+// same draining check as the serial path; Drain therefore waits for every
+// delivery this callback started, and none can start after it began.
+func (s *natsSubscriber) concurrentOnMsg(ctx context.Context, n int, deliver func(jetstream.Msg)) jetstream.MessageHandler {
+	slots := make(chan struct{}, n)
+	return func(msg jetstream.Msg) {
+		defer recoverLoopTick(ctx, "eventbus nats consume")
+		s.mu.Lock()
+		if s.draining {
+			s.mu.Unlock()
+			_ = msg.Nak()
+			return
+		}
+		s.wg.Add(1)
+		s.mu.Unlock()
+		// Free by construction: the previous call returned only once a
+		// slot was. (A consumer recovery can briefly run two pull loops on
+		// this callback; then this waits for a slot, which bounds it
+		// still.)
+		slots <- struct{}{}
+		go func() {
+			defer s.wg.Done()
+			defer func() { <-slots }()
+			defer recoverLoopTick(ctx, "eventbus nats delivery")
+			deliver(msg)
+		}()
+		// Hold the next pull until a slot is free.
+		slots <- struct{}{}
+		<-slots
+	}
+}
 
 // natsConsumerMaybeLost reports whether a consume-loop error can mean the
 // broker no longer has this consumer: deleted with its stream, unknown to

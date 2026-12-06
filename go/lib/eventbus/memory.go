@@ -29,6 +29,13 @@ import (
 //     legacy behaviour — no backpressure).
 //     Equivalent to "no buffer configured"
 //     for the channel.
+//
+// There is no ChannelConcurrency here, unlike the broker buses: the memory
+// bus has no serial delivery path to widen. Every event already runs each
+// matching handler on a goroutine of its own, so deliveries of one channel
+// overlap whatever their number; BufferSizes is the cap on how many. Nor is
+// there a retry or a dead letter, so a [Permanent] handler error is reported
+// through OnDeliverFailure like any other.
 type MemoryBusOptions struct {
 	// BufferSizes maps channel name → per-channel concurrent
 	// in-flight handler invocation cap. Channels not in the

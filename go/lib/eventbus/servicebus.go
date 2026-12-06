@@ -59,6 +59,11 @@ import (
 //   - names are Service Bus's: a subscription name longer than 50
 //     characters is shortened with a hash of the whole.
 //
+// ChannelConcurrency works as on NATS: a receive asks for at most as many
+// messages as there are free slots, each runs on a goroutine of its own, and
+// every one settles (complete, abandon after its backoff, dead letter) on its
+// own. A [Permanent] handler error dead-letters the message at once.
+//
 // Topics and subscriptions are created when first used, which needs a
 // connection string with the Manage right. Against the Service Bus emulator
 // (`UseDevelopmentEmulator=true`) the entities come from its configuration
@@ -471,6 +476,10 @@ func (s *sbSubscriber) Subscribe(ctx context.Context, topicFilter string, h Hand
 	s.cancels = append(s.cancels, cancel)
 	s.wg.Add(1)
 	s.mu.Unlock()
+	if n := channelConcurrency(b.opts.ChannelConcurrency, s.channel); n > 1 {
+		go s.receiveLoopConcurrent(loopCtx, recv, topicFilter, h, n)
+		return nil
+	}
 	go s.receiveLoop(loopCtx, recv, topicFilter, h)
 	return nil
 }
@@ -527,6 +536,57 @@ func (s *sbSubscriber) receiveLoop(ctx context.Context, recv *azservicebus.Recei
 	}
 }
 
+// receiveLoopConcurrent is receiveLoop for a channel with a ChannelConcurrency
+// of n > 1: each receive asks for as many messages as there are free slots
+// (waiting for the first), so no message waits, locked, for a handler; each
+// message runs on a goroutine of its own, holding its slot until it is
+// settled. The deliveries are counted in the subscriber's WaitGroup before
+// they start (the loop's own count keeps it above zero), so Drain waits for
+// them, and the receiver they settle through is closed only after the last.
+func (s *sbSubscriber) receiveLoopConcurrent(ctx context.Context, recv *azservicebus.Receiver, filter string, h HandlerFunc, n int) {
+	defer s.wg.Done()
+	var inFlight sync.WaitGroup
+	defer func() { _ = recv.Close(context.WithoutCancel(ctx)) }()
+	defer inFlight.Wait()
+	slots := make(chan struct{}, n)
+	var failing bool
+	for ctx.Err() == nil {
+		func() {
+			defer recoverLoopTick(ctx, "eventbus servicebus receiveLoop")
+			held := acquireSlots(ctx, slots, n)
+			if held == 0 {
+				return
+			}
+			defer func() { releaseSlots(slots, held) }()
+			msgs, err := recv.ReceiveMessages(ctx, held, nil)
+			if err != nil {
+				if ctx.Err() != nil {
+					return
+				}
+				if !failing {
+					reportBusFailure("service bus receive", s.channel, "", err)
+					failing = true
+				}
+				sleepCtx(ctx, time.Second)
+				return
+			}
+			failing = false
+			for _, m := range msgs {
+				s.wg.Add(1)
+				inFlight.Add(1)
+				held--
+				go func(m *azservicebus.ReceivedMessage) {
+					defer s.wg.Done()
+					defer inFlight.Done()
+					defer func() { <-slots }()
+					defer recoverLoopTick(ctx, "eventbus servicebus delivery")
+					s.process(ctx, recv, m, filter, h)
+				}(m)
+			}
+		}()
+	}
+}
+
 // process settles one message. Settlement uses a context detached from the
 // loop's: a drain that begins mid-delivery still settles what ran.
 func (s *sbSubscriber) process(ctx context.Context, recv *azservicebus.Receiver, m *azservicebus.ReceivedMessage, filter string, h HandlerFunc) {
@@ -569,7 +629,9 @@ func (s *sbSubscriber) process(ctx context.Context, recv *azservicebus.Receiver,
 		return
 	}
 	b.opts.Observer.OnDeliverFailure(s.channel, topic, err)
-	if plan.maxDeliver > 0 && attempt >= plan.maxDeliver {
+	// The last attempt the plan allows, or a permanent error, which no
+	// attempt can fix: dead-letter it now.
+	if (plan.maxDeliver > 0 && attempt >= plan.maxDeliver) || IsPermanent(err) {
 		reason := string(DropReasonMaxDeliverExceeded)
 		desc := truncate(err.Error(), 1024)
 		if dlErr := recv.DeadLetterMessage(settle, m, &azservicebus.DeadLetterOptions{Reason: &reason, ErrorDescription: &desc}); dlErr != nil {

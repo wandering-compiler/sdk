@@ -81,8 +81,24 @@ type RedisBusOptions struct {
 
 	// ReadBatch — XREADGROUP COUNT per blocking read. Zero
 	// -> 10. Tune up for high-throughput; tune down for
-	// strict ordering.
+	// strict ordering. The entries of one read are handled one
+	// after another, unless the channel has a ChannelConcurrency
+	// above one: then a read asks for at most as many entries as
+	// there are free slots (and never more than ReadBatch).
 	ReadBatch int64
+
+	// ChannelConcurrency caps, per channel, how many entries one
+	// subscription of that channel runs its handler for at once. Missing,
+	// 0 or 1: one after another, as before the option existed. With N > 1
+	// the consume loop reads only as many entries as there are free slots
+	// and runs each on a goroutine of its own, and the claim loop's
+	// redeliveries take a slot each as well, so no more than N handlers of
+	// the subscription run at once. Every entry still settles on its own
+	// (XACK, pending for the claim loop, backoff, dead letter, Observer),
+	// and stays marked in flight while its handler runs, so the claim loop
+	// never reclaims it. Ordering within the channel is gone at N > 1. Keys
+	// must be valid channel names ([ValidateChannel]).
+	ChannelConcurrency map[string]int
 
 	// Observer receives emit / deliver / drop callbacks.
 	// Nil -> DefaultObserver (failures and drops traced, successes silent);
@@ -248,6 +264,10 @@ func newRedisBus(opts RedisBusOptions) (*RedisBus, error) {
 		return nil, fmt.Errorf("RedisBusOptions: DSN %q: %w", dsnredact.String(opts.DSN), dsnredact.Err(err))
 	}
 	if err := validateChannelKeys("RedisBusOptions.ChannelRetries", opts.ChannelRetries); err != nil {
+		_ = client.Close()
+		return nil, err
+	}
+	if err := validateChannelKeys("RedisBusOptions.ChannelConcurrency", opts.ChannelConcurrency); err != nil {
 		_ = client.Close()
 		return nil, err
 	}
@@ -582,11 +602,19 @@ type redisSubscription struct {
 	*redisSubscriber
 	group  string
 	filter string
+	// slots bounds the handlers this subscription runs at once when its
+	// channel has a ChannelConcurrency above one; nil otherwise, and then
+	// every entry is handled one after another (consumeLoop).
+	slots chan struct{}
 }
 
 // subscription binds a consumer group and topic filter to s.
 func (s *redisSubscriber) subscription(group, filter string) *redisSubscription {
-	return &redisSubscription{redisSubscriber: s, group: group, filter: filter}
+	sub := &redisSubscription{redisSubscriber: s, group: group, filter: filter}
+	if n := channelConcurrency(s.bus.opts.ChannelConcurrency, s.channel); n > 1 {
+		sub.slots = make(chan struct{}, n)
+	}
+	return sub
 }
 
 // subscriptionGroup is the consumer group one Subscribe call reads
@@ -636,7 +664,11 @@ func (s *redisSubscriber) Subscribe(ctx context.Context, topicFilter string, h H
 	s.wg.Add(2)
 	s.mu.Unlock()
 
-	go sub.consumeLoop(consumeCtx, h)
+	if sub.slots != nil {
+		go sub.consumeLoopConcurrent(consumeCtx, h)
+	} else {
+		go sub.consumeLoop(consumeCtx, h)
+	}
 	go sub.claimLoop(consumeCtx, h)
 	return nil
 }
@@ -789,6 +821,92 @@ func (s *redisSubscription) consumeLoop(ctx context.Context, h HandlerFunc) {
 				}
 				started.Store(int64(i + 1))
 				s.processMessage(bgCtx, h, msg.ID, msg.Values, 0)
+			}
+		}()
+	}
+}
+
+// consumeLoopConcurrent is consumeLoop for a subscription with a
+// ChannelConcurrency above one. Each read asks for at most as many entries as
+// there are free slots (waiting for the first), and every entry it returns
+// starts at once on a goroutine of its own, holding its slot until its handler
+// is done. Nothing waits its turn, so there are no queued entries to keep
+// fresh (keepQueuedFresh) and none to hand back but those of a read that
+// returned as Drain began.
+//
+// Each entry is marked in flight before any of the read starts, and its own
+// goroutine is the one owner of that mark, released when the entry is done —
+// the claim loop never reclaims or dead-letters an entry still running here.
+// The goroutines are counted in the subscriber's WaitGroup before they start,
+// while this loop's own count keeps it above zero, so Drain waits for every one
+// of them.
+func (s *redisSubscription) consumeLoopConcurrent(ctx context.Context, h HandlerFunc) {
+	defer s.wg.Done()
+	bgCtx := context.WithoutCancel(ctx)
+	var failure redisLoopFailure
+	readMax := s.bus.opts.ReadBatch
+	if readMax > int64(cap(s.slots)) {
+		readMax = int64(cap(s.slots))
+	}
+	for ctx.Err() == nil {
+		func() {
+			defer recoverLoopTick(ctx, "eventbus redis consumeLoop")
+			held := acquireSlots(ctx, s.slots, int(readMax))
+			if held == 0 {
+				return
+			}
+			// Whatever is not handed to a delivery goes back, a panic
+			// included.
+			defer func() { releaseSlots(s.slots, held) }()
+			streams, err := s.bus.client.XReadGroup(ctx, &goredis.XReadGroupArgs{
+				Group:    s.group,
+				Consumer: s.bus.opts.ConsumerName,
+				Streams:  []string{s.channel, ">"},
+				Block:    time.Second,
+				Count:    int64(held),
+			}).Result()
+			if err != nil {
+				if ctx.Err() != nil {
+					return
+				}
+				if errors.Is(err, goredis.Nil) {
+					failure.recovered("consume", s.channel, s.group)
+					return
+				}
+				failure.report("consume", s.channel, s.group, err)
+				if isNoGroupErr(err) {
+					// As in consumeLoop.
+					s.bus.recreateGroup(ctx, s.channel, s.group)
+				}
+				sleepCtx(ctx, redisErrBackoff)
+				return
+			}
+			failure.recovered("consume", s.channel, s.group)
+			var batch []goredis.XMessage
+			for _, stream := range streams {
+				batch = append(batch, stream.Messages...)
+			}
+			if ctx.Err() != nil {
+				// Drain began while the read was answered: none of it has
+				// started, so all of it goes back, as consumeLoop hands back
+				// the entries it has not started.
+				s.handBack(bgCtx, batch)
+				return
+			}
+			releases := make([]func(), len(batch))
+			for i, msg := range batch {
+				releases[i] = s.markInFlight(msg.ID)
+			}
+			for i, msg := range batch {
+				s.wg.Add(1)
+				held--
+				go func(msg goredis.XMessage, release func()) {
+					defer s.wg.Done()
+					defer func() { <-s.slots }()
+					defer release()
+					defer recoverLoopTick(bgCtx, "eventbus redis delivery")
+					s.processMessage(bgCtx, h, msg.ID, msg.Values, 0)
+				}(msg, releases[i])
 			}
 		}()
 	}
@@ -1052,6 +1170,16 @@ func (s *redisSubscription) claimEntries(ctx context.Context, h HandlerFunc, max
 		if p.Idle < minIdle {
 			continue
 		}
+		// With a ChannelConcurrency above one a redelivery runs on a
+		// goroutine of its own and holds one of the subscription's slots,
+		// taken before the entry is claimed so the claimed entry never
+		// waits for one. A dead letter runs no handler and takes none.
+		redeliver := p.RetryCount < int64(limit)
+		slot := false
+		if s.slots != nil && redeliver {
+			s.slots <- struct{}{}
+			slot = true
+		}
 		// RE-CLAIM BEFORE ACTING, on both branches. XPENDING above is a
 		// SNAPSHOT: by the time this loop reaches an entry — after a DLQ
 		// round-trip for an earlier one, or just after the consume loop's
@@ -1075,9 +1203,15 @@ func (s *redisSubscription) claimEntries(ctx context.Context, h HandlerFunc, max
 			Messages: []string{p.ID},
 		}).Result()
 		if err != nil {
+			if slot {
+				<-s.slots
+			}
 			continue
 		}
 		if len(claimed) == 0 || claimed[0].Values == nil {
+			if slot {
+				<-s.slots
+			}
 			// Nothing claimed: a sibling got there first, or the stream
 			// no longer has the entry — retention trimmed it while it
 			// waited for its retry. The second is a lost event, and must
@@ -1085,8 +1219,23 @@ func (s *redisSubscription) claimEntries(ctx context.Context, h HandlerFunc, max
 			s.settleIfTrimmed(ctx, p.ID)
 			continue
 		}
-		if p.RetryCount >= int64(limit) {
+		if !redeliver {
 			s.routeToDLQ(ctx, p.ID)
+			continue
+		}
+		if slot {
+			// One entry was asked for, so one came back. The mark is
+			// taken here, before the goroutine starts, and released by it.
+			msg, retryCount := claimed[0], p.RetryCount
+			release := s.markInFlight(msg.ID)
+			s.wg.Add(1)
+			go func() {
+				defer s.wg.Done()
+				defer func() { <-s.slots }()
+				defer release()
+				defer recoverLoopTick(ctx, "eventbus redis redelivery")
+				s.processMessage(ctx, h, msg.ID, msg.Values, retryCount)
+			}()
 			continue
 		}
 		for _, msg := range claimed {
@@ -1226,6 +1375,13 @@ func (s *redisSubscription) processMessage(
 		// Don't ack; PEL retains the entry. Claim loop
 		// picks it up after AckWait.
 		s.bus.opts.Observer.OnDeliverFailure(s.channel, topic, err)
+		// A permanent error is dead-lettered now, as an entry at its cap
+		// is by the claim loop; a DLQ write that fails leaves it pending,
+		// for the claim loop to redeliver.
+		if IsPermanent(err) {
+			s.routeToDLQ(ctx, msgID)
+			return
+		}
 		// A backoff counts from the failure, as NATS's NakWithDelay does.
 		// The entry's idle time counts from its delivery, so a handler
 		// that ran for most of the delay would be redelivered almost at

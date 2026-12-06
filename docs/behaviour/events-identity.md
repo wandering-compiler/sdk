@@ -79,7 +79,7 @@ the emit after the database commit.
 
 ## I2. Subscriber contract
 
-**Code.** `go/lib/eventbus/subscriber.go` — `SubscriberFactory.Subscriber`, `Subscribe`, `Drain`, `MatchGlob`, `recoverHandler`, `recoverLoopTick`, `ErrBusClosed`, `ErrSubscriberDraining`
+**Code.** `go/lib/eventbus/subscriber.go` — `SubscriberFactory.Subscriber`, `Subscribe`, `Drain`, `MatchGlob`, `recoverHandler`, `recoverLoopTick`, `ErrBusClosed`, `ErrSubscriberDraining`; `go/lib/eventbus/permanent.go` — `Permanent`, `IsPermanent`
 
 **Purpose.** `Subscriber(ctx, channel)` hands out one subscriber per channel;
 `Subscribe(ctx, topicFilter, handler)` starts delivery; `Drain(ctx)` stops it and
@@ -109,6 +109,7 @@ segment is literally `w17`, or by `EveryTopic` (`>`), which matches every topic.
 | I2.5 | A handler panic MUST become a delivery error (retry or dead-letter on brokers) and be reported; it MUST NOT crash the process. The in-memory transport recovers and reports it only: no retry, no dead letter (I4.2). | `TestRecoverHandler_PanicBecomesError`, `TestHandlerPanic_IsRetriedThenDeadLettered`, `TestHandlerPanic_MemoryTransportRecoversAndReportsOnly` |
 | I2.6 | A panic in loop plumbing MUST be recovered. | `TestRecoverLoopTick_RecoversPanic` |
 | I2.7 | A reserved `w17.*` topic MUST NOT reach a subscription whose filter reaches it only through a wildcard (`**`, `*`), on every transport; a filter naming `w17` literally, and `EveryTopic`, MUST receive it. | `TestReservedTopic_Memory`, `TestReservedTopic_Nats_Embedded`, `TestReservedTopic_Redis_Embedded`, `TestMatchGlob_ReservedTopic` |
+| I2.8 | A handler error wrapped with `Permanent` MUST be dead-lettered on the attempt that returned it, on every broker transport, through the same dead-letter path and `OnDrop(max_deliver_exceeded)` as a delivery at its cap; a dead-letter write that fails MUST leave it for redelivery, as at the cap. `errors.Is`/`errors.As` MUST see through the wrapper, and `Permanent(nil)` MUST be nil. The in-memory transport reports it through `OnDeliverFailure` like any error (I4.2). | `TestPermanent_DeadLettersOnFirstAttempt_Embedded`, `TestServiceBus_PermanentDeadLettersAtOnce`, `TestPermanent_WrapsTransparently` |
 
 ---
 
@@ -178,7 +179,7 @@ sees only what the envelope carries.
 | I4.11 | A dispatch that matches no subscribed handler MUST fire `OnDrop(no_handler)`; the default Observer MUST log it once per channel and topic, not report every emit. | `TestMemoryBus_DispatchWithNoMatchingHandlerIsADrop`, `TestDefaultObserver_NoHandlerDropIsLoggedOncePerTopic` |
 
 **Deliberate limits.**
-- No ordering between events: each delivery is an independent goroutine.
+- No ordering between events: each delivery is an independent goroutine. There is no `ChannelConcurrency` (I5): deliveries of one channel already overlap, capped by `BufferSizes` when set (`TestMemoryBus_DeliveriesOfOneChannelOverlap`).
 - Unbounded mode (the default) has no backpressure: a slow handler under sustained emit grows goroutines.
 - Bounded mode blocks the emitting (committing) goroutine for up to `BlockTimeout` × matching handlers.
 - Drain is bus-wide, not per channel: draining any subscriber of a memory bus ends delivery on all its channels.
@@ -214,6 +215,7 @@ byte is escaped behind `-` (`*` → `-s`, `_` → `-u`, `-` → `-d`, any other 
 | `ChannelRetries map[channel]ChannelRetry` | none | a zero field inherits the default; a key that breaks the channel rule is refused at construction |
 | `ChannelRetry.Backoff` | `BackoffNone`: redelivered at once (NATS) or once idle `AckWait` (Redis) | `BackoffConstant` waits `AckWait`, `BackoffLinear` attempt × `AckWait`, `BackoffExponential` 2^attempt × `AckWait`; every delay is capped at `MaxBackoff` (5 min). NATS applies it with `NakWithDelay`; ignored by a fan-out subscription |
 | `ChannelRetry.Topics map[topic]TopicRetry` | none: every topic retries as its channel | keyed by exact topic. `MaxDeliver` can only lower the channel's (a higher value is the channel's, because the broker consumer stops at the channel's cap); `AckWait` is the base of the topic's `Backoff`, not the attempt timeout (the consumer has one); `Backoff` overrides the channel's. A delivery past the topic's cap is dead-lettered without running the handler |
+| `ChannelConcurrency map[channel]int` | none: every channel delivers one message after another | missing, `0`, `1` or negative → one at a time (the path before the option); `N > 1` → up to N handlers of one subscription at once. A key that breaks the channel rule is refused at construction. Shared with the Service Bus adapter, which takes the same options |
 | `PublishTimeout` | 0 → 2 s (`DefaultPublishTimeout`) | one bound over the stream check, the publish and the acknowledgement |
 | `Retention StreamRetention{MaxAge, MaxMsgs}` | `MaxAge` 0 → 7 days (`DefaultStreamMaxAge`), no count limit | negative `MaxAge` → no age limit; `MaxMsgs <= 0` → no count limit. Applied to every channel stream the bus ensures, oldest discarded first |
 | `DLQRetention StreamRetention` | `MaxAge` 0 → 30 days (`DefaultDLQMaxAge`), no count limit | as `Retention`, for every dead-letter stream |
@@ -224,6 +226,14 @@ byte is escaped behind `-` (`*` → `-s`, `_` → `-u`, `-` → `-d`, any other 
 - Each pull asks for one message, and the next pull goes out only after the
   callback for the previous one returned, so no message waits in the client while
   its `AckWait` runs: `AckWait` bounds the handler's own attempt.
+- With `ChannelConcurrency` N > 1 the callback hands each message to a goroutine of
+  its own (holding one of N slots until it is settled) and returns only once a slot
+  is free, so the next one-message pull goes out only when its message can start at
+  once. Every delivery settles on its own as above (ack, Nak with backoff, claim and
+  dead letter, Observer, attempt deadline, in-flight mark), and `Drain` waits for every
+  one of them.
+- A handler error wrapped with `Permanent` is dead-lettered on that attempt, through
+  the same claim and dead-letter path as the final attempt (I2.8).
 - On the final attempt a failed message is dead-lettered to stream `<channel>_dlq`
   (subjects `_dlq.<channel>[.<topic>]`) after claiming its terminal outcome in a
   broker-side KV bucket (`w17_eventbus_dlq_claims`, TTL 1 h), then acked.
@@ -273,11 +283,12 @@ byte is escaped behind `-` (`*` → `-s`, `_` → `-u`, `-` → `-d`, any other 
 | I5.18 | With `Domain` set, a subscriber MUST NOT hand its handler a message stamped with another domain, and MUST deliver an unstamped one; without `Domain` nothing is stamped or filtered. | `TestDomainIsolation_Nats_Embedded`, `TestDomainOption_RefusesAnInvalidName` |
 | I5.19 | A consumer recovery that finishes before `Subscribe` has registered the subscription MUST wait for the registration and swap its pull loop in; it MUST NOT stop the new loop and leave the subscription on the lost consumer. | `TestNatsRecoverConsumer_WaitsForTheHandleToBeRegistered` |
 | I5.20 | A topic's `MaxDeliver` below its channel's MUST dead-letter the topic's message at the topic's cap, without another handler run; a higher one MUST be treated as the channel's. A `Backoff` MUST space redeliveries as configured, capped at `MaxBackoff`; a fan-out subscription MUST redeliver without backoff and keep the caps. | `TestNatsBus_TopicRetry_Embedded`, `TestRetryPlan_FanOutStripsBackoffKeepsCaps`, `TestRetryPlan_CapsAndShapes`, `TestRetryPlanDelay` |
+| I5.21 | With `ChannelConcurrency` N > 1 a subscription MUST run up to N handlers at once and never more, with retry, backoff and dead letter per message; without it (or at 1) delivery MUST stay one at a time. `Drain` MUST wait for every delivery in flight, bounded by its context, and none MAY start after it began. The same MUST hold on Service Bus. | `TestChannelConcurrency_OverlapsUpToN_Embedded`, `TestChannelConcurrency_RetryAndDeadLetterPerMessage_Embedded`, `TestChannelConcurrency_DrainWaitsForEveryInFlightDelivery_Embedded`, `TestServiceBus_ChannelConcurrencyOverlapsAndDrains`, `TestBusConstruction_RefusesInvalidNames` |
 
 **Deliberate limits.**
-- No ordering under retry: a Nak'd message is redelivered after later ones. First deliveries within one process arrive in stream order; across queue-mode replicas there is no ordering.
+- No ordering under retry: a Nak'd message is redelivered after later ones. First deliveries within one process arrive in stream order; across queue-mode replicas there is no ordering. With `ChannelConcurrency` above one, deliveries within one process overlap and finish in any order.
 - No `InProgress` heartbeat: a handler that runs past `AckWait` can execute concurrently with its redelivery. Handlers must be idempotent.
-- One message per pull costs one broker round trip per message; throughput per consumer is bounded by it.
+- One message per pull costs one broker round trip per message; throughput per consumer is bounded by it, `ChannelConcurrency` included: it overlaps the handlers, not the pulls.
 - Retention is set by the SDK, not by the operator: every time the bus ensures a stream it
   writes the configured limits (or the defaults), replacing limits set on the broker by other
   means. Set `MaxAge: -1` for no age limit.
@@ -301,6 +312,10 @@ batches with `XREADGROUP` (block 1 s) and `XACK`s on success; failures stay pend
 While a read of several entries is served, the entries not yet started are
 re-claimed to the reader (`XCLAIM … 0 … RETRYCOUNT 1 JUSTID`) every third of
 `AckWait`, so their idle time never reaches `AckWait` while they wait their turn.
+With `ChannelConcurrency` N > 1 a read asks for no more entries than there are free
+slots (and no more than `ReadBatch`), each entry runs on a goroutine of its own and stays
+marked in flight until its handler is done, and the claim loop's redeliveries take a
+slot each, so no more than N handlers of the subscription run at once.
 A claim loop runs every `AckWait`, re-claims pending entries idle at least
 `AckWait` (pages of 100, up to 10 pages per tick, each page starting after the
 last entry of the previous one), and either re-runs the handler or, at
@@ -325,6 +340,7 @@ a timeout, before returning. Each append trims its stream to the retention limit
 | `DefaultMaxDeliver` | 0 → 3 | — |
 | `DefaultAckWait` | 0 → 30 s | — |
 | `ReadBatch` | 0 → 10 | — |
+| `ChannelConcurrency` | as I5 | — |
 | `ChannelRetries`, `Observer` | as I5 | — |
 | `ChannelRetry.Backoff`, `ChannelRetry.Topics` | as I5 | the claim loop re-claims an entry once it has been idle `AckWait`, so a backoff shorter than `AckWait` cannot space retries closer than that; a failed delivery re-claims its own entry to restart the idle time, so the backoff counts from the failure, not from the delivery |
 | `PublishTimeout` | 0 → 2 s (`DefaultPublishTimeout`) | bounds one `XADD` and its reply |
@@ -349,6 +365,7 @@ a timeout, before returning. Each append trims its stream to the retention limit
 | I6.13 | An entry without a `topic` field (not an event envelope) MUST NOT reach any handler, the catch-all `**` included; it MUST be acknowledged and reported through `OnDeliverFailure`. | `TestRedisBus_EntryWithoutTopicIsSettledUnhandled_Embedded` |
 | I6.14 | I5.20 MUST hold on Redis, a backoff counting from the failed attempt; entries not yet due MUST NOT hide due entries behind them from the claim loop. | `TestRedisBus_TopicRetry_Embedded`, `TestRedisBus_BackoffCountsFromTheFailure_Embedded`, `TestRedisBus_BackoffDoesNotHideDueEntries_Embedded` |
 | I6.15 | With `cluster=true` every channel MUST be delivered and claimed again after a failure whichever shard holds its stream; every bus command names one key, so a channel's stream and its `<channel>.dlq` MAY live on different shards. A single-server DSN at a cluster MUST fail naming `cluster=true`. | `TestRedisBus_Cluster_EveryChannelOnEveryShard`, `TestRedisBus_Cluster_ASingleServerDSNSaysToAddCluster` (live, CI's cluster job), `TestOpen_PicksTheClientTheDSNNames`, `TestHint_SaysToAddClusterOnMOVEDOnly` |
+| I6.16 | I5.21 and I2.8 MUST hold on Redis; an entry running past `AckWait` under `ChannelConcurrency` MUST NOT be reclaimed or dead-lettered while it runs, and the claim loop's redeliveries MUST stay within the N. | `TestChannelConcurrency_OverlapsUpToN_Embedded`, `TestChannelConcurrency_RetryAndDeadLetterPerMessage_Embedded`, `TestChannelConcurrency_DrainWaitsForEveryInFlightDelivery_Embedded`, `TestPermanent_DeadLettersOnFirstAttempt_Embedded`, `TestRedisBus_ChannelConcurrency_ClaimLoopSkipsInFlight_Embedded`, `TestRedisBus_ChannelConcurrency_RedeliveriesStayWithinN_Embedded` |
 
 **Deliberate limits.**
 - Ordering is sequential within one consume loop; retries come later from the claim loop, out of order.
