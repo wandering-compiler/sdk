@@ -246,6 +246,47 @@ message RestApi {
   // with details[].code GEO_REFUSED. Private and loopback addresses are
   // always admitted. An endpoint's own `geo` replaces this one.
   GeoPolicy geo = 14;
+
+  // principal_kinds — the kinds of caller this surface admits on its
+  // authenticated endpoints and streams, by default: an endpoint or stream
+  // that declares its own `principal_kinds` replaces this list. Empty admits
+  // every kind. A caller of another kind is refused with 403
+  // PERMISSION_DENIED (details[].code PRINCIPAL_KIND_REFUSED) after it
+  // authenticated, before the ACL check.
+  //
+  // A kind is HOW the caller presented its credential, decided by the
+  // gateway and never by the client:
+  //
+  //   - `web`       a browser web session: the token in the gateway's
+  //                 HttpOnly `__Host-` cookie, lifted only beside the
+  //                 `W17-Client: web` header and a DPoP proof signed by the
+  //                 browser's device key (docs: the gateway's web sessions).
+  //                 Only on a surface whose auth method binds devices.
+  //   - `bearer`    an `Authorization: Bearer` or `Authorization: DPoP`
+  //                 token a program sends itself (a native app, a server, a
+  //                 CLI). A session token and an API token both arrive as
+  //                 bearer: the gateway cannot tell one from the other.
+  //   - `basic`     `Authorization: Basic`.
+  //   - `api_key`   a credential in a custom header an auth method of
+  //                 `TOKEN_TYPE_ANY` reads.
+  //   - `url_token` a credential carried in the URL (`RestEndpoint.credential`).
+  //
+  // The gateway hands the kind to the auth method and to every backend call
+  // as `x-w17-principal-kind`. Needs a project on the 0.3 codegen line;
+  // refused on a public endpoint (`exclude_auth`), and on a method also
+  // served on gRPC or MCP unless the list admits `bearer` (those surfaces
+  // only ever see bearer callers).
+  repeated string principal_kinds = 15;
+
+  // principal_kind_rates — a per-principal threshold for the callers of one
+  // kind (`principal_kinds`), in place of `principal_rate` for them: a
+  // browser session may call less often than an integration, or more. Each
+  // kind has buckets of its own, one per principal, so the callers of one
+  // kind never spend another kind's budget. A kind not listed takes
+  // `principal_rate`. The deployment can override one kind alone with
+  // `<PREFIX>_PRINCIPAL_RATELIMIT_REST_<KIND>_PER_MINUTE` / `_BURST`.
+  // A kind may be listed once, and must be one of the kinds above.
+  repeated PrincipalKindRate principal_kind_rates = 16;
 }
 
 // PluginInclude opts one plugin's REST preset into a surface. `plugin`
@@ -920,6 +961,13 @@ message RestEndpoint {
   // `RestApi.geo`: stricter for a sign-up, `none` for a health probe or a
   // webhook a foreign provider calls.
   GeoPolicy geo = 24;
+
+  // principal_kinds — the kinds of caller this endpoint admits, replacing
+  // the surface's `RestApi.principal_kinds`: `web` alone for a page only a
+  // signed-in browser calls, `bearer` alone for an integration endpoint.
+  // Empty takes the surface's list. See `RestApi.principal_kinds` for the
+  // kinds and the refusals.
+  repeated string principal_kinds = 25;
 }
 
 // RawResponse names the response fields the HTTP answer is made of.
@@ -1208,6 +1256,9 @@ message RestStream {
   // its cost once, when it opens.
   uint32 principal_cost = 12;
   bool principal_exempt = 13;
+  // principal_kinds: as on RestEndpoint, checked once, when the stream
+  // opens.
+  repeated string principal_kinds = 14;
 }
 
 // DownloadEndpoint binds a static download route under the
@@ -1354,6 +1405,18 @@ message PrincipalRate {
   // Required, > 0, and at least the largest `principal_cost` on the
   // surface (a call that costs more than the bucket holds could never run).
   uint32 burst = 2;
+}
+
+// PrincipalKindRate is the per-principal threshold of the callers of one
+// kind. See RestApi.principal_kind_rates.
+message PrincipalKindRate {
+  // The kind: web, bearer, basic, api_key or url_token. Required.
+  string kind = 1;
+  // Tokens a minute one principal of this kind may keep up. Required, > 0.
+  uint32 per_minute = 2;
+  // Tokens one principal of this kind may spend at once. Required, > 0, and
+  // at least the largest `principal_cost` on the surface.
+  uint32 burst = 3;
 }
 
 // Captcha is RestEndpoint.captcha.
