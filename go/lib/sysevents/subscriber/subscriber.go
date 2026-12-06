@@ -42,6 +42,9 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"os"
+	"strconv"
+	"strings"
 	"time"
 
 	"go.opentelemetry.io/otel"
@@ -199,6 +202,39 @@ func Run(ctx context.Context, opts Options) error {
 	defer cancel()
 	derr := sub.Drain(dctx)
 	return errors.Join(derr, s.stop(dctx))
+}
+
+// Serve runs the subscriber on the stream named by stream until ctx ends:
+// it opens the broker connection ([sysevents.OpenStream], delivering
+// opts.Concurrency batches at once), runs [Run] with opts on it and closes
+// it. A generated binary calls it with the consumers it registered. With no
+// consumer, or no broker DSN (said in the log), it waits for ctx and
+// returns nil: the binary serves without it.
+func Serve(ctx context.Context, stream sysevents.StreamOptions, opts Options) error {
+	if len(opts.Consumers) == 0 {
+		<-ctx.Done()
+		return nil
+	}
+	if opts.Concurrency < 1 {
+		opts.Concurrency = stream.Concurrency
+	}
+	stream.Concurrency = max(opts.Concurrency, 1)
+	bus, err := sysevents.OpenStream(stream)
+	if err != nil {
+		return err
+	}
+	if bus == nil {
+		log.Printf("subscriber: no broker DSN is set — %d system-event consumer(s) receive nothing", len(opts.Consumers))
+		<-ctx.Done()
+		return nil
+	}
+	defer func() {
+		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), DrainTimeout)
+		defer cancel()
+		_ = bus.Close(cctx)
+	}()
+	opts.Factory = bus
+	return Run(ctx, opts)
 }
 
 // runner is one Run: the type table, the consumers and their buffers.
@@ -456,6 +492,27 @@ func (in *instruments) add(c metric.Int64Counter, n int, attrs metric.Measuremen
 	if c != nil && n != 0 {
 		c.Add(context.Background(), int64(n), attrs)
 	}
+}
+
+// EnvConcurrency is the environment a generated subscriber reads its
+// Options.Concurrency from ([ConcurrencyFromEnv]).
+const EnvConcurrency = "W17_SYSEVENTS_SUBSCRIBER_CONCURRENCY"
+
+// ConcurrencyFromEnv is W17_SYSEVENTS_SUBSCRIBER_CONCURRENCY: how many
+// batches the subscriber handles at once; 1 when unset, and when the value
+// is not a positive integer (said in the log — telemetry settings never
+// stop a binary from starting).
+func ConcurrencyFromEnv() int {
+	v := strings.TrimSpace(os.Getenv(EnvConcurrency))
+	if v == "" {
+		return 1
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 1 {
+		log.Printf("subscriber: %s=%q is not a positive integer; using 1", EnvConcurrency, v) //nolint:gosec // G706: %q quotes the value.
+		return 1
+	}
+	return n
 }
 
 // BusConcurrency is the ChannelConcurrency entry a subscriber's bus is
