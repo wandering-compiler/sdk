@@ -29,6 +29,7 @@ package egress
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
 	"net/http"
 
@@ -49,12 +50,29 @@ type Option func(*options)
 
 type options struct {
 	transport http.RoundTripper
+	tls       *tls.Config
+	// environment names the environment in a check's results; envSet: it
+	// was given (WithEnvironment), so W17_ENV is not read.
+	environment string
+	envSet      bool
 }
 
 // WithTransport sends the client's requests through rt instead of a
 // transport built from the DSN (whose proxy it then ignores). For tests,
 // and for a transport the project instruments itself.
 func WithTransport(rt http.RoundTripper) Option { return func(o *options) { o.transport = rt } }
+
+// WithTLSConfig is the TLS configuration of the client's connections — its
+// roots, for a test server — where no WithTransport replaces them: the
+// transport built from the DSN, a mail client's SMTP connection and a
+// check's handshake.
+func WithTLSConfig(c *tls.Config) Option { return func(o *options) { o.tls = c } }
+
+// WithEnvironment names the environment a check's results report, in place
+// of the process's W17_ENV.
+func WithEnvironment(name string) Option {
+	return func(o *options) { o.environment, o.envSet = name, true }
+}
 
 // Name is the egress name of the client svc belongs to: its file's
 // (w17.egress_client).name.
@@ -90,7 +108,7 @@ func RegisterClient(reg grpc.ServiceRegistrar, svc protoreflect.ServiceDescripto
 	if err := matchesClient(svc, dsn); err != nil {
 		return fmt.Errorf("egress client %s: %w", client, err)
 	}
-	c := newCaller(client, dsn, o.transport)
+	c := newCaller(client, dsn, o.transport, o.tls)
 	desc, err := serviceDesc(svc, func(m *method, in, out proto.Message) func(context.Context) error {
 		return func(ctx context.Context) error { return c.do(ctx, m, in, out) }
 	})
@@ -155,10 +173,7 @@ func RegisterClientFromEnv(reg grpc.ServiceRegistrar, svc protoreflect.ServiceDe
 		for _, opt := range opts {
 			opt(&o)
 		}
-		var mopts []mail.Option
-		if o.transport != nil {
-			mopts = append(mopts, mail.WithTransport(o.transport))
-		}
+		mopts := o.mailOptions()
 		return mail.RegisterFromEnv(reg, svc, client, env, lookup, mopts...)
 	}
 	v, ok := lookup(env)
@@ -285,4 +300,16 @@ func RegisterUnconfigured(reg grpc.ServiceRegistrar, svc protoreflect.ServiceDes
 // Deprecated: generated code calls RegisterClientFromEnv; it goes in 0.4.
 func RegisterFromEnv(reg grpc.ServiceRegistrar, svc protoreflect.ServiceDescriptor, env string, lookup func(string) (string, bool), opts ...Option) error {
 	return RegisterClientFromEnv(reg, svc, "", env, lookup, opts...)
+}
+
+// mailOptions are the options a mail client takes of these.
+func (o options) mailOptions() []mail.Option {
+	var mopts []mail.Option
+	if o.transport != nil {
+		mopts = append(mopts, mail.WithTransport(o.transport))
+	}
+	if o.tls != nil {
+		mopts = append(mopts, mail.WithTLSConfig(o.tls))
+	}
+	return mopts
 }
