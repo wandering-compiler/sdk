@@ -1955,7 +1955,7 @@ A host with a scheme, a path, a user or no name is refused by `New`.
 
 **Shares.** Mounted inside `secheaders.Middleware` and around the gateway's router, so every answer
 it writes carries the security headers. It hands `/api`, `/api/*`, `/.well-known/*` and `/healthz`
-to the router on every host, which keeps each API route and the gateway's own JSON 404 for an
+to the router on every host, which keeps each API route and the gateway's own 404 for an
 unknown `/api` path.
 
 **Guarantees.**

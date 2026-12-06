@@ -9,7 +9,7 @@
 //
 //   - passes /api and everything under it, /.well-known/* and /healthz to the
 //     gateway, so an API route is never shadowed and an unknown /api path
-//     stays the gateway's own JSON 404;
+//     stays the gateway's own 404, never the app's index.html;
 //   - answers GET and HEAD with the bundle's file at the path, and every
 //     other method with 405;
 //   - answers a path that names no file with index.html (the single-page
