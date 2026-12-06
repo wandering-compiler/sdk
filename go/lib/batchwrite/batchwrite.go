@@ -1,0 +1,473 @@
+// Package batchwrite is the runtime of a batched storage write —
+// `(w17.db.method).batched` on a single-row INSERT method.
+//
+// The generated handler validates the request, checks the caller's scope,
+// builds the row's bind values exactly as the single-row method would, and
+// hands the row to a [Buffer] owned by the storage bundle. The caller then
+// waits. A collector goroutine groups the rows of concurrent callers into
+// batches — a batch closes when it holds `max_rows` rows or when its first
+// row has waited `max_wait` — and `writers` goroutines write each batch as
+// ONE multi-row INSERT (the same VALUES expansion the `[*]` splat uses).
+// Every waiting caller is answered after its batch's statement returned.
+//
+// Failure isolation: a batch whose statement fails is written again in
+// halves, down to single rows, so each caller gets the error of ITS row,
+// and a row that would have been written alone is written. The error a
+// caller receives is the driver's error for its own row; the generated
+// handler maps it exactly as the single-row method maps it.
+//
+// Idempotency: the row carries an id the caller chose. A batch writes with
+// `ON CONFLICT (<id>) DO NOTHING`, so a retry of a row that was already
+// written does not write it twice; it answers success when the stored row
+// holds the same values, and the error of the plain single-row INSERT
+// (the database's unique violation) when it holds different ones.
+//
+// A caller whose context ends while it waits gets its context's error.
+// Its row may still be written — the id makes the retry safe.
+//
+// The package is called by generated code only; the w17 DQL guide's
+// "Many small writes — batch them" is its user documentation.
+package batchwrite
+
+import (
+	"context"
+	"database/sql"
+	"database/sql/driver"
+	"errors"
+	"fmt"
+	"log"
+	"runtime/debug"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"google.golang.org/grpc/metadata"
+
+	"github.com/wandering-compiler/sdk/go/lib/dqlbind"
+	"github.com/wandering-compiler/sdk/go/service/tx/txregistry"
+)
+
+// Defaults for a [Config] field left zero. Codegen always states every
+// field; the defaults keep a hand-built Config usable.
+const (
+	DefaultMaxRows      = 500
+	DefaultMaxWait      = 20 * time.Millisecond
+	DefaultWriters      = 2
+	DefaultFlushTimeout = 30 * time.Second
+)
+
+// ErrClosed answers a row handed to a buffer that is shutting down. The
+// generated handler maps it to UNAVAILABLE: the request was not taken and
+// may be sent again (to this replica's successor).
+var ErrClosed = errors.New("batchwrite: the batched writer is shutting down")
+
+// ErrConflict reports a row whose id is already stored with different
+// values, when the flush could not obtain the database's own error for it.
+// [SQLInsert] reports the database's unique violation instead, so this is
+// what a custom [FlushFunc] returns.
+var ErrConflict = errors.New("batchwrite: a row with this id already exists with different values")
+
+// ErrResult reports a [FlushFunc] that returned a per-row result of the
+// wrong length — a bug in the flush, never in the caller's row.
+var ErrResult = errors.New("batchwrite: the flush answered a different number of rows than it was given")
+
+// Row is one caller's row.
+type Row struct {
+	// Key is the row's caller-supplied id as text — what the batch's
+	// `RETURNING <id>` reports for a row it wrote.
+	Key string
+	// Args are the row's bind values, in the order of the INSERT's VALUES
+	// tuple.
+	Args []any
+}
+
+// FlushFunc writes rows as one statement.
+//
+// It returns either a per-row result (len(rows) entries; nil for a row that
+// is written — by this call or, identically, by an earlier one) or an error
+// that belongs to the whole statement. A statement error makes the buffer
+// write the batch again in halves, down to single rows, and a single row's
+// statement error is that row's answer.
+type FlushFunc func(ctx context.Context, rows []Row) (perRow []error, err error)
+
+// Config configures one batched method.
+type Config struct {
+	// Method is the method's `<Service>.<Method>` — log lines and metrics.
+	Method string
+	// MaxRows closes a batch at this many rows. 0 → DefaultMaxRows. It is
+	// lowered to what one statement can bind: MaxRows × TupleSize stays
+	// within dqlbind.MaxPlaceholders.
+	MaxRows int
+	// MaxWait closes a batch this long after its first row arrived.
+	// 0 → DefaultMaxWait.
+	MaxWait time.Duration
+	// Writers is how many batches are written at the same time — how many
+	// database connections the method holds at most. 0 → DefaultWriters.
+	Writers int
+	// TupleSize is the number of bind values one row carries.
+	TupleSize int
+	// FlushTimeout bounds one statement. 0 → DefaultFlushTimeout.
+	FlushTimeout time.Duration
+	// Flush writes a batch. Required.
+	Flush FlushFunc
+	// Splittable reports whether a statement error may be cured by
+	// writing fewer rows. nil → [Splittable].
+	Splittable func(error) bool
+}
+
+// Splittable is the default [Config.Splittable]: every error but a lost
+// connection or an ended context, which no smaller batch avoids.
+func Splittable(err error) bool {
+	switch {
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded),
+		errors.Is(err, driver.ErrBadConn), errors.Is(err, sql.ErrConnDone):
+		return false
+	}
+	return true
+}
+
+// InCallerTx reports whether the call carries a caller's transaction
+// (`w17-tx-id`). A batched write commits with the rows of other
+// callers, outside any one caller's transaction, so the generated handler
+// refuses such a call (FAILED_PRECONDITION) instead of writing outside the
+// transaction the caller believes it is in.
+func InCallerTx(ctx context.Context) bool {
+	md, ok := metadata.FromIncomingContext(ctx)
+	if !ok {
+		return false
+	}
+	for _, v := range md.Get(txregistry.HeaderName) {
+		if v != "" {
+			return true
+		}
+	}
+	return false
+}
+
+type pending struct {
+	ctx   context.Context
+	row   Row
+	start time.Time
+	done  chan error // buffered 1
+}
+
+// Buffer collects the rows of one batched method and writes them in
+// batches. Build it with [New]; stop it with [Buffer.Close].
+type Buffer struct {
+	cfg     Config
+	err     error // a Config New refused: every Submit answers it
+	in      chan *pending
+	batches chan []*pending
+	stop    chan struct{}
+
+	mu     sync.RWMutex // held for reading while a row is handed in
+	closed bool
+
+	base     context.Context // ends when Close gives up waiting
+	cancel   context.CancelFunc
+	finished chan struct{} // closed when the collector and writers returned
+	once     sync.Once
+
+	stats counters
+	inst  *instruments
+}
+
+// New starts a buffer: one collector goroutine and cfg.Writers writers.
+// An invalid Config yields a buffer whose every Submit answers the reason.
+func New(cfg Config) *Buffer {
+	b := &Buffer{cfg: cfg, stop: make(chan struct{}), finished: make(chan struct{})}
+	if cfg.Flush == nil {
+		b.err = fmt.Errorf("batchwrite %s: no Flush", cfg.Method)
+	} else if cfg.TupleSize < 0 || cfg.MaxRows < 0 || cfg.Writers < 0 || cfg.MaxWait < 0 {
+		b.err = fmt.Errorf("batchwrite %s: negative setting", cfg.Method)
+	}
+	if b.err != nil {
+		return refused(b.err)
+	}
+	if b.cfg.MaxRows == 0 {
+		b.cfg.MaxRows = DefaultMaxRows
+	}
+	if b.cfg.TupleSize > 0 && b.cfg.MaxRows*b.cfg.TupleSize > dqlbind.MaxPlaceholders {
+		b.cfg.MaxRows = dqlbind.MaxPlaceholders / b.cfg.TupleSize
+	}
+	if b.cfg.MaxRows < 1 {
+		b.cfg.MaxRows = 1
+	}
+	if b.cfg.MaxWait == 0 {
+		b.cfg.MaxWait = DefaultMaxWait
+	}
+	if b.cfg.Writers == 0 {
+		b.cfg.Writers = DefaultWriters
+	}
+	if b.cfg.FlushTimeout == 0 {
+		b.cfg.FlushTimeout = DefaultFlushTimeout
+	}
+	if b.cfg.Splittable == nil {
+		b.cfg.Splittable = Splittable
+	}
+	// A full batch per writer plus one being collected may be in flight
+	// before a caller waits to hand its row in.
+	b.in = make(chan *pending, b.cfg.MaxRows*(b.cfg.Writers+1))
+	b.batches = make(chan []*pending)
+	b.base, b.cancel = context.WithCancel(context.Background())
+	b.inst = newInstruments(b.cfg.Method)
+
+	var wg sync.WaitGroup
+	wg.Add(b.cfg.Writers)
+	for range b.cfg.Writers {
+		go func() {
+			defer wg.Done()
+			for batch := range b.batches {
+				b.write(batch)
+			}
+		}()
+	}
+	go b.collect()
+	go func() {
+		wg.Wait()
+		close(b.finished)
+	}()
+	return b
+}
+
+// refused is a buffer that takes no row: every Submit answers err, and
+// Close returns at once.
+func refused(err error) *Buffer {
+	b := &Buffer{err: err, closed: true, stop: make(chan struct{}), finished: make(chan struct{})}
+	close(b.finished)
+	return b
+}
+
+// MaxRows is the batch size the buffer closes at, after the bind-value cap.
+func (b *Buffer) MaxRows() int { return b.cfg.MaxRows }
+
+// Submit hands one row in and waits until the batch holding it was written.
+//
+// It returns nil when the row is written (or an identical row with the same
+// id already was), the row's own database error, [ErrClosed] when the
+// buffer is shutting down, or ctx's error when the caller stopped waiting —
+// in which case the row may still be written.
+func (b *Buffer) Submit(ctx context.Context, r Row) error {
+	if b.err != nil {
+		return b.err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	p := &pending{ctx: ctx, row: r, start: time.Now(), done: make(chan error, 1)}
+	b.mu.RLock()
+	if b.closed {
+		b.mu.RUnlock()
+		return ErrClosed
+	}
+	b.stats.submitted.Add(1)
+	select {
+	case b.in <- p:
+		b.mu.RUnlock()
+	case <-ctx.Done():
+		b.mu.RUnlock()
+		b.stats.abandoned.Add(1)
+		return ctx.Err()
+	}
+	select {
+	case err := <-p.done:
+		b.inst.wait(time.Since(p.start), err == nil)
+		return err
+	case <-ctx.Done():
+		b.stats.abandoned.Add(1)
+		return ctx.Err()
+	}
+}
+
+// Close stops taking rows, writes every row already handed in, and waits
+// for the writers — at most until ctx ends, when it abandons what is left
+// (those callers get an error) and returns ctx's error. Safe to call more
+// than once.
+func (b *Buffer) Close(ctx context.Context) error {
+	b.once.Do(func() {
+		b.mu.Lock()
+		b.closed = true
+		b.mu.Unlock()
+		if b.err == nil {
+			close(b.stop)
+		}
+	})
+	select {
+	case <-b.finished:
+		return nil
+	case <-ctx.Done():
+		if b.cancel != nil {
+			b.cancel()
+		}
+		return ctx.Err()
+	}
+}
+
+// collect groups handed-in rows into batches.
+func (b *Buffer) collect() {
+	defer close(b.batches)
+	var batch []*pending
+	timer := time.NewTimer(time.Hour)
+	timer.Stop()
+	var timerC <-chan time.Time
+	send := func() {
+		if len(batch) == 0 {
+			return
+		}
+		if timerC != nil {
+			timer.Stop()
+			timerC = nil
+		}
+		b.batches <- batch
+		batch = nil
+	}
+	add := func(p *pending) {
+		if len(batch) == 0 {
+			batch = make([]*pending, 0, b.cfg.MaxRows)
+			timer.Reset(b.cfg.MaxWait)
+			timerC = timer.C
+		}
+		batch = append(batch, p)
+		if len(batch) >= b.cfg.MaxRows {
+			b.stats.fullBatches.Add(1)
+			send()
+		}
+	}
+	for {
+		select {
+		case p := <-b.in:
+			add(p)
+		case <-timerC:
+			timerC = nil
+			send()
+		case <-b.stop:
+			// No Submit can be handing a row in any more (Close took the
+			// write lock after the last one let go), so what is queued is
+			// everything: write it all.
+			for {
+				select {
+				case p := <-b.in:
+					add(p)
+				default:
+					send()
+					return
+				}
+			}
+		}
+	}
+}
+
+// write writes one batch and answers its callers.
+func (b *Buffer) write(batch []*pending) {
+	live := batch[:0:0]
+	for _, p := range batch {
+		// A caller that already stopped waiting is not written: nobody is
+		// left to answer, and writing it would only make its retry the
+		// identical-row path.
+		if p.ctx.Err() != nil {
+			p.done <- p.ctx.Err()
+			b.stats.skipped.Add(1)
+			continue
+		}
+		live = append(live, p)
+	}
+	if len(live) == 0 {
+		return
+	}
+	b.inst.batch(len(live))
+	b.stats.batches.Add(1)
+	b.writeRows(live)
+}
+
+// writeRows writes rows as one statement; a statement error splits them.
+func (b *Buffer) writeRows(ps []*pending) {
+	rows := make([]Row, len(ps))
+	for i, p := range ps {
+		rows[i] = p.row
+	}
+	perRow, err := b.flush(rows)
+	if err == nil && len(perRow) != len(ps) {
+		err = fmt.Errorf("%w: %d rows, %d answers", ErrResult, len(ps), len(perRow))
+		for _, p := range ps {
+			b.answer(p, err)
+		}
+		return
+	}
+	if err == nil {
+		for i, p := range ps {
+			b.answer(p, perRow[i])
+		}
+		return
+	}
+	if len(ps) == 1 || !b.cfg.Splittable(err) {
+		for _, p := range ps {
+			b.answer(p, err)
+		}
+		return
+	}
+	b.stats.splits.Add(1)
+	b.inst.split()
+	half := len(ps) / 2
+	b.writeRows(ps[:half])
+	b.writeRows(ps[half:])
+}
+
+func (b *Buffer) flush(rows []Row) (perRow []error, err error) {
+	ctx, cancel := context.WithTimeout(b.base, b.cfg.FlushTimeout)
+	defer cancel()
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("batchwrite %s: flush panicked: %v\n%s", b.cfg.Method, r, debug.Stack())
+			perRow, err = nil, fmt.Errorf("batchwrite %s: flush panicked: %v", b.cfg.Method, r)
+		}
+	}()
+	b.stats.statements.Add(1)
+	return b.cfg.Flush(ctx, rows)
+}
+
+func (b *Buffer) answer(p *pending, err error) {
+	if err == nil {
+		b.stats.written.Add(1)
+	} else {
+		b.stats.failed.Add(1)
+	}
+	b.inst.row(err == nil)
+	p.done <- err
+}
+
+// Stats is a snapshot of a buffer's counters.
+type Stats struct {
+	// Submitted rows were handed in.
+	Submitted int64
+	// Written rows were answered success.
+	Written int64
+	// Failed rows were answered an error by the flush.
+	Failed int64
+	// Abandoned callers stopped waiting (their context ended).
+	Abandoned int64
+	// Skipped rows were not written because their caller had stopped
+	// waiting before the batch was written.
+	Skipped int64
+	// Batches is the number of batches written (before any split).
+	Batches int64
+	// FullBatches closed at MaxRows rather than at MaxWait.
+	FullBatches int64
+	// Statements is the number of Flush calls, splits included.
+	Statements int64
+	// Splits is the number of times a failed statement was halved.
+	Splits int64
+}
+
+type counters struct {
+	submitted, written, failed, abandoned, skipped, batches, fullBatches, statements, splits atomic.Int64
+}
+
+// Stats reports the buffer's counters.
+func (b *Buffer) Stats() Stats {
+	s := &b.stats
+	return Stats{
+		Submitted: s.submitted.Load(), Written: s.written.Load(), Failed: s.failed.Load(),
+		Abandoned: s.abandoned.Load(), Skipped: s.skipped.Load(), Batches: s.batches.Load(),
+		FullBatches: s.fullBatches.Load(), Statements: s.statements.Load(), Splits: s.splits.Load(),
+	}
+}

@@ -642,6 +642,60 @@ message Method {
   // context untouched). Millisecond precision; a negative or
   // unparseable value is refused.
   string timeout = 7;
+
+  // batched — write this single-row INSERT in batches. Each call hands
+  // its row to an in-memory buffer of the storage service and waits;
+  // background writers write the rows of concurrent callers as ONE
+  // multi-row INSERT (the `[*]` splat's statement) and answer every
+  // caller after it. Many calls become one write — for a write path
+  // that is hot (telemetry, events, audit entries) where one statement
+  // per call is what limits the throughput.
+  //
+  // Unset = the ordinary method, one statement per call. Needs a v0.3
+  // codegen pin. The method must be one INSERT of one row into a table
+  // whose primary key is a single uuid column the INSERT writes from the
+  // request (the caller chooses the id: a retry with the same id is not
+  // written twice), on a PostgreSQL or SQLite connection; it may return
+  // only values the caller supplied. A call made inside a caller's
+  // transaction (`w17-tx-id`) is refused (FAILED_PRECONDITION) — the
+  // batch commits with other callers' rows. See the DQL guide, "Many
+  // small writes — batch them".
+  Batched batched = 8;
+}
+
+// Batched — `(w17.db.method).batched`: how a batched INSERT batches.
+// Every field has a default, so `batched: {}` turns it on.
+message Batched {
+  // max_rows — a batch is written when it holds this many rows. 0 = 500.
+  // Lowered at runtime so rows × bound values per row stays within one
+  // statement's limit (32 766).
+  uint32 max_rows = 1;
+
+  // max_wait — a batch is written this long after its first row arrived,
+  // full or not: the most a lone caller waits for company. A duration
+  // string ("20ms", "100ms"). Empty = "20ms"; at most "10s".
+  string max_wait = 2;
+
+  // writers — how many batches are written at the same time, i.e. how
+  // many database connections the method holds at most. 0 = 2.
+  uint32 writers = 3;
+
+  // ack — when the caller is answered. UNSPECIFIED = AFTER_COMMIT.
+  Ack ack = 4;
+
+  // Ack — when a batched call answers.
+  enum Ack {
+    // ACK_UNSPECIFIED — AFTER_COMMIT.
+    ACK_UNSPECIFIED = 0;
+    // ACK_AFTER_COMMIT — after the statement holding the row committed:
+    // the answer is the row's own (written, or its own error).
+    ACK_AFTER_COMMIT = 1;
+    // ACK_ON_ACCEPT — at once, when the row is accepted into the buffer,
+    // before it is written, with a public "written" event after the
+    // commit. Reserved: codegen refuses it until it is built (the DQL
+    // guide says what it will do).
+    ACK_ON_ACCEPT = 2;
+  }
 }
 
 // Materialize — override knobs for the bounded-materialization
