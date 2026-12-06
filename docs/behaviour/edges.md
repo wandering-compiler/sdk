@@ -8,7 +8,8 @@ Packages: `go/lib/restgw` (with `go/lib/restgw/dpopgw`), `go/lib/ratelimit`, `go
 `go/lib/grpcclient` (dial side; server TLS is in [server.md](server.md)), `go/lib/egress/wire`,
 `go/core/grpcerr` (with `go/core/grpcerr/dialect`), `go/core/grpcx`, `go/lib/dpop` (with
 `go/lib/dpop/dpopclient` and `go/lib/dpop/dpopstore`), `go/lib/oauthas` (the OAuth authorization-server
-wire), `go/lib/egress` (the egress client runtime); the TypeScript DPoP client is
+wire), `go/lib/egress` (the egress client runtime), `go/lib/frontendserve` (a static frontend's
+bundle, served by its gateway); the TypeScript DPoP client is
 `ts/dpop` (`@w17/dpop`), and the admin runtime's use of it is in `ts/admin-runtime`.
 
 Much of the gateway's behaviour is decided by the generated code that calls these helpers:
@@ -1930,3 +1931,53 @@ early return of the chain inside it: a CORS preflight, a 404, a recovered panic,
 **Deliberate limits.**
 - The defaults are fixed; a handler overrides one per response, nothing configures them per listener.
 - Mounting it outermost is the generated `main.go`'s; a listener built by hand without it sends none.
+
+---
+
+## E46. Static frontend serving
+
+**Code.** `go/lib/frontendserve/frontendserve.go` — `New`, `FromEnv`, `Immutable`, `ContentType`,
+`PlaceholderMarker`.
+
+**Purpose.** A gateway serves a static frontend's built bundle (a Vite app) on the frontend's own
+hosts, from its own process, so the page and its API share one origin: no CORS, no second
+container, no proxy between them. The generated REST `serve.go` mounts it around its whole listener
+when a frontend names the gateway's surface as its API.
+
+**Configuration.**
+
+| Setting | Default | Effect |
+|---|---|---|
+| `<PREFIX>_FRONTEND_HOSTS` | none | the hosts the bundle is served on, comma-separated; a host without a port matches it on any port, a host with one (`localhost:5173`) that port only; empty serves it on no host (logged at boot) |
+| `<PREFIX>_FRONTEND_DIR` | none | a directory served instead of the embedded bundle (the local loop); refused at boot when it cannot be opened |
+
+A host with a scheme, a path, a user or no name is refused by `New`.
+
+**Shares.** Mounted inside `secheaders.Middleware` and around the gateway's router, so every answer
+it writes carries the security headers. It hands `/api`, `/api/*`, `/.well-known/*` and `/healthz`
+to the router on every host, which keeps each API route and the gateway's own JSON 404 for an
+unknown `/api` path.
+
+**Guarantees.**
+
+| ID | Guarantee | Test |
+|---|---|---|
+| E46.1 | A request for a host that is not one of the frontend's MUST reach the gateway untouched, whatever its path | `TestOtherHostIsTheGateways` |
+| E46.2 | `/api`, every path under `/api/`, `/.well-known/*` and `/healthz` MUST reach the gateway on the frontend's hosts too, with any method; a path that only begins with the letters (`/apiary`) is the app's | `TestGatewayPathsAreNeverShadowed` |
+| E46.3 | A host without a port MUST match on any port, case and a trailing dot aside; a host with a port MUST match that port only | `TestHostMatching` |
+| E46.4 | `/` and a directory MUST answer its `index.html` | `TestRootIsIndexHTML`, `TestDirectoryIndex` |
+| E46.5 | A path that names no file MUST answer `index.html` with 200 when its last segment has no extension or the request accepts HTML; otherwise 404 (a missing script is never HTML) | `TestDeepLinkFallsBackToIndex`, `TestMissingAssetIsNotFound` |
+| E46.6 | Only GET and HEAD MUST be answered on the app's paths; every other method MUST get 405 with `Allow: GET, HEAD` | `TestOnlyGetAndHead` |
+| E46.7 | A file under `assets/` whose name ends in a content hash MUST be sent `public, max-age=31536000, immutable`; every other file, `index.html` and the fallback included, `no-cache` | `TestHashedAssetIsImmutable`, `TestUnhashedFileIsRevalidated`, `TestImmutable` |
+| E46.8 | No path MUST reach a file outside the bundle, by `..` or (from a directory) by a symbolic link; a hidden file or directory (`.env`, `.vite/`) MUST NOT be served | `TestNoTraversalAndNoHiddenFiles`, `TestDirModeStaysInsideAndSeesChanges` |
+| E46.9 | With `<PREFIX>_FRONTEND_DIR` set the directory MUST be served instead of the embedded bundle, a changed file on the next request | `TestDirModeStaysInsideAndSeesChanges` |
+| E46.10 | An embedded file MUST carry a strong ETag of its content and answer a matching `If-None-Match` with 304; a file on disk a weak one of its size and time | `TestEmbeddedIsRootedAndRevalidates`, `TestDirModeStaysInsideAndSeesChanges` |
+| E46.11 | The boot log MUST say when no host is configured and when the embedded bundle is codegen's placeholder | `TestEmbeddedPlaceholderAndNoHostsAreSaid` |
+| E46.12 | A file's `Content-Type` MUST come from the extension (a fixed table, then the system's), `application/octet-stream` when neither knows it | `TestContentType` |
+| E46.13 | A host the handler cannot match by, a missing handler or missing files MUST be refused at construction | `TestNewRefusesWhatItCannotMatch`, `TestDirModeRefusesAMissingDirectory` |
+
+**Deliberate limits.**
+- No precompressed variants (`.br`, `.gz`): compression is the edge's.
+- A file the app copies from `public/` into `assets/` under a name that itself ends in a token of a
+  hash's shape is sent as immutable.
+- A gateway serves one static frontend; two frontends on one gateway are refused by codegen.

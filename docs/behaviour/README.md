@@ -8,7 +8,7 @@ changing it.
 | File | Area |
 |---|---|
 | [server.md](server.md) | Process startup and lifecycle: supervisor, gRPC server, bounded stops, health, internal-mesh TLS, observability, in-process bridge, redacted records, private surfaces, the business companion process |
-| [edges.md](edges.md) | Edges and traffic: REST gateway, authentication, streams, uploads, rate limiting, MCP, client dial, error mapping, DPoP (proofs, client, REST wiring, shared replay stores, TypeScript client, admin runtime), the OAuth authorization-server wire, the egress client runtime |
+| [edges.md](edges.md) | Edges and traffic: REST gateway, authentication, streams, uploads, rate limiting, MCP, client dial, error mapping, DPoP (proofs, client, REST wiring, shared replay stores, TypeScript client, admin runtime), the OAuth authorization-server wire, the egress client runtime, static frontend serving |
 | [data.md](data.md) | Data layer: database sessions, transactions, SQL helpers, paging, blob and key-value stores (local, S3, the `W17Files` server), field encryption, secrets and sealed values |
 | [events-identity.md](events-identity.md) | Events, identity and language: event bus, principal, permission checks, i18n, small helpers, the request event pipeline, recorder and consumers, plugin hooks |
 | [tooling.md](tooling.md) | Tooling: migrations, data migrations, the e2e runner, dev PKI, digests |
@@ -20,12 +20,12 @@ changing it.
 | Area | Features | Guarantees | No test | Covered in part |
 |---|---|---|---|---|
 | [server.md](server.md) | 24 | 198 | 0 | 6 |
-| [edges.md](edges.md) | 45 | 417 | 1 | 5 |
+| [edges.md](edges.md) | 46 | 430 | 1 | 5 |
 | [data.md](data.md) | 18 | 167 | 2 | 4 |
 | [events-identity.md](events-identity.md) | 22 | 204 | 0 | 1 |
 | [tooling.md](tooling.md) | 30 | 217 | 0 | 0 |
 | [business-sdks.md](business-sdks.md) | 11 | 57 | 0 | 10 |
-| **All areas** | **150** | **1260** | **3** | **26** |
+| **All areas** | **151** | **1273** | **3** | **26** |
 | [matrix.md](matrix.md) | — | 163 interactions | 9 | 16 |
 
 A row is "covered in part" when its test is followed by a note that limits it, or when part of
