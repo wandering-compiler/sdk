@@ -275,7 +275,7 @@ func (r *Recorder) HTTPMiddleware(opts HTTPOptions) func(http.Handler) http.Hand
 		}
 		origin := opts.Origin
 		if origin == "" {
-			origin = r.cfg.Origin
+			origin = r.origin
 		}
 		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 			if r.closed.Load() {

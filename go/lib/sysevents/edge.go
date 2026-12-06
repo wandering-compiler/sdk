@@ -259,7 +259,7 @@ func (r *Recorder) StartEdge(ctx context.Context, s EdgeStart) (context.Context,
 	// picked by what the edge knows, its origin.
 	origin := s.Origin
 	if origin == "" {
-		origin = r.cfg.Origin
+		origin = r.origin
 	}
 	q := r.queueFor(TypeID(origin))
 	slot, err := r.admit(ctx, q, start)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"sync"
 	"time"
 
 	"github.com/wandering-compiler/sdk/go/lib/eventbus"
@@ -79,12 +80,31 @@ func OpenStream(o StreamOptions) (StreamBus, error) {
 // nothing — and the log says why, once. closeFn writes what is queued and
 // then closes the broker connection: the binary calls it after its
 // transports drained.
+//
+// A binary that folds several nodes (a composed server: its gateway and its
+// tiers) opens once per node; every Open of the same broker and domain in
+// one process shares the first one's queue — one queue per process — and
+// returns a view stamping its own origin ([Recorder.WithOrigin]). The
+// batches carry the first opener's service name. Only the last closeFn
+// drains the queue and closes the broker connection.
 func Open(service, origin string, o StreamOptions) (r *Recorder, closeFn func(context.Context) error, err error) {
 	closeFn = func(context.Context) error { return nil }
 	cfg, on := ConfigFromEnv(service)
 	if !on {
 		log.Printf("system events: %s=off — %s records no calls", EnvEnabled, service)
 		return nil, closeFn, nil
+	}
+	// The writer's identity: the broker and the domain. DurablePrefix names
+	// only the subscriber's consumer group, which a writer never joins, so
+	// a folded storage and business tier share the queue whatever theirs is.
+	key := o.NatsDSN + "\x00" + o.RedisDSN + "\x00" + o.Domain
+	shared.mu.Lock()
+	defer shared.mu.Unlock()
+	if s := shared.byKey[key]; s != nil {
+		// The binary folds several nodes (a composed server): one queue per
+		// process, each node a view stamping its own origin.
+		s.refs++
+		return s.rec.WithOrigin(origin), s.release(key), nil
 	}
 	bus, err := OpenStream(o)
 	if err != nil {
@@ -96,12 +116,51 @@ func Open(service, origin string, o StreamOptions) (r *Recorder, closeFn func(co
 	}
 	cfg.Origin = origin
 	cfg.Sink = StreamSink{Dispatcher: bus}
-	r = New(cfg)
-	return r, func(ctx context.Context) error {
-		err := r.Close(ctx)
-		if cerr := bus.Close(ctx); err == nil {
+	s := &openStream{rec: New(cfg), bus: bus, refs: 1}
+	if shared.byKey == nil {
+		shared.byKey = map[string]*openStream{}
+	}
+	shared.byKey[key] = s
+	return s.rec, s.release(key), nil
+}
+
+// shared are the streams this process opened, by broker and domain: a
+// second Open of the same stream shares the first one's queue.
+var shared struct {
+	mu    sync.Mutex
+	byKey map[string]*openStream
+}
+
+type openStream struct {
+	rec  *Recorder
+	bus  StreamBus
+	refs int
+}
+
+// release is one Open's closeFn: only the last of the stream's Opens
+// writes what is queued and closes the broker connection — a folded node
+// that stops first must not end its siblings' recording. Each closeFn
+// counts once however often it is called.
+func (s *openStream) release(key string) func(context.Context) error {
+	var once sync.Once
+	return func(ctx context.Context) error {
+		last := false
+		once.Do(func() {
+			shared.mu.Lock()
+			s.refs--
+			if s.refs == 0 {
+				last = true
+				delete(shared.byKey, key)
+			}
+			shared.mu.Unlock()
+		})
+		if !last {
+			return nil
+		}
+		err := s.rec.Close(ctx)
+		if cerr := s.bus.Close(ctx); err == nil {
 			err = cerr
 		}
 		return err
-	}, nil
+	}
 }
