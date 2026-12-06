@@ -109,10 +109,25 @@ func buildPlan(md protoreflect.MessageDescriptor) *msgPlan {
 		}
 		p.union = up
 	}
-	if p.union == nil && len(p.fields) == 1 && p.fields[0].in == w17pb.EgressIn_EGRESS_IN_BODY {
-		p.body = p.fields[0]
+	// A wrapper: its one body field is the whole JSON value. Header and
+	// status fields (a response's, filled from the HTTP response by
+	// FillResponse) are not part of the body, so they do not count.
+	var bodyFields []*fieldPlan
+	for _, fp := range p.fields {
+		if !fp.meta() {
+			bodyFields = append(bodyFields, fp)
+		}
+	}
+	if p.union == nil && len(bodyFields) == 1 && bodyFields[0].in == w17pb.EgressIn_EGRESS_IN_BODY {
+		p.body = bodyFields[0]
 	}
 	return p
+}
+
+// meta reports a field the HTTP response fills rather than its body: a
+// header or the status.
+func (fp *fieldPlan) meta() bool {
+	return fp.in == w17pb.EgressIn_EGRESS_IN_HEADER || fp.in == w17pb.EgressIn_EGRESS_IN_STATUS
 }
 
 func fieldOptions(fd protoreflect.FieldDescriptor) *w17pb.EgressField {

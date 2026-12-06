@@ -182,4 +182,28 @@ message Subscription {
   // Presence-aware merge: unset fields fall through to the
   // channel/event/domain cascade (see `Event.retry`).
   RetryPolicy retry = 5;
+
+  // scope_from — run the handler in the organization a payload field
+  // names: the top-level string field of the event message holding the
+  // organization's id. Unset (the default), a handler runs as the call
+  // that emitted the event, with that call's organization scope.
+  //
+  // For work an emitter outside any organization hands to
+  // organization-scoped handlers (an admin action across organizations,
+  // an internal job). The handler's calls are then held to the named
+  // organization under every organization scope of the domain. Guarded
+  // at run time, per delivery (dead-lettered at once on failure, never
+  // retried):
+  //   - an emitter that carried an organization scope must name the
+  //     same organization in the payload — a customer's request cannot
+  //     steer work into another organization;
+  //   - an emitter without one must have been an authenticated
+  //     principal — an anonymous call never names the organization.
+  // And at codegen: every method emitting the event either opts out of
+  // the organization scope (`(w17.db.bypass_scope)`) or is served on no
+  // REST / MCP / RPC surface, and none is reachable without sign-in.
+  // The domain must have organization-scoped models. Business code you
+  // write that calls an emitting method is yours to keep to the same
+  // rule.
+  string scope_from = 6;
 }

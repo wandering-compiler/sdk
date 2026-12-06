@@ -43,6 +43,7 @@ import (
 
 	"google.golang.org/grpc/metadata"
 
+	"github.com/wandering-compiler/sdk/go/lib/adaptive"
 	"github.com/wandering-compiler/sdk/go/lib/dqlbind"
 	"github.com/wandering-compiler/sdk/go/service/tx/txregistry"
 )
@@ -170,6 +171,7 @@ type Buffer struct {
 
 	stats counters
 	inst  *instruments
+	lim   *adaptive.Limiter
 }
 
 // New starts a buffer: one collector goroutine and cfg.Writers writers.
@@ -212,13 +214,23 @@ func New(cfg Config) *Buffer {
 	b.base, b.cancel = context.WithCancel(context.Background())
 	b.inst = newInstruments(b.cfg.Method)
 
+	// Writers is the most statements written at once; how many actually
+	// are follows the statements themselves (adaptive): a database that
+	// slows down or refuses gets fewer at once, and the batches waiting
+	// grow instead.
+	b.lim = adaptive.New(adaptive.Config{Name: "batchwrite " + b.cfg.Method, Min: 1, Max: b.cfg.Writers})
+
 	var wg sync.WaitGroup
 	wg.Add(b.cfg.Writers)
 	for range b.cfg.Writers {
 		go func() {
 			defer wg.Done()
 			for batch := range b.batches {
-				b.write(batch)
+				tok, err := b.lim.Acquire(b.base)
+				werr := b.write(batch)
+				if err == nil {
+					tok.Done(werr)
+				}
 			}
 		}()
 	}
@@ -357,8 +369,10 @@ func (b *Buffer) collect() {
 	}
 }
 
-// write writes one batch and answers its callers.
-func (b *Buffer) write(batch []*pending) {
+// write writes one batch and answers its callers. It returns the error of
+// the batch's first statement (nil when it wrote), the adaptive limit's
+// signal.
+func (b *Buffer) write(batch []*pending) error {
 	live := batch[:0:0]
 	for _, p := range batch {
 		// A caller that already stopped waiting is not written: nobody is
@@ -372,15 +386,16 @@ func (b *Buffer) write(batch []*pending) {
 		live = append(live, p)
 	}
 	if len(live) == 0 {
-		return
+		return nil
 	}
 	b.inst.batch(len(live))
 	b.stats.batches.Add(1)
-	b.writeRows(live)
+	return b.writeRows(live)
 }
 
 // writeRows writes rows as one statement; a statement error splits them.
-func (b *Buffer) writeRows(ps []*pending) {
+// It returns that first statement's error.
+func (b *Buffer) writeRows(ps []*pending) error {
 	rows := make([]Row, len(ps))
 	for i, p := range ps {
 		rows[i] = p.row
@@ -391,25 +406,26 @@ func (b *Buffer) writeRows(ps []*pending) {
 		for _, p := range ps {
 			b.answer(p, err)
 		}
-		return
+		return err
 	}
 	if err == nil {
 		for i, p := range ps {
 			b.answer(p, perRow[i])
 		}
-		return
+		return nil
 	}
 	if len(ps) == 1 || !b.cfg.Splittable(err) {
 		for _, p := range ps {
 			b.answer(p, err)
 		}
-		return
+		return err
 	}
 	b.stats.splits.Add(1)
 	b.inst.split()
 	half := len(ps) / 2
-	b.writeRows(ps[:half])
-	b.writeRows(ps[half:])
+	_ = b.writeRows(ps[:half])
+	_ = b.writeRows(ps[half:])
+	return err
 }
 
 func (b *Buffer) flush(rows []Row) (perRow []error, err error) {
@@ -456,6 +472,9 @@ type Stats struct {
 	Statements int64
 	// Splits is the number of times a failed statement was halved.
 	Splits int64
+	// WriteLimit is how many statements may run at once right now: the
+	// adaptive limit, between 1 and Writers.
+	WriteLimit int
 }
 
 type counters struct {
@@ -469,5 +488,13 @@ func (b *Buffer) Stats() Stats {
 		Submitted: s.submitted.Load(), Written: s.written.Load(), Failed: s.failed.Load(),
 		Abandoned: s.abandoned.Load(), Skipped: s.skipped.Load(), Batches: s.batches.Load(),
 		FullBatches: s.fullBatches.Load(), Statements: s.statements.Load(), Splits: s.splits.Load(),
+		WriteLimit: b.writeLimit(),
 	}
+}
+
+func (b *Buffer) writeLimit() int {
+	if b.lim == nil {
+		return 0
+	}
+	return b.lim.Limit()
 }

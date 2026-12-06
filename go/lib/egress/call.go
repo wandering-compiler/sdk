@@ -257,7 +257,7 @@ func (c *caller) attempts(ctx context.Context, span trace.Span, m *method, in, o
 			status, respBody, location, wait, err = c.attempt(ctx, m, target, req.Header, body, contentType, out, cv)
 		}
 		span.SetAttributes(attribute.Int("w17.egress.attempts", attempt))
-		if err == nil && status/100 == 2 {
+		if err == nil && wire.Accepted(m.call, status) {
 			span.SetAttributes(attribute.Int("http.response.status_code", status))
 			return nil
 		}
@@ -419,6 +419,14 @@ func (c *caller) attempt(ctx context.Context, m *method, target *url.URL, header
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, MaxResponseBytes))
 		return resp.StatusCode, nil, "", 0, nil
 	}
+	// A status besides 2xx the operation lists as an outcome (accept_status,
+	// a redirect to read): its headers and status are the answer, its body
+	// (a redirect's HTML) is not decoded. Never followed — the client has
+	// no redirect policy that would.
+	if resp.StatusCode/100 != 2 && wire.Accepted(m.call, resp.StatusCode) {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, MaxResponseBytes))
+		return resp.StatusCode, nil, "", 0, c.fillMeta(out, resp)
+	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, MaxResponseBytes+1))
 	if err != nil {
 		return 0, nil, "", 0, err
@@ -458,7 +466,19 @@ func (c *caller) attempt(ctx context.Context, m *method, target *url.URL, header
 				map[string]string{"http_status": strconv.Itoa(resp.StatusCode), "body": truncate(raw, maxErrorBody)}))
 		}
 	}
-	return resp.StatusCode, nil, "", 0, nil
+	return resp.StatusCode, nil, "", 0, c.fillMeta(out, resp)
+}
+
+// fillMeta sets the response's header and status fields; a header that does
+// not parse as its field's kind is the upstream's answer not matching the
+// client, as an undecodable body is.
+func (c *caller) fillMeta(out proto.Message, resp *http.Response) error {
+	if err := wire.FillResponse(out, resp.Header, resp.StatusCode); err != nil {
+		return stop(callError(codes.Internal, c.client, ReasonUndecodable,
+			"upstream response does not decode: "+err.Error(),
+			map[string]string{"http_status": strconv.Itoa(resp.StatusCode)}))
+	}
+	return nil
 }
 
 // transportText is a transport error without the request URL. net/http
