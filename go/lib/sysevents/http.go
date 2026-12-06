@@ -71,6 +71,8 @@ type Call struct {
 	code      codes.Code
 	consent   *bool
 	refused   bool
+	md        metadata.MD
+	err       error
 	stream    atomic.Bool
 	in, out   atomic.Uint32
 }
@@ -82,6 +84,31 @@ type callKey struct{}
 func CallFrom(ctx context.Context) *Call {
 	c, _ := ctx.Value(callKey{}).(*Call)
 	return c
+}
+
+// SetMetadata is the call's verified context, as the handler built it after
+// authenticating the caller (the principal, scopes and labels the gateway
+// stamps for the tier it calls). It replaces what the request carried when
+// it arrived: an edge node authenticates inside its handler, after this
+// middleware, so only the handler knows who the caller is.
+func (c *Call) SetMetadata(md metadata.MD) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.md = md
+	c.mu.Unlock()
+}
+
+// SetError records the call's error text (its status message for a gRPC
+// error); SetCode records its code.
+func (c *Call) SetError(err error) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.err = err
+	c.mu.Unlock()
 }
 
 // SetMethod names the method serving the request (`/pkg.Service/Method`);
@@ -292,6 +319,10 @@ func (r *Recorder) HTTPMiddleware(opts HTTPOptions) func(http.Handler) http.Hand
 				if c.resp != nil {
 					p.resp = c.resp
 				}
+				if c.md != nil {
+					p.md = c.md
+				}
+				p.err = c.err
 				c.mu.Unlock()
 				if c.stream.Load() {
 					p.kind = syseventspb.Kind_KIND_STREAM

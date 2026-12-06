@@ -90,7 +90,10 @@ func (r *Recorder) event(p *pending) *syseventspb.SystemEvent {
 		st := status.Convert(p.err)
 		ev.Code = uint32(st.Code())
 		ev.Error = st.Message()
-	} else if p.edge != nil {
+	}
+	// An edge handler's SetCode is the call's code even when SetError
+	// handed over a plain error (which converts to Unknown).
+	if p.edge != nil && (p.err == nil || p.edge.code != 0) {
 		ev.Code = uint32(p.edge.code)
 	}
 	if len(p.md) > 0 {

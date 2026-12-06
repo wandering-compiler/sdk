@@ -457,3 +457,14 @@ func (in *instruments) add(c metric.Int64Counter, n int, attrs metric.Measuremen
 		c.Add(context.Background(), int64(n), attrs)
 	}
 }
+
+// BusConcurrency is the ChannelConcurrency entry a subscriber's bus is
+// opened with so the broker delivers `concurrency` system-event batches at
+// once (Options.Concurrency): merge it into the bus options'
+// ChannelConcurrency.
+func BusConcurrency(concurrency int) map[string]int {
+	if concurrency < 1 {
+		concurrency = 1
+	}
+	return map[string]int{sysevents.Channel: concurrency}
+}

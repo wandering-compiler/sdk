@@ -3,6 +3,7 @@ package sysevents
 import (
 	"bufio"
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -349,5 +350,28 @@ func TestOrigin_OnEveryEvent(t *testing.T) {
 		if (ev.GetEdge() != nil) != (i >= 2) {
 			t.Errorf("event %d: edge %v", i, ev.GetEdge())
 		}
+	}
+}
+
+// The handler authenticates after this middleware, so the principal it
+// stamps reaches the event through SetMetadata, not the request's arrival
+// metadata; SetError carries the error text.
+func TestHTTP_SetMetadataAndError(t *testing.T) {
+	ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs("x-w17-user", "anonymous-at-arrival"))
+	req := httptest.NewRequest(http.MethodGet, "/x", nil).WithContext(ctx)
+	ev, _ := serveOne(t, Config{Service: "gw"}, HTTPOptions{Origin: OriginREST}, req,
+		func(w http.ResponseWriter, r *http.Request) {
+			c := CallFrom(r.Context())
+			c.SetMethod(method)
+			c.SetMetadata(metadata.Pairs("x-w17-user", "u-42"))
+			c.SetCode(codes.PermissionDenied)
+			c.SetError(errors.New("not your note"))
+			w.WriteHeader(http.StatusForbidden)
+		})
+	if got := ev.GetMetadata()["x-w17-user"]; got != "u-42" {
+		t.Fatalf("principal %q, metadata %v", got, ev.GetMetadata())
+	}
+	if ev.GetError() == "" || ev.GetCode() != uint32(codes.PermissionDenied) {
+		t.Fatalf("error %q code %d", ev.GetError(), ev.GetCode())
 	}
 }
