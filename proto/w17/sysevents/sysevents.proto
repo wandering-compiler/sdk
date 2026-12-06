@@ -1,0 +1,95 @@
+syntax = "proto3";
+
+package w17.sysevents;
+
+option go_package = "github.com/wandering-compiler/sdk/go/pb/w17/sysevents;syseventspb";
+
+// System events — every call a w17 binary serves becomes one SystemEvent:
+// its request and response, timing, outcome, trace context and the
+// gateway-verified principal. The binary's recorder (sdk/go/lib/sysevents)
+// queues the call on the request path and, in the background, batches the
+// events into SystemEvents and writes them to one durable stream (channel
+// `w17-system`, topic `sysevents.<service>`). Telemetry, marketing and audit
+// are subscribers to that stream.
+//
+// Wire-internal: produced by the SDK's recorder, read by the generated
+// subscribers. Its own package, so w17pb (the vocabulary) does not change.
+
+// Kind is what a SystemEvent records.
+enum Kind {
+  KIND_UNSPECIFIED = 0;
+  // KIND_UNARY — a unary call: request and response carried.
+  KIND_UNARY = 1;
+  // KIND_STREAM — a streaming call, recorded once when it ended: counts,
+  // duration and code; no bodies.
+  KIND_STREAM = 2;
+}
+
+// SystemEvent is one call.
+message SystemEvent {
+  // type_id — the stable id of the method: FNV-1a 64 of its full name
+  // (`/pkg.Service/Method`), the same on every build and replica. A
+  // subscriber maps it back through its generated table.
+  fixed64 type_id = 1;
+
+  // request — the request message, protobuf-encoded (empty on a stream).
+  bytes request = 2;
+
+  // response — the response message, protobuf-encoded (empty on error and
+  // on a stream).
+  bytes response = 3;
+
+  // start_unix_nano — when the call reached the recorder.
+  int64 start_unix_nano = 4;
+
+  // duration_nanos — how long the handler took.
+  int64 duration_nanos = 5;
+
+  // code — the gRPC status code the call answered.
+  uint32 code = 6;
+
+  // trace_id — the W3C trace id, 16 bytes: the caller's, or a new one at a
+  // root.
+  bytes trace_id = 7;
+
+  // span_id — this call's span id, 8 bytes; the handler's outgoing calls
+  // carry it as their parent (`traceparent`).
+  bytes span_id = 8;
+
+  // parent_span_id — the caller's span id, 8 bytes; empty at a root.
+  bytes parent_span_id = 9;
+
+  // metadata — the call's context as eventbus.MetadataFromContext snapshots
+  // it for an event: the gateway-verified principal and scopes, labels,
+  // locale, trace and correlation keys. Never a credential or a
+  // transport-internal key.
+  map<string, string> metadata = 10;
+
+  // kind — unary or stream.
+  Kind kind = 11;
+
+  // messages_in — a stream's messages received from the caller.
+  uint32 messages_in = 12;
+
+  // messages_out — a stream's messages sent to the caller.
+  uint32 messages_out = 13;
+
+  // error — the status message, on error.
+  string error = 14;
+}
+
+// SystemEvents is one batch on the stream.
+message SystemEvents {
+  // service — the binary's service name.
+  string service = 1;
+
+  // instance — the replica: its host name.
+  string instance = 2;
+
+  // events — the batch's calls, in the order they were queued.
+  repeated SystemEvent events = 3;
+
+  // dropped — events the replica dropped under overload since its previous
+  // batch.
+  uint32 dropped = 4;
+}

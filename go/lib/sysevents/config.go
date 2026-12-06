@@ -1,0 +1,222 @@
+// Package sysevents is the runtime of system events: every call a w17
+// binary serves becomes ONE [syseventspb.SystemEvent] — its request and
+// response, timing, outcome, trace context and the gateway-verified
+// principal — and the events reach one durable stream, where telemetry,
+// marketing and audit subscribe.
+//
+// The request path takes one step. The [Recorder]'s interceptors call the
+// handler and put one pending entry into an in-memory queue: the request
+// and response message pointers, the incoming metadata, the trace context,
+// the code and the timing. Nothing is copied or marshalled there: gRPC
+// does not reuse a decoded request, and a handler must not mutate its
+// response after returning (already gRPC's contract), so the pointers are
+// safe to read later.
+//
+// Everything else happens in the background, once: one writer per queue
+// marshals each message, filters the metadata exactly as an event envelope
+// is filtered ([eventbus.MetadataFromContext]: no credentials, no
+// transport-internal keys), closes a [syseventspb.SystemEvents] batch at
+// [Config.BatchBytes] or [Config.BatchWait] after its first event, and
+// writes it through the [Sink], retrying with backoff while the sink
+// fails. Meanwhile the queue fills and the overload rule
+// ([Config.Overload]) decides what a call does at a full queue.
+//
+// A call is never answered differently because of telemetry, with one
+// declared exception: [OverloadSlow] answers RESOURCE_EXHAUSTED when the
+// queue stays full for [Config.SlowWait]. It decides that before the
+// handler runs, so a refused call has done nothing.
+package sysevents
+
+import (
+	"log"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Overload selects what a call does when the queue is under pressure.
+type Overload string
+
+const (
+	// OverloadDrop (the default): between StartThrottle and HardMax an
+	// event is enqueued with probability (HardMax − depth) / (HardMax −
+	// StartThrottle); at a full queue it is dropped. Dropped events are
+	// counted and the count rides on the next batch.
+	OverloadDrop Overload = "drop"
+	// OverloadSlow: between StartThrottle and HardMax a call waits up to
+	// SlowWait for the queue to fall below StartThrottle; at a full queue
+	// it waits up to SlowWait for room and is then answered
+	// RESOURCE_EXHAUSTED (HTTP 429) without running its handler.
+	OverloadSlow Overload = "slow"
+)
+
+// Defaults for a [Config] field left zero.
+const (
+	DefaultHardMax    = 65536
+	DefaultSlowWait   = 50 * time.Millisecond
+	DefaultBatchBytes = 256 << 10
+	DefaultBatchWait  = time.Second
+	DefaultRetryMin   = 100 * time.Millisecond
+	DefaultRetryMax   = 10 * time.Second
+)
+
+// The environment [ConfigFromEnv] reads.
+const (
+	EnvEnabled       = "W17_SYSEVENTS"                // on | off (default on)
+	EnvOverload      = "W17_SYSEVENTS_OVERLOAD"       // drop | slow
+	EnvHardMax       = "W17_SYSEVENTS_HARD_MAX"       // entries
+	EnvStartThrottle = "W17_SYSEVENTS_START_THROTTLE" // entries
+	EnvBatchBytes    = "W17_SYSEVENTS_BATCH_BYTES"    // bytes
+	EnvBatchWait     = "W17_SYSEVENTS_BATCH_WAIT"     // a Go duration (1s, 250ms)
+	EnvQueues        = "W17_SYSEVENTS_QUEUES"         // count
+)
+
+// Config configures a [Recorder]. Zero fields take their defaults.
+type Config struct {
+	// Service is the binary's service name: SystemEvents.service and the
+	// stream topic (sysevents.<service>).
+	Service string
+	// Instance is the replica (SystemEvents.instance). "" → the host name.
+	Instance string
+	// HardMax is the queue's capacity, in events, over all queues.
+	// 0 → DefaultHardMax.
+	HardMax int
+	// StartThrottle is the depth where Overload starts to act.
+	// 0 → HardMax / 2; at or above HardMax there is no band.
+	StartThrottle int
+	// Queues splits the queue (and HardMax, StartThrottle) into that many,
+	// by the event's type id, each with its own writer. 0 → 1.
+	Queues int
+	// Overload is OverloadDrop or OverloadSlow. "" → OverloadDrop.
+	Overload Overload
+	// SlowWait is how long OverloadSlow lets a call wait for room.
+	// 0 → DefaultSlowWait.
+	SlowWait time.Duration
+	// BatchBytes closes a batch at this many (encoded) bytes.
+	// 0 → DefaultBatchBytes.
+	BatchBytes int
+	// BatchWait closes a batch this long after its first event.
+	// 0 → DefaultBatchWait.
+	BatchWait time.Duration
+	// RetryMin and RetryMax bound the backoff between a failed batch write
+	// and its retry; it doubles from RetryMin up to RetryMax.
+	// 0 → DefaultRetryMin, DefaultRetryMax.
+	RetryMin, RetryMax time.Duration
+	// Sink takes the batches. nil → the Recorder records nothing.
+	Sink Sink
+}
+
+// withDefaults fills the zero fields and clamps the inconsistent ones.
+func (c Config) withDefaults() Config {
+	if c.HardMax <= 0 {
+		c.HardMax = DefaultHardMax
+	}
+	if c.StartThrottle <= 0 {
+		c.StartThrottle = c.HardMax / 2
+	}
+	if c.StartThrottle > c.HardMax {
+		c.StartThrottle = c.HardMax
+	}
+	if c.Queues <= 0 {
+		c.Queues = 1
+	}
+	if c.Queues > c.HardMax {
+		c.Queues = c.HardMax
+	}
+	if c.Overload != OverloadSlow {
+		c.Overload = OverloadDrop
+	}
+	if c.SlowWait <= 0 {
+		c.SlowWait = DefaultSlowWait
+	}
+	if c.BatchBytes <= 0 {
+		c.BatchBytes = DefaultBatchBytes
+	}
+	if c.BatchWait <= 0 {
+		c.BatchWait = DefaultBatchWait
+	}
+	if c.RetryMin <= 0 {
+		c.RetryMin = DefaultRetryMin
+	}
+	if c.RetryMax <= 0 {
+		c.RetryMax = DefaultRetryMax
+	}
+	if c.RetryMax < c.RetryMin {
+		c.RetryMax = c.RetryMin
+	}
+	if c.Instance == "" {
+		c.Instance, _ = os.Hostname()
+	}
+	return c
+}
+
+// ConfigFromEnv is the Config of a binary named service from the
+// W17_SYSEVENTS* environment, and whether system events are on
+// (W17_SYSEVENTS is not "off"). The Sink is the caller's to set. A value
+// that does not parse is reported in the log and left at its default:
+// telemetry settings never stop a binary from starting.
+func ConfigFromEnv(service string) (Config, bool) {
+	return configFromEnv(service, os.Getenv)
+}
+
+func configFromEnv(service string, getenv func(string) string) (Config, bool) {
+	cfg := Config{Service: service}
+	enabled := true
+	switch v := strings.ToLower(strings.TrimSpace(getenv(EnvEnabled))); v {
+	case "", "on", "true", "1", "yes":
+	case "off", "false", "0", "no":
+		enabled = false
+	default:
+		log.Printf("sysevents: %s=%q is neither on nor off; system events stay on", EnvEnabled, v)
+	}
+	switch v := strings.ToLower(strings.TrimSpace(getenv(EnvOverload))); v {
+	case "":
+	case string(OverloadDrop), string(OverloadSlow):
+		cfg.Overload = Overload(v)
+	default:
+		log.Printf("sysevents: %s=%q is neither drop nor slow; using drop", EnvOverload, v)
+	}
+	cfg.HardMax = envInt(getenv, EnvHardMax)
+	cfg.StartThrottle = envInt(getenv, EnvStartThrottle)
+	cfg.BatchBytes = envInt(getenv, EnvBatchBytes)
+	cfg.Queues = envInt(getenv, EnvQueues)
+	if v := strings.TrimSpace(getenv(EnvBatchWait)); v != "" {
+		if d, err := time.ParseDuration(v); err == nil && d > 0 {
+			cfg.BatchWait = d
+		} else {
+			log.Printf("sysevents: %s=%q is not a positive duration; using the default", EnvBatchWait, v)
+		}
+	}
+	return cfg, enabled
+}
+
+func envInt(getenv func(string) string, name string) int {
+	v := strings.TrimSpace(getenv(name))
+	if v == "" {
+		return 0
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n <= 0 {
+		log.Printf("sysevents: %s=%q is not a positive integer; using the default", name, v)
+		return 0
+	}
+	return n
+}
+
+// TypeID is the stable id of a method: FNV-1a 64 of its full name
+// (`/pkg.Service/Method`). It needs no registry and agrees across builds
+// and replicas, so a rolling deploy's old and new versions agree; a
+// subscriber maps it back through its generated table.
+func TypeID(fullMethod string) uint64 {
+	const (
+		offset64 = 14695981039346656037
+		prime64  = 1099511628211
+	)
+	h := uint64(offset64)
+	for i := 0; i < len(fullMethod); i++ {
+		h ^= uint64(fullMethod[i])
+		h *= prime64
+	}
+	return h
+}

@@ -1,0 +1,397 @@
+package sysevents
+
+import (
+	"context"
+	"errors"
+	"math/rand/v2"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
+
+	syseventspb "github.com/wandering-compiler/sdk/go/pb/w17/sysevents"
+)
+
+// Recorder records every call its interceptors see as one system event.
+// One per binary: its queue is shared by every service the binary serves.
+//
+// A nil *Recorder, and one built without a Sink, records nothing: its
+// interceptors only call through.
+type Recorder struct {
+	cfg    Config
+	queues []*queue
+	in     *instruments
+
+	// mu orders Close against an enqueue in flight: an enqueue holds it
+	// shared while it checks closed and sends, Close holds it exclusively
+	// while it closes the queues — a send on a closed queue cannot happen.
+	mu        sync.RWMutex
+	closed    atomic.Bool
+	closeOnce sync.Once
+	wg        sync.WaitGroup
+	done      chan struct{} // closed once every writer has returned
+
+	// abortCtx ends when Close's ctx ended first: the writers stop
+	// retrying, and what is still queued is counted as dropped.
+	abortCtx context.Context
+	abort    context.CancelFunc
+
+	// sinceBatch counts the drops the next batch reports.
+	sinceBatch atomic.Uint64
+
+	enqueued, dropped, batches, written, writeFailures atomic.Uint64
+}
+
+// Stats are a Recorder's counters since New.
+type Stats struct {
+	// Enqueued events were queued.
+	Enqueued uint64
+	// Dropped events were not recorded: refused under overload (both
+	// modes), or lost at Close.
+	Dropped uint64
+	// Batches were written to the sink.
+	Batches uint64
+	// Written events reached the sink, in those batches.
+	Written uint64
+	// WriteFailures are failed sink writes (each one retried).
+	WriteFailures uint64
+}
+
+// Stats returns the Recorder's counters.
+func (r *Recorder) Stats() Stats {
+	if r == nil {
+		return Stats{}
+	}
+	return Stats{
+		Enqueued:      r.enqueued.Load(),
+		Dropped:       r.dropped.Load(),
+		Batches:       r.batches.Load(),
+		Written:       r.written.Load(),
+		WriteFailures: r.writeFailures.Load(),
+	}
+}
+
+// New starts a Recorder: its queues and one background writer per queue.
+// Close stops it.
+func New(cfg Config) *Recorder {
+	cfg = cfg.withDefaults()
+	abortCtx, abort := context.WithCancel(context.Background())
+	r := &Recorder{cfg: cfg, in: newInstruments(cfg.Service), done: make(chan struct{}), abortCtx: abortCtx, abort: abort}
+	if cfg.Sink == nil {
+		r.closed.Store(true)
+		close(r.done)
+		abort()
+		return r
+	}
+	capacity := (cfg.HardMax + cfg.Queues - 1) / cfg.Queues
+	start := cfg.StartThrottle * capacity / cfg.HardMax
+	r.queues = make([]*queue, cfg.Queues)
+	for i := range r.queues {
+		q := &queue{items: make(chan *pending, capacity), slots: make(chan struct{}, capacity), capacity: capacity, start: start}
+		r.queues[i] = q
+		r.wg.Add(1)
+		go r.write(q)
+	}
+	go func() {
+		r.wg.Wait()
+		abort()
+		close(r.done)
+	}()
+	return r
+}
+
+// Close stops taking events — the interceptors then only call through —
+// writes everything queued and returns once it is written, or ctx's error
+// when ctx ends first (what is still queued is then dropped). The bundle
+// calls it after its transports drained and before its pools close. It may
+// be called more than once.
+func (r *Recorder) Close(ctx context.Context) error {
+	if r == nil {
+		return nil
+	}
+	r.closeOnce.Do(func() {
+		r.mu.Lock()
+		r.closed.Store(true)
+		for _, q := range r.queues {
+			close(q.items)
+		}
+		r.mu.Unlock()
+	})
+	select {
+	case <-r.done:
+		return nil
+	case <-ctx.Done():
+		r.abort()
+		return ctx.Err()
+	}
+}
+
+// pending is one call as the request path hands it over: pointers and
+// scalars, nothing copied or marshalled.
+type pending struct {
+	typeID    uint64
+	kind      syseventspb.Kind
+	req, resp any
+	md        metadata.MD
+	start     time.Time
+	dur       time.Duration
+	err       error
+	trace     Trace
+	in, out   uint32
+}
+
+// UnaryServerInterceptor records each unary call: request, response,
+// timing, code and trace context. The handler's ctx carries the call's
+// trace (TraceFromContext) and its outgoing `traceparent`. Chain it inside
+// the interceptors that set the call's verified metadata, so the event
+// carries it.
+func (r *Recorder) UnaryServerInterceptor() grpc.UnaryServerInterceptor {
+	return func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+		if r == nil || r.closed.Load() {
+			return handler(ctx, req)
+		}
+		start := time.Now()
+		id := TypeID(info.FullMethod)
+		q := r.queueFor(id)
+		slot, err := r.admit(ctx, q, start)
+		if err != nil {
+			return nil, err
+		}
+		md, _ := metadata.FromIncomingContext(ctx)
+		t := callTrace(ctx, md)
+		resp, err := handler(withTrace(ctx, t), req)
+		p := &pending{typeID: id, kind: syseventspb.Kind_KIND_UNARY, req: req, md: md, start: start, dur: time.Since(start), err: err, trace: t}
+		if err == nil {
+			p.resp = resp
+		}
+		r.enqueue(q, p, slot)
+		return resp, err
+	}
+}
+
+// StreamServerInterceptor records each streaming call once, when it
+// ends: the messages received and sent, duration, code and trace context;
+// no bodies. The handler's stream context carries the call's trace as the
+// unary one does.
+func (r *Recorder) StreamServerInterceptor() grpc.StreamServerInterceptor {
+	return func(srv any, ss grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
+		if r == nil || r.closed.Load() {
+			return handler(srv, ss)
+		}
+		start := time.Now()
+		id := TypeID(info.FullMethod)
+		q := r.queueFor(id)
+		ctx := ss.Context()
+		slot, err := r.admit(ctx, q, start)
+		if err != nil {
+			return err
+		}
+		md, _ := metadata.FromIncomingContext(ctx)
+		t := callTrace(ctx, md)
+		ws := &countingStream{ServerStream: ss, ctx: withTrace(ctx, t)}
+		err = handler(srv, ws)
+		r.enqueue(q, &pending{
+			typeID: id, kind: syseventspb.Kind_KIND_STREAM, md: md, start: start, dur: time.Since(start), err: err, trace: t,
+			in: ws.in.Load(), out: ws.out.Load(),
+		}, slot)
+		return err
+	}
+}
+
+// countingStream counts a stream's messages and hands the handler the
+// call's traced context.
+type countingStream struct {
+	grpc.ServerStream
+	ctx     context.Context
+	in, out atomic.Uint32
+}
+
+func (s *countingStream) Context() context.Context { return s.ctx }
+
+func (s *countingStream) RecvMsg(m any) error {
+	err := s.ServerStream.RecvMsg(m)
+	if err == nil {
+		s.in.Add(1)
+	}
+	return err
+}
+
+func (s *countingStream) SendMsg(m any) error {
+	err := s.ServerStream.SendMsg(m)
+	if err == nil {
+		s.out.Add(1)
+	}
+	return err
+}
+
+func (r *Recorder) queueFor(typeID uint64) *queue {
+	return r.queues[typeID%uint64(len(r.queues))]
+}
+
+// admit is OverloadSlow's step before the handler: a slot in the queue,
+// waited for up to SlowWait, or the call's RESOURCE_EXHAUSTED. Deciding
+// before the handler means a refused call has done nothing. OverloadDrop
+// admits after the handler (enqueue), so it never delays a call.
+func (r *Recorder) admit(ctx context.Context, q *queue, start time.Time) (bool, error) {
+	if r.cfg.Overload != OverloadSlow {
+		return false, nil
+	}
+	err := q.admitSlow(ctx, start.Add(r.cfg.SlowWait))
+	if err == nil {
+		return true, nil
+	}
+	r.drop(1)
+	if errors.Is(err, errFull) {
+		return false, status.Error(codes.ResourceExhausted, "the server is overloaded: try again later")
+	}
+	return false, status.FromContextError(err).Err()
+}
+
+// enqueue hands the call to its queue's writer. slot is a slot admit
+// already holds; without one, OverloadDrop's rule decides.
+func (r *Recorder) enqueue(q *queue, p *pending, slot bool) {
+	r.mu.RLock()
+	if r.closed.Load() {
+		// Close ran while the handler did: the writers may be gone.
+		r.mu.RUnlock()
+		if slot {
+			q.release()
+		}
+		r.drop(1)
+		return
+	}
+	if !slot && !q.admitDrop() {
+		r.mu.RUnlock()
+		r.drop(1)
+		return
+	}
+	q.items <- p // never blocks: a slot is held for it
+	r.mu.RUnlock()
+	r.enqueued.Add(1)
+	r.in.add(r.in.enqueued, 1)
+}
+
+// drop counts n events that will not be recorded; the next batch reports
+// them.
+func (r *Recorder) drop(n int) {
+	r.dropped.Add(uint64(n))
+	r.sinceBatch.Add(uint64(n))
+	r.in.add(r.in.dropped, int64(n))
+}
+
+// errFull is admitSlow's answer when no room came within SlowWait.
+var errFull = errors.New("sysevents: the queue is full")
+
+// queue is one bounded queue and its overload state. slots is the depth:
+// a slot is taken before an event is sent on items (so a send never
+// blocks) and given back when the writer receives it. Under OverloadSlow
+// the slot is taken before the handler runs.
+type queue struct {
+	items           chan *pending
+	slots           chan struct{}
+	capacity, start int
+
+	// below is closed (and cleared) when the depth falls under start while
+	// a slowed call waits for that.
+	mu      sync.Mutex
+	below   chan struct{}
+	waiting atomic.Bool
+}
+
+// admitDrop is OverloadDrop's rule: under start a slot is taken; from
+// start to capacity with probability (capacity − depth) / (capacity −
+// start); at capacity never.
+func (q *queue) admitDrop() bool {
+	if depth := len(q.slots); depth >= q.start {
+		if depth >= q.capacity {
+			return false
+		}
+		if rand.Float64()*float64(q.capacity-q.start) >= float64(q.capacity-depth) { //nolint:gosec // G404: load sampling, not a secret.
+			return false
+		}
+	}
+	select {
+	case q.slots <- struct{}{}:
+		return true
+	default:
+		return false
+	}
+}
+
+// admitSlow is OverloadSlow's rule: under start a slot is taken at once;
+// from start to capacity the call first waits (until deadline) for the
+// depth to fall under start, then takes a slot; at capacity it waits until
+// deadline for one, then errFull.
+func (q *queue) admitSlow(ctx context.Context, deadline time.Time) error {
+	if depth := len(q.slots); depth >= q.start && depth < q.capacity {
+		if err := q.waitBelow(ctx, deadline); err != nil {
+			return err
+		}
+	}
+	select {
+	case q.slots <- struct{}{}:
+		return nil
+	default:
+	}
+	wait := time.Until(deadline)
+	if wait <= 0 {
+		return errFull
+	}
+	t := time.NewTimer(wait)
+	defer t.Stop()
+	select {
+	case q.slots <- struct{}{}:
+		return nil
+	case <-t.C:
+		return errFull
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// waitBelow waits until the depth is under start, deadline passes or ctx
+// ends (its error).
+func (q *queue) waitBelow(ctx context.Context, deadline time.Time) error {
+	q.mu.Lock()
+	if q.below == nil {
+		q.below = make(chan struct{})
+	}
+	below := q.below
+	q.waiting.Store(true)
+	q.mu.Unlock()
+	if len(q.slots) < q.start {
+		return nil
+	}
+	wait := time.Until(deadline)
+	if wait <= 0 {
+		return nil
+	}
+	t := time.NewTimer(wait)
+	defer t.Stop()
+	select {
+	case <-below:
+	case <-t.C:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	return nil
+}
+
+// release gives a slot back and wakes the slowed calls once the depth is
+// under start.
+func (q *queue) release() {
+	<-q.slots
+	if q.waiting.Load() && len(q.slots) < q.start {
+		q.mu.Lock()
+		if q.below != nil {
+			close(q.below)
+			q.below = nil
+		}
+		q.waiting.Store(false)
+		q.mu.Unlock()
+	}
+}

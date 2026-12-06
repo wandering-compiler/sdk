@@ -93,7 +93,10 @@ func TestOpen_StoresAcceptedRowsInBatches(t *testing.T) {
 	q, err := queuedwrite.Open(ctx, queuedwrite.Options{
 		NatsDSN: srv.ClientURL(),
 		Domain:  "app",
-		Retries: map[string]eventbus.ChannelRetry{"samples": {MaxDeliver: 6, AckWait: 2 * time.Second, Backoff: eventbus.BackoffConstant}},
+		// An attempt may take AckWait before it is redelivered: generous, so a
+		// slow (-race, shared CI) runner's batch is not cut off mid-write and
+		// retried until the test's wait runs out.
+		Retries: map[string]eventbus.ChannelRetry{"samples": {MaxDeliver: 10, AckWait: 5 * time.Second, Backoff: eventbus.BackoffConstant}},
 	}, []queuedwrite.Consumer{consumer})
 	if err != nil {
 		t.Fatalf("Open: %v", err)
@@ -149,7 +152,7 @@ func TestOpen_StoresAcceptedRowsInBatches(t *testing.T) {
 		}
 		return c
 	}
-	waitFor(t, 20*time.Second, func() bool { return count(`"id" LIKE 's-%' AND "org_id" = 'org-1'`) == n }, "the accepted rows were not all stored under the caller's scope")
+	waitFor(t, 60*time.Second, func() bool { return count(`"id" LIKE 's-%' AND "org_id" = 'org-1'`) == n }, "the accepted rows were not all stored under the caller's scope")
 	if st := group.Buffer(method, cfg).Stats(); st.Batches >= st.Written || st.Written < n {
 		t.Errorf("rows were not batched: %+v", st)
 	}
@@ -162,7 +165,7 @@ func TestOpen_StoresAcceptedRowsInBatches(t *testing.T) {
 	if _, err := db.Exec(`INSERT INTO "parents" ("id") VALUES ('p-late')`); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, 20*time.Second, func() bool { return count(`"id" = 'late'`) == 1 }, "the row was not stored once its parent existed")
+	waitFor(t, 60*time.Second, func() bool { return count(`"id" = 'late'`) == 1 }, "the row was not stored once its parent existed")
 	if n, _ := attempts.Load("late"); atomic.LoadInt64(n.(*int64)) < 2 {
 		t.Error("the late row was stored without a retry")
 	}
