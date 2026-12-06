@@ -271,6 +271,14 @@ message EgressCall {
   string response_element = 10;
   // Their namespace (the schema's targetNamespace).
   string xml_namespace = 11;
+
+  // Statuses besides 2xx that are the operation's documented outcomes, not
+  // failures — a redirect the caller wants to read (301, 302, 303, 307,
+  // 308). A response with one of them fills the response message's header
+  // and status fields (`EGRESS_IN_HEADER`, `EGRESS_IN_STATUS`) and answers
+  // success; its body is not decoded. A redirect is never followed, listed
+  // or not. Empty: any 2xx is the success, anything else an error.
+  repeated uint32 accept_status = 12;
 }
 
 // EgressField — one field's wire identity.
@@ -280,7 +288,9 @@ message EgressField {
   string name = 1;
 
   // Where a REQUEST field travels; on a wrapper message's single field,
-  // EGRESS_IN_BODY. Unset everywhere else.
+  // EGRESS_IN_BODY. On a top-level RESPONSE field, EGRESS_IN_HEADER (filled
+  // from the response header `name`) or EGRESS_IN_STATUS (the HTTP status).
+  // Unset everywhere else.
   EgressIn in = 2;
 
   // The schema lists this property as `required` (or the parameter as
@@ -337,7 +347,8 @@ enum EgressIn {
   EGRESS_IN_PATH = 1;
   // A query parameter; a repeated field repeats the parameter.
   EGRESS_IN_QUERY = 2;
-  // A request header.
+  // A request header; on a top-level response field, the response header
+  // of that name (a repeated string field takes every value).
   EGRESS_IN_HEADER = 3;
   // The field IS the whole JSON value of its context. On a request field:
   // the field is the request body. On the single field of a wrapper
@@ -346,6 +357,9 @@ enum EgressIn {
   // stands where a message must: a response body, a union arm, a map value,
   // an item of an array of arrays.
   EGRESS_IN_BODY = 4;
+  // On a top-level response field (an integer): the HTTP status the
+  // response came with — which of the operation's outcomes it is.
+  EGRESS_IN_STATUS = 5;
 }
 
 // EgressEncoding — request body encoding.

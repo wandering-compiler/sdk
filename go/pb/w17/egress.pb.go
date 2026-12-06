@@ -210,7 +210,8 @@ const (
 	EgressIn_EGRESS_IN_PATH EgressIn = 1
 	// A query parameter; a repeated field repeats the parameter.
 	EgressIn_EGRESS_IN_QUERY EgressIn = 2
-	// A request header.
+	// A request header; on a top-level response field, the response header
+	// of that name (a repeated string field takes every value).
 	EgressIn_EGRESS_IN_HEADER EgressIn = 3
 	// The field IS the whole JSON value of its context. On a request field:
 	// the field is the request body. On the single field of a wrapper
@@ -219,6 +220,9 @@ const (
 	// stands where a message must: a response body, a union arm, a map value,
 	// an item of an array of arrays.
 	EgressIn_EGRESS_IN_BODY EgressIn = 4
+	// On a top-level response field (an integer): the HTTP status the
+	// response came with — which of the operation's outcomes it is.
+	EgressIn_EGRESS_IN_STATUS EgressIn = 5
 )
 
 // Enum value maps for EgressIn.
@@ -229,6 +233,7 @@ var (
 		2: "EGRESS_IN_QUERY",
 		3: "EGRESS_IN_HEADER",
 		4: "EGRESS_IN_BODY",
+		5: "EGRESS_IN_STATUS",
 	}
 	EgressIn_value = map[string]int32{
 		"EGRESS_IN_UNSPECIFIED": 0,
@@ -236,6 +241,7 @@ var (
 		"EGRESS_IN_QUERY":       2,
 		"EGRESS_IN_HEADER":      3,
 		"EGRESS_IN_BODY":        4,
+		"EGRESS_IN_STATUS":      5,
 	}
 )
 
@@ -697,7 +703,14 @@ type EgressCall struct {
 	RequestElement  string `protobuf:"bytes,9,opt,name=request_element,json=requestElement,proto3" json:"request_element,omitempty"`
 	ResponseElement string `protobuf:"bytes,10,opt,name=response_element,json=responseElement,proto3" json:"response_element,omitempty"`
 	// Their namespace (the schema's targetNamespace).
-	XmlNamespace  string `protobuf:"bytes,11,opt,name=xml_namespace,json=xmlNamespace,proto3" json:"xml_namespace,omitempty"`
+	XmlNamespace string `protobuf:"bytes,11,opt,name=xml_namespace,json=xmlNamespace,proto3" json:"xml_namespace,omitempty"`
+	// Statuses besides 2xx that are the operation's documented outcomes, not
+	// failures — a redirect the caller wants to read (301, 302, 303, 307,
+	// 308). A response with one of them fills the response message's header
+	// and status fields (`EGRESS_IN_HEADER`, `EGRESS_IN_STATUS`) and answers
+	// success; its body is not decoded. A redirect is never followed, listed
+	// or not. Empty: any 2xx is the success, anything else an error.
+	AcceptStatus  []uint32 `protobuf:"varint,12,rep,packed,name=accept_status,json=acceptStatus,proto3" json:"accept_status,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -809,6 +822,13 @@ func (x *EgressCall) GetXmlNamespace() string {
 	return ""
 }
 
+func (x *EgressCall) GetAcceptStatus() []uint32 {
+	if x != nil {
+		return x.AcceptStatus
+	}
+	return nil
+}
+
 // EgressField — one field's wire identity.
 type EgressField struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -816,7 +836,9 @@ type EgressField struct {
 	// header parameter name.
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	// Where a REQUEST field travels; on a wrapper message's single field,
-	// EGRESS_IN_BODY. Unset everywhere else.
+	// EGRESS_IN_BODY. On a top-level RESPONSE field, EGRESS_IN_HEADER (filled
+	// from the response header `name`) or EGRESS_IN_STATUS (the HTTP status).
+	// Unset everywhere else.
 	In EgressIn `protobuf:"varint,2,opt,name=in,proto3,enum=w17.EgressIn" json:"in,omitempty"`
 	// The schema lists this property as `required` (or the parameter as
 	// `required: true`). On an untagged union's object arm, the required
@@ -1105,7 +1127,7 @@ const file_w17_egress_proto_rawDesc = "" +
 	"\atimeout\x18\x03 \x01(\tR\atimeout\"2\n" +
 	"\x11PerCallCredential\x12\x1d\n" +
 	"\n" +
-	"path_param\x18\x01 \x01(\tR\tpathParam\"\xab\x03\n" +
+	"path_param\x18\x01 \x01(\tR\tpathParam\"\xd0\x03\n" +
 	"\n" +
 	"EgressCall\x12\x16\n" +
 	"\x06method\x18\x01 \x01(\tR\x06method\x12\x12\n" +
@@ -1122,7 +1144,8 @@ const file_w17_egress_proto_rawDesc = "" +
 	"\x0frequest_element\x18\t \x01(\tR\x0erequestElement\x12)\n" +
 	"\x10response_element\x18\n" +
 	" \x01(\tR\x0fresponseElement\x12#\n" +
-	"\rxml_namespace\x18\v \x01(\tR\fxmlNamespace\"\x94\x02\n" +
+	"\rxml_namespace\x18\v \x01(\tR\fxmlNamespace\x12#\n" +
+	"\raccept_status\x18\f \x03(\rR\facceptStatus\"\x94\x02\n" +
 	"\vEgressField\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1d\n" +
 	"\x02in\x18\x02 \x01(\x0e2\r.w17.EgressInR\x02in\x12\x1a\n" +
@@ -1148,13 +1171,14 @@ const file_w17_egress_proto_rawDesc = "" +
 	"\x13EgressXmlWhitespace\x12%\n" +
 	"!EGRESS_XML_WHITESPACE_UNSPECIFIED\x10\x00\x12!\n" +
 	"\x1dEGRESS_XML_WHITESPACE_REPLACE\x10\x01\x12\"\n" +
-	"\x1eEGRESS_XML_WHITESPACE_COLLAPSE\x10\x02*x\n" +
+	"\x1eEGRESS_XML_WHITESPACE_COLLAPSE\x10\x02*\x8e\x01\n" +
 	"\bEgressIn\x12\x19\n" +
 	"\x15EGRESS_IN_UNSPECIFIED\x10\x00\x12\x12\n" +
 	"\x0eEGRESS_IN_PATH\x10\x01\x12\x13\n" +
 	"\x0fEGRESS_IN_QUERY\x10\x02\x12\x14\n" +
 	"\x10EGRESS_IN_HEADER\x10\x03\x12\x12\n" +
-	"\x0eEGRESS_IN_BODY\x10\x04*\x9d\x01\n" +
+	"\x0eEGRESS_IN_BODY\x10\x04\x12\x14\n" +
+	"\x10EGRESS_IN_STATUS\x10\x05*\x9d\x01\n" +
 	"\x0eEgressEncoding\x12\x1f\n" +
 	"\x1bEGRESS_ENCODING_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14EGRESS_ENCODING_JSON\x10\x01\x12\x18\n" +

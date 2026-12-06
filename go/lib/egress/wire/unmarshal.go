@@ -103,7 +103,7 @@ func (o UnmarshalOptions) message(msg protoreflect.Message, v any, path string) 
 	}
 	for _, k := range sortedKeys(obj) {
 		fp, known := p.byName[k]
-		if !known {
+		if !known || fp.meta() {
 			continue
 		}
 		if err := o.field(msg, fp, obj[k], path+"/"+k); err != nil {
