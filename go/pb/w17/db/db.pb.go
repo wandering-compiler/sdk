@@ -893,7 +893,7 @@ func (x Batched_Ack) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use Batched_Ack.Descriptor instead.
 func (Batched_Ack) EnumDescriptor() ([]byte, []int) {
-	return file_w17_db_proto_rawDescGZIP(), []int{5, 0}
+	return file_w17_db_proto_rawDescGZIP(), []int{6, 0}
 }
 
 // Strategy enumerates the materialization shapes the `force`
@@ -961,7 +961,7 @@ func (x Materialize_Strategy) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use Materialize_Strategy.Descriptor instead.
 func (Materialize_Strategy) EnumDescriptor() ([]byte, []int) {
-	return file_w17_db_proto_rawDescGZIP(), []int{6, 0}
+	return file_w17_db_proto_rawDescGZIP(), []int{7, 0}
 }
 
 // Scope (body of (w17.db.scope)) — proto can't use `map` as
@@ -1416,7 +1416,29 @@ type Method struct {
 	// transaction (`w17-tx-id`) is refused (FAILED_PRECONDITION) — the
 	// batch commits with other callers' rows. See the DQL guide, "Many
 	// small writes — batch them".
-	Batched       *Batched `protobuf:"bytes,8,opt,name=batched,proto3" json:"batched,omitempty"`
+	Batched *Batched `protobuf:"bytes,8,opt,name=batched,proto3" json:"batched,omitempty"`
+	// queued — accept this single-row INSERT into a durable stream and store
+	// it later, in batches. A call validates the row and checks the caller's
+	// scope exactly as the ordinary method does, puts the row on the named
+	// channel's broker stream, and answers as soon as the broker has it —
+	// the caller is told "accepted", not "stored". A consumer in the storage
+	// service writes the stream's rows as multi-row INSERTs (the `batched`
+	// machinery). For a write-heavy path where a delay before the row is
+	// readable is acceptable.
+	//
+	// Unset = the ordinary method. Needs a v0.3 codegen pin. The method's
+	// shape is what `batched` requires (one INSERT of one row; a single uuid
+	// primary key the caller chooses — a UUIDv7, so the ids are unique and
+	// sort by time; PostgreSQL or SQLite; only values the caller supplied
+	// returned), and the table may have no constraint the queue would only
+	// find out about after answering — no unique index besides the primary
+	// key, no CHECK — except foreign keys. A row whose parent is not there
+	// yet (a foreign-key violation) is retried with the channel's backoff;
+	// when the channel's retries are spent, or the row fails for any other
+	// reason, it goes to the channel's dead-letter stream. `queued` and
+	// `batched` exclude each other. See the DQL guide, "Many small writes —
+	// queue them".
+	Queued        *Queued `protobuf:"bytes,9,opt,name=queued,proto3" json:"queued,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1507,6 +1529,95 @@ func (x *Method) GetBatched() *Batched {
 	return nil
 }
 
+func (x *Method) GetQueued() *Queued {
+	if x != nil {
+		return x.Queued
+	}
+	return nil
+}
+
+// Queued — `(w17.db.method).queued`: accept now, store later in batches.
+type Queued struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// channel — the channel (`(w17.module).channels`) whose broker stream
+	// holds the accepted rows. Required. It must be on a durable transport
+	// (NATS JetStream or Redis Streams — not MEMORY) and carry nothing but
+	// queued writes: no event is emitted to it and no subscription reads it.
+	// Its retry policy is the rows' retry: how often, and how far apart, a
+	// row whose foreign key does not resolve yet is tried again before it is
+	// dead-lettered.
+	Channel string `protobuf:"bytes,1,opt,name=channel,proto3" json:"channel,omitempty"`
+	// max_rows — the most rows one INSERT writes. Default 500.
+	MaxRows uint32 `protobuf:"varint,2,opt,name=max_rows,json=maxRows,proto3" json:"max_rows,omitempty"`
+	// max_wait — how long a batch waits for more rows after its first one,
+	// as a duration string. Default "20ms".
+	MaxWait string `protobuf:"bytes,3,opt,name=max_wait,json=maxWait,proto3" json:"max_wait,omitempty"`
+	// writers — how many batches are written at once, each on its own
+	// database connection. Default 2. The consumer keeps up to
+	// max_rows × writers rows of the stream in flight.
+	Writers       uint32 `protobuf:"varint,4,opt,name=writers,proto3" json:"writers,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Queued) Reset() {
+	*x = Queued{}
+	mi := &file_w17_db_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Queued) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Queued) ProtoMessage() {}
+
+func (x *Queued) ProtoReflect() protoreflect.Message {
+	mi := &file_w17_db_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Queued.ProtoReflect.Descriptor instead.
+func (*Queued) Descriptor() ([]byte, []int) {
+	return file_w17_db_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *Queued) GetChannel() string {
+	if x != nil {
+		return x.Channel
+	}
+	return ""
+}
+
+func (x *Queued) GetMaxRows() uint32 {
+	if x != nil {
+		return x.MaxRows
+	}
+	return 0
+}
+
+func (x *Queued) GetMaxWait() string {
+	if x != nil {
+		return x.MaxWait
+	}
+	return ""
+}
+
+func (x *Queued) GetWriters() uint32 {
+	if x != nil {
+		return x.Writers
+	}
+	return 0
+}
+
 // Batched — `(w17.db.method).batched`: how a batched INSERT batches.
 // Every field has a default, so `batched: {}` turns it on.
 type Batched struct {
@@ -1530,7 +1641,7 @@ type Batched struct {
 
 func (x *Batched) Reset() {
 	*x = Batched{}
-	mi := &file_w17_db_proto_msgTypes[5]
+	mi := &file_w17_db_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1542,7 +1653,7 @@ func (x *Batched) String() string {
 func (*Batched) ProtoMessage() {}
 
 func (x *Batched) ProtoReflect() protoreflect.Message {
-	mi := &file_w17_db_proto_msgTypes[5]
+	mi := &file_w17_db_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1555,7 +1666,7 @@ func (x *Batched) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Batched.ProtoReflect.Descriptor instead.
 func (*Batched) Descriptor() ([]byte, []int) {
-	return file_w17_db_proto_rawDescGZIP(), []int{5}
+	return file_w17_db_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *Batched) GetMaxRows() uint32 {
@@ -1625,7 +1736,7 @@ type Materialize struct {
 
 func (x *Materialize) Reset() {
 	*x = Materialize{}
-	mi := &file_w17_db_proto_msgTypes[6]
+	mi := &file_w17_db_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1637,7 +1748,7 @@ func (x *Materialize) String() string {
 func (*Materialize) ProtoMessage() {}
 
 func (x *Materialize) ProtoReflect() protoreflect.Message {
-	mi := &file_w17_db_proto_msgTypes[6]
+	mi := &file_w17_db_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1650,7 +1761,7 @@ func (x *Materialize) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Materialize.ProtoReflect.Descriptor instead.
 func (*Materialize) Descriptor() ([]byte, []int) {
-	return file_w17_db_proto_rawDescGZIP(), []int{6}
+	return file_w17_db_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *Materialize) GetBatchSize() uint32 {
@@ -1760,7 +1871,7 @@ type Operation struct {
 
 func (x *Operation) Reset() {
 	*x = Operation{}
-	mi := &file_w17_db_proto_msgTypes[7]
+	mi := &file_w17_db_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1772,7 +1883,7 @@ func (x *Operation) String() string {
 func (*Operation) ProtoMessage() {}
 
 func (x *Operation) ProtoReflect() protoreflect.Message {
-	mi := &file_w17_db_proto_msgTypes[7]
+	mi := &file_w17_db_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1785,7 +1896,7 @@ func (x *Operation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Operation.ProtoReflect.Descriptor instead.
 func (*Operation) Descriptor() ([]byte, []int) {
-	return file_w17_db_proto_rawDescGZIP(), []int{7}
+	return file_w17_db_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *Operation) GetName() string {
@@ -1832,7 +1943,7 @@ type OnPresent struct {
 
 func (x *OnPresent) Reset() {
 	*x = OnPresent{}
-	mi := &file_w17_db_proto_msgTypes[8]
+	mi := &file_w17_db_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1844,7 +1955,7 @@ func (x *OnPresent) String() string {
 func (*OnPresent) ProtoMessage() {}
 
 func (x *OnPresent) ProtoReflect() protoreflect.Message {
-	mi := &file_w17_db_proto_msgTypes[8]
+	mi := &file_w17_db_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1857,7 +1968,7 @@ func (x *OnPresent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OnPresent.ProtoReflect.Descriptor instead.
 func (*OnPresent) Descriptor() ([]byte, []int) {
-	return file_w17_db_proto_rawDescGZIP(), []int{8}
+	return file_w17_db_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *OnPresent) GetCode() OnPresentCode {
@@ -1916,7 +2027,7 @@ type OnEmpty struct {
 
 func (x *OnEmpty) Reset() {
 	*x = OnEmpty{}
-	mi := &file_w17_db_proto_msgTypes[9]
+	mi := &file_w17_db_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1928,7 +2039,7 @@ func (x *OnEmpty) String() string {
 func (*OnEmpty) ProtoMessage() {}
 
 func (x *OnEmpty) ProtoReflect() protoreflect.Message {
-	mi := &file_w17_db_proto_msgTypes[9]
+	mi := &file_w17_db_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1941,7 +2052,7 @@ func (x *OnEmpty) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OnEmpty.ProtoReflect.Descriptor instead.
 func (*OnEmpty) Descriptor() ([]byte, []int) {
-	return file_w17_db_proto_rawDescGZIP(), []int{9}
+	return file_w17_db_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *OnEmpty) GetCode() OnEmptyCode {
@@ -2190,7 +2301,7 @@ type Table struct {
 
 func (x *Table) Reset() {
 	*x = Table{}
-	mi := &file_w17_db_proto_msgTypes[10]
+	mi := &file_w17_db_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2202,7 +2313,7 @@ func (x *Table) String() string {
 func (*Table) ProtoMessage() {}
 
 func (x *Table) ProtoReflect() protoreflect.Message {
-	mi := &file_w17_db_proto_msgTypes[10]
+	mi := &file_w17_db_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2215,7 +2326,7 @@ func (x *Table) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Table.ProtoReflect.Descriptor instead.
 func (*Table) Descriptor() ([]byte, []int) {
-	return file_w17_db_proto_rawDescGZIP(), []int{10}
+	return file_w17_db_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *Table) GetName() string {
@@ -2330,7 +2441,7 @@ type TableValidationMessage struct {
 
 func (x *TableValidationMessage) Reset() {
 	*x = TableValidationMessage{}
-	mi := &file_w17_db_proto_msgTypes[11]
+	mi := &file_w17_db_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2342,7 +2453,7 @@ func (x *TableValidationMessage) String() string {
 func (*TableValidationMessage) ProtoMessage() {}
 
 func (x *TableValidationMessage) ProtoReflect() protoreflect.Message {
-	mi := &file_w17_db_proto_msgTypes[11]
+	mi := &file_w17_db_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2355,7 +2466,7 @@ func (x *TableValidationMessage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TableValidationMessage.ProtoReflect.Descriptor instead.
 func (*TableValidationMessage) Descriptor() ([]byte, []int) {
-	return file_w17_db_proto_rawDescGZIP(), []int{11}
+	return file_w17_db_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *TableValidationMessage) GetConstraint() string {
@@ -2560,7 +2671,7 @@ type Index struct {
 
 func (x *Index) Reset() {
 	*x = Index{}
-	mi := &file_w17_db_proto_msgTypes[12]
+	mi := &file_w17_db_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2572,7 +2683,7 @@ func (x *Index) String() string {
 func (*Index) ProtoMessage() {}
 
 func (x *Index) ProtoReflect() protoreflect.Message {
-	mi := &file_w17_db_proto_msgTypes[12]
+	mi := &file_w17_db_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2585,7 +2696,7 @@ func (x *Index) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Index.ProtoReflect.Descriptor instead.
 func (*Index) Descriptor() ([]byte, []int) {
-	return file_w17_db_proto_rawDescGZIP(), []int{12}
+	return file_w17_db_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *Index) GetFields() []*IndexField {
@@ -2708,7 +2819,7 @@ type IndexField struct {
 
 func (x *IndexField) Reset() {
 	*x = IndexField{}
-	mi := &file_w17_db_proto_msgTypes[13]
+	mi := &file_w17_db_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2720,7 +2831,7 @@ func (x *IndexField) String() string {
 func (*IndexField) ProtoMessage() {}
 
 func (x *IndexField) ProtoReflect() protoreflect.Message {
-	mi := &file_w17_db_proto_msgTypes[13]
+	mi := &file_w17_db_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2733,7 +2844,7 @@ func (x *IndexField) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IndexField.ProtoReflect.Descriptor instead.
 func (*IndexField) Descriptor() ([]byte, []int) {
-	return file_w17_db_proto_rawDescGZIP(), []int{13}
+	return file_w17_db_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *IndexField) GetName() string {
@@ -2792,7 +2903,7 @@ type RawCheck struct {
 
 func (x *RawCheck) Reset() {
 	*x = RawCheck{}
-	mi := &file_w17_db_proto_msgTypes[14]
+	mi := &file_w17_db_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2804,7 +2915,7 @@ func (x *RawCheck) String() string {
 func (*RawCheck) ProtoMessage() {}
 
 func (x *RawCheck) ProtoReflect() protoreflect.Message {
-	mi := &file_w17_db_proto_msgTypes[14]
+	mi := &file_w17_db_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2817,7 +2928,7 @@ func (x *RawCheck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RawCheck.ProtoReflect.Descriptor instead.
 func (*RawCheck) Descriptor() ([]byte, []int) {
-	return file_w17_db_proto_rawDescGZIP(), []int{14}
+	return file_w17_db_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *RawCheck) GetName() string {
@@ -2865,7 +2976,7 @@ type TableCheck struct {
 
 func (x *TableCheck) Reset() {
 	*x = TableCheck{}
-	mi := &file_w17_db_proto_msgTypes[15]
+	mi := &file_w17_db_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2877,7 +2988,7 @@ func (x *TableCheck) String() string {
 func (*TableCheck) ProtoMessage() {}
 
 func (x *TableCheck) ProtoReflect() protoreflect.Message {
-	mi := &file_w17_db_proto_msgTypes[15]
+	mi := &file_w17_db_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2890,7 +3001,7 @@ func (x *TableCheck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TableCheck.ProtoReflect.Descriptor instead.
 func (*TableCheck) Descriptor() ([]byte, []int) {
-	return file_w17_db_proto_rawDescGZIP(), []int{15}
+	return file_w17_db_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *TableCheck) GetName() string {
@@ -2938,7 +3049,7 @@ type RawIndex struct {
 
 func (x *RawIndex) Reset() {
 	*x = RawIndex{}
-	mi := &file_w17_db_proto_msgTypes[16]
+	mi := &file_w17_db_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2950,7 +3061,7 @@ func (x *RawIndex) String() string {
 func (*RawIndex) ProtoMessage() {}
 
 func (x *RawIndex) ProtoReflect() protoreflect.Message {
-	mi := &file_w17_db_proto_msgTypes[16]
+	mi := &file_w17_db_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2963,7 +3074,7 @@ func (x *RawIndex) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RawIndex.ProtoReflect.Descriptor instead.
 func (*RawIndex) Descriptor() ([]byte, []int) {
-	return file_w17_db_proto_rawDescGZIP(), []int{16}
+	return file_w17_db_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *RawIndex) GetName() string {
@@ -3130,7 +3241,7 @@ type Column struct {
 
 func (x *Column) Reset() {
 	*x = Column{}
-	mi := &file_w17_db_proto_msgTypes[17]
+	mi := &file_w17_db_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3142,7 +3253,7 @@ func (x *Column) String() string {
 func (*Column) ProtoMessage() {}
 
 func (x *Column) ProtoReflect() protoreflect.Message {
-	mi := &file_w17_db_proto_msgTypes[17]
+	mi := &file_w17_db_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3155,7 +3266,7 @@ func (x *Column) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Column.ProtoReflect.Descriptor instead.
 func (*Column) Descriptor() ([]byte, []int) {
-	return file_w17_db_proto_rawDescGZIP(), []int{17}
+	return file_w17_db_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *Column) GetIndex() bool {
@@ -3251,7 +3362,7 @@ type EnumValueColumn struct {
 
 func (x *EnumValueColumn) Reset() {
 	*x = EnumValueColumn{}
-	mi := &file_w17_db_proto_msgTypes[18]
+	mi := &file_w17_db_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3263,7 +3374,7 @@ func (x *EnumValueColumn) String() string {
 func (*EnumValueColumn) ProtoMessage() {}
 
 func (x *EnumValueColumn) ProtoReflect() protoreflect.Message {
-	mi := &file_w17_db_proto_msgTypes[18]
+	mi := &file_w17_db_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3276,7 +3387,7 @@ func (x *EnumValueColumn) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EnumValueColumn.ProtoReflect.Descriptor instead.
 func (*EnumValueColumn) Descriptor() ([]byte, []int) {
-	return file_w17_db_proto_rawDescGZIP(), []int{18}
+	return file_w17_db_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *EnumValueColumn) GetSortSql() string {
@@ -3685,7 +3796,7 @@ const file_w17_db_proto_rawDesc = "" +
 	"\x05locks\x18\x01 \x03(\v2\x11.w17.db.LockEntryR\x05locks\"M\n" +
 	"\tLockEntry\x12\x1a\n" +
 	"\bresource\x18\x01 \x01(\tR\bresource\x12$\n" +
-	"\x04kind\x18\x02 \x01(\x0e2\x10.w17.db.LockKindR\x04kind\"\xc4\x02\n" +
+	"\x04kind\x18\x02 \x01(\x0e2\x10.w17.db.LockKindR\x04kind\"\xec\x02\n" +
 	"\x06Method\x12#\n" +
 	"\x03ops\x18\x01 \x03(\v2\x11.w17.db.OperationR\x03ops\x12%\n" +
 	"\x0eexecution_plan\x18\x02 \x03(\x05R\rexecutionPlan\x12\x1d\n" +
@@ -3695,7 +3806,13 @@ const file_w17_db_proto_rawDesc = "" +
 	"\tkv_atomic\x18\x05 \x01(\bR\bkvAtomic\x125\n" +
 	"\vmaterialize\x18\x06 \x01(\v2\x13.w17.db.MaterializeR\vmaterialize\x12\x18\n" +
 	"\atimeout\x18\a \x01(\tR\atimeout\x12)\n" +
-	"\abatched\x18\b \x01(\v2\x0f.w17.db.BatchedR\abatched\"\xc5\x01\n" +
+	"\abatched\x18\b \x01(\v2\x0f.w17.db.BatchedR\abatched\x12&\n" +
+	"\x06queued\x18\t \x01(\v2\x0e.w17.db.QueuedR\x06queued\"r\n" +
+	"\x06Queued\x12\x18\n" +
+	"\achannel\x18\x01 \x01(\tR\achannel\x12\x19\n" +
+	"\bmax_rows\x18\x02 \x01(\rR\amaxRows\x12\x19\n" +
+	"\bmax_wait\x18\x03 \x01(\tR\amaxWait\x12\x18\n" +
+	"\awriters\x18\x04 \x01(\rR\awriters\"\xc5\x01\n" +
 	"\aBatched\x12\x19\n" +
 	"\bmax_rows\x18\x01 \x01(\rR\amaxRows\x12\x19\n" +
 	"\bmax_wait\x18\x02 \x01(\tR\amaxWait\x12\x18\n" +
@@ -3927,7 +4044,7 @@ func file_w17_db_proto_rawDescGZIP() []byte {
 }
 
 var file_w17_db_proto_enumTypes = make([]protoimpl.EnumInfo, 12)
-var file_w17_db_proto_msgTypes = make([]protoimpl.MessageInfo, 20)
+var file_w17_db_proto_msgTypes = make([]protoimpl.MessageInfo, 21)
 var file_w17_db_proto_goTypes = []any{
 	(ScopeAxis)(0),                        // 0: w17.db.ScopeAxis
 	(LockKind)(0),                         // 1: w17.db.LockKind
@@ -3946,73 +4063,75 @@ var file_w17_db_proto_goTypes = []any{
 	(*Lock)(nil),                          // 14: w17.db.Lock
 	(*LockEntry)(nil),                     // 15: w17.db.LockEntry
 	(*Method)(nil),                        // 16: w17.db.Method
-	(*Batched)(nil),                       // 17: w17.db.Batched
-	(*Materialize)(nil),                   // 18: w17.db.Materialize
-	(*Operation)(nil),                     // 19: w17.db.Operation
-	(*OnPresent)(nil),                     // 20: w17.db.OnPresent
-	(*OnEmpty)(nil),                       // 21: w17.db.OnEmpty
-	(*Table)(nil),                         // 22: w17.db.Table
-	(*TableValidationMessage)(nil),        // 23: w17.db.TableValidationMessage
-	(*Index)(nil),                         // 24: w17.db.Index
-	(*IndexField)(nil),                    // 25: w17.db.IndexField
-	(*RawCheck)(nil),                      // 26: w17.db.RawCheck
-	(*TableCheck)(nil),                    // 27: w17.db.TableCheck
-	(*RawIndex)(nil),                      // 28: w17.db.RawIndex
-	(*Column)(nil),                        // 29: w17.db.Column
-	(*EnumValueColumn)(nil),               // 30: w17.db.EnumValueColumn
-	nil,                                   // 31: w17.db.Index.StorageEntry
-	(*descriptorpb.MessageOptions)(nil),   // 32: google.protobuf.MessageOptions
-	(*descriptorpb.FieldOptions)(nil),     // 33: google.protobuf.FieldOptions
-	(*descriptorpb.MethodOptions)(nil),    // 34: google.protobuf.MethodOptions
-	(*descriptorpb.EnumValueOptions)(nil), // 35: google.protobuf.EnumValueOptions
-	(*descriptorpb.ServiceOptions)(nil),   // 36: google.protobuf.ServiceOptions
+	(*Queued)(nil),                        // 17: w17.db.Queued
+	(*Batched)(nil),                       // 18: w17.db.Batched
+	(*Materialize)(nil),                   // 19: w17.db.Materialize
+	(*Operation)(nil),                     // 20: w17.db.Operation
+	(*OnPresent)(nil),                     // 21: w17.db.OnPresent
+	(*OnEmpty)(nil),                       // 22: w17.db.OnEmpty
+	(*Table)(nil),                         // 23: w17.db.Table
+	(*TableValidationMessage)(nil),        // 24: w17.db.TableValidationMessage
+	(*Index)(nil),                         // 25: w17.db.Index
+	(*IndexField)(nil),                    // 26: w17.db.IndexField
+	(*RawCheck)(nil),                      // 27: w17.db.RawCheck
+	(*TableCheck)(nil),                    // 28: w17.db.TableCheck
+	(*RawIndex)(nil),                      // 29: w17.db.RawIndex
+	(*Column)(nil),                        // 30: w17.db.Column
+	(*EnumValueColumn)(nil),               // 31: w17.db.EnumValueColumn
+	nil,                                   // 32: w17.db.Index.StorageEntry
+	(*descriptorpb.MessageOptions)(nil),   // 33: google.protobuf.MessageOptions
+	(*descriptorpb.FieldOptions)(nil),     // 34: google.protobuf.FieldOptions
+	(*descriptorpb.MethodOptions)(nil),    // 35: google.protobuf.MethodOptions
+	(*descriptorpb.EnumValueOptions)(nil), // 36: google.protobuf.EnumValueOptions
+	(*descriptorpb.ServiceOptions)(nil),   // 37: google.protobuf.ServiceOptions
 }
 var file_w17_db_proto_depIdxs = []int32{
 	13, // 0: w17.db.Scope.entries:type_name -> w17.db.ScopeEntry
 	0,  // 1: w17.db.ScopeEntry.axis:type_name -> w17.db.ScopeAxis
 	15, // 2: w17.db.Lock.locks:type_name -> w17.db.LockEntry
 	1,  // 3: w17.db.LockEntry.kind:type_name -> w17.db.LockKind
-	19, // 4: w17.db.Method.ops:type_name -> w17.db.Operation
+	20, // 4: w17.db.Method.ops:type_name -> w17.db.Operation
 	2,  // 5: w17.db.Method.tx_isolation:type_name -> w17.db.TxIsolation
-	18, // 6: w17.db.Method.materialize:type_name -> w17.db.Materialize
-	17, // 7: w17.db.Method.batched:type_name -> w17.db.Batched
-	10, // 8: w17.db.Batched.ack:type_name -> w17.db.Batched.Ack
-	11, // 9: w17.db.Materialize.force:type_name -> w17.db.Materialize.Strategy
-	21, // 10: w17.db.Operation.on_empty:type_name -> w17.db.OnEmpty
-	20, // 11: w17.db.Operation.on_present:type_name -> w17.db.OnPresent
-	3,  // 12: w17.db.OnPresent.code:type_name -> w17.db.OnPresentCode
-	4,  // 13: w17.db.OnEmpty.code:type_name -> w17.db.OnEmptyCode
-	24, // 14: w17.db.Table.indexes:type_name -> w17.db.Index
-	26, // 15: w17.db.Table.raw_checks:type_name -> w17.db.RawCheck
-	28, // 16: w17.db.Table.raw_indexes:type_name -> w17.db.RawIndex
-	5,  // 17: w17.db.Table.redis_layout:type_name -> w17.db.RedisLayout
-	23, // 18: w17.db.Table.validation_messages:type_name -> w17.db.TableValidationMessage
-	27, // 19: w17.db.Table.checks:type_name -> w17.db.TableCheck
-	25, // 20: w17.db.Index.fields:type_name -> w17.db.IndexField
-	6,  // 21: w17.db.Index.method:type_name -> w17.db.IndexMethod
-	31, // 22: w17.db.Index.storage:type_name -> w17.db.Index.StorageEntry
-	7,  // 23: w17.db.IndexField.nulls:type_name -> w17.db.NullsOrder
-	9,  // 24: w17.db.Column.deletion_rule:type_name -> w17.db.DeletionRule
-	8,  // 25: w17.db.Column.db_type:type_name -> w17.db.DbType
-	32, // 26: w17.db.table:extendee -> google.protobuf.MessageOptions
-	33, // 27: w17.db.column:extendee -> google.protobuf.FieldOptions
-	34, // 28: w17.db.method:extendee -> google.protobuf.MethodOptions
-	34, // 29: w17.db.lock:extendee -> google.protobuf.MethodOptions
-	35, // 30: w17.db.enum_value:extendee -> google.protobuf.EnumValueOptions
-	32, // 31: w17.db.scope:extendee -> google.protobuf.MessageOptions
-	34, // 32: w17.db.bypass_scope:extendee -> google.protobuf.MethodOptions
-	36, // 33: w17.db.bypass_scope_service:extendee -> google.protobuf.ServiceOptions
-	22, // 34: w17.db.table:type_name -> w17.db.Table
-	29, // 35: w17.db.column:type_name -> w17.db.Column
-	16, // 36: w17.db.method:type_name -> w17.db.Method
-	14, // 37: w17.db.lock:type_name -> w17.db.Lock
-	30, // 38: w17.db.enum_value:type_name -> w17.db.EnumValueColumn
-	12, // 39: w17.db.scope:type_name -> w17.db.Scope
-	40, // [40:40] is the sub-list for method output_type
-	40, // [40:40] is the sub-list for method input_type
-	34, // [34:40] is the sub-list for extension type_name
-	26, // [26:34] is the sub-list for extension extendee
-	0,  // [0:26] is the sub-list for field type_name
+	19, // 6: w17.db.Method.materialize:type_name -> w17.db.Materialize
+	18, // 7: w17.db.Method.batched:type_name -> w17.db.Batched
+	17, // 8: w17.db.Method.queued:type_name -> w17.db.Queued
+	10, // 9: w17.db.Batched.ack:type_name -> w17.db.Batched.Ack
+	11, // 10: w17.db.Materialize.force:type_name -> w17.db.Materialize.Strategy
+	22, // 11: w17.db.Operation.on_empty:type_name -> w17.db.OnEmpty
+	21, // 12: w17.db.Operation.on_present:type_name -> w17.db.OnPresent
+	3,  // 13: w17.db.OnPresent.code:type_name -> w17.db.OnPresentCode
+	4,  // 14: w17.db.OnEmpty.code:type_name -> w17.db.OnEmptyCode
+	25, // 15: w17.db.Table.indexes:type_name -> w17.db.Index
+	27, // 16: w17.db.Table.raw_checks:type_name -> w17.db.RawCheck
+	29, // 17: w17.db.Table.raw_indexes:type_name -> w17.db.RawIndex
+	5,  // 18: w17.db.Table.redis_layout:type_name -> w17.db.RedisLayout
+	24, // 19: w17.db.Table.validation_messages:type_name -> w17.db.TableValidationMessage
+	28, // 20: w17.db.Table.checks:type_name -> w17.db.TableCheck
+	26, // 21: w17.db.Index.fields:type_name -> w17.db.IndexField
+	6,  // 22: w17.db.Index.method:type_name -> w17.db.IndexMethod
+	32, // 23: w17.db.Index.storage:type_name -> w17.db.Index.StorageEntry
+	7,  // 24: w17.db.IndexField.nulls:type_name -> w17.db.NullsOrder
+	9,  // 25: w17.db.Column.deletion_rule:type_name -> w17.db.DeletionRule
+	8,  // 26: w17.db.Column.db_type:type_name -> w17.db.DbType
+	33, // 27: w17.db.table:extendee -> google.protobuf.MessageOptions
+	34, // 28: w17.db.column:extendee -> google.protobuf.FieldOptions
+	35, // 29: w17.db.method:extendee -> google.protobuf.MethodOptions
+	35, // 30: w17.db.lock:extendee -> google.protobuf.MethodOptions
+	36, // 31: w17.db.enum_value:extendee -> google.protobuf.EnumValueOptions
+	33, // 32: w17.db.scope:extendee -> google.protobuf.MessageOptions
+	35, // 33: w17.db.bypass_scope:extendee -> google.protobuf.MethodOptions
+	37, // 34: w17.db.bypass_scope_service:extendee -> google.protobuf.ServiceOptions
+	23, // 35: w17.db.table:type_name -> w17.db.Table
+	30, // 36: w17.db.column:type_name -> w17.db.Column
+	16, // 37: w17.db.method:type_name -> w17.db.Method
+	14, // 38: w17.db.lock:type_name -> w17.db.Lock
+	31, // 39: w17.db.enum_value:type_name -> w17.db.EnumValueColumn
+	12, // 40: w17.db.scope:type_name -> w17.db.Scope
+	41, // [41:41] is the sub-list for method output_type
+	41, // [41:41] is the sub-list for method input_type
+	35, // [35:41] is the sub-list for extension type_name
+	27, // [27:35] is the sub-list for extension extendee
+	0,  // [0:27] is the sub-list for field type_name
 }
 
 func init() { file_w17_db_proto_init() }
@@ -4020,15 +4139,15 @@ func file_w17_db_proto_init() {
 	if File_w17_db_proto != nil {
 		return
 	}
-	file_w17_db_proto_msgTypes[10].OneofWrappers = []any{}
-	file_w17_db_proto_msgTypes[12].OneofWrappers = []any{}
+	file_w17_db_proto_msgTypes[11].OneofWrappers = []any{}
+	file_w17_db_proto_msgTypes[13].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_w17_db_proto_rawDesc), len(file_w17_db_proto_rawDesc)),
 			NumEnums:      12,
-			NumMessages:   20,
+			NumMessages:   21,
 			NumExtensions: 8,
 			NumServices:   0,
 		},

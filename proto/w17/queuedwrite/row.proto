@@ -1,0 +1,29 @@
+syntax = "proto3";
+
+package w17.queuedwrite;
+
+option go_package = "github.com/wandering-compiler/sdk/go/pb/w17/queuedwrite;queuedwritepb";
+
+// Row — one accepted call of a queued write (`(w17.db.method).queued`,
+// w17/db.proto), as it waits on the channel's broker stream until the
+// storage service's consumer writes it (sdk/go/lib/queuedwrite).
+//
+// The consumer runs the method's own validation and scope guard again on
+// the request, under the metadata of the call that was accepted, so the
+// stored row is the one the single-row method would have written for that
+// caller. Wire-internal: produced and read only by generated storage code
+// of one project.
+message Row {
+  // method — the storage method, `<Service>.<Method>`. The consumer refuses
+  // a row of another method (dead-lettered, not written).
+  string method = 1;
+
+  // request — the method's request message, protobuf-encoded.
+  bytes request = 2;
+
+  // metadata — the accepted call's context (the gateway-verified
+  // principal and scopes, locale, trace context), as
+  // eventbus.MetadataFromContext snapshots it for an event: no
+  // credentials.
+  map<string, string> metadata = 3;
+}

@@ -661,6 +661,53 @@ message Method {
   // batch commits with other callers' rows. See the DQL guide, "Many
   // small writes — batch them".
   Batched batched = 8;
+
+  // queued — accept this single-row INSERT into a durable stream and store
+  // it later, in batches. A call validates the row and checks the caller's
+  // scope exactly as the ordinary method does, puts the row on the named
+  // channel's broker stream, and answers as soon as the broker has it —
+  // the caller is told "accepted", not "stored". A consumer in the storage
+  // service writes the stream's rows as multi-row INSERTs (the `batched`
+  // machinery). For a write-heavy path where a delay before the row is
+  // readable is acceptable.
+  //
+  // Unset = the ordinary method. Needs a v0.3 codegen pin. The method's
+  // shape is what `batched` requires (one INSERT of one row; a single uuid
+  // primary key the caller chooses — a UUIDv7, so the ids are unique and
+  // sort by time; PostgreSQL or SQLite; only values the caller supplied
+  // returned), and the table may have no constraint the queue would only
+  // find out about after answering — no unique index besides the primary
+  // key, no CHECK — except foreign keys. A row whose parent is not there
+  // yet (a foreign-key violation) is retried with the channel's backoff;
+  // when the channel's retries are spent, or the row fails for any other
+  // reason, it goes to the channel's dead-letter stream. `queued` and
+  // `batched` exclude each other. See the DQL guide, "Many small writes —
+  // queue them".
+  Queued queued = 9;
+}
+
+// Queued — `(w17.db.method).queued`: accept now, store later in batches.
+message Queued {
+  // channel — the channel (`(w17.module).channels`) whose broker stream
+  // holds the accepted rows. Required. It must be on a durable transport
+  // (NATS JetStream or Redis Streams — not MEMORY) and carry nothing but
+  // queued writes: no event is emitted to it and no subscription reads it.
+  // Its retry policy is the rows' retry: how often, and how far apart, a
+  // row whose foreign key does not resolve yet is tried again before it is
+  // dead-lettered.
+  string channel = 1;
+
+  // max_rows — the most rows one INSERT writes. Default 500.
+  uint32 max_rows = 2;
+
+  // max_wait — how long a batch waits for more rows after its first one,
+  // as a duration string. Default "20ms".
+  string max_wait = 3;
+
+  // writers — how many batches are written at once, each on its own
+  // database connection. Default 2. The consumer keeps up to
+  // max_rows × writers rows of the stream in flight.
+  uint32 writers = 4;
 }
 
 // Batched — `(w17.db.method).batched`: how a batched INSERT batches.
