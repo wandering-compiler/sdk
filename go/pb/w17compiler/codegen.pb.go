@@ -3954,7 +3954,12 @@ type AddClientStubIntent struct {
 	// `name`. Empty keeps the whole-project shape, where every method must
 	// be REST-addressable. See ClientStub.rest_surface in the lock proto for
 	// why a project can need the narrowing.
-	RestSurface   string `protobuf:"bytes,5,opt,name=rest_surface,json=restSurface,proto3" json:"rest_surface,omitempty"`
+	RestSurface string `protobuf:"bytes,5,opt,name=rest_surface,json=restSurface,proto3" json:"rest_surface,omitempty"`
+	// server is the server-side handler the client also ships: "" (none) or
+	// "next" (the same-origin API proxy of a node frontend, see
+	// ClientStub.server in the lock proto). TypeScript core or react clients
+	// on the 0.3 codegen line only; the server validates.
+	Server        string `protobuf:"bytes,6,opt,name=server,proto3" json:"server,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4024,6 +4029,13 @@ func (x *AddClientStubIntent) GetRestSurface() string {
 	return ""
 }
 
+func (x *AddClientStubIntent) GetServer() string {
+	if x != nil {
+		return x.Server
+	}
+	return ""
+}
+
 // RemoveClientStubIntent drops the generated_code.clients[] entry at
 // output_root. Refused when no entry claims it. The tree on disk is the
 // client's to delete: the lock stops generating it, it does not erase it.
@@ -4077,12 +4089,14 @@ func (x *RemoveClientStubIntent) GetOutputRoot() string {
 // signed lock by hand. Tokens are the AddClientStubIntent ones; an empty
 // rest_surface (set) clears the scoping. At least one field must be set.
 type SetClientStubIntent struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	OutputRoot    string                 `protobuf:"bytes,1,opt,name=output_root,json=outputRoot,proto3" json:"output_root,omitempty"`
-	RestSurface   *string                `protobuf:"bytes,2,opt,name=rest_surface,json=restSurface,proto3,oneof" json:"rest_surface,omitempty"`
-	Framework     *string                `protobuf:"bytes,3,opt,name=framework,proto3,oneof" json:"framework,omitempty"`
-	Language      *string                `protobuf:"bytes,4,opt,name=language,proto3,oneof" json:"language,omitempty"`
-	Wire          *string                `protobuf:"bytes,5,opt,name=wire,proto3,oneof" json:"wire,omitempty"`
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	OutputRoot  string                 `protobuf:"bytes,1,opt,name=output_root,json=outputRoot,proto3" json:"output_root,omitempty"`
+	RestSurface *string                `protobuf:"bytes,2,opt,name=rest_surface,json=restSurface,proto3,oneof" json:"rest_surface,omitempty"`
+	Framework   *string                `protobuf:"bytes,3,opt,name=framework,proto3,oneof" json:"framework,omitempty"`
+	Language    *string                `protobuf:"bytes,4,opt,name=language,proto3,oneof" json:"language,omitempty"`
+	Wire        *string                `protobuf:"bytes,5,opt,name=wire,proto3,oneof" json:"wire,omitempty"`
+	// server: the AddClientStubIntent token; "" (set) removes the handler.
+	Server        *string `protobuf:"bytes,6,opt,name=server,proto3,oneof" json:"server,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4148,6 +4162,13 @@ func (x *SetClientStubIntent) GetLanguage() string {
 func (x *SetClientStubIntent) GetWire() string {
 	if x != nil && x.Wire != nil {
 		return *x.Wire
+	}
+	return ""
+}
+
+func (x *SetClientStubIntent) GetServer() string {
+	if x != nil && x.Server != nil {
+		return *x.Server
 	}
 	return ""
 }
@@ -6617,7 +6638,9 @@ type LockClientStub struct {
 	// rest_surface is the surface this client serves (empty = the whole
 	// project's). `client list` shows it: with several publishing domains it
 	// is what tells two entries apart.
-	RestSurface   string `protobuf:"bytes,5,opt,name=rest_surface,json=restSurface,proto3" json:"rest_surface,omitempty"`
+	RestSurface string `protobuf:"bytes,5,opt,name=rest_surface,json=restSurface,proto3" json:"rest_surface,omitempty"`
+	// server is the server-side handler the client ships ("" none, "next").
+	Server        string `protobuf:"bytes,6,opt,name=server,proto3" json:"server,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6683,6 +6706,13 @@ func (x *LockClientStub) GetWire() string {
 func (x *LockClientStub) GetRestSurface() string {
 	if x != nil {
 		return x.RestSurface
+	}
+	return ""
+}
+
+func (x *LockClientStub) GetServer() string {
+	if x != nil {
+		return x.Server
 	}
 	return ""
 }
@@ -13690,29 +13720,32 @@ const file_w17compiler_codegen_proto_rawDesc = "" +
 	"\x15AddDeployTargetIntent\x12\x16\n" +
 	"\x06target\x18\x01 \x01(\tR\x06target\"2\n" +
 	"\x18RemoveDeployTargetIntent\x12\x16\n" +
-	"\x06target\x18\x01 \x01(\tR\x06target\"\xa7\x01\n" +
+	"\x06target\x18\x01 \x01(\tR\x06target\"\xbf\x01\n" +
 	"\x13AddClientStubIntent\x12\x1c\n" +
 	"\tframework\x18\x01 \x01(\tR\tframework\x12\x1a\n" +
 	"\blanguage\x18\x02 \x01(\tR\blanguage\x12\x1f\n" +
 	"\voutput_root\x18\x03 \x01(\tR\n" +
 	"outputRoot\x12\x12\n" +
 	"\x04wire\x18\x04 \x01(\tR\x04wire\x12!\n" +
-	"\frest_surface\x18\x05 \x01(\tR\vrestSurface\"9\n" +
+	"\frest_surface\x18\x05 \x01(\tR\vrestSurface\x12\x16\n" +
+	"\x06server\x18\x06 \x01(\tR\x06server\"9\n" +
 	"\x16RemoveClientStubIntent\x12\x1f\n" +
 	"\voutput_root\x18\x01 \x01(\tR\n" +
-	"outputRoot\"\xf0\x01\n" +
+	"outputRoot\"\x98\x02\n" +
 	"\x13SetClientStubIntent\x12\x1f\n" +
 	"\voutput_root\x18\x01 \x01(\tR\n" +
 	"outputRoot\x12&\n" +
 	"\frest_surface\x18\x02 \x01(\tH\x00R\vrestSurface\x88\x01\x01\x12!\n" +
 	"\tframework\x18\x03 \x01(\tH\x01R\tframework\x88\x01\x01\x12\x1f\n" +
 	"\blanguage\x18\x04 \x01(\tH\x02R\blanguage\x88\x01\x01\x12\x17\n" +
-	"\x04wire\x18\x05 \x01(\tH\x03R\x04wire\x88\x01\x01B\x0f\n" +
+	"\x04wire\x18\x05 \x01(\tH\x03R\x04wire\x88\x01\x01\x12\x1b\n" +
+	"\x06server\x18\x06 \x01(\tH\x04R\x06server\x88\x01\x01B\x0f\n" +
 	"\r_rest_surfaceB\f\n" +
 	"\n" +
 	"_frameworkB\v\n" +
 	"\t_languageB\a\n" +
-	"\x05_wire\"h\n" +
+	"\x05_wireB\t\n" +
+	"\a_server\"h\n" +
 	"\x0fSetPbStubIntent\x12\x1a\n" +
 	"\blanguage\x18\x01 \x01(\tR\blanguage\x12\x1f\n" +
 	"\voutput_root\x18\x02 \x01(\tR\n" +
@@ -13919,14 +13952,15 @@ const file_w17compiler_codegen_proto_rawDesc = "" +
 	"\x06domain\x18\x01 \x01(\tR\x06domain\x12\x1a\n" +
 	"\bregister\x18\x02 \x01(\tR\bregister\x12\x1b\n" +
 	"\tenv_count\x18\x03 \x01(\x05R\benvCount\x12\x1a\n" +
-	"\blanguage\x18\x04 \x01(\tR\blanguage\"\xa2\x01\n" +
+	"\blanguage\x18\x04 \x01(\tR\blanguage\"\xba\x01\n" +
 	"\x0eLockClientStub\x12\x1c\n" +
 	"\tframework\x18\x01 \x01(\tR\tframework\x12\x1a\n" +
 	"\blanguage\x18\x02 \x01(\tR\blanguage\x12\x1f\n" +
 	"\voutput_root\x18\x03 \x01(\tR\n" +
 	"outputRoot\x12\x12\n" +
 	"\x04wire\x18\x04 \x01(\tR\x04wire\x12!\n" +
-	"\frest_surface\x18\x05 \x01(\tR\vrestSurface\">\n" +
+	"\frest_surface\x18\x05 \x01(\tR\vrestSurface\x12\x16\n" +
+	"\x06server\x18\x06 \x01(\tR\x06server\">\n" +
 	"\x0eLockConnection\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
 	"\adefault\x18\x02 \x01(\bR\adefault\"b\n" +

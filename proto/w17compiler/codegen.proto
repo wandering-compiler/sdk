@@ -1047,6 +1047,11 @@ message AddClientStubIntent {
   // be REST-addressable. See ClientStub.rest_surface in the lock proto for
   // why a project can need the narrowing.
   string rest_surface = 5;
+  // server is the server-side handler the client also ships: "" (none) or
+  // "next" (the same-origin API proxy of a node frontend, see
+  // ClientStub.server in the lock proto). TypeScript core or react clients
+  // on the 0.3 codegen line only; the server validates.
+  string server = 6;
 }
 
 // RemoveClientStubIntent drops the generated_code.clients[] entry at
@@ -1067,6 +1072,8 @@ message SetClientStubIntent {
   optional string framework = 3;
   optional string language = 4;
   optional string wire = 5;
+  // server: the AddClientStubIntent token; "" (set) removes the handler.
+  optional string server = 6;
 }
 
 // BootstrapLockIntent builds a brand-new project lock from the `w17ctl init`
@@ -1677,6 +1684,8 @@ message LockClientStub {
   // project's). `client list` shows it: with several publishing domains it
   // is what tells two entries apart.
   string rest_surface = 5;
+  // server is the server-side handler the client ships ("" none, "next").
+  string server = 6;
 }
 
 message LockConnection {
