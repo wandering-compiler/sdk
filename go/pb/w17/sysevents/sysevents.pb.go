@@ -247,7 +247,16 @@ type SystemEvent struct {
 	Metrics *MetricsSnapshot `protobuf:"bytes,17,opt,name=metrics,proto3" json:"metrics,omitempty"`
 	// outbound — what a KIND_CLIENT event's outbound call was; unset on every
 	// other kind.
-	Outbound      *Outbound `protobuf:"bytes,18,opt,name=outbound,proto3" json:"outbound,omitempty"`
+	Outbound *Outbound `protobuf:"bytes,18,opt,name=outbound,proto3" json:"outbound,omitempty"`
+	// chain — the origins of the calls this one was made under, the edge
+	// first: [] on an edge (a gateway surface starts every chain), ["rest"]
+	// on a storage call a REST call made directly, ["rest", "business"] on
+	// one made by the business call the REST call reached. Each node passes
+	// its own chain on in the `w17-origins` metadata of the calls it makes;
+	// an edge never reads it from a client. A consumer selects by it
+	// (`rest+storage`: the REST calls and the storage calls they made)
+	// without joining events across batches.
+	Chain         []string `protobuf:"bytes,19,rep,name=chain,proto3" json:"chain,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -404,6 +413,13 @@ func (x *SystemEvent) GetMetrics() *MetricsSnapshot {
 func (x *SystemEvent) GetOutbound() *Outbound {
 	if x != nil {
 		return x.Outbound
+	}
+	return nil
+}
+
+func (x *SystemEvent) GetChain() []string {
+	if x != nil {
+		return x.Chain
 	}
 	return nil
 }
@@ -1162,7 +1178,7 @@ var File_w17_sysevents_sysevents_proto protoreflect.FileDescriptor
 
 const file_w17_sysevents_sysevents_proto_rawDesc = "" +
 	"\n" +
-	"\x1dw17/sysevents/sysevents.proto\x12\rw17.sysevents\"\xcf\x05\n" +
+	"\x1dw17/sysevents/sysevents.proto\x12\rw17.sysevents\"\xe5\x05\n" +
 	"\vSystemEvent\x12\x17\n" +
 	"\atype_id\x18\x01 \x01(\x06R\x06typeId\x12\x18\n" +
 	"\arequest\x18\x02 \x01(\fR\arequest\x12\x1a\n" +
@@ -1183,7 +1199,8 @@ const file_w17_sysevents_sysevents_proto_rawDesc = "" +
 	"\x06origin\x18\x0f \x01(\tR\x06origin\x12'\n" +
 	"\x04edge\x18\x10 \x01(\v2\x13.w17.sysevents.EdgeR\x04edge\x128\n" +
 	"\ametrics\x18\x11 \x01(\v2\x1e.w17.sysevents.MetricsSnapshotR\ametrics\x123\n" +
-	"\boutbound\x18\x12 \x01(\v2\x17.w17.sysevents.OutboundR\boutbound\x1a;\n" +
+	"\boutbound\x18\x12 \x01(\v2\x17.w17.sysevents.OutboundR\boutbound\x12\x14\n" +
+	"\x05chain\x18\x13 \x03(\tR\x05chain\x1a;\n" +
 	"\rMetadataEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x94\x01\n" +

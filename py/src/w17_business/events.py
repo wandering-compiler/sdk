@@ -138,7 +138,9 @@ def validate_topic(topic: str) -> None:
 
 # --- context data (eventbus/eventctx.go) -------------------------------------
 
-_RESERVED = frozenset({"w17-tx-id", "w17-conn-id"})
+# w17-origins: the system events' chain (sysevents.ORIGINS_KEY), runtime
+# plumbing, never an event's metadata.
+_RESERVED = frozenset({"w17-tx-id", "w17-conn-id", "w17-origins"})
 _CREDENTIAL_HEADERS = frozenset(
     # dpop: a DPoP proof (RFC 9449), sent next to ``authorization: DPoP
     # <token>`` — a signed JWS bound to this request.
@@ -183,7 +185,8 @@ def _split_any(s: str, seps: str) -> list[str]:
 
 
 def reserved_metadata_key(k: str) -> bool:
-    """Stripped from an envelope: the transaction keys and credentials."""
+    """Stripped from an envelope: the transaction keys, the system events'
+    chain (``w17-origins``) and credentials."""
     return k.lower() in _RESERVED or is_credential_key(k)
 
 

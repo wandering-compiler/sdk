@@ -48,6 +48,13 @@ describe("credentials and reserved keys", () => {
     expect(events.reservedMetadataKey("w17-tx-id")).toBe(true);
     expect(events.reservedMetadataKey("W17-Conn-Id")).toBe(true);
   });
+
+  it("the system events' chain never rides an envelope", () => {
+    expect(events.reservedMetadataKey("w17-origins")).toBe(true);
+    expect(events.reservedMetadataKey("W17-Origins")).toBe(true);
+    const ctx = new Context({ incoming: { "w17-origins": "rest", "x-w17-user": "u1" } });
+    expect(events.metadataFromContext(ctx)).toEqual({ "x-w17-user": "u1" });
+  });
 });
 
 describe("context data", () => {

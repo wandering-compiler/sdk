@@ -141,7 +141,9 @@ const CREDENTIAL_SEGMENTS: &[&str] = &[
     "token",
 ];
 const GRPC_GATEWAY_PREFIX: &str = "grpcgateway-";
-const TX_KEYS: &[&str] = &["w17-tx-id", "w17-conn-id"];
+// w17-origins: the system events' chain (sysevents::ORIGINS_KEY), runtime
+// plumbing, never an event's metadata.
+const TX_KEYS: &[&str] = &["w17-tx-id", "w17-conn-id", "w17-origins"];
 
 /// Whether a metadata key carries a request credential (stripped from an
 /// event's envelope, scrubbed from a Sentry event).
@@ -160,7 +162,8 @@ pub fn is_credential_key(key: &str) -> bool {
     })
 }
 
-/// Stripped from an envelope: the transaction keys and credentials.
+/// Stripped from an envelope: the transaction keys, the system events' chain
+/// (`w17-origins`) and credentials.
 pub fn reserved_metadata_key(key: &str) -> bool {
     TX_KEYS.contains(&key.to_ascii_lowercase().as_str()) || is_credential_key(key)
 }

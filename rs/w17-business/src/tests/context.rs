@@ -206,6 +206,8 @@ fn the_relay_replaces_the_outgoing_principal() {
     );
     assert!(
         principal::is_gateway_owned_key("W17-Conn-Id")
+            && principal::is_gateway_owned_key("w17-origins")
+            && principal::is_gateway_owned_key("W17-Origins")
             && !principal::is_gateway_owned_key("w17-language")
     );
 }

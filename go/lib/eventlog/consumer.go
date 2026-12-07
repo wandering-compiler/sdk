@@ -81,6 +81,8 @@ type registered struct {
 	purpose  w17pb.RequestPurpose
 	consume  func(context.Context, *ConsumedBatch) error
 	subjects []string
+	// sources is the consumer's [SourcedConsumer] choice ("": none).
+	sources string
 }
 
 var consumerName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
@@ -89,15 +91,33 @@ var consumerName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 // progress is kept under (renaming it starts over). subjects narrows what
 // it reads (`w17.requests.<domain>.>`); none = every domain's.
 func (cs *Consumers) Marketing(name string, c MarketingConsumer, subjects ...string) error {
-	return cs.add(name, w17pb.RequestPurpose_REQUEST_PURPOSE_MARKETING, c.ConsumeMarketing, subjects)
+	return cs.add(name, w17pb.RequestPurpose_REQUEST_PURPOSE_MARKETING, c.ConsumeMarketing, subjects, sourcesOf(c))
 }
 
 // Audit registers c under name, as Marketing.
 func (cs *Consumers) Audit(name string, c AuditConsumer, subjects ...string) error {
-	return cs.add(name, w17pb.RequestPurpose_REQUEST_PURPOSE_AUDIT, c.ConsumeAudit, subjects)
+	return cs.add(name, w17pb.RequestPurpose_REQUEST_PURPOSE_AUDIT, c.ConsumeAudit, subjects, sourcesOf(c))
 }
 
-func (cs *Consumers) add(name string, p w17pb.RequestPurpose, f func(context.Context, *ConsumedBatch) error, subjects []string) error {
+// SourcedConsumer is a consumer that chooses the calls it reads on the 0.3
+// system events: SystemEventSources is a subscriber.Sources list (`rest`,
+// `rest+storage`, …; "" keeps the default, the edge calls of the
+// consumer's purpose). It is read once, when the consumer is registered;
+// a list that does not parse fails [Consumers.SystemEvents]. The request
+// event stream (code generated for w17 0.2 and older) records the gateway
+// calls only and ignores it.
+type SourcedConsumer interface {
+	SystemEventSources() string
+}
+
+func sourcesOf(c any) string {
+	if s, ok := c.(SourcedConsumer); ok {
+		return s.SystemEventSources()
+	}
+	return ""
+}
+
+func (cs *Consumers) add(name string, p w17pb.RequestPurpose, f func(context.Context, *ConsumedBatch) error, subjects []string, sources string) error {
 	if !consumerName.MatchString(name) {
 		return fmt.Errorf("eventlog: consumer name %q: want 1–64 of A–Z a–z 0–9 _ -", name)
 	}
@@ -116,7 +136,7 @@ func (cs *Consumers) add(name string, p w17pb.RequestPurpose, f func(context.Con
 			return fmt.Errorf("eventlog: consumer %s registered twice for %s", name, p)
 		}
 	}
-	cs.list = append(cs.list, registered{name: name, purpose: p, consume: f, subjects: subjects})
+	cs.list = append(cs.list, registered{name: name, purpose: p, consume: f, subjects: subjects, sources: sources})
 	return nil
 }
 

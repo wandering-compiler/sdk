@@ -556,3 +556,73 @@ async def test_outbound_root_and_without_a_recorder():
         assert sysevents.start_outbound(ctx, "x") == (ctx, None)
     finally:
         restore()
+
+
+# --- chain (go/lib/sysevents/chain_test.go) -----------------------------------------
+
+
+async def test_chain_inner_node_records_and_extends(pool):
+    # A call made under ["rest"] records it and passes ["rest", "business"]
+    # on; its outbound calls are made under the same.
+    sink = MemorySink()
+    rec = Recorder(Config(service="orders", batch_wait=0.01), sink)
+    restore = sysevents.set_process(rec)
+    try:
+        p, hctx = await _record(rec, pool, ctx=_ctx(**{"w17-origins": "rest"}))
+        assert p.chain == ("rest",)
+        assert hctx.outgoing.get_all(sysevents.ORIGINS_KEY) == ("rest,business",)
+        assert sysevents.chain_from_context(hctx) == ("rest", "business")
+        _, ob = sysevents.start_outbound(hctx, "payments", method="POST")
+        ob.end()
+        await _until(lambda: _kind(sink, sysevents.KIND_CLIENT) and _kind(sink, sysevents.KIND_UNARY))
+    finally:
+        restore()
+    await rec.close(1.0)
+    [server] = _kind(sink, sysevents.KIND_UNARY)
+    [client] = _kind(sink, sysevents.KIND_CLIENT)
+    assert list(server.chain) == ["rest"]
+    assert list(client.chain) == ["rest", "business"]
+    # Never an event's metadata.
+    assert "w17-origins" not in server.metadata
+
+
+async def test_chain_replaces_an_outgoing_value_and_starts_without_one(pool):
+    sink = MemorySink()
+    rec = Recorder(Config(service="s", batch_wait=0.01), sink)
+    ctx = Context(incoming={"w17-origins": "rest"}, outgoing={"w17-origins": "stale"})
+    _, hctx = await _record(rec, pool, ctx=ctx)
+    assert hctx.outgoing.get_all("w17-origins") == ("rest,business",)
+    # Called with no chain: the event's is empty, the handler's calls carry
+    # the recorder's origin.
+    p, hctx = await _record(rec, pool, ctx=Context())
+    assert p.chain == () and sysevents.chain_from_context(hctx) == ("business",)
+    assert hctx.outgoing.first("w17-origins") == "business"
+    await rec.close(1.0)
+    assert [list(e.chain) for e in _kind(sink, sysevents.KIND_UNARY)] == [["rest"], []]
+    # Outside a recorded call there is none.
+    assert sysevents.chain_from_context(Context()) == ()
+
+
+@pytest.mark.parametrize(
+    ("value", "want"),
+    [
+        ("", ()),
+        ("rest", ("rest",)),
+        ("rest,business", ("rest", "business")),
+        ("rest,Bad,storage", ("rest",)),
+        ("rest,,storage", ("rest",)),
+        ("rest, business", ("rest",)),
+        ("a," * 40, ("a",) * sysevents.MAX_CHAIN),
+        ("r" + "x" * 32, ()),
+    ],
+)
+def test_chain_incoming_is_bounded(value, want):
+    assert sysevents._incoming_chain(Context(incoming={"w17-origins": value}).incoming) == want
+
+
+def test_chain_first_value_wins_and_a_full_chain_is_not_extended():
+    md = Context(incoming=[("w17-origins", "rest"), ("w17-origins", "storage")]).incoming
+    assert sysevents._incoming_chain(md) == ("rest",)
+    full = ("a",) * sysevents.MAX_CHAIN
+    assert sysevents._under(full, "b") == full
+    assert sysevents._under(("rest",), "Not-a-token") == ("rest",)

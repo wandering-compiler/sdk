@@ -25,8 +25,9 @@ use crate::{
         sysevents::{Kind, SystemEvent, SystemEvents},
     },
     sysevents::{
-        Config, FrameCounter, MemorySink, Overload, Recorder, Sink, Trace, config_from_env,
-        new_trace, parse_go_duration, parse_traceparent, trace_from_ctx, type_id,
+        Config, FrameCounter, MAX_CHAIN, MemorySink, ORIGINS_KEY, Overload, Recorder, Sink, Trace,
+        chain_from_ctx, config_from_env, incoming_chain, new_trace, parse_go_duration,
+        parse_traceparent, trace_from_ctx, type_id, under,
     },
 };
 
@@ -461,6 +462,8 @@ async fn a_call_dropped_unfinished_is_cancelled() {
 // --- through the middleware ----------------------------------------------------------
 
 static HANDLER_TRACE: Mutex<Option<Trace>> = Mutex::new(None);
+/// The `w17-origins` the handler's outgoing calls carry, and its chain.
+static HANDLER_CHAIN: Mutex<Option<(Vec<String>, Vec<String>)>> = Mutex::new(None);
 
 struct Files;
 
@@ -490,6 +493,10 @@ impl W17Files for Files {
     async fn stat(&self, req: Request<StatRequest>) -> Result<Response<StatResponse>, Status> {
         let ctx = crate::ctx(&req)?;
         *HANDLER_TRACE.lock().unwrap() = trace_from_ctx(&ctx);
+        *HANDLER_CHAIN.lock().unwrap() = Some((
+            ctx.outgoing().get_all(ORIGINS_KEY).to_vec(),
+            chain_from_ctx(&ctx).to_vec(),
+        ));
         Ok(Response::new(StatResponse {
             size: req.into_inner().handle.len() as i64,
             mod_time: None,
@@ -519,6 +526,7 @@ fn wire_request(path: &str, body: Vec<u8>) -> http::Request<http_body_util::Full
         .header("content-type", "application/grpc")
         .header("te", "trailers")
         .header("traceparent", TP)
+        .header("w17-origins", "rest")
         .header("x-w17-scope-org_id", "org-7")
         .header("authorization", "Bearer x")
         .body(http_body_util::Full::new(Bytes::from(body)))
@@ -611,6 +619,13 @@ async fn the_middleware_records_unary_calls_and_streams() {
     assert_eq!(ev.metadata.get("x-w17-scope-org_id").unwrap(), "org-7");
     assert!(!ev.metadata.contains_key("authorization"));
     assert!(!ev.metadata.contains_key("content-type"));
+    // The chain it was called under, never as metadata; the handler's calls
+    // carry it with this tier's origin added.
+    assert_eq!(ev.chain, ["rest"]);
+    assert!(!ev.metadata.contains_key("w17-origins"));
+    let (outgoing, chain) = HANDLER_CHAIN.lock().unwrap().clone().unwrap();
+    assert_eq!(outgoing, ["rest,business"]);
+    assert_eq!(chain, ["rest", "business"]);
 
     let ev = by("Open");
     assert_eq!(ev.kind, Kind::Stream as i32);
@@ -863,6 +878,99 @@ async fn an_outbound_call_without_a_recorder_records_nothing_and_without_a_paren
     assert!(evs[0].parent_span_id.is_empty());
     assert_eq!(evs[0].code, 0);
     assert_eq!(evs[0].outbound.as_ref().unwrap().name, "x");
+}
+
+// --- the chain (go/lib/sysevents/chain_test.go) -------------------------------------
+
+/// An inner node records the chain it was called under and passes it on with
+/// its own origin; its outbound calls are made under the same.
+#[tokio::test]
+async fn an_inner_node_records_its_chain_and_extends_it() {
+    let _turn = PROCESS.lock().await;
+    let sink = Arc::new(MemorySink::default());
+    let rec = Recorder::new(config(|c| c.service = "orders".into()), sink.clone());
+    let prev = crate::sysevents::set_process(Some(rec.clone()));
+    let ctx = Ctx::background()
+        .with_incoming(Metadata::from_pairs([(ORIGINS_KEY, "rest")]))
+        .with_outgoing(Metadata::from_pairs([(ORIGINS_KEY, "stale")]));
+    let mut call = rec
+        .begin("/pkg.Service/Method", Kind::Unary, &ctx)
+        .await
+        .unwrap()
+        .unwrap();
+    let hctx = call.handler_ctx(&ctx);
+    call.set_ctx(hctx.clone());
+    assert_eq!(hctx.outgoing().get_all(ORIGINS_KEY), ["rest,business"]);
+    assert_eq!(chain_from_ctx(&hctx), ["rest", "business"]);
+    assert_eq!(trace_from_ctx(&hctx), Some(call.trace()));
+    let (_, ob) = crate::sysevents::start_outbound(
+        &hctx,
+        "payments",
+        crate::sysevents::OutboundOptions {
+            method: "POST".into(),
+            ..Default::default()
+        },
+    );
+    ob.unwrap().end(None);
+    call.finish(Code::Ok, "");
+    crate::sysevents::set_process(prev);
+    rec.close(Duration::from_secs(5)).await.unwrap();
+    let evs = events(&sink);
+    let server = &kind(&evs, Kind::Unary)[0];
+    let client = &kind(&evs, Kind::Client)[0];
+    assert_eq!(server.chain, ["rest"]);
+    assert!(!server.metadata.contains_key(ORIGINS_KEY));
+    assert_eq!(client.chain, ["rest", "business"]);
+}
+
+/// Called without a chain: none recorded, the handler's calls carry the
+/// recorder's origin; outside a recorded call there is none.
+#[tokio::test]
+async fn a_call_without_a_chain_starts_one_with_its_origin() {
+    let sink = Arc::new(MemorySink::default());
+    let rec = Recorder::new(config(|_| {}), sink.clone());
+    let ctx = Ctx::background();
+    let mut call = rec
+        .begin("/pkg.Service/Method", Kind::Unary, &ctx)
+        .await
+        .unwrap()
+        .unwrap();
+    let hctx = call.handler_ctx(&ctx);
+    assert_eq!(hctx.outgoing().first(ORIGINS_KEY), Some("business"));
+    call.finish(Code::Ok, "");
+    rec.close(Duration::from_secs(5)).await.unwrap();
+    assert!(events(&sink)[0].chain.is_empty());
+    assert!(chain_from_ctx(&Ctx::background()).is_empty());
+}
+
+/// The chain is a selector's input: an origin that is not a token ends it,
+/// and it is bounded.
+#[test]
+fn an_incoming_chain_is_bounded() {
+    let long = "a,".repeat(40);
+    let too_long = format!("r{}", "x".repeat(32));
+    for (v, want) in [
+        ("", vec![]),
+        ("rest", vec!["rest"]),
+        ("rest,business", vec!["rest", "business"]),
+        ("rest,Bad,storage", vec!["rest"]),
+        ("rest,,storage", vec!["rest"]),
+        ("rest, business", vec!["rest"]),
+        (long.as_str(), vec!["a"; MAX_CHAIN]),
+        (too_long.as_str(), vec![]),
+    ] {
+        assert_eq!(
+            incoming_chain(&Metadata::from_pairs([(ORIGINS_KEY, v)])),
+            want,
+            "{v:?}"
+        );
+    }
+    // The first value is the one a node set.
+    let two = Metadata::from_pairs([(ORIGINS_KEY, "rest"), (ORIGINS_KEY, "storage")]);
+    assert_eq!(incoming_chain(&two), ["rest"]);
+    let full = vec!["a".to_string(); MAX_CHAIN];
+    assert_eq!(under(&full, "b").len(), MAX_CHAIN);
+    assert_eq!(under(&["rest".to_string()], "Not-a-token"), ["rest"]);
 }
 
 // --- the in-process metrics registry ---------------------------------------------------

@@ -29,6 +29,13 @@ calls carry ``traceparent`` naming the call's span as their parent (OTel's
 propagator replaces it when OpenTelemetry is on). ``trace_from_context(ctx)``
 returns it.
 
+Each call also records its chain (``SystemEvent.chain``): the origins of the
+calls it was made under, the edge first, read from the incoming
+``w17-origins`` (``ORIGINS_KEY``). The handler's outgoing calls carry
+``w17-origins`` with the recorder's own origin added, so the callee records
+``[..., "business"]``; ``chain_from_context(ctx)`` returns it, and an
+outbound call (``start_outbound``) records it as its chain.
+
 Besides the calls, the recorder records the process's in-process metrics
 (``metrics.DEFAULT``: its own ``w17.sysevents.*`` counters among them) as a
 ``KIND_METRICS`` event every ``W17_SYSEVENTS_METRICS_INTERVAL`` (15 s; ``off``
@@ -100,6 +107,9 @@ __all__ = [
     "Recorder",
     "Trace",
     "TRACEPARENT_KEY",
+    "ORIGINS_KEY",
+    "MAX_CHAIN",
+    "chain_from_context",
     "type_id",
     "topic",
     "parse_traceparent",
@@ -407,6 +417,63 @@ def _with_trace(ctx: Context, t: Trace) -> Context:
     return ctx.with_value(_TRACE_KEY, t).with_outgoing(ctx.outgoing.with_set(TRACEPARENT_KEY, t.traceparent()))
 
 
+# --- chain (chain.go) -----------------------------------------------------------
+
+#: The metadata a node passes its chain on in: the origins of the calls the
+#: outgoing call is made under, the edge first, comma separated
+#: (``rest,business``). The callee records it as its event's chain and passes
+#: it on with its own origin added. Gateway-owned (an edge strips it from
+#: client input) and never copied into an event's metadata.
+ORIGINS_KEY = "w17-origins"
+#: Bounds a chain: a longer incoming one keeps its first MAX_CHAIN origins.
+MAX_CHAIN = 16
+_ORIGIN_CHARS = frozenset("abcdefghijklmnopqrstuvwxyz0123456789_-")
+_CHAIN_KEY = object()
+
+
+def _valid_origin(o: str) -> bool:
+    """Whether ``o`` can be a chain's origin: 1 to 32 of ``[a-z0-9_-]``."""
+    return 0 < len(o) <= 32 and _ORIGIN_CHARS.issuperset(o)
+
+
+def _incoming_chain(md: Metadata) -> tuple[str, ...]:
+    """The chain ``md`` names: its FIRST ``w17-origins`` value (one a node set,
+    never one appended after it), each origin a token; an origin that is not
+    one ends the chain there."""
+    v = md.first(ORIGINS_KEY)
+    if not v:
+        return ()
+    out: list[str] = []
+    for o in v.split(","):
+        if len(out) == MAX_CHAIN or not _valid_origin(o):
+            break
+        out.append(o)
+    return tuple(out)
+
+
+def _under(chain: tuple[str, ...], origin: str) -> tuple[str, ...]:
+    """The chain the calls made by a call of ``origin``, itself made under
+    ``chain``, carry: ``chain`` with ``origin`` added (bounded by MAX_CHAIN)."""
+    if not _valid_origin(origin) or len(chain) >= MAX_CHAIN:
+        return chain
+    return (*chain, origin)
+
+
+def _with_chain(ctx: Context, chain: tuple[str, ...]) -> Context:
+    """The handler's ctx: the chain its calls are made under on it, and on the
+    outgoing metadata (``w17-origins``, replacing any value there)."""
+    ctx = ctx.with_value(_CHAIN_KEY, chain)
+    if not chain:
+        return ctx
+    return ctx.with_outgoing(ctx.outgoing.with_set(ORIGINS_KEY, ",".join(chain)))
+
+
+def chain_from_context(ctx: Context) -> tuple[str, ...]:
+    """The chain the calls made from ``ctx`` are made under: the served call's
+    chain with its origin added (empty outside a recorded call)."""
+    return ctx.value(_CHAIN_KEY) or ()
+
+
 # --- sinks (sink.go) --------------------------------------------------------------
 
 
@@ -465,7 +532,7 @@ class _Pending:
     nothing serialized."""
 
     __slots__ = ("type_id", "kind", "req", "resp", "md", "start_ns", "dur_ns", "code", "message", "trace",
-                 "n_in", "n_out", "origin", "_t0", "_slot", "_queue")
+                 "n_in", "n_out", "origin", "chain", "_t0", "_slot", "_queue")
 
     def __init__(self, tid: int, kind: int, md: Metadata, trace: Trace, origin: str, queue: _Queue) -> None:
         self.type_id = tid
@@ -482,6 +549,8 @@ class _Pending:
         self.n_in = 0
         self.n_out = 0
         self.origin = origin
+        #: The origins the call was made under (SystemEvent.chain).
+        self.chain: tuple[str, ...] = ()
         self._slot = False
         self._queue = queue
 
@@ -740,7 +809,8 @@ class Recorder:
 
     async def start(self, path: str, ctx: Context, *, stream: bool = False) -> tuple[_Pending, Context] | None:
         """Begin recording one call: its pending entry and the handler's ctx
-        (the trace on it, ``traceparent`` outgoing). None when the recorder is
+        (the trace and chain on it, ``traceparent`` and ``w17-origins``
+        outgoing). None when the recorder is
         closed. Under slow, waits for room first and raises RESOURCE_EXHAUSTED
         (or the ctx's status) without the handler running."""
         if self._closed:
@@ -753,6 +823,7 @@ class Recorder:
         md = ctx.incoming
         p = _Pending(tid, KIND_STREAM if stream else KIND_UNARY, md, new_trace(md.first(TRACEPARENT_KEY)),
                      self.cfg.origin, q)
+        p.chain = _incoming_chain(md)
         if self.slow:
             deadline = time.monotonic() + self.cfg.slow_wait
             try:
@@ -764,7 +835,7 @@ class Recorder:
                 self._drop(1)
                 raise
             p._slot = True
-        return p, _with_trace(ctx, p.trace)
+        return p, _with_chain(_with_trace(ctx, p.trace), _under(p.chain, p.origin))
 
     def finish(self, p: _Pending, code: int, message: str) -> None:
         """The call ended with ``code``/``message`` (what the caller receives):
@@ -870,6 +941,7 @@ class Recorder:
             messages_in=p.n_in,
             messages_out=p.n_out,
             origin=p.origin,
+            chain=p.chain,
         )
         if not t.is_root:
             ev.parent_span_id = t.parent_span_id
@@ -1024,9 +1096,11 @@ class Outbound:
     records it as one KIND_CLIENT event."""
 
     def __init__(self, rec: Recorder, peer: str, trace: Trace, name: str, method: str, url_template: str,
-                 server_address: str, attrs: Mapping[str, Any] | None) -> None:
+                 server_address: str, attrs: Mapping[str, Any] | None, chain: tuple[str, ...] = ()) -> None:
         self._rec = rec
         self.trace = trace
+        #: What the call is made under (``chain_from_context``).
+        self.chain = chain
         self.peer = peer
         self.name = name
         self.method = method
@@ -1072,6 +1146,7 @@ class Outbound:
             trace_id=t.trace_id,
             span_id=t.span_id,
             origin=rec.cfg.origin,
+            chain=self.chain,
         )
         if not t.is_root:
             ev.parent_span_id = t.parent_span_id
@@ -1097,7 +1172,8 @@ def start_outbound(ctx: Context, peer: str, *, name: str = "", method: str = "",
     new root without one. The returned ctx carries it: its trace and
     ``traceparent`` on the outgoing metadata name the outbound call, so the
     callee continues it. ``Outbound.end`` records it into the process's
-    recorder as one KIND_CLIENT event. Without an open recorder it returns
+    recorder as one KIND_CLIENT event, its chain the ctx's
+    (``chain_from_context``). Without an open recorder it returns
     ``ctx`` unchanged and None."""
     rec = _process
     if rec is None or rec._closed:
@@ -1108,7 +1184,7 @@ def start_outbound(ctx: Context, peer: str, *, name: str = "", method: str = "",
     else:
         t = new_trace(None)
     ob = Outbound(rec, peer, t, name or " ".join(x for x in (peer, method, url_template) if x), method,
-                  url_template, server_address, attrs)
+                  url_template, server_address, attrs, chain_from_context(ctx))
     return _with_trace(ctx, t).with_value(_OUTBOUND_KEY, ob), ob
 
 

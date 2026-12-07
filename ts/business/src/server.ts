@@ -604,8 +604,9 @@ async function guarded(
         return;
       }
       // The handler's ctx carries the call's trace, and its own calls the
-      // call's span as their parent (traceparent).
-      root = sysevents.withTrace(root, admitted.trace);
+      // call's span as their parent (traceparent) and the call's chain with
+      // this tier's origin added (w17-origins).
+      root = recorder.handlerContext(root, admitted);
     }
     const [ctx, span] = startSpan(root, path);
     try {

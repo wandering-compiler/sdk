@@ -627,6 +627,19 @@ describe("served calls", () => {
     expect(ev.metadata.authorization).toBeUndefined();
     const seen = Object.fromEntries((resp.headers as AnyMessage[]).map((h) => [h.key, h.values]));
     expect(seen.traceparent).toEqual([`00-${T}-${hex(ev.spanId)}-01`]);
+    // Called with no chain: none recorded, storage called under this tier's origin.
+    expect(ev.chain).toEqual([]);
+    expect(seen["w17-origins"]).toEqual(["business"]);
+  });
+
+  it("a call made under a chain records it and passes it on with its origin", async () => {
+    const ctx = marked("chain").withOutgoing(marked("chain").outgoing.withSet("w17-origins", "rest"));
+    const resp = await client.Inspect(ctx, msg("InspectRequest")({ staleOutgoing: false }));
+    const ev = await find("chain");
+    expect(ev.chain).toEqual(["rest"]);
+    expect(ev.metadata["w17-origins"]).toBeUndefined();
+    const seen = Object.fromEntries((resp.headers as AnyMessage[]).map((h) => [h.key, h.values]));
+    expect(seen["w17-origins"]).toEqual(["rest,business"]);
   });
 
   it("a root call, and the handler reads its trace", async () => {
@@ -676,5 +689,64 @@ describe("served calls", () => {
       stuck.open();
       await r.close(100);
     }
+  });
+});
+
+// go/lib/sysevents/chain_test.go
+describe("the chain", () => {
+  it("an inner node records its chain and extends it; its outbound calls carry the same", async () => {
+    const sink = new GateSink(true);
+    const r = new sysevents.Recorder({ service: "orders", origin: "business", batchWaitMs: 5 }, sink);
+    const restore = sysevents.setProcess(r);
+    try {
+      const md = new Metadata({ "w17-origins": "rest" });
+      const root = new Context({ incoming: md, outgoing: { "w17-origins": "stale" } });
+      const a = await r.admit("/x.S/M", root);
+      expect(a.chain).toEqual(["rest"]);
+      const hctx = r.handlerContext(root, a);
+      expect(hctx.outgoing.getAll(sysevents.ORIGINS_KEY)).toEqual(["rest,business"]);
+      expect(sysevents.chainFromContext(hctx)).toEqual(["rest", "business"]);
+      const [, ob] = sysevents.startOutbound(hctx, "payments", { method: "POST" });
+      ob!.end();
+      r.enqueue(a, { kind: sysevents.KIND_UNARY, md, code: 0, error: "", in: 0, out: 0 });
+    } finally {
+      restore();
+    }
+    await r.close(1000);
+    const server = sink.events().find((e) => e.kind === sysevents.KIND_UNARY)!;
+    const client = sink.events().find((e) => e.kind === sysevents.KIND_CLIENT)!;
+    expect(server.chain).toEqual(["rest"]);
+    expect(server.metadata["w17-origins"]).toBeUndefined();
+    expect(client.chain).toEqual(["rest", "business"]);
+  });
+
+  it("no incoming chain: none recorded, the handler's calls carry the origin; none outside a call", async () => {
+    const r = new sysevents.Recorder({ service: "s", origin: "business", batchWaitMs: 5 }, new GateSink(true));
+    const a = await r.admit("/x.S/M", new Context());
+    expect(a.chain).toEqual([]);
+    const hctx = r.handlerContext(new Context(), a);
+    expect(hctx.outgoing.first("w17-origins")).toBe("business");
+    expect(sysevents.chainFromContext(new Context())).toEqual([]);
+    await r.close(1000);
+  });
+
+  it.each<[string, string[]]>([
+    ["", []],
+    ["rest", ["rest"]],
+    ["rest,business", ["rest", "business"]],
+    ["rest,Bad,storage", ["rest"]],
+    ["rest,,storage", ["rest"]],
+    ["rest, business", ["rest"]],
+    ["a,".repeat(40), Array<string>(sysevents.MAX_CHAIN).fill("a")],
+    ["r" + "x".repeat(32), []],
+  ])("an incoming %j is bounded", (v, want) => {
+    expect(sysevents.incomingChain(new Metadata({ "w17-origins": v }))).toEqual(want);
+  });
+
+  it("the first value wins; a full chain is not extended", () => {
+    expect(sysevents.incomingChain(new Metadata([["w17-origins", "rest"], ["w17-origins", "storage"]]))).toEqual(["rest"]);
+    const full = Array<string>(sysevents.MAX_CHAIN).fill("a");
+    expect(sysevents.under(full, "b")).toHaveLength(sysevents.MAX_CHAIN);
+    expect(sysevents.under(["rest"], "Not-a-token")).toEqual(["rest"]);
   });
 });

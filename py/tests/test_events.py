@@ -52,6 +52,13 @@ def test_tx_keys_never_ride_an_envelope():
     assert events.reserved_metadata_key("W17-Conn-Id")
 
 
+def test_the_sysevents_chain_never_rides_an_envelope():
+    assert events.reserved_metadata_key("w17-origins")
+    assert events.reserved_metadata_key("W17-Origins")
+    ctx = Context(incoming={"w17-origins": "rest", "x-w17-user": "u1"})
+    assert events.metadata_from_context(ctx) == {"x-w17-user": "u1"}
+
+
 def test_metadata_first_for_gateway_owned_last_for_others():
     ctx = Context(incoming=[
         ("x-w17-user", "first"), ("x-w17-user", "second"),

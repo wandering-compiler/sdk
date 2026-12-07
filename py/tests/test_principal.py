@@ -179,7 +179,7 @@ def test_act_as_refuses_malformed_input(msg, scopes):
 
 
 def test_gateway_owned_key():
-    for k in ("x-w17-anything", "W17-LABEL-x", "w17-tx-id", "w17-conn-id"):
+    for k in ("x-w17-anything", "W17-LABEL-x", "w17-tx-id", "w17-conn-id", "w17-origins", "W17-Origins"):
         assert principal.is_gateway_owned_key(k)
     for k in ("w17-org", "w17-tx-id-hint", "authorization"):
         assert not principal.is_gateway_owned_key(k)

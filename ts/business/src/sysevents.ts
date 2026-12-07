@@ -21,6 +21,16 @@
  * One recorder per process: every node a process serves records into the
  * same queue ({@link open} shares it).
  *
+ * The trace context is read from the incoming `traceparent` (a new root
+ * without one) and the handler's calls carry `traceparent` naming the call's
+ * span as their parent. Each call also records its chain
+ * (`SystemEvent.chain`): the origins of the calls it was made under, the
+ * edge first, read from the incoming `w17-origins` ({@link ORIGINS_KEY}).
+ * The handler's outgoing calls carry `w17-origins` with the recorder's own
+ * origin added, so the callee records `[..., "business"]`;
+ * {@link chainFromContext} returns it, and an outbound call
+ * ({@link startOutbound}) records it as its chain.
+ *
  * Besides the calls, the recorder records the process's in-process metrics
  * (`metrics.DEFAULT`: its own `w17.sysevents.*` counters among them) as a
  * `KIND_METRICS` event every `W17_SYSEVENTS_METRICS_INTERVAL` (15 s; `off`
@@ -387,6 +397,70 @@ export function withTrace(ctx: Context, t: Trace): Context {
   return ctx.withValue(TRACE, t).withOutgoing(ctx.outgoing.withSet(TRACEPARENT_KEY, traceparent(t)));
 }
 
+// --- the chain (Go's chain.go) ------------------------------------------------
+
+/**
+ * The metadata a node passes its chain on in: the origins of the calls the
+ * outgoing call is made under, the edge first, comma separated
+ * (`rest,business`). The callee records it as its event's chain and passes
+ * it on with its own origin added. Gateway-owned (an edge strips it from
+ * client input) and never copied into an event's metadata.
+ */
+export const ORIGINS_KEY = "w17-origins";
+/** Bounds a chain: a longer incoming one keeps its first MAX_CHAIN origins. */
+export const MAX_CHAIN = 16;
+
+/** Whether o can be a chain's origin: 1 to 32 of [a-z0-9_-]. */
+export function validOrigin(o: string): boolean {
+  return /^[a-z0-9_-]{1,32}$/.test(o);
+}
+
+/**
+ * @internal The chain md names: its FIRST `w17-origins` value (one a node
+ * set, never one appended after it), each origin a token; an origin that is
+ * not one ends the chain there.
+ */
+export function incomingChain(md: Metadata): string[] {
+  const v = md.first(ORIGINS_KEY);
+  if (!v) return [];
+  const out: string[] = [];
+  for (const o of v.split(",")) {
+    if (out.length === MAX_CHAIN || !validOrigin(o)) break;
+    out.push(o);
+  }
+  return out;
+}
+
+/**
+ * @internal The chain the calls made by a call of origin, itself made under
+ * chain, carry: chain with origin added (bounded by {@link MAX_CHAIN}).
+ */
+export function under(chain: readonly string[], origin: string): readonly string[] {
+  if (!validOrigin(origin) || chain.length >= MAX_CHAIN) return chain;
+  return [...chain, origin];
+}
+
+const CHAIN = Symbol("w17.sysevents.chain");
+
+/**
+ * @internal The handler's ctx: the chain its calls are made under on it
+ * ({@link chainFromContext}) and on its outgoing metadata (`w17-origins`,
+ * replacing any value there).
+ */
+export function withChain(ctx: Context, chain: readonly string[]): Context {
+  ctx = ctx.withValue(CHAIN, chain);
+  if (chain.length === 0) return ctx;
+  return ctx.withOutgoing(ctx.outgoing.withSet(ORIGINS_KEY, chain.join(",")));
+}
+
+/**
+ * The chain the calls made from ctx are made under: the served call's chain
+ * with its origin added ([] outside a recorded call).
+ */
+export function chainFromContext(ctx: Context): readonly string[] {
+  return ctx.value<readonly string[]>(CHAIN) ?? [];
+}
+
 // --- the sink -------------------------------------------------------------------
 
 /**
@@ -455,6 +529,8 @@ export interface Pending {
   in: number;
   out: number;
   origin: string;
+  /** The origins the call was made under (SystemEvent.chain). */
+  chain: readonly string[];
   /** An event built (and encoded) already — a metrics snapshot, an outbound call: the writer takes it as it is. */
   built?: Uint8Array;
 }
@@ -793,6 +869,7 @@ class Core {
       messagesOut: p.out,
       origin: p.origin,
     };
+    if (p.chain.length > 0) init.chain = [...p.chain];
     const req = p.req !== undefined && p.reqSchema !== undefined ? marshal(p.reqSchema, p.req) : undefined;
     if (req !== undefined) init.request = req;
     const resp = p.resp !== undefined && p.respSchema !== undefined ? marshal(p.respSchema, p.resp) : undefined;
@@ -913,6 +990,8 @@ export interface Admitted {
   readonly slot: boolean;
   readonly typeId: bigint;
   readonly trace: Trace;
+  /** The origins the call was made under (its incoming `w17-origins`). */
+  readonly chain: readonly string[];
   readonly start: { wallNs: bigint; hr: bigint };
 }
 
@@ -978,7 +1057,7 @@ export class Recorder {
   /**
    * The step before a call's handler: its queue, a slot under
    * OverloadSlow (or the call's RESOURCE_EXHAUSTED / ctx error, thrown as a
-   * StatusError — the handler must not run), its trace.
+   * StatusError — the handler must not run), its trace and chain.
    */
   async admit(path: string, ctx: Context): Promise<Admitted> {
     const start = now();
@@ -996,11 +1075,28 @@ export class Recorder {
       }
       slot = true;
     }
-    return { queue, slot, typeId: id, trace: newTrace(ctx.incoming.first(TRACEPARENT_KEY)), start };
+    return {
+      queue,
+      slot,
+      typeId: id,
+      trace: newTrace(ctx.incoming.first(TRACEPARENT_KEY)),
+      chain: incomingChain(ctx.incoming),
+      start,
+    };
+  }
+
+  /**
+   * The handler's ctx for an admitted call: the call's trace on it and its
+   * `traceparent` outgoing, the chain its calls are made under (the call's
+   * chain with this recorder's origin added) on it and as `w17-origins`
+   * outgoing.
+   */
+  handlerContext(ctx: Context, a: Admitted): Context {
+    return withChain(withTrace(ctx, a.trace), under(a.chain, this.origin));
   }
 
   /** Hands the call to its queue's writer; without a slot, OverloadDrop's rule decides. */
-  enqueue(a: Admitted, p: Omit<Pending, "typeId" | "startNs" | "durNs" | "trace" | "origin">): void {
+  enqueue(a: Admitted, p: Omit<Pending, "typeId" | "startNs" | "durNs" | "trace" | "origin" | "chain">): void {
     const core = this.#core;
     const q = a.queue;
     if (core.closed) {
@@ -1019,6 +1115,7 @@ export class Recorder {
       durNs: process.hrtime.bigint() - a.start.hr,
       trace: a.trace,
       origin: this.origin,
+      chain: a.chain,
     });
     core.stats.enqueued++;
     core.in.add("enqueued", 1);
@@ -1096,6 +1193,8 @@ const attrString = (v: string | number | boolean): string => String(v);
 export class Outbound {
   readonly #rec: Recorder;
   readonly trace: Trace;
+  /** What the call is made under ({@link chainFromContext}). */
+  readonly chain: readonly string[];
   readonly #start = now();
   readonly #o: {
     peer: string;
@@ -1111,9 +1210,10 @@ export class Outbound {
   #ended = false;
 
   /** @internal */
-  constructor(rec: Recorder, peer: string, trace: Trace, o: OutboundOptions) {
+  constructor(rec: Recorder, peer: string, trace: Trace, o: OutboundOptions, chain: readonly string[] = []) {
     this.#rec = rec;
     this.trace = trace;
+    this.chain = chain;
     const attributes: Record<string, string> = {};
     for (const [k, v] of Object.entries(o.attrs ?? {})) attributes[k] = attrString(v);
     this.#o = {
@@ -1166,6 +1266,7 @@ export class Outbound {
       spanId: t.spanId,
       outbound: { ...this.#o },
     };
+    if (this.chain.length > 0) init.chain = [...this.chain];
     if (!isRoot(t)) init.parentSpanId = t.parentSpanId;
     if (err !== undefined && err !== null) {
       if (err instanceof StatusError) {
@@ -1186,7 +1287,8 @@ export class Outbound {
  * new root without one. The returned ctx carries it: its trace and
  * `traceparent` on the outgoing metadata name the outbound call, so the
  * callee continues it. {@link Outbound.end} records it into the process's
- * recorder as one KIND_CLIENT event. Without an open recorder it returns ctx
+ * recorder as one KIND_CLIENT event, its chain the ctx's
+ * ({@link chainFromContext}). Without an open recorder it returns ctx
  * unchanged and undefined.
  */
 export function startOutbound(ctx: Context, peer: string, o: OutboundOptions = {}): [Context, Outbound | undefined] {
@@ -1197,7 +1299,7 @@ export function startOutbound(ctx: Context, peer: string, o: OutboundOptions = {
     parent !== undefined
       ? { traceId: parent.traceId, spanId: randomId(8), parentSpanId: parent.spanId, flags: parent.flags }
       : newTrace(undefined);
-  const ob = new Outbound(rec, peer, t, o);
+  const ob = new Outbound(rec, peer, t, o, chainFromContext(ctx));
   return [withTrace(ctx, t).withValue(OUTBOUND, ob), ob];
 }
 
