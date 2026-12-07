@@ -9749,7 +9749,14 @@ type CompileIRRequest struct {
 	// --proto files) builds exactly its reachable tables, while the full
 	// `files` set is still uploaded so those imports resolve. Empty = load
 	// every non-plugin .proto in `files` (whole-project IR).
-	Roots         []string `protobuf:"bytes,9,rep,name=roots,proto3" json:"roots,omitempty"`
+	Roots []string `protobuf:"bytes,9,rep,name=roots,proto3" json:"roots,omitempty"`
+	// Lock is the project's lock, proto-marshalled w17.console.lock.Lock —
+	// the same opaque bytes as GenerateProjectRequest.lock. The IR build
+	// reads its contract pin from it, as a full codegen does, so a subset
+	// build applies the same contract's rules (0.3: the store vocabulary,
+	// `(w17.project)` and `upload.alias`). Empty (a client older than this
+	// field) builds under the 0.2 rules, which refuse the 0.3 vocabulary.
+	Lock          []byte `protobuf:"bytes,10,opt,name=lock,proto3" json:"lock,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -9843,6 +9850,13 @@ func (x *CompileIRRequest) GetIncludeDescriptors() bool {
 func (x *CompileIRRequest) GetRoots() []string {
 	if x != nil {
 		return x.Roots
+	}
+	return nil
+}
+
+func (x *CompileIRRequest) GetLock() []byte {
+	if x != nil {
+		return x.Lock
 	}
 	return nil
 }
@@ -14469,7 +14483,7 @@ const file_w17compiler_codegen_proto_rawDesc = "" +
 	"\x0fgenerated_paths\x18\x04 \x03(\tR\x0egeneratedPaths\x12%\n" +
 	"\x0ew17ctl_version\x18\x05 \x01(\tR\rw17ctlVersion\"N\n" +
 	"\x12GenerateCiResponse\x128\n" +
-	"\x05files\x18\x01 \x03(\v2\".w17.storage.codegen.GeneratedFileR\x05files\"\x8f\x03\n" +
+	"\x05files\x18\x01 \x03(\v2\".w17.storage.codegen.GeneratedFileR\x05files\"\xa3\x03\n" +
 	"\x10CompileIRRequest\x124\n" +
 	"\x05files\x18\x01 \x03(\v2\x1e.w17.storage.codegen.ProtoFileR\x05files\x12\x1b\n" +
 	"\tgo_module\x18\x02 \x01(\tR\bgoModule\x12\x17\n" +
@@ -14479,7 +14493,9 @@ const file_w17compiler_codegen_proto_rawDesc = "" +
 	"\x0facl_permissions\x18\x06 \x03(\tR\x0eaclPermissions\x12,\n" +
 	"\x12acl_permission_ids\x18\a \x03(\x05R\x10aclPermissionIds\x12/\n" +
 	"\x13include_descriptors\x18\b \x01(\bR\x12includeDescriptors\x12\x14\n" +
-	"\x05roots\x18\t \x03(\tR\x05roots\"G\n" +
+	"\x05roots\x18\t \x03(\tR\x05roots\x12\x12\n" +
+	"\x04lock\x18\n" +
+	" \x01(\fR\x04lock\"G\n" +
 	"\x11CompileIRResponse\x12\x16\n" +
 	"\x06schema\x18\x01 \x01(\fR\x06schema\x12\x1a\n" +
 	"\bwarnings\x18\x02 \x03(\tR\bwarnings\"O\n" +

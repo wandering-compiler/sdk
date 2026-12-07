@@ -37,9 +37,11 @@ use serde_json::{Map, Value};
 pub const SUPPORTED_FORMATS: &[i64] = &[1, 2];
 pub const LANGUAGE: &str = "rust";
 /// The features a manifest's `requires` may name: the ones this SDK has.
-pub const KNOWN_FEATURES: &[&str] = &["companion"];
+pub const KNOWN_FEATURES: &[&str] = &["companion", "stores"];
 /// The only file service a manifest may name (bizcompanion.FilesService).
 pub const FILES_SERVICE: &str = "w17.common.files.W17Files";
+/// The only store service a manifest may name (companion.StoresService).
+pub const STORES_SERVICE: &str = "w17.common.stores.W17Stores";
 
 /// The manifest cannot be read; the message names what to fix.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -234,14 +236,92 @@ pub struct FileStorage {
     pub placements: Vec<FilePlacement>,
 }
 
+/// What a store (and so each alias on it) holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StoreKind {
+    /// Objects addressed by handle (`OBJECT`).
+    Object,
+    /// Keys with values and expiries (`KV`).
+    Kv,
+}
+
+impl StoreKind {
+    fn parse(s: &str) -> Option<Self> {
+        match s {
+            "OBJECT" => Some(StoreKind::Object),
+            "KV" => Some(StoreKind::Kv),
+            _ => None,
+        }
+    }
+
+    /// The manifest's spelling: `OBJECT` or `KV`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            StoreKind::Object => "OBJECT",
+            StoreKind::Kv => "KV",
+        }
+    }
+}
+
+/// One store the business tier's aliases are on (`companion.stores.stores[]`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoreEntry {
+    pub name: String,
+    pub kind: StoreKind,
+    /// "" (NONE), NONE or ALLOWED; ALLOWED on a KV store only.
+    pub eviction: String,
+    /// The 0.2 variables the companion reads when the store's own is unset.
+    pub legacy_env: Vec<String>,
+}
+
+/// One alias the business tier may open (`companion.stores.aliases[]`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoreAlias {
+    pub key: String,
+    pub store: String,
+    pub path: String,
+    pub kind: StoreKind,
+    /// The business tier writes the alias; otherwise it only reads it.
+    pub writable: bool,
+    /// A KV alias's default expiry in milliseconds; 0 = none.
+    pub default_ttl_ms: u64,
+}
+
+/// One business-written table field on an object alias
+/// (`companion.stores.placements[]`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StorePlacement {
+    /// Full proto name, "app.billing.Invoice.pdf".
+    pub field: String,
+    pub alias: String,
+    pub bucket_path: String,
+    pub expected_objects: u64,
+    pub max_per_bucket: u32,
+    /// 0 = no cap.
+    pub max_size_bytes: u64,
+}
+
+/// The `companion.stores` section: the business tier's store aliases.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoreSection {
+    pub service: String,
+    /// Every store name of the project (read by the companion).
+    pub project_stores: Vec<String>,
+    pub stores: Vec<StoreEntry>,
+    pub aliases: Vec<StoreAlias>,
+    pub placements: Vec<StorePlacement>,
+}
+
 /// The business companion: the Go process that serves this tier the
-/// project's egress clients and the domain's file stores over gRPC.
+/// project's egress clients, the domain's file stores and its store aliases
+/// over gRPC.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Companion {
     pub address_env: String,
     pub default_address: String,
     pub egress: Vec<EgressClient>,
     pub files: Option<FileStorage>,
+    pub stores: Option<StoreSection>,
 }
 
 /// One env variable the 0.3 contract renamed: `env` is the name read,
@@ -424,7 +504,13 @@ fn default_text(v: Option<&Value>) -> String {
 // refused (the Go companion refuses it too); any other unknown key is
 // ignored.
 
-const COMPANION_KEYS: &[&str] = &["address_env", "default_address", "egress", "files"];
+const COMPANION_KEYS: &[&str] = &[
+    "address_env",
+    "default_address",
+    "egress",
+    "files",
+    "stores",
+];
 const EGRESS_KEYS: &[&str] = &["client", "service", "dsn_env"];
 const FILES_KEYS: &[&str] = &["service", "connections", "placements"];
 const CONNECTION_KEYS: &[&str] = &["name", "root_env", "default_root", "writable"];
@@ -432,6 +518,23 @@ const PLACEMENT_KEYS: &[&str] = &[
     "field",
     "name",
     "connection",
+    "bucket_path",
+    "expected_objects",
+    "max_per_bucket",
+    "max_size_bytes",
+];
+const STORES_KEYS: &[&str] = &[
+    "service",
+    "project_stores",
+    "stores",
+    "aliases",
+    "placements",
+];
+const STORE_KEYS: &[&str] = &["name", "kind", "eviction", "legacy_env"];
+const ALIAS_KEYS: &[&str] = &["key", "store", "path", "kind", "writable", "default_ttl_ms"];
+const STORE_PLACEMENT_KEYS: &[&str] = &[
+    "field",
+    "alias",
     "bucket_path",
     "expected_objects",
     "max_per_bucket",
@@ -525,6 +628,28 @@ fn objects(d: &Obj, key: &str, w: &str) -> Result<Vec<Obj>, ManifestError> {
                 Value::Object(o) => Ok(o.clone()),
                 other => err(format!(
                     "manifest: {w}{key}[] must be an object, not {}",
+                    show(other)
+                )),
+            })
+            .collect(),
+        Some(v) => err(format!(
+            "manifest: {w}{key} must be a list or null, not {}",
+            show(v)
+        )),
+    }
+}
+
+/// A JSON list of strings; absent (or null) is empty, a null element "".
+fn cstrs(d: &Obj, key: &str, w: &str) -> Result<Vec<String>, ManifestError> {
+    match d.get(key) {
+        None | Some(Value::Null) => Ok(Vec::new()),
+        Some(Value::Array(a)) => a
+            .iter()
+            .map(|x| match x {
+                Value::Null => Ok(String::new()),
+                Value::String(s) => Ok(s.clone()),
+                other => err(format!(
+                    "manifest: {w}{key}[] must be a string, not {}",
                     show(other)
                 )),
             })
@@ -689,12 +814,273 @@ fn companion_of(d: &Obj) -> Result<Option<Companion>, ManifestError> {
             })
         }
     };
+    let stores = match obj(c, "stores", "companion.")? {
+        None => None,
+        Some(s) => Some(stores_of(s)?),
+    };
     Ok(Some(Companion {
         address_env,
         default_address,
         egress,
         files,
+        stores,
     }))
+}
+
+// `companion.stores`, with the rules of the Go companion's
+// StoreSection.check: the service, the stores (a name not starting with
+// w17, once, a kind, an eviction only a KV store may allow, no empty legacy
+// variable), the aliases (key, store and path required, a key not starting
+// with w17, once, on a listed store and of its kind, a default TTL on a KV
+// alias only) and the placements (field and alias required, a field once,
+// on an object alias this tier writes).
+fn stores_of(s: &Obj) -> Result<StoreSection, ManifestError> {
+    exact_keys(s, STORES_KEYS, "companion.stores")?;
+    let w = "companion.stores.";
+    let service = cstr(s, "service", w)?;
+    let project_stores = cstrs(s, "project_stores", w)?;
+    // Every key is decoded (and its type checked) before any rule, as Go
+    // decodes the whole section before StoreSection.check.
+    let mut raw_stores: Vec<(String, String, String, Vec<String>)> = Vec::new();
+    for x in objects(s, "stores", w)? {
+        exact_keys(&x, STORE_KEYS, "companion.stores.stores[]")?;
+        let w = "companion.stores.stores[].";
+        raw_stores.push((
+            cstr(&x, "name", w)?,
+            cstr(&x, "kind", w)?,
+            cstr(&x, "eviction", w)?,
+            cstrs(&x, "legacy_env", w)?,
+        ));
+    }
+    let mut aliases: Vec<(StoreAlias, String)> = Vec::new();
+    for x in objects(s, "aliases", w)? {
+        exact_keys(&x, ALIAS_KEYS, "companion.stores.aliases[]")?;
+        let w = "companion.stores.aliases[].";
+        let kind = cstr(&x, "kind", w)?;
+        aliases.push((
+            StoreAlias {
+                key: cstr(&x, "key", w)?,
+                store: cstr(&x, "store", w)?,
+                path: cstr(&x, "path", w)?,
+                kind: StoreKind::Object,
+                writable: cbool(&x, "writable", w)?,
+                default_ttl_ms: cuint(&x, "default_ttl_ms", w, u64::MAX)?,
+            },
+            kind,
+        ));
+    }
+    let mut placements = Vec::new();
+    for x in objects(s, "placements", w)? {
+        exact_keys(&x, STORE_PLACEMENT_KEYS, "companion.stores.placements[]")?;
+        let w = "companion.stores.placements[].";
+        placements.push(StorePlacement {
+            field: cstr(&x, "field", w)?,
+            alias: cstr(&x, "alias", w)?,
+            bucket_path: cstr(&x, "bucket_path", w)?,
+            expected_objects: cuint(&x, "expected_objects", w, u64::MAX)?,
+            max_per_bucket: cuint(&x, "max_per_bucket", w, u32::MAX as u64)? as u32,
+            max_size_bytes: cuint(&x, "max_size_bytes", w, u64::MAX)?,
+        });
+    }
+
+    if service != STORES_SERVICE {
+        return err(format!(
+            "manifest: companion.stores.service is {service:?}; the companion serves {STORES_SERVICE}"
+        ));
+    }
+    let mut kinds: HashMap<String, StoreKind> = HashMap::new();
+    let mut stores: Vec<StoreEntry> = Vec::with_capacity(raw_stores.len());
+    for (name, kind, eviction, legacy_env) in raw_stores {
+        let st = StoreEntry {
+            name,
+            kind: StoreKind::Object,
+            eviction,
+            legacy_env,
+        };
+        if st.name.is_empty() {
+            return err("manifest: companion.stores.stores[]: name is required");
+        }
+        if reserved(&st.name) {
+            return err(format!(
+                "manifest: companion.stores.stores: {} is a reserved name: names starting with w17 are the platform's",
+                st.name
+            ));
+        }
+        if kinds.contains_key(&st.name) {
+            return err(format!(
+                "manifest: companion.stores.stores: {} is listed twice",
+                st.name
+            ));
+        }
+        let Some(k) = StoreKind::parse(&kind) else {
+            return err(format!(
+                "manifest: companion.stores.stores: {} has kind {kind:?}; want OBJECT or KV",
+                st.name
+            ));
+        };
+        let st = StoreEntry { kind: k, ..st };
+        match st.eviction.as_str() {
+            "" | "NONE" => {}
+            "ALLOWED" => {
+                if k != StoreKind::Kv {
+                    return err(format!(
+                        "manifest: companion.stores.stores: {}: eviction is a KV store's setting",
+                        st.name
+                    ));
+                }
+            }
+            other => {
+                return err(format!(
+                    "manifest: companion.stores.stores: {} has eviction {other:?}; want NONE or ALLOWED",
+                    st.name
+                ));
+            }
+        }
+        if st.legacy_env.iter().any(String::is_empty) {
+            return err(format!(
+                "manifest: companion.stores.stores: {}: legacy_env must be a list of variable names",
+                st.name
+            ));
+        }
+        kinds.insert(st.name.clone(), k);
+        stores.push(st);
+    }
+    let mut out_aliases: Vec<StoreAlias> = Vec::with_capacity(aliases.len());
+    for (mut a, kind) in aliases {
+        if a.key.is_empty() || a.store.is_empty() || a.path.is_empty() {
+            return err("manifest: companion.stores.aliases[]: key, store and path are required");
+        }
+        if reserved(&a.key) {
+            return err(format!(
+                "manifest: companion.stores.aliases: {} is a reserved key: keys starting with w17 are the platform's",
+                a.key
+            ));
+        }
+        if out_aliases.iter().any(|b| b.key == a.key) {
+            return err(format!(
+                "manifest: companion.stores.aliases: {} is listed twice",
+                a.key
+            ));
+        }
+        let Some(&store_kind) = kinds.get(&a.store) else {
+            return err(format!(
+                "manifest: companion.stores.aliases: {} is on store {}, which is not in companion.stores.stores",
+                a.key, a.store
+            ));
+        };
+        if kind != store_kind.as_str() {
+            return err(format!(
+                "manifest: companion.stores.aliases: {} has kind {kind:?}; its store {} is {}",
+                a.key,
+                a.store,
+                store_kind.as_str()
+            ));
+        }
+        a.kind = store_kind;
+        if a.default_ttl_ms != 0 && store_kind != StoreKind::Kv {
+            return err(format!(
+                "manifest: companion.stores.aliases: {}: default_ttl_ms is a KV alias's setting",
+                a.key
+            ));
+        }
+        out_aliases.push(a);
+    }
+    let mut fields = HashSet::new();
+    for p in &placements {
+        if p.field.is_empty() || p.alias.is_empty() {
+            return err("manifest: companion.stores.placements[]: field and alias are required");
+        }
+        if !fields.insert(p.field.as_str()) {
+            return err(format!(
+                "manifest: companion.stores.placements: {} is listed twice",
+                p.field
+            ));
+        }
+        let Some(a) = out_aliases.iter().find(|a| a.key == p.alias) else {
+            return err(format!(
+                "manifest: companion.stores.placements: {} is on alias {}, which is not in companion.stores.aliases",
+                p.field, p.alias
+            ));
+        };
+        if a.kind != StoreKind::Object || !a.writable {
+            return err(format!(
+                "manifest: companion.stores.placements: {} is on alias {}, which is not an object alias this tier \
+                 writes",
+                p.field, p.alias
+            ));
+        }
+        let bucket = object_path(&p.bucket_path).map_err(|e| {
+            ManifestError(format!(
+                "manifest: companion.stores.placements: {} has bucket_path {:?}: {e}",
+                p.field, p.bucket_path
+            ))
+        })?;
+        let alias_path = object_path(&a.path).map_err(|e| {
+            ManifestError(format!(
+                "manifest: companion.stores.aliases: {}: {e}",
+                a.key
+            ))
+        })?;
+        let under = bucket
+            .strip_prefix(alias_path)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
+        if !under {
+            return err(format!(
+                "manifest: companion.stores.placements: {} has bucket_path {bucket:?}, which is not under its \
+                 alias {}'s path {alias_path}",
+                p.field, p.alias
+            ));
+        }
+    }
+    Ok(StoreSection {
+        service,
+        project_stores,
+        stores,
+        aliases: out_aliases,
+        placements,
+    })
+}
+
+/// True for a store name or alias key the platform keeps for itself: one
+/// starting with `w17`, in any case.
+fn reserved(name: &str) -> bool {
+    name.get(..3).is_some_and(|p| p.eq_ignore_ascii_case("w17"))
+}
+
+/// What the companion refuses in one segment of an object key (Go's
+/// `storage.checkSegment` past the empty and dot cases): NUL, a backslash,
+/// another byte below 0x20, or DEL (0x7F). `None` when it has none.
+pub(crate) fn segment_fault(seg: &str) -> Option<String> {
+    seg.bytes().find_map(|b| match b {
+        0 => Some("a NUL byte".to_string()),
+        b'\\' => Some("a backslash".to_string()),
+        b if b < 0x20 || b == 0x7f => Some(format!("the control byte {b:#04x}")),
+        _ => None,
+    })
+}
+
+/// An object path normalised as Go's `storage.ObjectPath`: surrounding
+/// whitespace (`str::trim` is Unicode White_Space, Go's `unicode.IsSpace`),
+/// then a leading or trailing `/` ignored; at least one segment, none
+/// empty, `.` or `..`, none with a [`segment_fault`].
+pub(crate) fn object_path(p: &str) -> Result<&str, String> {
+    let p = p.trim().trim_matches('/');
+    if p.is_empty() {
+        return Err(
+            "an object path needs at least one segment: nothing writes a store's root".into(),
+        );
+    }
+    for seg in p.split('/') {
+        let fault = match seg {
+            "" => Some("an empty segment".to_string()),
+            "." | ".." => Some(format!("a {seg:?} segment")),
+            _ => segment_fault(seg),
+        };
+        if let Some(f) = fault {
+            return Err(format!("object path {p:?}: {f}"));
+        }
+    }
+    Ok(p)
 }
 
 /// A list of non-empty strings, or None.
@@ -1047,6 +1433,16 @@ pub fn from_value(v: &Value, base_dir: &Path) -> Result<Manifest, ManifestError>
     }
     if companion.is_none() && requires.iter().any(|x| x == "companion") {
         return err(r#"manifest: requires "companion" but has no companion section"#);
+    }
+    // The `stores` feature and the companion.stores section go together:
+    // a reader without the feature must refuse the section, not ignore it.
+    let has_stores = companion.as_ref().is_some_and(|c| c.stores.is_some());
+    let wants_stores = requires.iter().any(|x| x == "stores");
+    if has_stores && !wants_stores {
+        return err(r#"manifest: a companion.stores section needs "stores" in requires"#);
+    }
+    if wants_stores && !has_stores {
+        return err(r#"manifest: requires "stores" but has no companion.stores section"#);
     }
     let plugin_hooks = objects(d, "plugin_hooks", "")?
         .iter()

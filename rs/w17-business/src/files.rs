@@ -165,15 +165,27 @@ pub fn resolve_field<'a>(
     field: &str,
     placements: &'a [FilePlacement],
 ) -> Result<&'a FilePlacement, Error> {
+    resolve_by(field, placements, |p| &p.field, "files", "writes files for").map_err(Error::Refused)
+}
+
+/// The item of `items` whose field name (`name_of`) is `field`, or ends in
+/// `.field` for exactly one item; the refusal is prefixed with `what`.
+pub(crate) fn resolve_by<'a, P>(
+    field: &str,
+    items: &'a [P],
+    name_of: impl Fn(&P) -> &str,
+    what: &str,
+    writes: &str,
+) -> Result<&'a P, String> {
     let name = field.trim_start_matches('.');
-    if let Some(p) = placements.iter().find(|p| p.field == name) {
+    if let Some(p) = items.iter().find(|p| name_of(p) == name) {
         return Ok(p);
     }
     let suffix = format!(".{name}");
-    let matches: Vec<&FilePlacement> = if name.contains('.') {
-        placements
+    let matches: Vec<&P> = if name.contains('.') {
+        items
             .iter()
-            .filter(|p| p.field.ends_with(&suffix))
+            .filter(|p| name_of(p).ends_with(&suffix))
             .collect()
     } else {
         Vec::new()
@@ -181,24 +193,24 @@ pub fn resolve_field<'a>(
     match matches.as_slice() {
         [one] => Ok(one),
         [] => {
-            let mut known: Vec<&str> = placements.iter().map(|p| p.field.as_str()).collect();
+            let mut known: Vec<&str> = items.iter().map(&name_of).collect();
             known.sort();
             let known = if known.is_empty() {
                 "none".to_string()
             } else {
                 known.join(", ")
             };
-            Err(Error::Refused(format!(
-                "files: {field:?} is not a field this tier writes files for (have: {known})"
-            )))
+            Err(format!(
+                "{what}: {field:?} is not a field this tier {writes} (have: {known})"
+            ))
         }
         many => {
-            let mut names: Vec<&str> = many.iter().map(|p| p.field.as_str()).collect();
+            let mut names: Vec<&str> = many.iter().map(|p| name_of(p)).collect();
             names.sort();
-            Err(Error::Refused(format!(
-                "files: {field:?} is ambiguous ({})",
+            Err(format!(
+                "{what}: {field:?} is ambiguous ({})",
                 names.join(", ")
-            )))
+            ))
         }
     }
 }
@@ -360,8 +372,8 @@ impl FileStore {
 
 #[derive(Default)]
 pub(crate) struct Failure {
-    error: Mutex<Option<BoxError>>,
-    notify: Notify,
+    pub(crate) error: Mutex<Option<BoxError>>,
+    pub(crate) notify: Notify,
 }
 
 impl Failure {

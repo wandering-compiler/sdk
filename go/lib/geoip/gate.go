@@ -2,6 +2,7 @@ package geoip
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/netip"
@@ -15,6 +16,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/wandering-compiler/sdk/go/lib/i18n"
+	"github.com/wandering-compiler/sdk/go/lib/kvfs"
 )
 
 // MsgidRefused is the sentence a caller from a refused country reads.
@@ -77,24 +79,47 @@ func ParseAddr(s string) netip.Addr {
 // With SOURCE=off the gate admits everything and the updater is nil. The
 // returned line says which, for the gateway to log once at start.
 func FromEnv(prefix string) (*Gate, *Updater, string, error) {
+	return fromEnv(prefix, nil)
+}
+
+// ObjectAlias is a GeoIP store alias as the feature receives it: the object
+// store's driver, confined to the alias, and the alias's path.
+// lib/storage/system's Store is one.
+type ObjectAlias interface {
+	Objects() (kvfs.Driver, string, error)
+}
+
+// FromEnvAlias is FromEnv with the last good database kept on a store alias
+// (`<path>/<source>.mmdb`, <source> = dbip, maxmind or file) instead of a
+// directory: <PREFIX>_GEOIP_CACHE_DIR is then not read, and a set one is
+// logged once as ignored. The other variables are FromEnv's.
+func FromEnvAlias(prefix string, a ObjectAlias) (*Gate, *Updater, string, error) {
+	if a == nil {
+		return nil, nil, "", errors.New("geoip: FromEnvAlias needs an alias")
+	}
+	return fromEnv(prefix, a)
+}
+
+func fromEnv(prefix string, alias ObjectAlias) (*Gate, *Updater, string, error) {
 	env := func(k string) string { return strings.TrimSpace(os.Getenv(prefix + "_GEOIP_" + k)) }
 	src := env("SOURCE")
 	gate := &Gate{DB: &DB{}}
 	var s Source
+	var cacheName string
 	switch {
 	case strings.EqualFold(src, "off"):
 		gate.Off = true
 		return gate, nil, fmt.Sprintf("geo blocking OFF (%s_GEOIP_SOURCE=off): every country is admitted", prefix), nil
 	case src == "" || strings.EqualFold(src, "dbip"):
-		s = &DBIP{}
+		s, cacheName = &DBIP{}, "dbip"
 	case strings.EqualFold(src, "maxmind"):
 		id, key := env("MAXMIND_ACCOUNT_ID"), env("MAXMIND_LICENSE_KEY")
 		if id == "" || key == "" {
 			return nil, nil, "", fmt.Errorf("%s_GEOIP_SOURCE=maxmind needs %s_GEOIP_MAXMIND_ACCOUNT_ID and %s_GEOIP_MAXMIND_LICENSE_KEY", prefix, prefix, prefix)
 		}
-		s = &MaxMind{AccountID: id, LicenseKey: key}
+		s, cacheName = &MaxMind{AccountID: id, LicenseKey: key}, "maxmind"
 	case strings.HasPrefix(strings.ToLower(src), "file:"):
-		s = &File{Path: src[len("file:"):]}
+		s, cacheName = &File{Path: src[len("file:"):]}, "file"
 	default:
 		return nil, nil, "", fmt.Errorf("%s_GEOIP_SOURCE=%q: want dbip, maxmind, file:<path> or off", prefix, src)
 	}
@@ -106,17 +131,33 @@ func FromEnv(prefix string) (*Gate, *Updater, string, error) {
 		}
 		every = d
 	}
+	line := fmt.Sprintf("geo blocking ON: database from %s, refreshed every %s", s.Name(), every)
+	if alias != nil {
+		d, path, err := alias.Objects()
+		if err != nil {
+			return nil, nil, "", fmt.Errorf("geoip: the cache alias: %w", err)
+		}
+		if env("CACHE_DIR") != "" {
+			slog.Info("geoip: " + prefix + "_GEOIP_CACHE_DIR is ignored: the database is cached on the GeoIP store alias")
+		}
+		u := &Updater{DB: gate.DB, Source: s, Objects: d, ObjectPath: path, ObjectName: cacheName, Every: every, Log: slog.Default()}
+		return gate, u, line + ", cached on the store alias", nil
+	}
 	dir := env("CACHE_DIR")
 	if dir == "" {
 		dir = filepath.Join(os.TempDir(), "w17-geoip-"+strings.ToLower(prefix))
 	}
 	u := &Updater{DB: gate.DB, Source: s, CacheDir: dir, Every: every, Log: slog.Default()}
-	return gate, u, fmt.Sprintf("geo blocking ON: database from %s, refreshed every %s", s.Name(), every), nil
+	return gate, u, line, nil
 }
 
 var shared struct {
 	mu    sync.Mutex
 	gates map[string]*Gate
+	// onAlias records, per prefix, whether the first call cached on a store
+	// alias; warned, that a later call asking otherwise was logged.
+	onAlias map[string]bool
+	warned  map[string]bool
 }
 
 // Shared is FromEnv once per process and prefix, with its Updater running
@@ -125,12 +166,31 @@ var shared struct {
 // line is logged on the first call; a configuration error is fatal to the
 // caller, as any other bad env.
 func Shared(prefix string) (*Gate, error) {
+	return sharedGate(prefix, nil)
+}
+
+// SharedAlias is Shared with the database cached on a store alias
+// (FromEnvAlias). The first call for a prefix decides its cache.
+func SharedAlias(prefix string, a ObjectAlias) (*Gate, error) {
+	if a == nil {
+		return nil, errors.New("geoip: SharedAlias needs an alias")
+	}
+	return sharedGate(prefix, a)
+}
+
+func sharedGate(prefix string, a ObjectAlias) (*Gate, error) {
 	shared.mu.Lock()
 	defer shared.mu.Unlock()
 	if g, ok := shared.gates[prefix]; ok {
+		if shared.onAlias[prefix] != (a != nil) && !shared.warned[prefix] {
+			shared.warned[prefix] = true
+			first, now := cacheKind(shared.onAlias[prefix]), cacheKind(a != nil)
+			slog.Warn("geoip: the gate of this prefix was opened first with another cache; the first call decides, so this call's cache is not used",
+				"prefix", prefix, "cache", first, "asked", now)
+		}
 		return g, nil
 	}
-	g, u, line, err := FromEnv(prefix)
+	g, u, line, err := fromEnv(prefix, a)
 	if err != nil {
 		return nil, err
 	}
@@ -139,8 +199,16 @@ func Shared(prefix string) (*Gate, error) {
 		go u.Run(context.Background())
 	}
 	if shared.gates == nil {
-		shared.gates = map[string]*Gate{}
+		shared.gates, shared.onAlias, shared.warned = map[string]*Gate{}, map[string]bool{}, map[string]bool{}
 	}
 	shared.gates[prefix] = g
+	shared.onAlias[prefix] = a != nil
 	return g, nil
+}
+
+func cacheKind(onAlias bool) string {
+	if onAlias {
+		return "the GeoIP store alias"
+	}
+	return "a directory (CACHE_DIR)"
 }

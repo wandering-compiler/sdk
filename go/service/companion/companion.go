@@ -10,7 +10,11 @@
 //     tier registers it ([egress.RegisterClientFromEnv]);
 //   - w17.common.files.W17Files (lib/kvfs/kvfsgrpc) over the stores of the
 //     domain's UPLOADED_FILE / UPLOADED_IMAGE connections, each opened from
-//     the same root variable the gateway and a Go tier read.
+//     the same root variable the gateway and a Go tier read;
+//   - w17.common.stores.W17Stores (lib/storage/storagegrpc) over the store
+//     aliases the business tier may open (0.3, the manifest's
+//     `companion.stores`), each store opened from its W17_STORE_<NAME>_DSN
+//     through the secret chain, as a Go tier's registry is.
 //
 // Everything it serves is read from the business bundle's manifest
 // (w17-business.json, its `companion` section) and its descriptor set, so
@@ -40,7 +44,9 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
@@ -54,7 +60,10 @@ import (
 	"github.com/wandering-compiler/sdk/go/lib/kvfs"
 	"github.com/wandering-compiler/sdk/go/lib/kvfs/kvfsgrpc"
 	kvfsstore "github.com/wandering-compiler/sdk/go/lib/kvfs/store"
+	"github.com/wandering-compiler/sdk/go/lib/storage"
+	"github.com/wandering-compiler/sdk/go/lib/storage/storagegrpc"
 	filespb "github.com/wandering-compiler/sdk/go/pb/common/files"
+	storespb "github.com/wandering-compiler/sdk/go/pb/common/stores"
 )
 
 // The manifest formats this package reads. The format is the schema MAJOR:
@@ -69,10 +78,13 @@ const (
 // KnownFeatures are the features a manifest's `requires` may name: the ones
 // this companion has. A manifest requiring another is refused, as the SDKs
 // refuse it.
-var KnownFeatures = []string{"companion"}
+var KnownFeatures = []string{"companion", "stores"}
 
 // FilesService is the only file service a manifest may name.
 const FilesService = "w17.common.files.W17Files"
+
+// StoresService is the only store service a manifest may name.
+const StoresService = "w17.common.stores.W17Stores"
 
 // Config is what the companion serves: the manifest's identity, its
 // `companion` section and the descriptor set's services.
@@ -103,6 +115,55 @@ type Companion struct {
 	DefaultAddress string        `json:"default_address"`
 	Egress         []EgressEntry `json:"egress"`
 	FileStorage    *FileStorage  `json:"files"`
+	Stores         *StoreSection `json:"stores"`
+}
+
+// StoreSection is the `companion.stores` section (0.3): the business tier's
+// store aliases. A manifest with it lists "stores" in `requires`, so a
+// companion or SDK without the feature refuses it instead of ignoring it.
+type StoreSection struct {
+	Service string `json:"service"`
+	// ProjectStores is every store name of the project, so a W17_STORE_*
+	// variable naming another process's store is not logged as a typo.
+	ProjectStores []string         `json:"project_stores"`
+	Stores        []StoreEntry     `json:"stores"`
+	Aliases       []AliasEntry     `json:"aliases"`
+	Placements    []StorePlacement `json:"placements"`
+}
+
+// StoreEntry is one store the business tier's aliases are on.
+type StoreEntry struct {
+	Name string `json:"name"`
+	// Kind is OBJECT or KV.
+	Kind string `json:"kind"`
+	// Eviction is NONE (the default) or ALLOWED, on a KV store only.
+	Eviction string `json:"eviction"`
+	// LegacyEnv are the 0.2 variables read when W17_STORE_<NAME>_DSN is
+	// unset.
+	LegacyEnv []string `json:"legacy_env"`
+}
+
+// AliasEntry is one alias the business tier may open.
+type AliasEntry struct {
+	Key   string `json:"key"`
+	Store string `json:"store"`
+	Path  string `json:"path"`
+	// Kind is the store's kind, OBJECT or KV: what a client may call.
+	Kind string `json:"kind"`
+	// Writable is true when the business tier writes the alias.
+	Writable bool `json:"writable"`
+	// DefaultTTLMs is a KV alias's default_ttl in milliseconds (0 = none).
+	DefaultTTLMs uint64 `json:"default_ttl_ms"`
+}
+
+// StorePlacement is one business-written table field on an object alias.
+type StorePlacement struct {
+	Field           string `json:"field"`
+	Alias           string `json:"alias"`
+	BucketPath      string `json:"bucket_path"`
+	ExpectedObjects uint64 `json:"expected_objects"`
+	MaxPerBucket    uint32 `json:"max_per_bucket"`
+	MaxSizeBytes    uint64 `json:"max_size_bytes"`
 }
 
 // EgressEntry is one egress client the companion serves.
@@ -185,6 +246,20 @@ func checkRequires(requires []string, hasCompanion bool) error {
 	}
 	if seen["companion"] && !hasCompanion {
 		return errors.New(`companion manifest: requires "companion" but has no companion section`)
+	}
+	return nil
+}
+
+// checkStoresRequired holds the `stores` feature and the section together:
+// either both or neither.
+func checkStoresRequired(requires []string, c *Companion) error {
+	req := slices.Contains(requires, "stores")
+	has := c != nil && c.Stores != nil
+	switch {
+	case has && !req:
+		return errors.New(`companion manifest: a companion.stores section needs "stores" in requires`)
+	case req && !has:
+		return errors.New(`companion manifest: requires "stores" but has no companion.stores section`)
 	}
 	return nil
 }
@@ -276,6 +351,9 @@ func Load(path string) (*Config, error) {
 			return nil, fmt.Errorf("companion manifest: companion: %w", err)
 		}
 		cfg.Companion = c
+	}
+	if err := checkStoresRequired(cfg.Requires, cfg.Companion); err != nil {
+		return nil, err
 	}
 	if cfg.Files, err = loadDescriptors(cfg.DescriptorSet); err != nil {
 		return nil, err
@@ -411,6 +489,9 @@ func (c *Companion) check(files *protoregistry.Files) error {
 		}
 		e.descriptor = svc
 	}
+	if err := c.Stores.check(); err != nil {
+		return err
+	}
 	fs := c.FileStorage
 	if fs == nil {
 		return nil
@@ -442,6 +523,172 @@ func (c *Companion) check(files *protoregistry.Files) error {
 		}
 	}
 	return nil
+}
+
+// check refuses what the SDKs refuse in `companion.stores`.
+func (s *StoreSection) check() error {
+	if s == nil {
+		return nil
+	}
+	if s.Service != StoresService {
+		return fmt.Errorf("stores.service is %q; the companion serves %s", s.Service, StoresService)
+	}
+	kinds := make(map[string]string, len(s.Stores))
+	for _, st := range s.Stores {
+		if st.Name == "" {
+			return errors.New("stores.stores[]: name is required")
+		}
+		if reservedName(st.Name) {
+			return fmt.Errorf("stores.stores: %s is a reserved name: names starting with w17 are the platform's", st.Name)
+		}
+		if _, dup := kinds[st.Name]; dup {
+			return fmt.Errorf("stores.stores: %s is listed twice", st.Name)
+		}
+		switch st.Kind {
+		case "OBJECT", "KV":
+		default:
+			return fmt.Errorf("stores.stores: %s has kind %q; want OBJECT or KV", st.Name, st.Kind)
+		}
+		switch st.Eviction {
+		case "", "NONE":
+		case "ALLOWED":
+			if st.Kind != "KV" {
+				return fmt.Errorf("stores.stores: %s: eviction is a KV store's setting", st.Name)
+			}
+		default:
+			return fmt.Errorf("stores.stores: %s has eviction %q; want NONE or ALLOWED", st.Name, st.Eviction)
+		}
+		if slices.Contains(st.LegacyEnv, "") {
+			return fmt.Errorf("stores.stores: %s: legacy_env must be a list of variable names", st.Name)
+		}
+		kinds[st.Name] = st.Kind
+	}
+	aliases := make(map[string]AliasEntry, len(s.Aliases))
+	for _, a := range s.Aliases {
+		if a.Key == "" || a.Store == "" || a.Path == "" {
+			return errors.New("stores.aliases[]: key, store and path are required")
+		}
+		if reservedName(a.Key) {
+			return fmt.Errorf("stores.aliases: %s is a reserved key: keys starting with w17 are the platform's", a.Key)
+		}
+		if _, dup := aliases[a.Key]; dup {
+			return fmt.Errorf("stores.aliases: %s is listed twice", a.Key)
+		}
+		kind, ok := kinds[a.Store]
+		if !ok {
+			return fmt.Errorf("stores.aliases: %s is on store %s, which is not in stores.stores", a.Key, a.Store)
+		}
+		if a.Kind != kind {
+			return fmt.Errorf("stores.aliases: %s has kind %q; its store %s is %s", a.Key, a.Kind, a.Store, kind)
+		}
+		if a.DefaultTTLMs != 0 && kind != "KV" {
+			return fmt.Errorf("stores.aliases: %s: default_ttl_ms is a KV alias's setting", a.Key)
+		}
+		aliases[a.Key] = a
+	}
+	fields := make(map[string]bool, len(s.Placements))
+	for _, p := range s.Placements {
+		if p.Field == "" || p.Alias == "" {
+			return errors.New("stores.placements[]: field and alias are required")
+		}
+		if fields[p.Field] {
+			return fmt.Errorf("stores.placements: %s is listed twice", p.Field)
+		}
+		fields[p.Field] = true
+		a, ok := aliases[p.Alias]
+		if !ok {
+			return fmt.Errorf("stores.placements: %s is on alias %s, which is not in stores.aliases", p.Field, p.Alias)
+		}
+		if a.Kind != "OBJECT" || !a.Writable {
+			return fmt.Errorf("stores.placements: %s is on alias %s, which is not an object alias this tier writes", p.Field, p.Alias)
+		}
+		// The placement's objects are written under its bucket path; one
+		// outside the alias would boot and then refuse every put_field.
+		bp, err := storage.ObjectPath(p.BucketPath)
+		if err != nil {
+			return fmt.Errorf("stores.placements: %s has bucket_path %q: %w", p.Field, p.BucketPath, err)
+		}
+		ap, err := storage.ObjectPath(a.Path)
+		if err != nil {
+			return fmt.Errorf("stores.aliases: %s: %w", a.Key, err)
+		}
+		if bp != ap && !strings.HasPrefix(bp, ap+"/") {
+			return fmt.Errorf("stores.placements: %s has bucket_path %q, which is not under its alias %s's path %s", p.Field, bp, p.Alias, ap)
+		}
+	}
+	return nil
+}
+
+// MaxPutBytesEnv caps the body of a W17Stores Put by name (a positive
+// byte count); unset, storagegrpc.DefaultMaxPutBytes. A field Put is capped
+// by its placement's max_size_bytes.
+const MaxPutBytesEnv = "W17_STORES_MAX_PUT_BYTES"
+
+// maxPutBytes reads MaxPutBytesEnv through lookup: 0 when unset or blank.
+func maxPutBytes(lookup func(string) (string, bool)) (uint64, error) {
+	if lookup == nil {
+		lookup = os.LookupEnv
+	}
+	v, _ := lookup(MaxPutBytesEnv)
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return 0, nil
+	}
+	n, err := strconv.ParseUint(v, 10, 64)
+	if err != nil || n == 0 {
+		return 0, fmt.Errorf("%s must be a positive number of bytes, not %q", MaxPutBytesEnv, v)
+	}
+	return n, nil
+}
+
+// reservedName reports a store name or alias key the platform reserves
+// (`w17*`, any case): its system stores and feature aliases. A companion
+// never opens one — the manifest has no way to name a feature, and this
+// keeps a system namespace (the DPoP replay keys) out of a KV handle.
+func reservedName(s string) bool {
+	return len(s) >= 3 && strings.EqualFold(s[:3], "w17")
+}
+
+// isDev is W17_ENV=dev, read through lookup like every other variable of
+// the section (os.LookupEnv when nil).
+func isDev(lookup func(string) (string, bool)) bool {
+	if lookup == nil {
+		lookup = os.LookupEnv
+	}
+	v, _ := lookup("W17_ENV")
+	return strings.TrimSpace(v) == "dev"
+}
+
+// registry is the section as a storage configuration for the business
+// tier.
+func (s *StoreSection) registry(lookup func(string) (string, bool)) storage.Config {
+	cfg := storage.Config{
+		Tier:          "business",
+		ProjectStores: slices.Clone(s.ProjectStores),
+		Dev:           isDev(lookup),
+		LookupEnv:     lookup,
+	}
+	for _, st := range s.Stores {
+		spec := storage.StoreSpec{Name: st.Name, Kind: storage.KindObject, Legacy: slices.Clone(st.LegacyEnv)}
+		if st.Kind == "KV" {
+			spec.Kind = storage.KindKV
+		}
+		if st.Eviction == "ALLOWED" {
+			spec.Eviction = storage.EvictionAllowed
+		}
+		cfg.Stores = append(cfg.Stores, spec)
+	}
+	for _, a := range s.Aliases {
+		access := storage.AccessRead
+		if a.Writable {
+			access = storage.AccessWrite
+		}
+		cfg.Aliases = append(cfg.Aliases, storage.AliasSpec{
+			Key: a.Key, Store: a.Store, Path: a.Path, Access: access,
+			DefaultTTL: time.Duration(a.DefaultTTLMs) * time.Millisecond,
+		})
+	}
+	return cfg
 }
 
 // RegisterCheck serves cfg's egress clients and their check
@@ -517,7 +764,28 @@ func Register(ctx context.Context, reg grpc.ServiceRegistrar, cfg *Config, looku
 		}
 		filespb.RegisterW17FilesServer(reg, kvfsgrpc.NewServer(conns, placements))
 	}
-	// Neither an egress caller nor a kvfs driver holds anything that needs
-	// closing; the closer is the seam for one that will.
-	return func(context.Context) error { return nil }, nil
+	closer = func(context.Context) error { return nil }
+	if s := c.Stores; s != nil {
+		maxPut, err := maxPutBytes(lookup)
+		if err != nil {
+			return nil, fmt.Errorf("companion: %w", err)
+		}
+		stores, err := storage.Open(ctx, s.registry(lookup))
+		if err != nil {
+			return nil, fmt.Errorf("companion: %w", err)
+		}
+		placements := make(map[string]storagegrpc.Placement, len(s.Placements))
+		for _, p := range s.Placements {
+			placements[p.Field] = storagegrpc.Placement{Alias: p.Alias, Placement: kvfs.Placement{
+				BucketPath:      p.BucketPath,
+				ExpectedObjects: p.ExpectedObjects,
+				MaxPerBucket:    p.MaxPerBucket,
+				MaxSizeBytes:    p.MaxSizeBytes,
+			}}
+		}
+		storespb.RegisterW17StoresServer(reg, storagegrpc.NewServer(stores, placements, storagegrpc.WithMaxPutBytes(maxPut)))
+		// The registry's Redis clients are what needs closing.
+		closer = func(context.Context) error { return stores.Close() }
+	}
+	return closer, nil
 }

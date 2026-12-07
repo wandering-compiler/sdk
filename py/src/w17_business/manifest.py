@@ -10,8 +10,9 @@ spec ``bundles/business-manifest`` is the contract; this module is its reader:
   served by the business companion); a format-1 manifest carrying one is
   refused. From codegen 0.3 on the format stays 2;
 - ``requires`` lists the features the manifest needs (``"companion"`` when it
-  has a companion section); a feature this SDK does not have is refused, so a
-  newer manifest never boots half-understood;
+  has a companion section, ``"stores"`` when it has a ``companion.stores``
+  section — the two go together); a feature this SDK does not have is
+  refused, so a newer manifest never boots half-understood;
 - ``env_legacy`` lists the env variables the 0.3 contract renamed, each with
   its 0.2 names: ``apply_env_legacy`` fills the new name from an old one at
   boot (saying once to rename it), before anything reads the environment;
@@ -41,6 +42,7 @@ __all__ = [
     "SUPPORTED_FORMAT",
     "SUPPORTED_FORMATS",
     "FILES_SERVICE",
+    "STORES_SERVICE",
     "ManifestError",
     "Register",
     "MethodSpec",
@@ -57,6 +59,10 @@ __all__ = [
     "FileConnection",
     "FilePlacement",
     "FileStorage",
+    "StoreEntry",
+    "StoreAlias",
+    "StorePlacement",
+    "StoreSection",
     "Companion",
     "SystemEvents",
     "EnvLegacy",
@@ -71,10 +77,13 @@ SUPPORTED_FORMATS = (1, 2)
 SUPPORTED_FORMAT = SUPPORTED_FORMATS[-1]  # the highest format this SDK reads
 
 # The features a manifest's ``requires`` may name: the ones this SDK has.
-KNOWN_FEATURES = frozenset(("companion",))
+KNOWN_FEATURES = frozenset(("companion", "stores"))
 
 # The only file service a manifest may name (bizcompanion.FilesService).
 FILES_SERVICE = "w17.common.files.W17Files"
+
+# The only store service a manifest may name (the companion's StoresService).
+STORES_SERVICE = "w17.common.stores.W17Stores"
 
 
 class ManifestError(Exception):
@@ -245,14 +254,62 @@ class FileStorage:
 
 
 @dataclass(frozen=True)
+class StoreEntry:
+    """One store the business tier's aliases are on."""
+
+    name: str
+    kind: str  # OBJECT | KV
+    eviction: str = ""  # "" | NONE | ALLOWED (ALLOWED on a KV store only)
+    legacy_env: tuple[str, ...] = ()  # read by the companion, not here
+
+
+@dataclass(frozen=True)
+class StoreAlias:
+    """One store alias the business tier may open: ``key`` is what a call
+    names, ``path`` where on ``store`` the alias lives."""
+
+    key: str
+    store: str
+    path: str
+    kind: str  # OBJECT | KV, the store's kind
+    writable: bool = False  # the business tier writes the alias
+    default_ttl_ms: int = 0  # a KV alias's default expiry, 0 = none
+
+
+@dataclass(frozen=True)
+class StorePlacement:
+    """One business-written table field on an object alias."""
+
+    field: str  # full proto name, "app.billing.Invoice.pdf"
+    alias: str
+    bucket_path: str = ""
+    expected_objects: int = 0
+    max_per_bucket: int = 0
+    max_size_bytes: int = 0  # 0 = no cap
+
+
+@dataclass(frozen=True)
+class StoreSection:
+    """The ``companion.stores`` section (0.3): the tier's store aliases."""
+
+    service: str
+    project_stores: tuple[str, ...] = ()
+    stores: tuple[StoreEntry, ...] = ()
+    aliases: tuple[StoreAlias, ...] = ()
+    placements: tuple[StorePlacement, ...] = ()
+
+
+@dataclass(frozen=True)
 class Companion:
     """The business companion: the Go process that serves this tier the
-    project's egress clients and the domain's file stores over gRPC."""
+    project's egress clients, the domain's file stores and its store
+    aliases over gRPC."""
 
     address_env: str
     default_address: str
     egress: tuple[EgressClient, ...] = ()
     files: FileStorage | None = None
+    stores: StoreSection | None = None
 
 
 @dataclass(frozen=True)
@@ -391,12 +448,17 @@ _U64 = (1 << 64) - 1
 # ASCII letter.
 _FOLD = {**{c: c + 32 for c in range(ord("A"), ord("Z") + 1)}, 0x017F: ord("s"), 0x212A: ord("k")}
 
-_COMPANION_KEYS = frozenset(("address_env", "default_address", "egress", "files"))
+_COMPANION_KEYS = frozenset(("address_env", "default_address", "egress", "files", "stores"))
 _EGRESS_KEYS = frozenset(("client", "service", "dsn_env"))
 _FILES_KEYS = frozenset(("service", "connections", "placements"))
 _CONNECTION_KEYS = frozenset(("name", "root_env", "default_root", "writable"))
 _PLACEMENT_KEYS = frozenset((
     "field", "name", "connection", "bucket_path", "expected_objects", "max_per_bucket", "max_size_bytes"))
+_STORES_KEYS = frozenset(("service", "project_stores", "stores", "aliases", "placements"))
+_STORE_KEYS = frozenset(("name", "kind", "eviction", "legacy_env"))
+_ALIAS_KEYS = frozenset(("key", "store", "path", "kind", "writable", "default_ttl_ms"))
+_STORE_PLACEMENT_KEYS = frozenset((
+    "field", "alias", "bucket_path", "expected_objects", "max_per_bucket", "max_size_bytes"))
 
 
 class _MinusZero(int):
@@ -491,6 +553,170 @@ def _objects(d: dict, key: str, where: str) -> list[dict]:
     return out
 
 
+def _strings(d: dict, key: str, where: str) -> tuple[str, ...]:
+    """A JSON list of strings; absent (or null) is empty, a null element is ""."""
+    v = d.get(key)
+    if v is None:
+        return ()
+    if not isinstance(v, list):
+        raise ManifestError(f"manifest: {where}{key} must be a list or null, not {_show(v)}")
+    out = []
+    for x in v:
+        if x is None:
+            x = ""
+        elif not isinstance(x, str):
+            raise ManifestError(f"manifest: {where}{key}[] must be a string, not {_show(x)}")
+        out.append(x)
+    return tuple(out)
+
+
+def _stores(c: dict) -> StoreSection | None:
+    """``companion.stores``: read as the Go companion decodes it, then
+    refused as its ``StoreSection.check`` refuses."""
+    s = _obj(c, "stores", "companion.")
+    if s is None:
+        return None
+    w = "companion.stores."
+    _keys(s, _STORES_KEYS, "companion.stores")
+    service = _str(s, "service", w)
+    project_stores = _strings(s, "project_stores", w)
+    entries = []
+    for x in _objects(s, "stores", w):
+        _keys(x, _STORE_KEYS, "companion.stores.stores[]")
+        ww = w + "stores[]."
+        entries.append(StoreEntry(name=_str(x, "name", ww), kind=_str(x, "kind", ww),
+                                  eviction=_str(x, "eviction", ww), legacy_env=_strings(x, "legacy_env", ww)))
+    aliases = []
+    for x in _objects(s, "aliases", w):
+        _keys(x, _ALIAS_KEYS, "companion.stores.aliases[]")
+        ww = w + "aliases[]."
+        aliases.append(StoreAlias(key=_str(x, "key", ww), store=_str(x, "store", ww), path=_str(x, "path", ww),
+                                  kind=_str(x, "kind", ww), writable=_bool(x, "writable", ww),
+                                  default_ttl_ms=_uint(x, "default_ttl_ms", ww, _U64)))
+    placements = []
+    for x in _objects(s, "placements", w):
+        _keys(x, _STORE_PLACEMENT_KEYS, "companion.stores.placements[]")
+        ww = w + "placements[]."
+        placements.append(StorePlacement(
+            field=_str(x, "field", ww),
+            alias=_str(x, "alias", ww),
+            bucket_path=_str(x, "bucket_path", ww),
+            expected_objects=_uint(x, "expected_objects", ww, _U64),
+            max_per_bucket=_uint(x, "max_per_bucket", ww, _U32),
+            max_size_bytes=_uint(x, "max_size_bytes", ww, _U64),
+        ))
+    sec = StoreSection(service=service, project_stores=project_stores, stores=tuple(entries),
+                       aliases=tuple(aliases), placements=tuple(placements))
+    _check_stores(sec)
+    return sec
+
+
+def _reserved(name: str) -> bool:
+    """A store name or alias key the platform keeps: prefix ``w17``, any case."""
+    return name[:3].lower() == "w17"
+
+
+# What Go's strings.TrimSpace trims (unicode.IsSpace); str.strip() would also
+# take 0x1C-0x1F, which Go keeps and then refuses as control bytes.
+_GO_SPACE = "\t\n\v\f\r \x85\xa0 " + "".join(map(chr, range(0x2000, 0x200B))) + "    　"
+
+
+def segment_fault(seg: str) -> str | None:
+    """What the companion refuses in one segment of an object key (Go's
+    ``storage.checkSegment`` past the empty and dot cases): NUL, a backslash,
+    another byte below 0x20, or DEL (0x7F). None when it has none."""
+    for c in seg:
+        if c == "\x00":
+            return "a NUL byte"
+        if c == "\\":
+            return "a backslash"
+        if ord(c) < 0x20 or ord(c) == 0x7F:
+            return f"the control byte {ord(c):#04x}"
+    return None
+
+
+def object_path(p: str) -> str:
+    """An object path normalised as Go's ``storage.ObjectPath``: surrounding
+    whitespace, then a leading or trailing ``/`` ignored; at least one
+    segment, none empty, ``.`` or ``..``, none with a ``segment_fault``.
+    A ValueError names what is wrong."""
+    p = p.strip(_GO_SPACE).strip("/")
+    if p == "":
+        raise ValueError("an object path needs at least one segment: nothing writes a store's root")
+    for seg in p.split("/"):
+        fault = "an empty segment" if seg == "" else f'a "{seg}" segment' if seg in (".", "..") else segment_fault(seg)
+        if fault is not None:
+            raise ValueError(f"object path {json.dumps(p)}: {fault}")
+    return p
+
+
+def _check_stores(s: StoreSection) -> None:
+    """What the Go companion's ``StoreSection.check`` refuses, in its order."""
+    def refuse(msg: str) -> ManifestError:
+        return ManifestError(f"manifest: companion.{msg}")
+
+    if s.service != STORES_SERVICE:
+        raise refuse(f"stores.service is {s.service!r}; the companion serves {STORES_SERVICE}")
+    kinds: dict[str, str] = {}
+    for st in s.stores:
+        if not st.name:
+            raise refuse("stores.stores[]: name is required")
+        if _reserved(st.name):
+            raise refuse(f"stores.stores: {st.name} is a reserved name: names starting with w17 are the platform's")
+        if st.name in kinds:
+            raise refuse(f"stores.stores: {st.name} is listed twice")
+        if st.kind not in ("OBJECT", "KV"):
+            raise refuse(f"stores.stores: {st.name} has kind {json.dumps(st.kind)}; want OBJECT or KV")
+        if st.eviction == "ALLOWED":
+            if st.kind != "KV":
+                raise refuse(f"stores.stores: {st.name}: eviction is a KV store's setting")
+        elif st.eviction not in ("", "NONE"):
+            raise refuse(f"stores.stores: {st.name} has eviction {json.dumps(st.eviction)}; want NONE or ALLOWED")
+        if "" in st.legacy_env:
+            raise refuse(f"stores.stores: {st.name}: legacy_env must be a list of variable names")
+        kinds[st.name] = st.kind
+    aliases: dict[str, StoreAlias] = {}
+    for a in s.aliases:
+        if not a.key or not a.store or not a.path:
+            raise refuse("stores.aliases[]: key, store and path are required")
+        if _reserved(a.key):
+            raise refuse(f"stores.aliases: {a.key} is a reserved key: keys starting with w17 are the platform's")
+        if a.key in aliases:
+            raise refuse(f"stores.aliases: {a.key} is listed twice")
+        kind = kinds.get(a.store)
+        if kind is None:
+            raise refuse(f"stores.aliases: {a.key} is on store {a.store}, which is not in stores.stores")
+        if a.kind != kind:
+            raise refuse(f"stores.aliases: {a.key} has kind {json.dumps(a.kind)}; its store {a.store} is {kind}")
+        if a.default_ttl_ms != 0 and kind != "KV":
+            raise refuse(f"stores.aliases: {a.key}: default_ttl_ms is a KV alias's setting")
+        aliases[a.key] = a
+    fields: set[str] = set()
+    for p in s.placements:
+        if not p.field or not p.alias:
+            raise refuse("stores.placements[]: field and alias are required")
+        if p.field in fields:
+            raise refuse(f"stores.placements: {p.field} is listed twice")
+        fields.add(p.field)
+        target = aliases.get(p.alias)
+        if target is None:
+            raise refuse(f"stores.placements: {p.field} is on alias {p.alias}, which is not in stores.aliases")
+        if target.kind != "OBJECT" or not target.writable:
+            raise refuse(f"stores.placements: {p.field} is on alias {p.alias}, "
+                         "which is not an object alias this tier writes")
+        try:
+            bucket = object_path(p.bucket_path)
+        except ValueError as e:
+            raise refuse(f"stores.placements: {p.field} has bucket_path {json.dumps(p.bucket_path)}: {e}") from None
+        try:
+            alias_path = object_path(target.path)
+        except ValueError as e:
+            raise refuse(f"stores.aliases: {target.key}: {e}") from None
+        if bucket != alias_path and not bucket.startswith(alias_path + "/"):
+            raise refuse(f"stores.placements: {p.field} has bucket_path {json.dumps(bucket)}, "
+                         f"which is not under its alias {p.alias}'s path {alias_path}")
+
+
 # Then what bizcompanion.Companion.check refuses: the required fields, a name
 # listed twice, a placement on an unknown connection, a file service other
 # than FILES_SERVICE.
@@ -511,6 +737,7 @@ def _companion(d: dict) -> Companion | None:
         ))
     _unique((e.client for e in egress), "companion.egress: client")
     _unique((e.service for e in egress), "companion.egress: service")
+    stores = _stores(c)
     f = _obj(c, "files", "companion.")
     files = None
     if f is not None:
@@ -555,6 +782,7 @@ def _companion(d: dict) -> Companion | None:
         default_address=default_address,
         egress=tuple(egress),
         files=files,
+        stores=stores,
     )
 
 
@@ -803,6 +1031,13 @@ def from_dict(d: dict, base_dir: str = ".") -> Manifest:
         raise ManifestError(f"manifest: format {fmt} has no companion section; a manifest with one is format 2")
     if "companion" in requires and companion is None:
         raise ManifestError('manifest: requires "companion" but has no companion section')
+    # The section and the feature go together: a section an SDK without the
+    # feature would ignore is refused there, so it is announced here.
+    has_stores = companion is not None and companion.stores is not None
+    if has_stores and "stores" not in requires:
+        raise ManifestError('manifest: a companion.stores section needs "stores" in requires')
+    if "stores" in requires and not has_stores:
+        raise ManifestError('manifest: requires "stores" but has no companion.stores section')
     hooks = tuple(
         PluginHook(
             plugin=h.get("plugin", ""),

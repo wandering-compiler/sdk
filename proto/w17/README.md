@@ -27,6 +27,7 @@ outside the compiler can resolve them** — which is what a plugin author needs.
 | `event.proto`, `event_subscribers.proto` | the event surface |
 | `request_events.proto` | the request event stream: per-surface purposes, per-method settings, the record's fixed part |
 | `module.proto`, `domain.proto` | connection, dialect, domain |
+| `project.proto` | the project file's stores and system aliases (`(w17.project)`), and the `StoreAlias` a domain declares |
 | `acl.proto` | permissions, roles, scope |
 | `audience.proto` | audience surfaces: who a surface serves, its default data range, the memberships it admits |
 | `packages.proto` | what an organization can be given: a domain's packages of methods and audiences |
@@ -39,7 +40,7 @@ outside the compiler can resolve them** — which is what a plugin author needs.
 | `paging.proto`, `rpc.proto`, `mcp.proto`, `cli.proto`, `client.proto`, `error.proto`, `lock.proto` | the remaining surfaces |
 | `pg/`, `mysql/`, `sqlite/` | the per-dialect escape hatches — a native column type, a dialect-only module or project setting |
 
-**32 files.** The five under `pg/`, `mysql/` and `sqlite/` are easy to miss and
+**33 files.** The five under `pg/`, `mysql/` and `sqlite/` are easy to miss and
 are part of the contract: `(w17.pg.column)` and its siblings are what a project
 writes when it needs a type the portable vocabulary does not name. `grant/`,
 `egresscheck/`, `queuedwrite/` and `sysevents/` hold service and wire contracts, not vocabulary: each its own Go
@@ -142,6 +143,7 @@ when this table and the vocabulary disagree):
 | 51026 | `FieldOptions` | `(w17.contrib.plugin_feature_field)` | `w17/contrib.proto` |
 | 51028 | `MethodOptions` | `(w17.contrib.plugin_internal_rpc)` | `w17/contrib.proto` |
 | 51029 | `ServiceOptions` | `(w17.contrib.plugin_feature_service)` | `w17/contrib.proto` |
+| 51030 | `FileOptions` | `(w17.project)` | `w17/project.proto` |
 | 51100 | `FileOptions` | `(w17.pg.module)` | `w17/pg/module.proto` |
 | 51200 | `FileOptions` | `(w17.pg.project)` | `w17/pg/project.proto` |
 

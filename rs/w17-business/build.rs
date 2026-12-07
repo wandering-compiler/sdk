@@ -1,7 +1,7 @@
 // Compiles the w17 vocabulary the SDK speaks itself (and maps an author's
 // crate onto): every package under `w17` — ErrorDetail, Paging,
 // InvalidateEvent, the options, the transaction coordinator, the companion's
-// W17Files — from the committed `src/sdk_descriptors.binpb`
+// W17Files and W17Stores — from the committed `src/sdk_descriptors.binpb`
 // (`make rs-descriptors`). No protoc: the descriptor set is the input.
 
 use std::{env, fs, io, path::PathBuf};

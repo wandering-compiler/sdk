@@ -200,8 +200,8 @@ class FileStore:
         await self._conn.unary(ctx, self._delete, self._delete.request(connection=self.name, handle=handle))
 
 
-async def _chunks(body: Body) -> AsyncIterator[bytes]:
-    """body re-chunked to CHUNK_SIZE."""
+async def _chunks(body: Body, what: str = "files") -> AsyncIterator[bytes]:
+    """body re-chunked to CHUNK_SIZE; ``what`` prefixes a type refusal."""
     if isinstance(body, (bytes, bytearray, memoryview)):
         mv = memoryview(body).cast("B")
         for i in range(0, len(mv), CHUNK_SIZE):
@@ -210,23 +210,23 @@ async def _chunks(body: Body) -> AsyncIterator[bytes]:
     buf = bytearray()
     if hasattr(body, "__aiter__"):
         async for part in body:  # type: ignore[union-attr]
-            buf += _bytes(part)
+            buf += _bytes(part, what)
             while len(buf) >= CHUNK_SIZE:
                 yield bytes(buf[:CHUNK_SIZE])
                 del buf[:CHUNK_SIZE]
     elif isinstance(body, Iterable) and not isinstance(body, str):
         for part in body:
-            buf += _bytes(part)
+            buf += _bytes(part, what)
             while len(buf) >= CHUNK_SIZE:
                 yield bytes(buf[:CHUNK_SIZE])
                 del buf[:CHUNK_SIZE]
     else:
-        raise TypeError(f"files: a body is bytes or an (async) iterable of bytes, not {type(body).__name__}")
+        raise TypeError(f"{what}: a body is bytes or an (async) iterable of bytes, not {type(body).__name__}")
     if buf:
         yield bytes(buf)
 
 
-def _bytes(part: Any) -> bytes | bytearray | memoryview:
+def _bytes(part: Any, what: str = "files") -> bytes | bytearray | memoryview:
     if isinstance(part, (bytes, bytearray, memoryview)):
         return part
-    raise TypeError(f"files: a body yields bytes, not {type(part).__name__}")
+    raise TypeError(f"{what}: a body yields bytes, not {type(part).__name__}")

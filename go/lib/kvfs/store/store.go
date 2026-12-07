@@ -19,6 +19,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/wandering-compiler/sdk/go/lib/dsnredact"
 	"github.com/wandering-compiler/sdk/go/lib/kvfs"
 	kvazblob "github.com/wandering-compiler/sdk/go/lib/kvfs/azblob"
 	localfs "github.com/wandering-compiler/sdk/go/lib/kvfs/local_fs"
@@ -60,7 +61,7 @@ func Open(ctx context.Context, raw string, ensure bool) (kvfs.Driver, error) {
 	case strings.HasPrefix(raw, "file://"):
 		u, err := url.Parse(raw)
 		if err != nil || u.Host != "" || u.Path == "" {
-			return nil, fmt.Errorf("kvfs store: %q is not a file URL — write file:///<absolute path> (three slashes)", raw)
+			return nil, fmt.Errorf("kvfs store: %q is not a file URL — write file:///<absolute path> (three slashes)", dsnredact.String(raw))
 		}
 		return openDir(u.Path, ensure)
 	case strings.HasPrefix(raw, "/"):

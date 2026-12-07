@@ -78,7 +78,22 @@ type Domain struct {
 	// key → permission ids, so the identity never stores another domain's
 	// permission ids, and a product deploy alone changes what its roles mean.
 	// Unset = the domain is its own identity (or has none).
-	Identity      *DomainIdentity `protobuf:"bytes,3,opt,name=identity,proto3" json:"identity,omitempty"`
+	Identity *DomainIdentity `protobuf:"bytes,3,opt,name=identity,proto3" json:"identity,omitempty"`
+	// This domain's store namespaces (0.3): each a key, a store from
+	// `(w17.project).stores`, a path on it and one writer (see StoreAlias).
+	// The domain owns them: only its own fields and business code may name
+	// them, and another domain naming one is refused — a domain reaches
+	// another's data through that domain's gateway. A `WRITER_SYSTEM` alias
+	// here serves this domain's surfaces in place of the project file's.
+	//
+	//   store_aliases: [
+	//     { key: "avatars",  store: "media", path: "avatars" },
+	//     { key: "invoices", store: "media", path: "billing/invoices",
+	//       writer: WRITER_BUSINESS },
+	//     { key: "rates", store: "cache", path: "billing:rates",
+	//       writer: WRITER_BUSINESS, kv: { default_ttl: "15m" } }
+	//   ]
+	StoreAliases  []*StoreAlias `protobuf:"bytes,4,rep,name=store_aliases,json=storeAliases,proto3" json:"store_aliases,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -130,6 +145,13 @@ func (x *Domain) GetRegister() []*SharedRegistration {
 func (x *Domain) GetIdentity() *DomainIdentity {
 	if x != nil {
 		return x.Identity
+	}
+	return nil
+}
+
+func (x *Domain) GetStoreAliases() []*StoreAlias {
+	if x != nil {
+		return x.StoreAliases
 	}
 	return nil
 }
@@ -340,7 +362,16 @@ type PluginActivation struct {
 	// plugin declares `repeated` takes several methods, called in order; any
 	// other takes one. A slot the plugin does not declare is refused, and so
 	// is a hook it requires that the activation leaves unbound.
-	Hooks         []*PluginHook `protobuf:"bytes,8,rep,name=hooks,proto3" json:"hooks,omitempty"`
+	Hooks []*PluginHook `protobuf:"bytes,8,rep,name=hooks,proto3" json:"hooks,omitempty"`
+	// Store alias → this domain's alias (0.3). Every alias declared in
+	// `plugin.yaml.stores` MUST appear as a key here; every value MUST name
+	// an alias of this domain's `store_aliases` whose kind and writer match
+	// the plugin's declaration. Staging substitutes the mapped name before
+	// IR build. A plugin names only its aliases, never a store and a path.
+	//
+	// Written as key/value entries:
+	// `stores: [ { key: "attachments", value: "billing-attachments" } ]`.
+	Stores        map[string]string `protobuf:"bytes,9,rep,name=stores,proto3" json:"stores,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -427,6 +458,13 @@ func (x *PluginActivation) GetPresets() *PresetControls {
 func (x *PluginActivation) GetHooks() []*PluginHook {
 	if x != nil {
 		return x.Hooks
+	}
+	return nil
+}
+
+func (x *PluginActivation) GetStores() map[string]string {
+	if x != nil {
+		return x.Stores
 	}
 	return nil
 }
@@ -732,16 +770,17 @@ var File_w17_domain_proto protoreflect.FileDescriptor
 
 const file_w17_domain_proto_rawDesc = "" +
 	"\n" +
-	"\x10w17/domain.proto\x12\x03w17\x1a google/protobuf/descriptor.proto\"\x9f\x01\n" +
+	"\x10w17/domain.proto\x12\x03w17\x1a google/protobuf/descriptor.proto\x1a\x11w17/project.proto\"\xd5\x01\n" +
 	"\x06Domain\x12/\n" +
 	"\aplugins\x18\x01 \x03(\v2\x15.w17.PluginActivationR\aplugins\x123\n" +
 	"\bregister\x18\x02 \x03(\v2\x17.w17.SharedRegistrationR\bregister\x12/\n" +
-	"\bidentity\x18\x03 \x01(\v2\x13.w17.DomainIdentityR\bidentity\"(\n" +
+	"\bidentity\x18\x03 \x01(\v2\x13.w17.DomainIdentityR\bidentity\x124\n" +
+	"\rstore_aliases\x18\x04 \x03(\v2\x0f.w17.StoreAliasR\fstoreAliases\"(\n" +
 	"\x0eDomainIdentity\x12\x16\n" +
 	"\x06domain\x18\x01 \x01(\tR\x06domain\"<\n" +
 	"\x12SharedRegistration\x12\x16\n" +
 	"\x06module\x18\x01 \x01(\tR\x06module\x12\x0e\n" +
-	"\x02as\x18\x02 \x01(\tR\x02as\"\x98\x04\n" +
+	"\x02as\x18\x02 \x01(\tR\x02as\"\x8e\x05\n" +
 	"\x10PluginActivation\x12\x1f\n" +
 	"\vsource_name\x18\x01 \x01(\tR\n" +
 	"sourceName\x12#\n" +
@@ -752,11 +791,15 @@ const file_w17_domain_proto_rawDesc = "" +
 	"auth_input\x18\x05 \x01(\v2\x0e.w17.AuthInputR\tauthInput\x121\n" +
 	"\bfeatures\x18\x06 \x01(\v2\x15.w17.PluginFeatureSetR\bfeatures\x12-\n" +
 	"\apresets\x18\a \x01(\v2\x13.w17.PresetControlsR\apresets\x12%\n" +
-	"\x05hooks\x18\b \x03(\v2\x0f.w17.PluginHookR\x05hooks\x1a>\n" +
+	"\x05hooks\x18\b \x03(\v2\x0f.w17.PluginHookR\x05hooks\x129\n" +
+	"\x06stores\x18\t \x03(\v2!.w17.PluginActivation.StoresEntryR\x06stores\x1a>\n" +
 	"\x10ConnectionsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a;\n" +
 	"\rChannelsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a9\n" +
+	"\vStoresEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\":\n" +
 	"\n" +
@@ -789,7 +832,7 @@ func file_w17_domain_proto_rawDescGZIP() []byte {
 	return file_w17_domain_proto_rawDescData
 }
 
-var file_w17_domain_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
+var file_w17_domain_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
 var file_w17_domain_proto_goTypes = []any{
 	(*Domain)(nil),                   // 0: w17.Domain
 	(*DomainIdentity)(nil),           // 1: w17.DomainIdentity
@@ -802,26 +845,30 @@ var file_w17_domain_proto_goTypes = []any{
 	(*AuthInput)(nil),                // 8: w17.AuthInput
 	nil,                              // 9: w17.PluginActivation.ConnectionsEntry
 	nil,                              // 10: w17.PluginActivation.ChannelsEntry
-	(*descriptorpb.FileOptions)(nil), // 11: google.protobuf.FileOptions
+	nil,                              // 11: w17.PluginActivation.StoresEntry
+	(*StoreAlias)(nil),               // 12: w17.StoreAlias
+	(*descriptorpb.FileOptions)(nil), // 13: google.protobuf.FileOptions
 }
 var file_w17_domain_proto_depIdxs = []int32{
 	3,  // 0: w17.Domain.plugins:type_name -> w17.PluginActivation
 	2,  // 1: w17.Domain.register:type_name -> w17.SharedRegistration
 	1,  // 2: w17.Domain.identity:type_name -> w17.DomainIdentity
-	9,  // 3: w17.PluginActivation.connections:type_name -> w17.PluginActivation.ConnectionsEntry
-	10, // 4: w17.PluginActivation.channels:type_name -> w17.PluginActivation.ChannelsEntry
-	8,  // 5: w17.PluginActivation.auth_input:type_name -> w17.AuthInput
-	7,  // 6: w17.PluginActivation.features:type_name -> w17.PluginFeatureSet
-	5,  // 7: w17.PluginActivation.presets:type_name -> w17.PresetControls
-	4,  // 8: w17.PluginActivation.hooks:type_name -> w17.PluginHook
-	6,  // 9: w17.PresetControls.admin:type_name -> w17.PresetSurface
-	11, // 10: w17.domain:extendee -> google.protobuf.FileOptions
-	0,  // 11: w17.domain:type_name -> w17.Domain
-	12, // [12:12] is the sub-list for method output_type
-	12, // [12:12] is the sub-list for method input_type
-	11, // [11:12] is the sub-list for extension type_name
-	10, // [10:11] is the sub-list for extension extendee
-	0,  // [0:10] is the sub-list for field type_name
+	12, // 3: w17.Domain.store_aliases:type_name -> w17.StoreAlias
+	9,  // 4: w17.PluginActivation.connections:type_name -> w17.PluginActivation.ConnectionsEntry
+	10, // 5: w17.PluginActivation.channels:type_name -> w17.PluginActivation.ChannelsEntry
+	8,  // 6: w17.PluginActivation.auth_input:type_name -> w17.AuthInput
+	7,  // 7: w17.PluginActivation.features:type_name -> w17.PluginFeatureSet
+	5,  // 8: w17.PluginActivation.presets:type_name -> w17.PresetControls
+	4,  // 9: w17.PluginActivation.hooks:type_name -> w17.PluginHook
+	11, // 10: w17.PluginActivation.stores:type_name -> w17.PluginActivation.StoresEntry
+	6,  // 11: w17.PresetControls.admin:type_name -> w17.PresetSurface
+	13, // 12: w17.domain:extendee -> google.protobuf.FileOptions
+	0,  // 13: w17.domain:type_name -> w17.Domain
+	14, // [14:14] is the sub-list for method output_type
+	14, // [14:14] is the sub-list for method input_type
+	13, // [13:14] is the sub-list for extension type_name
+	12, // [12:13] is the sub-list for extension extendee
+	0,  // [0:12] is the sub-list for field type_name
 }
 
 func init() { file_w17_domain_proto_init() }
@@ -829,6 +876,7 @@ func file_w17_domain_proto_init() {
 	if File_w17_domain_proto != nil {
 		return
 	}
+	file_w17_project_proto_init()
 	file_w17_domain_proto_msgTypes[6].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
@@ -836,7 +884,7 @@ func file_w17_domain_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_w17_domain_proto_rawDesc), len(file_w17_domain_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   11,
+			NumMessages:   12,
 			NumExtensions: 1,
 			NumServices:   0,
 		},

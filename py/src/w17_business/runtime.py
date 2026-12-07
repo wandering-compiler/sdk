@@ -17,7 +17,7 @@ does what Go's generated business ``main`` does:
    ``W17_SYSEVENTS=off`` or without a broker DSN;
 5. the storage clients (one connection, dialled lazily) and, when the
    manifest has a ``companion`` section, the companion's: its egress clients
-   and file stores (a second connection, also lazy);
+   file stores and store aliases (a second connection, also lazy);
 6. import ``register.module`` from ``--project-root`` and call
    ``register_business(cfg, registry, clients)`` (sync or async); every method
    a plugin hook is bound to must then have a handler;
@@ -60,9 +60,10 @@ from .context import Context
 from .descriptors import Pool, default_pool
 from .errors import StatusDetailsCodec
 from .files import FileStore
-from .manifest import Manifest, apply_env_legacy, load
+from .manifest import Manifest, StoreAlias, StoreSection, apply_env_legacy, load
 from .secrets import new_resolver
 from .server import Registry, RegistrationError, served_service
+from .stores import KvAlias, ObjectAlias, unknown_alias
 
 __all__ = ["Clients", "App", "BootError", "SHUTDOWN_TIMEOUT", "DRAIN_TIMEOUT", "serve"]
 
@@ -93,8 +94,10 @@ class Clients:
 
     ``clients.egress("quotes")`` (the client name, or its service's full name)
     is an egress client and ``clients.store("app-exports")`` a connection's
-    ``FileStore``: both are served by the business companion, over a second
-    connection of their own (see ``client.CompanionConn``)."""
+    ``FileStore``; ``clients.object_alias("invoices")`` and
+    ``clients.kv_alias("rates")`` are store aliases (see ``stores``). All are
+    served by the business companion, over a second connection of their own
+    (see ``client.CompanionConn``)."""
 
     def __init__(self, pool: Pool, manifest: Manifest, environ: Mapping[str, str] | None = None) -> None:
         env = os.environ if environ is None else environ
@@ -104,6 +107,9 @@ class Clients:
         self._by_service: dict[str, ServiceClient] = {}
         self._egress: dict[str, ServiceClient] = {}  # by client name
         self._stores: dict[str, FileStore] = {}
+        self._store_aliases: tuple[StoreAlias, ...] = ()
+        self._object_aliases: dict[str, ObjectAlias] = {}
+        self._kv_aliases: dict[str, KvAlias] = {}
         self._tx: TxCoordinator | None = None
         self._tx_outcome: TxOutcomeClient | None = None
         self._storage(pool, manifest, env)
@@ -157,6 +163,7 @@ class Clients:
             except KeyError as err:
                 raise BootError(f"companion: egress client {e.client}: service {e.service!r} is not in the descriptor set") from err
             self._egress[e.client] = ServiceClient(conn.with_peer(e.client), full, pool)
+        self._store_alias_clients(pool, conn, comp.stores)
         files = comp.files
         if files is None:
             return
@@ -166,6 +173,36 @@ class Clients:
             raise BootError(f"companion: files: service {files.service!r} is not in the descriptor set") from err
         for c in files.connections:
             self._stores[c.name] = FileStore(conn.with_peer(c.name), c, files.placements, pool)
+
+    def _store_alias_clients(self, pool: Pool, conn: CompanionConn, stores: StoreSection | None) -> None:
+        if stores is None:
+            return
+        try:
+            pool.service(stores.service)
+        except KeyError as err:
+            raise BootError(f"companion: stores: service {stores.service!r} is not in the descriptor set") from err
+        self._store_aliases = stores.aliases
+        for a in stores.aliases:
+            if a.kind == "OBJECT":
+                self._object_aliases[a.key] = ObjectAlias(conn.with_peer(a.key), a, stores.placements, pool)
+            else:
+                self._kv_aliases[a.key] = KvAlias(conn.with_peer(a.key), a, pool)
+
+    def object_alias(self, key: str) -> ObjectAlias:
+        """The object store alias ``key``; an unknown key or a KV alias is
+        refused, naming the object aliases there are."""
+        a = self._object_aliases.get(key)
+        if a is None:
+            raise unknown_alias(key, "OBJECT", self._store_aliases)
+        return a
+
+    def kv_alias(self, key: str) -> KvAlias:
+        """The KV store alias ``key``; an unknown key or an object alias is
+        refused, naming the KV aliases there are."""
+        a = self._kv_aliases.get(key)
+        if a is None:
+            raise unknown_alias(key, "KV", self._store_aliases)
+        return a
 
     def egress(self, name: str) -> ServiceClient:
         """The egress client ``name`` (``"quotes"``) or the one serving the

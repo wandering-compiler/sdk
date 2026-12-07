@@ -27,6 +27,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -112,6 +113,42 @@ func NewRedisJTIStore(rdb redis.Scripter, opts ...RedisOption) (*RedisJTIStore, 
 	for _, o := range opts {
 		o(s)
 	}
+	return s, nil
+}
+
+// RedisAlias is a store alias as a system feature receives it: the KV
+// store's client and the alias's key prefix (`<path>:`). lib/storage/system's
+// Store is one.
+type RedisAlias interface {
+	Redis() (redis.UniversalClient, string, error)
+}
+
+// NewRedisJTIStoreOnAlias returns a store on a DPoP replay alias: its keys
+// are the alias's prefix followed by sub (which ends in ':'), so the
+// implicit alias, path `w17:dpop`, with sub `<prefix lower>:<surface>:bound:`
+// keeps exactly the keys a store built with WithRedisPrefix("w17:dpop:" +
+// …) has: a process on either side of the move sees the other's jti
+// entries. A WithRedisPrefix among opts is ignored: the alias decides the
+// prefix.
+func NewRedisJTIStoreOnAlias(a RedisAlias, sub string, opts ...RedisOption) (*RedisJTIStore, error) {
+	if a == nil {
+		return nil, errors.New("dpopstore: NewRedisJTIStoreOnAlias needs an alias")
+	}
+	rdb, prefix, err := a.Redis()
+	if err != nil {
+		return nil, fmt.Errorf("dpopstore: %w", err)
+	}
+	if sub == "" || !strings.HasSuffix(sub, ":") {
+		return nil, fmt.Errorf("dpopstore: the sub-prefix %q must be non-empty and end in ':'", sub)
+	}
+	if strings.ContainsAny(sub, "{}") {
+		return nil, fmt.Errorf("dpopstore: the sub-prefix %q holds a brace: the store's own hash tags decide the slot", sub)
+	}
+	s, err := NewRedisJTIStore(rdb, opts...)
+	if err != nil {
+		return nil, err
+	}
+	s.prefix = prefix + sub
 	return s, nil
 }
 

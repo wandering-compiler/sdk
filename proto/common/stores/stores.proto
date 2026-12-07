@@ -1,0 +1,146 @@
+syntax = "proto3";
+
+package w17.common.stores;
+
+option go_package = "github.com/wandering-compiler/sdk/go/pb/common/stores;storespb";
+
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+
+// W17Stores is a business tier's named stores served over gRPC: the store
+// aliases the tier may open (0.3), as sdk/go/lib/storage hands them to a Go
+// business tier in-process. Every call names an ALIAS, never a store or a
+// path; the server serves only the aliases of the business tier's registry,
+// with the access the tier has (a reader cannot write), and no system
+// feature's alias.
+//
+// Object handles are keys under the STORE root (`<alias path>/<…>`), byte
+// for byte what a Go tier's handle and the gateway's download endpoints use;
+// a handle outside the alias's path is refused. KV keys are the caller's
+// own: the server reads and writes `<alias path>:<key>`.
+//
+// The business companion serves it beside w17.common.files.W17Files (which
+// keeps serving the 0.2 upload connections); go/lib/storage/storagegrpc is
+// the server.
+//
+// Every refusal is a status carrying a google.rpc.ErrorInfo with domain
+// "w17.stores" and one of the reasons NOT_FOUND, TOO_LARGE, UNKNOWN_ALIAS,
+// UNKNOWN_FIELD, READ_ONLY_ALIAS, WRONG_KIND, OUTSIDE_ALIAS, TTL_REQUIRED,
+// BAD_REQUEST, STORE_ERROR. A message never contains a store's location or
+// a credential.
+service W17Stores {
+  // Put stores a new object on an alias this tier writes and returns its
+  // handle. The first message is the header, then the chunks, then the end
+  // marker (the W17Files protocol).
+  rpc Put(stream PutRequest) returns (PutResponse);
+  // Open streams a stored object's bytes, in chunks of at most 64 KiB.
+  rpc Open(OpenRequest) returns (stream OpenResponse);
+  // Stat reports a stored object's size and modification time.
+  rpc Stat(StatRequest) returns (StatResponse);
+  // Delete removes a stored object of an alias this tier writes.
+  // Idempotent: a missing object is not an error.
+  rpc Delete(DeleteRequest) returns (DeleteResponse);
+
+  // KvGet reads a key of a KV alias.
+  rpc KvGet(KvGetRequest) returns (KvGetResponse);
+  // KvSet writes a key of a KV alias this tier writes.
+  rpc KvSet(KvSetRequest) returns (KvSetResponse);
+  // KvDelete removes a key of a KV alias this tier writes. Idempotent.
+  rpc KvDelete(KvDeleteRequest) returns (KvDeleteResponse);
+}
+
+// PutRequest is one message of a Put stream: exactly one header, first,
+// then any number of chunks (each at most 1 MiB), then exactly one end,
+// last. Only the end commits the object: a stream that closes without it
+// stores nothing.
+message PutRequest {
+  oneof part {
+    PutHeader header = 1;
+    bytes chunk = 2;
+    PutEnd end = 3;
+  }
+}
+
+message PutHeader {
+  // The alias the object goes on (an object alias this tier writes).
+  string alias = 1;
+  oneof target {
+    // A table field's file, by full proto name ("app.billing.Invoice.pdf"):
+    // laid out by the field's placement (kvfs.Put), which must be on the
+    // alias.
+    string field = 2;
+    // A name of the caller's choosing, relative to the alias's path
+    // ("2026/12/report.pdf"): the object is stored at `<path>/<name>`,
+    // replacing one already there. No empty, `.` or `..` segment.
+    string name = 3;
+  }
+}
+
+// PutEnd ends a Put's body.
+message PutEnd {
+  // The body's length in bytes: the sum of the chunks sent. A mismatch is
+  // BAD_REQUEST, and nothing is stored.
+  int64 size = 1;
+}
+
+message PutResponse {
+  // The stored object's handle: its key under the store root.
+  string handle = 1;
+}
+
+message OpenRequest {
+  string alias = 1;
+  string handle = 2;
+}
+
+message OpenResponse {
+  bytes chunk = 1;
+}
+
+message StatRequest {
+  string alias = 1;
+  string handle = 2;
+}
+
+message StatResponse {
+  int64 size = 1;
+  google.protobuf.Timestamp mod_time = 2;
+}
+
+message DeleteRequest {
+  string alias = 1;
+  string handle = 2;
+}
+
+message DeleteResponse {}
+
+message KvGetRequest {
+  string alias = 1;
+  string key = 2;
+}
+
+message KvGetResponse {
+  // False when the key is not there (or expired); value is then empty.
+  bool found = 1;
+  bytes value = 2;
+}
+
+message KvSetRequest {
+  string alias = 1;
+  string key = 2;
+  bytes value = 3;
+  // The key's expiry. Unset: the alias's `default_ttl`, and TTL_REQUIRED
+  // when the alias has none — unless no_expiry says the key keeps forever.
+  google.protobuf.Duration ttl = 4;
+  // The key never expires. Exclusive with ttl.
+  bool no_expiry = 5;
+}
+
+message KvSetResponse {}
+
+message KvDeleteRequest {
+  string alias = 1;
+  string key = 2;
+}
+
+message KvDeleteResponse {}

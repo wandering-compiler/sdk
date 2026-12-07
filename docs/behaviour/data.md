@@ -8,7 +8,8 @@ the tests listed here run against in-process SQLite or fakes unless stated other
 Packages: `go/lib/dbsession`, `go/lib/dbwait`, `go/service/tx/distx`,
 `go/service/tx/txregistry`, `go/service/tx/txscope`, `go/service/tx/grpcrollback`,
 `go/lib/dqlbind`, `go/lib/paging`, `go/lib/listsort`, `go/lib/materialize`,
-`go/lib/sqlitecollate`, `go/lib/kvfs`, `go/lib/kvhash`, `go/lib/kvposture`,
+`go/lib/sqlitecollate`, `go/lib/kvfs`, `go/lib/storage` (with `go/lib/storage/system` and
+`go/lib/storage/storagegrpc`), `go/lib/kvhash`, `go/lib/kvposture`,
 `go/lib/fieldcrypt`, `go/service/secret`, `go/lib/secretseal`.
 
 ## Features
@@ -33,6 +34,8 @@ Packages: `go/lib/dbsession`, `go/lib/dbwait`, `go/service/tx/distx`,
 | D16 | Column encryption (`CRYPTED_SECRET`) | `go/lib/fieldcrypt/fieldcrypt.go`, `shared.go` — `Init` |
 | D17 | Secret values and sources | `go/service/secret/secret.go` — `Secret`; `source.go` — `Resolver`; `sealed.go` — `Seal`, `OpenSealed`; `go/service/secret/sopsenv`; `go/lib/secretseal` |
 | D18 | Business companion file server | `go/lib/kvfs/kvfsgrpc` — `NewServer`, `Conn`, `Placement` |
+| D19 | Named stores and aliases | `go/lib/storage` — `Open`, `Registry`, `ObjectReader`, `ObjectWriter`, `KVReader`, `KVWriter`; `go/lib/storage/system` — `Open` |
+| D20 | Business companion store server | `go/lib/storage/storagegrpc` — `NewServer`, `Placement`; `go/service/companion` — `StoreSection` |
 
 ## D1. Per-dialect session pins
 
@@ -634,3 +637,110 @@ field it writes files for. Put chunks are at most `MaxChunkBytes` (1 MiB).
   cancellation, as `kvfs.Put` on a stalled reader does in a Go tier.
 - Delete removes the original alone; its stored image variants go when they are next requested
   (E21.11).
+
+## D19. Named stores and aliases
+
+**Code.** `go/lib/storage/storage.go` — `EnvName`, `ObjectPath`, `KVPath`, `Kind`, `Eviction`,
+`Feature`, `Access`, `NoExpiry`, `Err*`; `registry.go` — `Open`, `Config`, `StoreSpec`, `AliasSpec`,
+`Registry` (`Instance`, `ObjectReader`, `ObjectWriter`, `KVReader`, `KVWriter`); `object.go`;
+`kv.go`; `eviction.go`; `go/lib/storage/system/system.go` — `Open`, `Store`;
+`go/lib/dpop/dpopstore/redis.go` — `NewRedisJTIStoreOnAlias`; `go/lib/geoip/gate.go` —
+`FromEnvAlias`, `SharedAlias`.
+
+**Purpose.** A store is a named storage declared once for the project (`(w17.project).stores`): an
+object store (a directory, an S3 bucket, an Azure Blob container) or a KV store (a Redis). An alias
+is a namespace on a store — a path with one writer. Generated wiring builds one `Registry` per tier
+from the aliases that tier uses and injects the tier's handles; system features (DPoP replay, the
+SSR page cache, the GeoIP cache) receive their alias's raw driver client by feature through
+`storage/system`.
+
+**Configuration.**
+
+| Setting | Effect | Invalid / edge |
+|---|---|---|
+| `W17_STORE_<NAME>_DSN` | Where the store is, the same variable in every process: `file:///<dir>` or an absolute path, `s3://…[/<prefix>]`, `azblob://…[/<prefix>]` (an object store, D13's `store.Open`); `redis://`, `rediss://`, `?cluster=true` (a KV store, `lib/redisdsn`). `<NAME>` is the store name upper-cased, every other character `_` | unset → "store `<name>` is not configured: set W17_STORE_<NAME>_DSN"; a scheme of the other kind → refused naming the store, the variable and the scheme |
+| `StoreSpec.Legacy` | The 0.2 variables read when the store's own is unset, in order, with one warning | two set ones that differ → refused |
+| `StoreSpec.DevOptional` + `Config.Dev` | Under `W17_ENV=dev` the store may stay unset; its system alias answers `ErrNotConfigured` | outside dev, as any unset store |
+| `Config.ProjectStores` | Every store name of the project, the implicit `w17-dpop` included: a `W17_STORE_*` variable naming none of them is logged once with the declared names | a list without `w17-dpop` logs a shared env file's `W17_STORE_W17_DPOP_DSN` as a typo in every tier that does not open it |
+| `AliasSpec.DefaultTTL` | A KV alias's `default_ttl` | on an object alias → refused |
+
+**What codegen resolves before it builds a `Config`.** A tier's `Config` carries exactly the aliases
+that tier opens, so the feature resolution happens in codegen, not here: per feature the domain's
+own alias, else the project file's, else (DPoP replay only) the implicit `w17-dpop-replay` on the
+implicit store `w17-dpop` — **one alias per feature per tier**, since two aliases of one feature
+are refused (D19.11). `ProjectStores` (and a companion manifest's `project_stores`) lists every
+store of the project including `w17-dpop`; the companion's `stores[]` and `aliases[]` never do
+(`w17*` is reserved there, D20.5).
+
+**Shares.** The kvfs drivers and `store.Open` (D13); `lib/redisdsn`; D15 judges an entity
+connection's Redis, D19 a store's declared eviction. Warnings are de-duplicated per process, so
+two tiers of one composed process log each once.
+
+**Guarantees.**
+
+| ID | Guarantee | Test |
+|---|---|---|
+| D19.1 | A store's variable MUST be `W17_STORE_` + its name upper-cased with every character other than A–Z and 0–9 turned into `_` + `_DSN`; two stores of one variable MUST be refused. | `TestEnvName`, `TestCheckConfig_Refusals` |
+| D19.2 | A store the tier needs whose variable is unset MUST refuse the boot with "store `<name>` is not configured: set W17_STORE_<NAME>_DSN" (`ErrNotConfigured`); only the store's own variable (and its declared legacy ones) is read, so a misspelt variable never opens another place. A set `W17_STORE_*` variable naming no store of the project MUST be logged once with the declared names; one naming another process's store MUST NOT; no value is ever logged. | `TestOpen_AnUnsetStoreIsNotConfigured`, `TestOpen_AMisspeltVariableIsNotReadAndIsLogged` |
+| D19.3 | A value whose scheme does not fit the declared kind MUST refuse the boot, saying the declared kind and naming the store and the variable the value was read from (a legacy one as `<OLD> (the old name of W17_STORE_<NAME>_DSN)`), never the value. A driver's refusal of the value MUST name the store and that variable too, and MUST NOT repeat a credential the value carries: every driver error is redacted by one rule — `dsnredact` (userinfo, and `name=value` of a secret parameter: `password`, `secret_key`, an Azure `key` or `sas`, a SAS token's `sig`, `client_secret`, `AccountKey`, …), plus the value's own secrets (its userinfo password and the value of each secret query parameter, as written and as decoded) wherever they occur, a `file://` URL included. A secret shorter than 8 bytes MUST be replaced only as a whole token, never inside a word or a number, so a password `e` or `6` leaves the message readable. | `TestOpen_KindMustFitTheScheme`, `TestOpen_RefusalsNameTheVariableThatWasRead`, `TestOpen_DriverRefusalsAreRedacted`, `TestStoreErr_RedactsQueryCredentials`, `TestStoreErr_AShortSecretDoesNotGarbleTheMessage`, `TestOpen_Refuses` (kvfs/store) |
+| D19.4 | A KV store's boot check MUST read `maxmemory` and `maxmemory-policy` (every master of a cluster): with `maxmemory 0` nothing is judged; with `maxmemory > 0` an `EvictionNone` store on a policy other than `noeviction` MUST refuse the boot naming the policy and the variable, and an `EvictionAllowed` store on `noeviction` MUST be logged once. A server that does not answer `CONFIG GET` MUST be logged once with the policy the store needs, and the boot goes on. On a cluster every answer that arrives MUST be judged, however many masters there are: a master that does not answer is logged once by address and does not hide one that did. A boot whose context is done MUST fail with the context's error (no registry), without logging a server as silent or spending that once-per-process warning. | `TestJudgePolicy`, `TestReadPolicy`, `TestEviction_AHiddenConfigIsLogged`, `TestReadMasters_ManyMastersDoNotBlock`, `TestCheckMasters_JudgesEveryAnswer`, `TestOpen_ADoneContextFailsAndKeepsTheWarning`, `TestCheckMasters_ADoneContextIsNotSilence`, `TestLive_RedisEviction`, `TestLive_RedisClusterEviction` |
+| D19.5 | With the store's variable unset, its legacy variables MUST be read in order with one warning naming the old and the new variable; two set ones that differ MUST refuse the boot; the new variable MUST win over them. Values are compared byte for byte: `redis://h:6379` and `redis://h:6379/0` differ, and refuse. | `TestOpen_LegacyVariables` |
+| D19.6 | An object handle MUST be the object's key under the STORE root (`<path>/<…>`, the DSN's bucket prefix below it), so a handle stored before aliases resolves unchanged; every object call MUST refuse a key that is not under the alias's path at a `/` boundary, that has an empty, `.` or `..` segment, a NUL, a backslash or another control byte (below 0x20, 0x7F), or whose part below the path has a segment starting with `.` (`ErrOutsideAlias`) — on the handle, on its `Reader()` (its seekable opens included) and on its writer `Driver()` alike. On a local store the key MUST also RESOLVE under `<root>/<path>`: a symbolic link inside one alias's directory, an alias directory that is itself a link, or a dangling link MUST NOT reach another alias of the store (`ErrOutsideAlias`). Any other resolve failure (a key below a file, `ENOTDIR`; an unreadable directory, `EACCES`) MUST be returned as itself, wrapped, never as `ErrOutsideAlias`. | `TestObject_HandlesAreStoreRootKeys`, `TestObject_KeysOutsideTheAliasAreRefused`, `TestObject_LocalSymlinksDoNotCrossAliases`, `TestObject_ResolveErrorsAreNotEscapes`, `TestLive_S3`, `TestLive_AzureBlob` |
+| D19.7 | A tier that does not write an alias MUST get a reader of a distinct concrete type with no write method; neither it nor the `kvfs.Reader` it hands out can be asserted into a writer, and `ObjectWriter`/`KVWriter` on it MUST be refused. | `TestReadersCannotBecomeWriters`, `TestLive_S3` |
+| D19.8 | Only a store opened for a writer (or a system alias) MUST create a missing directory, bucket or container; a reader MUST be refused a missing root. | `TestObject_OnlyTheWriterEnsuresTheRoot`, `TestLive_S3`, `TestLive_AzureBlob` |
+| D19.9 | A KV handle MUST read and write the caller's key `k` as `<path>:<k>`; `Set` MUST apply the one TTL rule: `ttl > 0` is the TTL, `0` the alias's `default_ttl` and `ErrTTLRequired` without one (nothing written), `NoExpiry` (the smallest `Duration`, so no computed ttl means it by accident) no expiry, any other negative refused. | `TestKV_KeysArePrefixedAndTheTTLRuleHolds`, `TestLive_RedisKVAndDPoP` |
+| D19.10 | A system feature's alias MUST NOT be reachable from the registry's app-facing API (`Instance`, the getters, `Aliases`); `system.Open` MUST resolve it by feature only, give a KV alias's client with the prefix `<path>:` and an object alias's driver confined to its path, and answer `ErrNotConfigured` for a dev-optional store left unset; a nil `*Store` (a typed nil in a feature's alias parameter) MUST answer an error, never panic. | `TestSystemAliasesAreNotAppHandles`, `TestOpenResolvesByFeature`, `TestDevOptionalStoreFallsBack`, `TestOpen_DevOptionalStore`, `TestANilStoreIsAnError` |
+| D19.11 | A configuration codegen must never produce MUST be refused: an alias on an undeclared store, a key twice, a feature twice, DPoP replay on anything but a KV store of eviction NONE, GeoIP on a KV store, `default_ttl` on an object alias, eviction on an object store, a path that breaks the object (`/`-separated, no empty, `.` or `..` segment, no NUL, backslash or other control byte) or KV (`:`-separated `[a-z0-9_-]+`, so never a hash tag) rules. | `TestCheckConfig_Refusals`, `TestObjectPath`, `TestKVPath` |
+| D19.12 | The DPoP replay store on an alias (`NewRedisJTIStoreOnAlias`) MUST key exactly as the 0.2 store with `WithRedisPrefix("w17:dpop:" + sub)` when the alias path is `w17:dpop`, so both see each other's jti entries; a sub-prefix that is empty, does not end in `:` or holds a brace MUST be refused. Its client is the store's, opened with `ContextTimeout`: unlike the 0.2 store's, a request context's deadline cuts a replay-check call. | `TestDPoPOnTheImplicitAliasKeepsTheKeys`, `TestNewRedisJTIStoreOnAliasRefusesABadSubPrefix`, `TestLive_RedisKVAndDPoP` |
+| D19.13 | With a GeoIP alias the last good database MUST be cached at `<path>/<source>.mmdb` (and its identity at `<path>/<source>.id`, `<source>` = `dbip`, `maxmind` or `file`), read back by a new process before any download; `<PREFIX>_GEOIP_CACHE_DIR` is then not used. A save MUST remove the old identity before it writes the database and the new identity, so no failure between the writes leaves a database under another's identity. The first `Shared`/`SharedAlias` call for a prefix decides its cache; a later call asking for the other MUST be logged once. | `TestAliasCacheIsOnTheStoreUnderTheSourcesKey`, `TestFromEnvAliasNamesTheCacheBySource`, `TestFromEnvAliasRefusesAnAliasThatIsNotAnObjectStore`, `TestAliasCacheNeverLabelsADatabaseAsAnother`, `TestSharedLogsACacheChoiceItIgnores` |
+
+**Deliberate limits.**
+- No process-global registry and no lookup by name: a tier holds only what generated wiring gave it.
+- `storage/system` is importable by any Go code; keeping hand-written code from importing it is
+  codegen's gate, not the language's. The guarantee is against reaching another tier's or a system
+  feature's storage by accident, not against hostile code in the same process.
+- Every process of a store reads the same value: a reader with read-only credentials is not
+  supported.
+- Two stores whose values name one bucket or one Redis server, or an S3 prefix changed between
+  deploys, cannot be seen here.
+- An object written with `Put(key, …)` replaces one already at that key; `PutPlaced` (the upload
+  layout) never does.
+- On a local store the resolved-path check and the driver's call are two steps: a link swapped in
+  between by someone with filesystem access is not caught there (the store root's own containment,
+  D13, still holds). The alias boundary is against API callers, not against the filesystem's owner.
+- The eviction check runs once, at boot, against the masters of that moment: a replica promoted by a
+  failover, or a master added later, is checked by the next boot only.
+
+## D20. Business companion store server
+
+**Code.** `go/lib/storage/storagegrpc/storagegrpc.go` — `NewServer`, `Placement`, `Reason*`,
+`Domain`; `go/service/companion/companion.go` — `StoreSection`, `Register`.
+
+**Purpose.** Serves a business tier's store aliases over gRPC (`w17.common.stores.W17Stores`: Put,
+Open, Stat, Delete, KvGet, KvSet, KvDelete), mapped onto the D19 handles of the business tier's
+registry, for a business tier in another language. It is served beside `W17Files` (D18), which
+keeps serving 0.2 upload connections. The companion opens the registry from the manifest's
+`companion.stores` section, reading each store's variable through the secret chain.
+
+**Configuration.** `NewServer(reg, placements, opts...)` with `WithMaxPutBytes(n)`; the manifest's
+`companion.stores` (`service`, `project_stores`, `stores[]` with `kind`, `eviction`, `legacy_env`,
+`aliases[]` with `kind`, `writable`, `default_ttl_ms`, `placements[]` with `bucket_path` under the
+alias's path), which requires `"stores"` in the manifest's `requires`.
+
+| Setting | Effect | Invalid / edge |
+|---|---|---|
+| `W17_STORES_MAX_PUT_BYTES` (companion, read through the secret chain) | Caps the body of a Put by name, every alias; unset or blank, `DefaultMaxPutBytes` (64 MiB). A field Put is capped by its placement's `max_size_bytes` | not a positive byte count (`0`, `-1`, `64MB`) → the companion refuses to start, naming the variable |
+
+**Guarantees.**
+
+| ID | Guarantee | Test |
+|---|---|---|
+| D20.1 | A Put MUST store by the field's placement (`kvfs.Put`, the field on the header's alias) or at `<path>/<name>`, and only after the end marker whose size matches the chunks; a body past the placement's cap (a field) or past the server's max put bytes (a name: `WithMaxPutBytes`, else `DefaultMaxPutBytes`) MUST be `TOO_LARGE` with `limit_bytes`, storing nothing and leaving no staging file. | `TestObjectRoundTrip`, `TestPutStoresOnlyAfterTheEnd`, `TestPutByNameIsCapped`, `TestRegisterCapsPutByName` |
+| D20.2 | The server MUST serve only the registry's app-facing aliases with their access: a write to a reader alias is `READ_ONLY_ALIAS`, a system or unknown alias `UNKNOWN_ALIAS`, the other kind `WRONG_KIND`, a handle or name outside the alias `OUTSIDE_ALIAS`, a field of another alias `UNKNOWN_FIELD`; a handle below a stored object (`ENOTDIR` on a local store) `NOT_FOUND`, an unreadable directory `STORE_ERROR` — neither is `OUTSIDE_ALIAS`; every refusal carries an `ErrorInfo` in domain `w17.stores`. | `TestObjectRefusals`, `TestKV`, `TestResolveErrorsAreNotOutside` |
+| D20.3 | `KvSet` MUST apply D19.9's TTL rule: no `ttl` is the alias's default (`TTL_REQUIRED` without one), `no_expiry` keeps the key, both together and a non-positive `ttl` are `BAD_REQUEST`. | `TestKV` |
+| D20.4 | No status MUST carry a driver's own error text; it goes to the error sink, the caller gets `STORE_ERROR`. | `TestStoreErrorsDoNotLeakTheDriverText` |
+| D20.5 | The companion MUST refuse a `companion.stores` section without `"stores"` in `requires` (and the reverse), a section that breaks its rules (service, kinds, eviction, unknown store or alias, a placement on an alias it does not write or whose `bucket_path` is not its alias's path or beneath it, a store name or alias key starting with `w17` in any case — the platform's), and a store left unconfigured, naming its variable; `W17_ENV` is read through the secret chain like the stores' variables. | `TestLoadStores`, `TestLoadStores_PlacementAtTheAliasPath`, `TestRegisterServesStores`, `TestRegisterRefusesAnUnconfiguredStore`, `TestStoresDevIsReadThroughLookup` |
+
+**Deliberate limits.**
+- No system access level over the wire: a companion tier cannot reach a system feature's store.
+- No idle timeout on a stalled Put, as D18.

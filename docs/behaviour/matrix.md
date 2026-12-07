@@ -2,8 +2,7 @@
 
 Every pair of features whose combination changes behaviour, the behaviour the combination must have, and the test that proves it. Feature IDs refer to the area files ([server.md](server.md), [edges.md](edges.md), [data.md](data.md), [events-identity.md](events-identity.md), [tooling.md](tooling.md)); a feature without an ID is named descriptively. A pair is listed once, under the pair of areas it spans. **no test** means no test covers the combination; a test followed by a note covers only the part the note names.
 
-163 interactions; 9 have no test (all owned by generated code or the deployment), 16 more are covered only in part.
-163 interactions; 9 have no test (all owned by generated code or the deployment), 16 more are covered only in part.
+165 interactions; 9 have no test (all owned by generated code or the deployment), 16 more are covered only in part.
 
 ## Server × Server
 
@@ -129,6 +128,8 @@ Every pair of features whose combination changes behaviour, the behaviour the co
 | REST gateway auth and data scopes | Cursor paging (D9) | Each resumed page re-authorizes from the caller's verified identity; scopes come from metadata, not from request fields in the cursor. A cursor signed with a `CallerKey` does not decode for another caller; generated code must sign with it for the binding to apply. | `TestCallerKey_ACursorDoesNotDecodeForAnotherCaller`, `TestDecodeCursor_ResumeReplacesTheRequest` (binding only; per-page re-authorization: no test) |
 | REST upload and download | Blob store (D13) | The gateway writes via `BuildKey`; readers use the same key form; a published object is never seen partially written. | `kvfs_test.go`, `TestPutFromTempFile_CrossFS_ReaderNeverSeesPartialBody` |
 | Business-written files and downloads | Blob store (D13) | `kvfs.Put` keys a business-written field's file as an upload of that field would be keyed, so a download endpoint serves it unchanged. | `TestPut_PlacesUnderTheFieldsLayoutAndReadsBack` |
+| REST upload and download | Named stores and aliases (D19) | An alias handle speaks store-root keys: a handle the gateway stored through a 0.2 connection (`<bucket_path>/<sub-bucket>/<object>`) is read unchanged through the alias of the same path, the download route's `Reader()` included, and a key of another alias is refused. | `TestObject_HandlesAreStoreRootKeys`, `TestObject_KeysOutsideTheAliasAreRefused` |
+| Shared DPoP replay stores (E38) | Named stores and aliases (D19) | On the implicit alias (path `w17:dpop`) the replay store keys exactly as a 0.2 gateway's `<P>_DPOP_REDIS_DSN` store, and reads that variable while `W17_STORE_W17_DPOP_DSN` is unset: a jti recorded by either colour of a blue/green switch is a replay on the other. | `TestDPoPOnTheImplicitAliasKeepsTheKeys`, `TestLive_RedisKVAndDPoP` |
 | Error mapping and translation | SQL helpers `ExpandIn` (D8) | A list that exceeds the bind limit MUST surface as a client error (`INVALID_ARGUMENT`, detail code `TOO_MANY_VALUES`), not an internal error: the `…Checked` expansions refuse it before the statement is built, and the driver's own limit error maps the same way. | `TestExpandInChecked_RefusesPastTheBindLimit`, `TestWrap_TooManyBindValuesIsTheCallersFault` |
 
 ## Edges × Events and identity

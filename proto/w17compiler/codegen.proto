@@ -2438,6 +2438,14 @@ message CompileIRRequest {
   // `files` set is still uploaded so those imports resolve. Empty = load
   // every non-plugin .proto in `files` (whole-project IR).
   repeated string roots = 9;
+
+  // Lock is the project's lock, proto-marshalled w17.console.lock.Lock —
+  // the same opaque bytes as GenerateProjectRequest.lock. The IR build
+  // reads its contract pin from it, as a full codegen does, so a subset
+  // build applies the same contract's rules (0.3: the store vocabulary,
+  // `(w17.project)` and `upload.alias`). Empty (a client older than this
+  // field) builds under the 0.2 rules, which refuse the 0.3 vocabulary.
+  bytes lock = 10;
 }
 
 // CompileIRResponse wraps the built Schema. Build errors surface via

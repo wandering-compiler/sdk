@@ -11,6 +11,7 @@ import (
 	"errors"
 	"net/url"
 	"regexp"
+	"strings"
 )
 
 // Mask is what a redacted secret is replaced with.
@@ -29,9 +30,31 @@ var (
 	// connect would otherwise land in the log whole.
 	natsToken = regexp.MustCompile(`((?i:nats|tls)://)[^:/@\s]+@`)
 	// `password=secret` in a libpq keyword DSN or a URL query, and the
-	// other parameter names drivers use for a secret.
-	keyword = regexp.MustCompile(`(?i)\b(password|passwd|pwd|pass|sslpassword|secret|secret_key|secret_access_key|access_token|token|auth|authtoken)=('[^']*'|[^&\s]*)`)
+	// other parameter names drivers use for a secret (secretParams).
+	keyword = regexp.MustCompile(`(?i)\b(` + strings.Join(secretParams, "|") + `)=('[^']*'|[^&\s]*)`)
 )
+
+// secretParams are the parameter names whose value is a credential: a
+// libpq keyword, a URL query parameter (an Azure Blob `key` or `sas`, a SAS
+// token's own `sig`, a client secret) or an Azure connection-string field.
+// Longest first, so the regexp prefers `secret_key` to `secret`.
+var secretParams = []string{
+	"secret_access_key", "sharedaccesssignature", "client_secret", "access_token",
+	"sslpassword", "account_key", "accountkey", "access_key", "secret_key",
+	"authtoken", "password", "passwd", "secret", "token", "auth", "pass",
+	"pwd", "sas", "sig", "key",
+}
+
+// SecretParam reports whether a parameter of this name (any case) carries a
+// credential, by the rule String masks `name=value` with.
+func SecretParam(name string) bool {
+	for _, p := range secretParams {
+		if strings.EqualFold(name, p) {
+			return true
+		}
+	}
+	return false
+}
 
 // String returns s with every credential it recognises replaced by [Mask].
 // Strings with no credentials come back unchanged.

@@ -1,0 +1,162 @@
+syntax = "proto3";
+
+// Project-wide stores and the system aliases on them.
+//
+// A STORE is a named storage the project declares once: an object store (a
+// directory, an S3 bucket, an Azure Blob container) or a key-value store (a
+// Redis). Proto says what a store is and what it requires; the environment
+// says where it is, in one variable per store, `W17_STORE_<NAME>_DSN`
+// (<NAME> is the store name upper-cased, every other character `_`), read
+// by every process that opens the store.
+//
+// An ALIAS is a namespace on a store: a store, a path on it and one writer.
+// Fields, business code and system features name an alias, never a store's
+// variable. A domain declares its own aliases in its domain-root
+// `w17.proto` (`(w17.domain).store_aliases`); the project file declares only
+// aliases of system features (`writer: WRITER_SYSTEM`).
+//
+// `(w17.project)` lives in the project file at the proto root — the same
+// file as `(w17.pg.project)`, typically `proto/project.proto`. The compiler
+// finds it by annotation; at most one file carries it, and none under
+// `domains/`, `shared/` or `plugins/`. It is a registry: nothing inherits
+// from it. Needs the 0.3 contract.
+//
+//   option (w17.project) = {
+//     stores: [
+//       { name: "media", kind: KIND_OBJECT },
+//       { name: "cache", kind: KIND_KV, eviction: EVICTION_ALLOWED },
+//       { name: "replay", kind: KIND_KV }
+//     ]
+//     aliases: [
+//       { key: "dpop-replay", store: "replay", path: "dpop",
+//         writer: WRITER_SYSTEM, feature: FEATURE_DPOP_REPLAY }
+//     ]
+//   };
+
+package w17;
+
+import "google/protobuf/descriptor.proto";
+
+option go_package = "github.com/wandering-compiler/sdk/go/pb/w17;w17pb";
+
+extend google.protobuf.FileOptions {
+  // (w17.project) — the project's stores and system aliases. Project file
+  // only.
+  Project project = 51030;
+}
+
+// Project carries the project-wide store registry.
+message Project {
+  // Every store of the project. Names are unique project-wide after the
+  // variable derivation (two names that become one `W17_STORE_<NAME>_DSN`
+  // are refused), start with a letter, and do not start with `w17`
+  // (reserved: the implicit DPoP store is `w17-dpop`).
+  repeated Store stores = 1;
+
+  // Aliases of system features that serve every domain declaring none of
+  // its own: each is `writer: WRITER_SYSTEM` with a `feature`. A domain's
+  // data namespaces are declared in its own `w17.proto`, not here.
+  repeated StoreAlias aliases = 2;
+}
+
+// Store is one named storage.
+message Store {
+  // The store's name: `[a-z][a-z0-9-]*` by convention; any other character
+  // becomes `_` in its variable.
+  string name = 1;
+
+  // Kind is what a store holds and which drivers can serve it.
+  enum Kind {
+    // Refused: a store states its kind.
+    KIND_UNSPECIFIED = 0;
+    // Objects (Put/Get/Delete/Open/Stat): `file:///<dir>` or an absolute
+    // path, `s3://` (GCS through its S3-compatible API), `azblob://`.
+    KIND_OBJECT = 1;
+    // Keys and values with a native TTL: `redis://`, `rediss://`
+    // (`?cluster=true` for a cluster).
+    KIND_KV = 2;
+  }
+  Kind kind = 2;
+
+  // Eviction is what the Redis behind a KV store must do when full.
+  // `maxmemory-policy` is per server, so stores of different eviction never
+  // share one. Only on a KV store.
+  enum Eviction {
+    // The server must never evict (`noeviction`, or no `maxmemory`): a
+    // process refuses to start on a server that evicts.
+    EVICTION_NONE = 0;
+    // The store is a cache: evicting is fine. A `noeviction` server is
+    // logged (its writes fail once it is full).
+    EVICTION_ALLOWED = 1;
+  }
+  Eviction eviction = 3;
+}
+
+// StoreAlias is a named namespace on a store: a path with one writer.
+//
+// On an object store the path is `/`-separated (a leading or trailing `/`
+// is ignored; no empty, `.` or `..` segment), and an object's handle is
+// its key under the STORE root, `<path>/<…>`. On a KV store the path is a
+// key prefix of `:`-separated `[a-z0-9_-]+` segments, and the alias's keys
+// are `<path>:<key>`. Two namespaces on one store do not overlap unless
+// both declare `shared: true` and have one owner.
+message StoreAlias {
+  // The alias's name: what fields (`upload.alias`), generated getters and
+  // plugin mappings name. Unique per owner; a project-file key equals no
+  // domain's key; never a store's name; does not start with `w17`.
+  string key = 1;
+
+  // The store the namespace is on: a name from `(w17.project).stores`.
+  string store = 2;
+
+  // The namespace's path on the store (see above). Required.
+  string path = 3;
+
+  // Writer is which tier writes the namespace. Its own enum, not
+  // Upload.Writer: an alias can say "derive me", and only an alias can be a
+  // system feature's.
+  enum Writer {
+    // Derived from the fields naming the alias (each contributes its
+    // `upload.writer`, gateway when omitted; they must agree). An alias no
+    // field names must declare one.
+    WRITER_UNSPECIFIED = 0;
+    // The gateway's upload code writes; the business tier reads.
+    WRITER_GATEWAY = 1;
+    // The business tier writes (a made file, a KV cache); the gateway
+    // reads where a download serves it.
+    WRITER_BUSINESS = 2;
+    // A system feature writes, at the system level (its own driver
+    // client): requires `feature`; no field may name it.
+    WRITER_SYSTEM = 3;
+  }
+  Writer writer = 4;
+
+  // Feature is the system feature a `WRITER_SYSTEM` alias serves. A
+  // feature is resolved per domain: the domain's own alias, else the
+  // project file's (else, for DPoP only, the implicit `w17-dpop-replay`).
+  enum Feature {
+    FEATURE_UNSPECIFIED = 0;
+    // The DPoP replay store: a KV alias on an `EVICTION_NONE` store.
+    FEATURE_DPOP_REPLAY = 1;
+    // The SSR page cache: an object or KV alias.
+    FEATURE_SSR_PAGE_CACHE = 2;
+    // The GeoIP database cache: an object alias (`<source>.mmdb`).
+    FEATURE_GEOIP = 3;
+  }
+  Feature feature = 5;
+
+  // Allows this namespace to overlap another of the same owner that also
+  // declares `shared: true`; the overlapping namespaces keep one writer.
+  bool shared = 6;
+
+  // KV-store options; refused on an object store.
+  KvOptions kv = 7;
+}
+
+// KvOptions tunes an alias on a KV store.
+message KvOptions {
+  // The expiry a business write without its own takes, as a Go duration
+  // ("15m", "24h"). Unset: a write must state its expiry (or say it has
+  // none). A system feature sets its own expiry and never reads it.
+  string default_ttl = 1;
+}

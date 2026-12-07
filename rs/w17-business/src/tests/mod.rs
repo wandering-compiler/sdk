@@ -11,5 +11,6 @@ mod misc;
 mod otlp;
 mod remote_emit;
 mod servicebus;
+mod stores;
 mod sysevents;
 mod wire;

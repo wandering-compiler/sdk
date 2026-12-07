@@ -24,6 +24,7 @@ export * as files from "./api/files.js";
 export * as i18n from "./api/i18n.js";
 export * as paging from "./api/paging.js";
 export * as principal from "./principal.js";
+export * as stores from "./api/stores.js";
 export * as sysevents from "./api/sysevents.js";
 export * as observability from "./api/observability.js";
 
@@ -52,6 +53,7 @@ export {
 } from "./errors.js";
 export { t } from "./i18n.js";
 export { FileRefusedError, FileStore, type FileInfo } from "./files.js";
+export { KvAlias, ObjectAlias, StoreRefusedError, type SetOptions } from "./stores.js";
 export { Secret } from "./secrets.js";
 export { Registry, RegistrationError, Served, type ShutdownHook } from "./server.js";
 export { load as loadManifest, type Manifest, ManifestError } from "./manifest.js";

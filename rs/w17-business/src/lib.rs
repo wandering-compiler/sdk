@@ -7,7 +7,7 @@
 //! business services, and this crate serves them with the middleware the Go,
 //! Python and TypeScript tiers apply — the context, header forwarding,
 //! deadlines, distributed transactions, events after commit, the companion's
-//! egress clients and file stores, health, reflection, telemetry and one
+//! egress clients, file stores and store aliases, health, reflection, telemetry and one
 //! shutdown budget.
 //!
 //! ```ignore
@@ -47,6 +47,7 @@ pub mod runtime;
 pub mod secrets;
 pub mod server;
 pub(crate) mod servicebus;
+pub mod stores;
 pub mod sysevents;
 pub(crate) mod tlsconfig;
 pub(crate) mod txscope;
