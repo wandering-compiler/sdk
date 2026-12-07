@@ -124,7 +124,10 @@ func closeC(t *testing.T, c *Consumer) {
 
 var (
 	traceID = []byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}
-	t0      = time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC).UnixNano()
+	// An hour ago, not a fixed date: the consumer evicts a process whose
+	// last snapshot is older than StaleAfter (a day by default) against the
+	// wall clock, so a fixed date stops these tests passing a day later.
+	t0 = time.Now().Add(-time.Hour).Truncate(time.Second).UnixNano()
 )
 
 func span(id byte) []byte { return []byte{id, 0, 0, 0, 0, 0, 0, 1} }
