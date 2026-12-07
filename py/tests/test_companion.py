@@ -61,6 +61,7 @@ def test_format_2_reads_the_companion():
 
 def test_requires():
     d = _conformance()
+    d.pop("requires", None)
     assert from_dict(d).requires == ()
     d["requires"] = None
     assert from_dict(d).requires == ()
@@ -80,6 +81,18 @@ def test_requires():
     d["companion"] = None
     with pytest.raises(ManifestError, match='requires "companion" but has no companion section'):
         from_dict(d)
+
+
+def test_contract_03_tells_a_manifest_codegen_0_3_wrote():
+    d = _conformance()
+    d.pop("requires", None)
+    assert not from_dict(d).contract_03, "0.2: format 2 only with a companion, no requires"
+    assert from_dict({**d, "requires": ["companion"]}).contract_03
+    assert from_dict({**d, "env_legacy": [{"env": "A_B", "legacy": ["C"]}]}).contract_03
+    no_comp = {**d, "companion": None}
+    assert from_dict(no_comp).contract_03, "0.3 writes format 2 with no companion; 0.2 never did"
+    assert not from_dict({**no_comp, "format": 1}).contract_03
+    assert not load(SHOP).contract_03
 
 
 def test_env_legacy_is_read():
@@ -138,6 +151,7 @@ def test_a_64_bit_count_is_read_exactly():
 
 def test_format_refusals():
     d = _conformance()
+    d.pop("requires", None)
     d["format"] = 3
     with pytest.raises(ManifestError, match="format 3 is a newer manifest schema .*reads formats 1 and 2"):
         from_dict(d)
@@ -628,3 +642,38 @@ async def test_clients_attribute_form_is_deprecated(pool):
             c.NoSuchService  # noqa: B018 — no warning for a name that does not resolve
     finally:
         c.close()
+
+
+async def test_companion_calls_are_outbound_calls_of_the_system_events(companion, pool):
+    from w17_business import sysevents
+
+    sink = sysevents.MemorySink()
+    rec = sysevents.Recorder(sysevents.Config(service="notes-business", batch_wait=0.01), sink)
+    restore = sysevents.set_process(rec)
+    try:
+        started = await rec.start("/conformance.v1.NoteService/Echo", Context())
+        call, ctx = started
+        await companion.clients.egress("echo").GetEcho(ctx, pool.message("clients.echo.GetEchoRequest")(id="7"))
+        with pytest.raises(GRPCError):
+            await companion.clients.egress("echo").GetEcho(ctx, pool.message("clients.echo.GetEchoRequest")(id="missing"))
+        store = companion.clients.store("notes-files")
+        handle = await store.put(ctx, "conformance.v1.NoteFile.file", b"abc")
+        assert await store.read(ctx, handle) == b"abc"
+        rec.finish(call, 0, "")
+    finally:
+        restore()
+    await rec.close(1.0)
+    evs = [e for b in sink.batches for e in b.events if e.kind == sysevents.KIND_CLIENT]
+    assert [(e.outbound.peer, e.outbound.name, e.code) for e in evs] == [
+        ("echo", "echo GetEcho", 0),
+        ("echo", "echo GetEcho", Status.NOT_FOUND.value),
+        ("notes-files", "notes-files Put", 0),
+        ("notes-files", "notes-files Open", 0),
+    ]
+    assert evs[1].outbound.http_status == 404 and evs[1].error == "echo: upstream answered HTTP 404"
+    for e in evs:
+        assert e.trace_id == call.trace.trace_id and e.parent_span_id == call.trace.span_id
+        assert e.outbound.attempts == 1 and e.outbound.attributes["rpc.method"].startswith("/")
+    # The companion saw each outbound call's own span as the parent.
+    sent = [md["traceparent"][0] for _, md, _ in companion.calls[-4:]]
+    assert sent == [f"00-{e.trace_id.hex()}-{e.span_id.hex()}-01" for e in evs]

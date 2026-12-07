@@ -38,6 +38,7 @@ pub mod files;
 pub mod i18n;
 pub(crate) mod manifest;
 pub mod metadata;
+pub mod metrics;
 pub mod observability;
 pub mod paging;
 pub mod pb;

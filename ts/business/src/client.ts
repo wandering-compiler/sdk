@@ -41,7 +41,9 @@ import { type AnyMessage, type MethodInfo, type Pool, getDefaultPool } from "./d
 import { STATUS_DETAILS_KEY, Code, StatusError } from "./errors.js";
 import * as observability from "./observability.js";
 import * as paging from "./paging.js";
+import { upstreamStatus } from "./egress.js";
 import * as principal from "./principal.js";
+import * as sysevents from "./sysevents.js";
 import * as tlsconfig from "./tlsconfig.js";
 import type { Env } from "./secrets.js";
 
@@ -298,10 +300,82 @@ const NO_RETRY_OPTIONS: ChannelOptions = {
  *
  * The principal, trace context, `w17-language` / `w17-format-locale` /
  * `w17-label-*` and the deadline go out as on a storage call.
+ *
+ * Every call is an outbound call of the system events
+ * (`sysevents.startOutbound`): a `KIND_CLIENT` event whose peer is the egress
+ * client's or the upload connection's name ({@link CompanionConn.withPeer}),
+ * a child of the call being served, its `traceparent` sent to the companion.
  */
 export class CompanionConn extends Conn {
+  /** The name this view's calls are recorded under; "" → the service. */
+  readonly peer: string = "";
+
   constructor(addr: string, opts: { tls?: boolean; environ?: Env; options?: ChannelOptions } = {}) {
     super(addr, { ...opts, options: { ...opts.options, ...NO_RETRY_OPTIONS } });
+  }
+
+  /** This connection (the same channel) with its calls recorded under peer. */
+  withPeer(peer: string): CompanionConn {
+    const v = Object.create(this) as CompanionConn;
+    Object.defineProperty(v, "peer", { value: peer, enumerable: true });
+    return v;
+  }
+
+  private outbound(ctx: Context, m: MethodInfo): [Context, sysevents.Outbound | undefined] {
+    const peer = this.peer || m.service;
+    const [octx, ob] = sysevents.startOutbound(ctx, peer, { name: `${peer} ${m.name}`, attrs: { "rpc.method": m.path } });
+    ob?.setAttempts(1); // one attempt: the companion retries, the SDK never does
+    return [octx, ob];
+  }
+
+  private static end(ob: sysevents.Outbound | undefined, err: unknown): void {
+    if (ob === undefined) return;
+    if (err !== undefined) {
+      const st = upstreamStatus(err);
+      if (st !== undefined) ob.setHttpStatus(st);
+    }
+    ob.end(err);
+  }
+
+  override async unary(ctx0: Context, m: MethodInfo, req: Message, opts: CallOptions = {}): Promise<{ reply: AnyMessage; header: Metadata }> {
+    if (opts.timeoutMs !== undefined) ctx0 = ctx0.withTimeout(opts.timeoutMs);
+    const [ctx, ob] = this.outbound(ctx0, m);
+    try {
+      const r = await super.unary(ctx, m, req);
+      CompanionConn.end(ob, undefined);
+      return r;
+    } catch (e) {
+      CompanionConn.end(ob, e);
+      throw e;
+    }
+  }
+
+  override async clientStream(ctx0: Context, m: MethodInfo, reqs: Iterable<Message> | AsyncIterable<Message>): Promise<AnyMessage> {
+    const [ctx, ob] = this.outbound(ctx0, m);
+    try {
+      const r = await super.clientStream(ctx, m, reqs);
+      CompanionConn.end(ob, undefined);
+      return r;
+    } catch (e) {
+      CompanionConn.end(ob, e);
+      throw e;
+    }
+  }
+
+  override async *serverStream(ctx0: Context, m: MethodInfo, req: Message): AsyncGenerator<AnyMessage> {
+    const [ctx, ob] = this.outbound(ctx0, m);
+    let err: unknown;
+    let finished = false;
+    try {
+      yield* super.serverStream(ctx, m, req);
+      finished = true;
+    } catch (e) {
+      err = e;
+      throw e;
+    } finally {
+      // A reader that stopped early cancelled the call on its side.
+      CompanionConn.end(ob, finished || err !== undefined ? err : new StatusError(Code.CANCELLED, "context canceled"));
+    }
   }
 
   protected override relaysPosition(): boolean {

@@ -22,6 +22,16 @@
 //! declared exception: the `slow` overload answers `RESOURCE_EXHAUSTED` when
 //! the queue stays full for 50 ms, decided before the handler runs.
 //!
+//! Besides the calls, the recorder records the process's in-process metrics
+//! ([`crate::metrics::default_registry`]: its own `w17.sysevents.*` counters
+//! among them) as a `KIND_METRICS` event every
+//! `W17_SYSEVENTS_METRICS_INTERVAL` (15 s; `off` turns it off) and once more
+//! at the drain — never dropped by the overload rule — and each call the tier
+//! makes through the business companion (an egress client, a file store) as
+//! a `KIND_CLIENT` event, a child of the call that made it
+//! ([`start_outbound`]). Every batch carries `W17_ENV` and
+//! `W17_SERVICE_VERSION` (`SystemEvents.environment`, `.service_version`).
+//!
 //! The recorder is on when the manifest names a broker DSN
 //! (`events.nats.dsn_env`, else `events.redis_streams.dsn_env`) and
 //! `W17_SYSEVENTS` is not `off`; otherwise it records nothing and the log
@@ -49,8 +59,8 @@ use crate::{
     events::{
         self, Dispatcher, NatsPublisher, RedisPublisher, ServiceBusPublisher, is_service_bus_dsn,
     },
-    observability,
-    pb::w17::sysevents::{Kind, SystemEvent, SystemEvents},
+    metrics, observability,
+    pb::w17::sysevents::{Kind, Note, Outbound as OutboundPb, SystemEvent, SystemEvents},
 };
 
 /// The eventbus channel of system events.
@@ -72,6 +82,14 @@ pub const ENV_START_THROTTLE: &str = "W17_SYSEVENTS_START_THROTTLE";
 pub const ENV_BATCH_BYTES: &str = "W17_SYSEVENTS_BATCH_BYTES";
 pub const ENV_BATCH_WAIT: &str = "W17_SYSEVENTS_BATCH_WAIT";
 pub const ENV_QUEUES: &str = "W17_SYSEVENTS_QUEUES";
+/// A Go duration, or off.
+pub const ENV_METRICS_INTERVAL: &str = "W17_SYSEVENTS_METRICS_INTERVAL";
+/// Every batch is stamped with them (`SystemEvents.environment`, `.service_version`).
+pub const ENV_ENVIRONMENT: &str = "W17_ENV";
+pub const ENV_SERVICE_VERSION: &str = "W17_SERVICE_VERSION";
+/// The metrics interval [`config_from_env`] sets when
+/// `W17_SYSEVENTS_METRICS_INTERVAL` is unset.
+pub const DEFAULT_METRICS_INTERVAL: Duration = Duration::from_secs(15);
 
 /// Defaults for a [`Config`] field left zero.
 pub const DEFAULT_HARD_MAX: usize = 65536;
@@ -255,6 +273,15 @@ pub struct Config {
     pub batch_wait: Duration,
     pub retry_min: Duration,
     pub retry_max: Duration,
+    /// Every this long the process's metrics (`metrics`' snapshot) are
+    /// recorded as one `KIND_METRICS` event, and once more at close; zero →
+    /// none ([`config_from_env`] sets [`DEFAULT_METRICS_INTERVAL`]).
+    pub metrics_interval: Duration,
+    /// The registry snapshotted; `None` → [`metrics::default_registry`].
+    pub metrics: Option<Arc<metrics::Registry>>,
+    /// Stamped on every batch; "" leaves them unset.
+    pub environment: String,
+    pub service_version: String,
 }
 
 fn host_name() -> String {
@@ -299,6 +326,9 @@ impl Config {
         if self.instance.is_empty() {
             self.instance = host_name();
         }
+        if self.metrics.is_none() {
+            self.metrics = Some(metrics::default_registry());
+        }
         self
     }
 }
@@ -342,6 +372,21 @@ pub fn config_from_env(service: &str, getenv: impl Fn(&str) -> String) -> (Confi
                 "sysevents: {ENV_BATCH_WAIT}={v:?} is not a positive duration; using the default"
             )),
         }
+    }
+    cfg.environment = getenv(ENV_ENVIRONMENT).trim().to_string();
+    cfg.service_version = getenv(ENV_SERVICE_VERSION).trim().to_string();
+    cfg.metrics_interval = DEFAULT_METRICS_INTERVAL;
+    let v = getenv(ENV_METRICS_INTERVAL).trim().to_lowercase();
+    match v.as_str() {
+        "" => {}
+        "0" | "off" | "false" | "no" => cfg.metrics_interval = Duration::ZERO,
+        _ => match parse_go_duration(&v) {
+            Some(d) if d >= 0 => cfg.metrics_interval = Duration::from_nanos(d as u64),
+            _ => observability::warn(&format!(
+                "sysevents: {ENV_METRICS_INTERVAL}={v:?} is not a duration (or off); using {}s",
+                DEFAULT_METRICS_INTERVAL.as_secs()
+            )),
+        },
     }
     (cfg, enabled)
 }
@@ -529,40 +574,60 @@ pub(crate) struct Pending {
     origin: Arc<str>,
 }
 
-/// The OpenTelemetry counters (`w17.sysevents.*`), when metrics are on.
+/// What a writer's inbox carries: a served call, or an event built already
+/// (a metrics snapshot, an outbound call), taken as it is.
+pub(crate) enum Item {
+    Call(Pending),
+    Built(Box<SystemEvent>),
+}
+
+const METRICS_SCOPE: &str = "w17_business::sysevents";
+
+/// The recorder's own metrics on its registry (Go's sysevents/metrics.go),
+/// each series carrying `service`: `w17.sysevents.{enqueued,dropped,batches,write_failures}`.
 struct Instruments {
-    enqueued: opentelemetry::metrics::Counter<u64>,
-    dropped: opentelemetry::metrics::Counter<u64>,
-    batches: opentelemetry::metrics::Counter<u64>,
-    write_failures: opentelemetry::metrics::Counter<u64>,
-    attrs: [opentelemetry::KeyValue; 1],
+    enqueued: metrics::BoundCounter,
+    dropped: metrics::BoundCounter,
+    batches: metrics::BoundCounter,
+    write_failures: metrics::BoundCounter,
 }
 
 impl Instruments {
-    fn new(service: &str) -> Self {
-        let m = opentelemetry::global::meter("w17_business.sysevents");
+    fn new(service: &str, r: &metrics::Registry) -> Self {
+        let a = [("service", service)];
         Instruments {
-            enqueued: m
-                .u64_counter("w17.sysevents.enqueued")
-                .with_description("System events queued.")
-                .with_unit("{event}")
-                .build(),
-            dropped: m
-                .u64_counter("w17.sysevents.dropped")
-                .with_description("System events dropped under overload or lost at shutdown.")
-                .with_unit("{event}")
-                .build(),
-            batches: m
-                .u64_counter("w17.sysevents.batches")
-                .with_description("System event batches written to the sink.")
-                .with_unit("{batch}")
-                .build(),
-            write_failures: m
-                .u64_counter("w17.sysevents.write_failures")
-                .with_description("Failed batch writes; each one is retried with backoff.")
-                .with_unit("{write}")
-                .build(),
-            attrs: [opentelemetry::KeyValue::new("service", service.to_string())],
+            enqueued: r
+                .counter(
+                    "w17.sysevents.enqueued",
+                    "{event}",
+                    "System events queued.",
+                    METRICS_SCOPE,
+                )
+                .bind(&a),
+            dropped: r
+                .counter(
+                    "w17.sysevents.dropped",
+                    "{event}",
+                    "System events dropped under overload or lost at shutdown.",
+                    METRICS_SCOPE,
+                )
+                .bind(&a),
+            batches: r
+                .counter(
+                    "w17.sysevents.batches",
+                    "{batch}",
+                    "System event batches written to the sink.",
+                    METRICS_SCOPE,
+                )
+                .bind(&a),
+            write_failures: r
+                .counter(
+                    "w17.sysevents.write_failures",
+                    "{write}",
+                    "Failed batch writes; each one is retried with backoff.",
+                    METRICS_SCOPE,
+                )
+                .bind(&a),
         }
     }
 }
@@ -671,7 +736,7 @@ struct Core {
     queues: Vec<Queue>,
     /// The writers' inboxes; `None` once closed. An enqueue holds it shared
     /// while it sends, close exclusively while it takes it.
-    gate: RwLock<Option<Vec<mpsc::UnboundedSender<Pending>>>>,
+    gate: RwLock<Option<Vec<mpsc::UnboundedSender<Item>>>>,
     closed: AtomicBool,
     since_batch: AtomicU64,
     enqueued: AtomicU64,
@@ -684,23 +749,23 @@ struct Core {
     abort: CancellationToken,
     done: watch::Receiver<bool>,
     sink: Arc<dyn Sink>,
-    metrics: Option<Instruments>,
+    ins: Instruments,
+    /// Ends the metrics loop; `metrics_task` is the loop (`None` without a
+    /// metrics interval, or once close took it).
+    metrics_stop: CancellationToken,
+    metrics_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
 
 impl Core {
     fn drop_n(&self, n: u64) {
         self.dropped.fetch_add(n, Ordering::Relaxed);
         self.since_batch.fetch_add(n, Ordering::Relaxed);
-        if let Some(m) = &self.metrics {
-            m.dropped.add(n, &m.attrs);
-        }
+        self.ins.dropped.add(n);
     }
 
     fn lost(&self, n: u64) {
         self.dropped.fetch_add(n, Ordering::Relaxed);
-        if let Some(m) = &self.metrics {
-            m.dropped.add(n, &m.attrs);
-        }
+        self.ins.dropped.add(n);
     }
 
     fn take_dropped(&self) -> u32 {
@@ -730,7 +795,7 @@ impl Core {
             self.drop_n(1);
             return;
         }
-        if senders[qi].send(p).is_err() {
+        if senders[qi].send(Item::Call(p)).is_err() {
             drop(gate);
             q.release();
             self.drop_n(1);
@@ -738,8 +803,85 @@ impl Core {
         }
         drop(gate);
         self.enqueued.fetch_add(1, Ordering::Relaxed);
-        if let Some(m) = &self.metrics {
-            m.enqueued.add(1, &m.attrs);
+        self.ins.enqueued.add(1);
+    }
+
+    /// Sends an event built already on queue `qi`, whose slot is held; gives
+    /// the slot back (and says false) once closed.
+    fn send_built(&self, qi: usize, ev: SystemEvent) -> bool {
+        let q = &self.queues[qi];
+        let gate = self.gate.read().unwrap_or_else(|e| e.into_inner());
+        let sent = match gate.as_ref() {
+            Some(senders) => senders[qi].send(Item::Built(Box::new(ev))).is_ok(),
+            None => false,
+        };
+        drop(gate);
+        if !sent {
+            q.release();
+            return false;
+        }
+        self.enqueued.fetch_add(1, Ordering::Relaxed);
+        self.ins.enqueued.add(1);
+        true
+    }
+
+    /// A `KIND_METRICS` event: the registry's cumulative snapshot.
+    fn metrics_event(&self) -> SystemEvent {
+        let reg = self
+            .cfg
+            .metrics
+            .clone()
+            .unwrap_or_else(metrics::default_registry);
+        SystemEvent {
+            kind: Kind::Metrics as i32,
+            origin: self.cfg.origin.clone(),
+            start_unix_nano: unix_nanos(SystemTime::now()),
+            metrics: Some(reg.snapshot()),
+            ..SystemEvent::default()
+        }
+    }
+
+    /// Queues one `KIND_METRICS` event outside the overload rule: a free
+    /// slot or none — a full queue skips it (the next tick's snapshot
+    /// carries the same totals, and more). Whether it was queued.
+    fn record_metrics(&self) -> bool {
+        if self.closed.load(Ordering::SeqCst) || !self.queues[0].try_take() {
+            return false;
+        }
+        self.send_built(0, self.metrics_event())
+    }
+
+    /// The last snapshot, at close: it waits for room (the writers drain
+    /// meanwhile) until `deadline`.
+    async fn record_last_metrics(&self, deadline: tokio::time::Instant) {
+        let task = self
+            .metrics_task
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        let Some(task) = task else { return };
+        self.metrics_stop.cancel();
+        let _ = task.await;
+        let q = &self.queues[0];
+        while !q.try_take() {
+            if tokio::time::Instant::now() >= deadline {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        self.send_built(0, self.metrics_event());
+    }
+
+    /// Queues a `KIND_CLIENT` event under the drop rule whatever the
+    /// overload mode: an outbound call is never slowed by telemetry.
+    fn record_outbound(&self, peer: &str, ev: SystemEvent) {
+        let qi = (type_id(peer) % self.queues.len() as u64) as usize;
+        if self.closed.load(Ordering::SeqCst) || !self.queues[qi].admit_drop() {
+            self.drop_n(1);
+            return;
+        }
+        if !self.send_built(qi, ev) {
+            self.drop_n(1);
         }
     }
 
@@ -774,8 +916,8 @@ impl Core {
             error: p.error,
             origin: p.origin.to_string(),
             edge: None,
-            // The Go recorder's metrics snapshots and outbound calls; this
-            // recorder records neither yet.
+            // A call's event: the metrics snapshots and the outbound calls
+            // are events of their own (Item::Built).
             metrics: None,
             outbound: None,
         }
@@ -784,7 +926,7 @@ impl Core {
     /// One queue's writer: events into batches, closed at batch_bytes or
     /// batch_wait after their first event, written. Returns once the queue
     /// is closed and the last batch written (or abandoned).
-    async fn write(self: Arc<Self>, qi: usize, mut rx: mpsc::UnboundedReceiver<Pending>) {
+    async fn write(self: Arc<Self>, qi: usize, mut rx: mpsc::UnboundedReceiver<Item>) {
         let mut batch: Vec<SystemEvent> = Vec::new();
         let mut size = 0usize;
         let mut deadline: Option<tokio::time::Instant> = None;
@@ -804,9 +946,12 @@ impl Core {
                     }
                     return;
                 }
-                Some(Some(p)) => {
+                Some(Some(item)) => {
                     self.queues[qi].release();
-                    let ev = self.event(p);
+                    let ev = match item {
+                        Item::Call(p) => self.event(p),
+                        Item::Built(ev) => *ev,
+                    };
                     if batch.is_empty() {
                         deadline = Some(tokio::time::Instant::now() + self.cfg.batch_wait);
                     }
@@ -842,8 +987,8 @@ impl Core {
             instance: self.cfg.instance.clone(),
             events,
             dropped: self.take_dropped(),
-            environment: String::new(),
-            service_version: String::new(),
+            environment: self.cfg.environment.clone(),
+            service_version: self.cfg.service_version.clone(),
         };
         let mut backoff = self.cfg.retry_min;
         let mut failures = 0u64;
@@ -867,16 +1012,12 @@ impl Core {
                     }
                     self.batches.fetch_add(1, Ordering::Relaxed);
                     self.written.fetch_add(n, Ordering::Relaxed);
-                    if let Some(m) = &self.metrics {
-                        m.batches.add(1, &m.attrs);
-                    }
+                    self.ins.batches.add(1);
                     return;
                 }
                 Err(e) => {
                     self.write_failures.fetch_add(1, Ordering::Relaxed);
-                    if let Some(m) = &self.metrics {
-                        m.write_failures.add(1, &m.attrs);
-                    }
+                    self.ins.write_failures.add(1);
                     if failures == 0 {
                         observability::warn(&format!(
                             "sysevents: {}: writing a batch of {n} events failed, retrying with backoff: {e}",
@@ -931,7 +1072,12 @@ impl Recorder {
             })
             .collect();
         let (done_tx, done) = watch::channel(false);
-        let metrics = observability::metrics_on().then(|| Instruments::new(&cfg.service));
+        let ins = Instruments::new(
+            &cfg.service,
+            cfg.metrics
+                .as_deref()
+                .expect("with_defaults sets the registry"),
+        );
         let origin: Arc<str> = Arc::from(cfg.origin.as_str());
         let core = Arc::new(Core {
             cfg,
@@ -947,7 +1093,9 @@ impl Recorder {
             abort: CancellationToken::new(),
             done,
             sink,
-            metrics,
+            ins,
+            metrics_stop: CancellationToken::new(),
+            metrics_task: Mutex::new(None),
         });
         let writers: Vec<_> = receivers
             .into_iter()
@@ -962,6 +1110,21 @@ impl Recorder {
             abort.cancel();
             let _ = done_tx.send(true);
         });
+        let every = core.cfg.metrics_interval;
+        if !every.is_zero() {
+            let c = core.clone();
+            let task = tokio::spawn(async move {
+                let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + every, every);
+                tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                loop {
+                    tokio::select! {
+                        _ = tick.tick() => { c.record_metrics(); }
+                        _ = c.metrics_stop.cancelled() => return,
+                    }
+                }
+            });
+            *core.metrics_task.lock().unwrap_or_else(|e| e.into_inner()) = Some(task);
+        }
         Recorder { core, origin }
     }
 
@@ -986,6 +1149,12 @@ impl Recorder {
         }
     }
 
+    /// Queues one `KIND_METRICS` snapshot now (the interval's step); whether
+    /// it was queued.
+    pub fn record_metrics(&self) -> bool {
+        self.core.record_metrics()
+    }
+
     /// Whether [`Recorder::close`] ran: calls then only call through.
     pub fn is_closed(&self) -> bool {
         self.core.closed.load(Ordering::SeqCst)
@@ -995,6 +1164,10 @@ impl Recorder {
     /// written — or, when `timeout` passes first, abandons what is left
     /// (counted dropped) and says so. May be called more than once.
     pub async fn close(&self, timeout: Duration) -> Result<(), String> {
+        let started = tokio::time::Instant::now();
+        // The last metrics snapshot goes in before the queue closes.
+        self.core.record_last_metrics(started + timeout).await;
+        let timeout = timeout.saturating_sub(started.elapsed());
         {
             let mut gate = self.core.gate.write().unwrap_or_else(|e| e.into_inner());
             self.core.closed.store(true, Ordering::SeqCst);
@@ -1266,6 +1439,200 @@ impl Drop for Call {
     }
 }
 
+// --- outbound calls (outbound.go) -------------------------------------------------
+
+fn unix_nanos(t: SystemTime) -> i64 {
+    t.duration_since(UNIX_EPOCH)
+        .map(|d| i64::try_from(d.as_nanos()).unwrap_or(i64::MAX))
+        .unwrap_or(0)
+}
+
+fn process_slot() -> &'static RwLock<Option<Recorder>> {
+    static P: RwLock<Option<Recorder>> = RwLock::new(None);
+    &P
+}
+
+/// The process's recorder: the first one [`open`] opened, so a client
+/// records an outbound call through it without plumbing; `None` when none
+/// is open (recording then does nothing).
+pub fn process() -> Option<Recorder> {
+    process_slot()
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+}
+
+/// Makes `r` the process's recorder and returns the one it replaces (tests,
+/// and a tier that builds its recorder itself): pass that back to restore.
+pub fn set_process(r: Option<Recorder>) -> Option<Recorder> {
+    std::mem::replace(
+        &mut *process_slot().write().unwrap_or_else(|e| e.into_inner()),
+        r,
+    )
+}
+
+/// What an outbound call is as it begins.
+#[derive(Clone, Debug, Default)]
+pub struct OutboundOptions {
+    /// The span name; "" → "<peer> <method> <url template>".
+    pub name: String,
+    /// The HTTP method, the destination's path template (never the raw
+    /// URL), the host called.
+    pub method: String,
+    pub url_template: String,
+    pub server_address: String,
+    /// Further attributes (`Outbound.attributes`).
+    pub attrs: Vec<(String, String)>,
+}
+
+/// One outbound call in progress: [`start_outbound`] begins it,
+/// [`Outbound::end`] records it as one `KIND_CLIENT` event. Safe to share.
+pub struct Outbound {
+    rec: Recorder,
+    trace: Trace,
+    start: SystemTime,
+    began: Instant,
+    out: Mutex<OutboundPb>,
+    ended: AtomicBool,
+}
+
+impl Outbound {
+    /// The outbound call's own trace context.
+    pub fn trace(&self) -> Trace {
+        self.trace
+    }
+
+    fn with(&self, f: impl FnOnce(&mut OutboundPb)) {
+        f(&mut self.out.lock().unwrap_or_else(|e| e.into_inner()));
+    }
+
+    /// How many attempts the call has taken so far.
+    pub fn set_attempts(&self, n: u32) {
+        self.with(|o| o.attempts = n);
+    }
+
+    /// The HTTP status the last attempt was answered.
+    pub fn set_http_status(&self, code: u32) {
+        self.with(|o| o.http_status = code);
+    }
+
+    /// A further attribute of the call.
+    pub fn set_attr(&self, key: &str, value: impl ToString) {
+        self.with(|o| {
+            o.attributes.insert(key.to_string(), value.to_string());
+        });
+    }
+
+    /// Something that happened during the call (a retry, a renewed token).
+    pub fn note(&self, name: &str, attrs: &[(&str, &str)]) {
+        let n = Note {
+            name: name.to_string(),
+            time_unix_nano: unix_nanos(SystemTime::now()),
+            attrs: attrs
+                .iter()
+                .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+                .collect(),
+        };
+        self.with(|o| o.notes.push(n));
+    }
+
+    /// Ends the call with its outcome — `None` on success — and records it.
+    /// Only the first end counts.
+    pub fn end(&self, err: Option<&Status>) {
+        match err {
+            None => self.end_code(tonic::Code::Ok, ""),
+            Some(st) => self.end_code(st.code(), st.message()),
+        }
+    }
+
+    /// [`Outbound::end`] with the code and message the call answered.
+    pub fn end_code(&self, code: tonic::Code, message: &str) {
+        if self.ended.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let out = std::mem::take(&mut *self.out.lock().unwrap_or_else(|e| e.into_inner()));
+        let peer = out.peer.clone();
+        let t = self.trace;
+        let ev = SystemEvent {
+            kind: Kind::Client as i32,
+            start_unix_nano: unix_nanos(self.start),
+            duration_nanos: i64::try_from(self.began.elapsed().as_nanos())
+                .unwrap_or(i64::MAX)
+                .max(1),
+            code: code as u32,
+            error: if code == tonic::Code::Ok {
+                String::new()
+            } else {
+                message.to_string()
+            },
+            trace_id: t.trace_id.to_vec(),
+            span_id: t.span_id.to_vec(),
+            parent_span_id: if t.is_root() {
+                Vec::new()
+            } else {
+                t.parent_span_id.to_vec()
+            },
+            origin: self.rec.origin.to_string(),
+            outbound: Some(out),
+            ..SystemEvent::default()
+        };
+        self.rec.core.record_outbound(&peer, ev);
+    }
+}
+
+/// Begins an outbound call to `peer` (the client, or peer service, called):
+/// a CLIENT span, child of the call being served ([`trace_from_ctx`]) — a
+/// new root when there is none. The returned context carries it: the calls
+/// made with it send `traceparent` naming the outbound call, so the callee
+/// continues it. [`Outbound::end`] records it into the process's recorder
+/// ([`process`]) as one `KIND_CLIENT` event. Without an open recorder it
+/// returns the context unchanged and `None`.
+pub fn start_outbound(ctx: &Ctx, peer: &str, o: OutboundOptions) -> (Ctx, Option<Arc<Outbound>>) {
+    let Some(rec) = process().filter(|r| !r.is_closed()) else {
+        return (ctx.clone(), None);
+    };
+    let t = match trace_from_ctx(ctx) {
+        Some(parent) => {
+            let mut t = Trace {
+                trace_id: parent.trace_id,
+                parent_span_id: parent.span_id,
+                flags: parent.flags,
+                ..Trace::default()
+            };
+            random_id(&mut t.span_id);
+            t
+        }
+        None => new_trace(None),
+    };
+    let name = if o.name.is_empty() {
+        [peer, o.method.as_str(), o.url_template.as_str()]
+            .iter()
+            .filter(|s| !s.is_empty())
+            .copied()
+            .collect::<Vec<_>>()
+            .join(" ")
+    } else {
+        o.name
+    };
+    let ob = Outbound {
+        rec,
+        trace: t,
+        start: SystemTime::now(),
+        began: Instant::now(),
+        out: Mutex::new(OutboundPb {
+            peer: peer.to_string(),
+            method: o.method,
+            url_template: o.url_template,
+            server_address: o.server_address,
+            name,
+            attributes: o.attrs.into_iter().collect(),
+            ..OutboundPb::default()
+        }),
+        ended: AtomicBool::new(false),
+    };
+    (ctx.with_sysevent_trace(t), Some(Arc::new(ob)))
+}
+
 // --- opening the stream (stream.go) ------------------------------------------------
 
 struct Shared {
@@ -1306,6 +1673,14 @@ impl Closer {
             m.remove(&self.key)
         };
         let Some(s) = last else { return Ok(()) };
+        {
+            let mut p = process_slot().write().unwrap_or_else(|e| e.into_inner());
+            if p.as_ref()
+                .is_some_and(|r| Arc::ptr_eq(&r.core, &s.rec.core))
+            {
+                *p = None;
+            }
+        }
         let started = Instant::now();
         let res = s.rec.close(timeout).await;
         let left = timeout
@@ -1393,6 +1768,12 @@ pub(crate) async fn open(
     cfg.origin = origin.to_string();
     let sink = Arc::new(StreamSink::new(dispatcher));
     let rec = Recorder::new(cfg, sink.clone());
+    {
+        let mut p = process_slot().write().unwrap_or_else(|e| e.into_inner());
+        if p.is_none() {
+            *p = Some(rec.clone());
+        }
+    }
     m.insert(
         key.clone(),
         Shared {

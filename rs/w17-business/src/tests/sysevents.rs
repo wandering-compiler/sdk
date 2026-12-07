@@ -626,3 +626,379 @@ async fn the_middleware_records_unary_calls_and_streams() {
     assert_eq!(ev.error, "no such object");
     assert!(ev.response.is_empty());
 }
+
+// --- metrics snapshots and outbound calls (round 2d) --------------------------------
+
+/// The process recorder is global: the tests that set it take turns.
+static PROCESS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+fn kind(evs: &[SystemEvent], k: Kind) -> Vec<SystemEvent> {
+    evs.iter().filter(|e| e.kind == k as i32).cloned().collect()
+}
+
+#[test]
+fn config_from_env_reads_the_metrics_interval_and_the_build() {
+    let (c, _) = config_from_env("s", env(&[]));
+    assert_eq!(
+        c.metrics_interval,
+        crate::sysevents::DEFAULT_METRICS_INTERVAL
+    );
+    assert_eq!(c.metrics_interval, Duration::from_secs(15));
+    assert_eq!(
+        (c.environment.as_str(), c.service_version.as_str()),
+        ("", "")
+    );
+    let (c, _) = config_from_env(
+        "s",
+        env(&[
+            ("W17_SYSEVENTS_METRICS_INTERVAL", "250ms"),
+            ("W17_ENV", " staging "),
+            ("W17_SERVICE_VERSION", "v1.2.3"),
+        ]),
+    );
+    assert_eq!(c.metrics_interval, Duration::from_millis(250));
+    assert_eq!(
+        (c.environment.as_str(), c.service_version.as_str()),
+        ("staging", "v1.2.3")
+    );
+    for off in ["off", "0", "false", "no"] {
+        let (c, _) = config_from_env("s", env(&[("W17_SYSEVENTS_METRICS_INTERVAL", off)]));
+        assert_eq!(c.metrics_interval, Duration::ZERO, "{off}");
+    }
+    let (c, _) = config_from_env("s", env(&[("W17_SYSEVENTS_METRICS_INTERVAL", "soon")]));
+    assert_eq!(c.metrics_interval, Duration::from_secs(15));
+    // The Config itself has no metrics loop unless asked (Go's zero value).
+    assert_eq!(
+        Config::default().with_defaults().metrics_interval,
+        Duration::ZERO
+    );
+}
+
+#[tokio::test]
+async fn metrics_every_interval_and_at_close_in_batches_stamped_with_the_build() {
+    let reg = Arc::new(crate::metrics::Registry::new());
+    let sink = Arc::new(MemorySink::default());
+    let rec = Recorder::new(
+        config(|c| {
+            c.service = "metrics-svc".into();
+            c.metrics_interval = Duration::from_millis(40);
+            c.metrics = Some(reg.clone());
+            c.environment = "prod".into();
+            c.service_version = "v9".into();
+        }),
+        sink.clone(),
+    );
+    record(&rec, &Ctx::background(), b"x").await.unwrap();
+    let t0 = Instant::now();
+    while kind(&events(&sink), Kind::Metrics).len() < 2 {
+        assert!(t0.elapsed() < Duration::from_secs(5), "no snapshots");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let n = kind(&events(&sink), Kind::Metrics).len();
+    rec.close(Duration::from_secs(5)).await.unwrap();
+    let snaps = kind(&events(&sink), Kind::Metrics);
+    assert!(snaps.len() > n, "one more snapshot at close");
+    let last = snaps.last().unwrap();
+    assert_eq!(last.origin, "business");
+    assert_eq!(last.type_id, 0);
+    let m = last.metrics.as_ref().unwrap();
+    assert_eq!(m.start_unix_nano, reg.start_unix_nano());
+    let enq = m
+        .series
+        .iter()
+        .find(|s| {
+            s.name == "w17.sysevents.enqueued"
+                && s.attributes.get("service").map(String::as_str) == Some("metrics-svc")
+        })
+        .expect("w17.sysevents.enqueued");
+    assert_eq!(enq.unit, "{event}");
+    assert!(
+        matches!(enq.value, Some(crate::pb::w17::sysevents::metric_series::Value::IntValue(v)) if v >= 2)
+    );
+    assert!(m.series.iter().any(|s| s.name == "w17.sysevents.batches"));
+    for b in sink.batches.lock().unwrap().iter() {
+        assert_eq!(
+            (b.environment.as_str(), b.service_version.as_str()),
+            ("prod", "v9")
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_metrics_snapshot_is_not_sampled_out_by_the_overload_rule() {
+    let gate = Arc::new(Gate::default());
+    let rec = Recorder::new(
+        config(|c| {
+            c.hard_max = 2;
+            c.start_throttle = 1;
+            c.batch_bytes = 1;
+            c.metrics_interval = Duration::from_secs(3600);
+            c.metrics = Some(Arc::new(crate::metrics::Registry::new()));
+        }),
+        gate.clone(),
+    );
+    record(&rec, &Ctx::background(), b"1").await.unwrap();
+    tokio::time::sleep(Duration::from_millis(50)).await; // held at the gate
+    record(&rec, &Ctx::background(), b"2").await.unwrap(); // depth 1: the throttle's start
+    // A snapshot takes the last slot whatever the overload rule says.
+    assert!(rec.record_metrics());
+    record(&rec, &Ctx::background(), b"3").await.unwrap(); // full: dropped
+    assert_eq!(rec.stats().dropped, 1);
+    gate.open();
+    rec.close(Duration::from_secs(5)).await.unwrap();
+    let evs: Vec<SystemEvent> = gate
+        .batches
+        .lock()
+        .unwrap()
+        .iter()
+        .flat_map(|b| b.events.clone())
+        .collect();
+    assert_eq!(kind(&evs, Kind::Metrics).len(), 2);
+}
+
+#[tokio::test]
+async fn an_outbound_call_is_a_child_of_the_call_carrying_its_trace() {
+    let _turn = PROCESS.lock().await;
+    let sink = Arc::new(MemorySink::default());
+    let rec = Recorder::new(config(|_| {}), sink.clone());
+    let prev = crate::sysevents::set_process(Some(rec.clone()));
+    let ctx = Ctx::background().with_incoming(Metadata::from_pairs([(
+        "traceparent",
+        "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+    )]));
+    let call = rec
+        .begin("/pkg.Service/Method", Kind::Unary, &ctx)
+        .await
+        .unwrap()
+        .unwrap();
+    let hctx = ctx.with_sysevent_trace(call.trace());
+    let (octx, ob) = crate::sysevents::start_outbound(
+        &hctx,
+        "quotes",
+        crate::sysevents::OutboundOptions {
+            method: "GET".into(),
+            url_template: "/q/{id}".into(),
+            server_address: "api.example".into(),
+            attrs: vec![("n".into(), "2".into())],
+            ..Default::default()
+        },
+    );
+    let ob = ob.expect("a recorder is open");
+    let t = trace_from_ctx(&octx).unwrap();
+    assert_eq!(t, ob.trace());
+    assert_eq!(t.trace_id, call.trace().trace_id);
+    assert_eq!(t.parent_span_id, call.trace().span_id);
+    assert_ne!(t.span_id, call.trace().span_id);
+    ob.set_attempts(2);
+    ob.set_http_status(503);
+    ob.note("egress.retry", &[("attempt", "1")]);
+    ob.set_attr("ok", true);
+    ob.end(Some(&Status::unavailable("upstream 503")));
+    ob.end(None); // only the first end counts
+    drop(call);
+    crate::sysevents::set_process(prev);
+    rec.close(Duration::from_secs(5)).await.unwrap();
+    let evs = kind(&events(&sink), Kind::Client);
+    assert_eq!(evs.len(), 1);
+    let ev = &evs[0];
+    assert_eq!(ev.span_id, t.span_id.to_vec());
+    assert_eq!(ev.parent_span_id, t.parent_span_id.to_vec());
+    assert_eq!(ev.trace_id, t.trace_id.to_vec());
+    assert_eq!(
+        (ev.code, ev.error.as_str(), ev.origin.as_str()),
+        (Code::Unavailable as u32, "upstream 503", "business")
+    );
+    let o = ev.outbound.as_ref().unwrap();
+    assert_eq!(
+        (
+            o.peer.as_str(),
+            o.method.as_str(),
+            o.url_template.as_str(),
+            o.server_address.as_str(),
+            o.name.as_str()
+        ),
+        (
+            "quotes",
+            "GET",
+            "/q/{id}",
+            "api.example",
+            "quotes GET /q/{id}"
+        )
+    );
+    assert_eq!((o.attempts, o.http_status), (2, 503));
+    assert_eq!(
+        o.attributes,
+        HashMap::from([
+            ("n".to_string(), "2".to_string()),
+            ("ok".to_string(), "true".to_string())
+        ])
+    );
+    assert_eq!(o.notes.len(), 1);
+    assert_eq!(o.notes[0].name, "egress.retry");
+    assert_eq!(
+        o.notes[0].attrs.get("attempt").map(String::as_str),
+        Some("1")
+    );
+    assert!(ev.duration_nanos > 0);
+}
+
+#[tokio::test]
+async fn an_outbound_call_without_a_recorder_records_nothing_and_without_a_parent_is_a_root() {
+    let _turn = PROCESS.lock().await;
+    let prev = crate::sysevents::set_process(None);
+    let (_, ob) = crate::sysevents::start_outbound(&Ctx::background(), "x", Default::default());
+    assert!(ob.is_none());
+    let sink = Arc::new(MemorySink::default());
+    let rec = Recorder::new(config(|_| {}), sink.clone());
+    crate::sysevents::set_process(Some(rec.clone()));
+    let (octx, ob) = crate::sysevents::start_outbound(&Ctx::background(), "x", Default::default());
+    assert!(trace_from_ctx(&octx).unwrap().is_root());
+    ob.unwrap().end(None);
+    rec.close(Duration::from_secs(5)).await.unwrap();
+    let (_, ob) = crate::sysevents::start_outbound(&Ctx::background(), "x", Default::default());
+    assert!(ob.is_none(), "closed: nothing more is recorded");
+    crate::sysevents::set_process(prev);
+    let evs = kind(&events(&sink), Kind::Client);
+    assert_eq!(evs.len(), 1);
+    assert!(evs[0].parent_span_id.is_empty());
+    assert_eq!(evs[0].code, 0);
+    assert_eq!(evs[0].outbound.as_ref().unwrap().name, "x");
+}
+
+// --- the in-process metrics registry ---------------------------------------------------
+
+fn series(
+    r: &crate::metrics::Registry,
+    name: &str,
+    attrs: &[(&str, &str)],
+) -> crate::pb::w17::sysevents::MetricSeries {
+    let want: HashMap<String, String> = attrs
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+    r.snapshot()
+        .series
+        .into_iter()
+        .find(|s| s.name == name && s.attributes == want)
+        .unwrap_or_else(|| panic!("no series {name}{attrs:?}"))
+}
+
+fn int(s: &crate::pb::w17::sysevents::MetricSeries) -> i64 {
+    match s.value {
+        Some(crate::pb::w17::sysevents::metric_series::Value::IntValue(v)) => v,
+        _ => panic!("not an int series: {s:?}"),
+    }
+}
+
+#[test]
+fn a_counter_sums_per_attribute_set_whatever_their_order() {
+    let r = crate::metrics::Registry::new();
+    let c = r.counter("w17.test.calls", "{call}", "Calls.", "");
+    let bound = c.bind(&[("route", "a")]);
+    std::thread::scope(|s| {
+        for _ in 0..8 {
+            s.spawn(|| {
+                for _ in 0..1000 {
+                    bound.add(1);
+                    c.add(2, &[("route", "b"), ("method", "GET")]);
+                    c.add(1, &[("method", "GET"), ("route", "b")]);
+                }
+            });
+        }
+    });
+    assert_eq!(int(&series(&r, "w17.test.calls", &[("route", "a")])), 8000);
+    assert_eq!(
+        int(&series(
+            &r,
+            "w17.test.calls",
+            &[("route", "b"), ("method", "GET")]
+        )),
+        24000
+    );
+}
+
+#[test]
+fn a_histogram_has_buckets_sum_and_count_and_a_gauge_its_last_value() {
+    use crate::pb::w17::sysevents::{MetricKind, metric_series::Value};
+    let r = crate::metrics::Registry::new();
+    let h = r.histogram("w17.test.wait", "s", "Wait.", &[0.1, 1.0, 10.0], "");
+    for v in [0.05, 0.1, 0.5, 1.0, 5.0, 10.0, 11.0, f64::NAN] {
+        h.record(v, &[("k", "v")]);
+    }
+    let s = series(&r, "w17.test.wait", &[("k", "v")]);
+    assert_eq!(
+        (s.kind, s.unit.as_str(), s.description.as_str()),
+        (MetricKind::Histogram as i32, "s", "Wait.")
+    );
+    let Some(Value::Histogram(hd)) = s.value else {
+        panic!("{s:?}")
+    };
+    assert_eq!(hd.bucket_counts, [2, 2, 2, 1]);
+    assert_eq!(hd.count, 7);
+    assert!((hd.sum - 27.65).abs() < 1e-9);
+    assert_eq!(
+        crate::metrics::DURATION_BOUNDS,
+        [
+            0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1.0, 2.5, 5.0, 7.5, 10.0
+        ]
+    );
+    assert_eq!(
+        r.histogram("w17.test.default", "", "", &[], "")
+            .desc()
+            .bounds,
+        crate::metrics::DEFAULT_BOUNDS
+    );
+    let g = r.gauge("w17.test.depth", "{item}", "Depth.", "");
+    g.set(5, &[]);
+    g.set(3, &[]);
+    assert_eq!(int(&series(&r, "w17.test.depth", &[])), 3);
+}
+
+#[test]
+fn the_same_name_is_the_same_instrument_and_a_clash_is_never_reported() {
+    let r = crate::metrics::Registry::new();
+    let a = r.counter("x", "", "", "");
+    r.counter("x", "", "", "").add(1, &[]);
+    r.gauge("x", "", "", "").set(9, &[]);
+    assert_eq!(a.bind(&[]).value(), 1);
+    let snap = r.snapshot();
+    assert_eq!(snap.series.len(), 1);
+    assert_eq!(int(&snap.series[0]), 1);
+}
+
+#[test]
+fn a_mirror_takes_every_measurement_of_existing_and_later_instruments() {
+    use crate::metrics::{CounterFn, Desc, GaugeFn, HistogramFn, Mirror};
+    #[derive(Default)]
+    struct M(Arc<Mutex<Vec<String>>>);
+    impl Mirror for M {
+        fn counter(&self, d: &Desc) -> Option<CounterFn> {
+            let (seen, name, scope) = (self.0.clone(), d.name.clone(), d.scope.clone());
+            Some(Arc::new(move |n, a| {
+                seen.lock()
+                    .unwrap()
+                    .push(format!("{name}/{scope} {n} {a:?}"))
+            }))
+        }
+        fn histogram(&self, d: &Desc) -> Option<HistogramFn> {
+            let (seen, name) = (self.0.clone(), d.name.clone());
+            Some(Arc::new(move |v, _| {
+                seen.lock().unwrap().push(format!("{name} {v}"))
+            }))
+        }
+        fn gauge(&self, _: &Desc) -> Option<GaugeFn> {
+            None
+        }
+    }
+    let r = crate::metrics::Registry::new();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let c = r.counter("c", "", "", "sc");
+    r.set_mirror(Some(Arc::new(M(seen.clone()))));
+    c.add(1, &[("k", "v")]);
+    r.histogram("h", "", "", &[], "").record(0.5, &[]);
+    r.gauge("g", "", "", "").set(1, &[]);
+    assert_eq!(*seen.lock().unwrap(), [r#"c/sc 1 [("k", "v")]"#, "h 0.5"]);
+    r.set_mirror(None);
+    c.add(1, &[]);
+    assert_eq!(seen.lock().unwrap().len(), 2);
+}

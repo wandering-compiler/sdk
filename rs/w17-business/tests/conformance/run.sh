@@ -85,6 +85,9 @@ docker run -d --name "$BIZ" --network "$NET" \
 	-e NOTES_EVENTBUS_NATS_DSN="nats://$HARNESS:4222" \
 	-e NOTES_COMPANION_ADDR="$HARNESS:50071" \
 	-e W17_SYSEVENTS_BATCH_WAIT=200ms \
+	-e W17_SYSEVENTS_METRICS_INTERVAL=500ms \
+	-e W17_ENV=conformance \
+	-e W17_SERVICE_VERSION=conformance-build \
 	-e NOTES_API_TOKEN=conformance \
 	"$IMAGE" >/dev/null
 

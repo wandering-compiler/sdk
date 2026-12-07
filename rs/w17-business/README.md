@@ -312,6 +312,18 @@ Health (`grpc.health.v1`), reflection (`<PREFIX>_GRPC_REFLECTION=1`), internal
 TLS (`W17_INTERNAL_TLS*`), Sentry (`W17_SENTRY_DSN`) and OpenTelemetry are the
 runtime's, read from the same variables as the Go tier.
 
+A tier generated at w17 0.3 or later (codegen's 0.3 manifest contract:
+`format` 2 with `requires` / `env_legacy`, or without a companion —
+`Manifest::contract_03`) runs without OpenTelemetry: no tracer or meter
+provider, propagator or exporter is built or installed (the OpenTelemetry
+crates stay dependencies — the API's no-op globals cost nothing — so a 0.2
+tier's build does not change; no cargo feature is needed to pick a mode), the
+`OTEL_*` / `W17_OTEL_*` variables below are ignored (said once at boot), and
+its traces and metrics are the system events below, which the domain's
+telemetry subscriber exports (OTLP, Prometheus). Sentry stays. A tier
+generated before 0.3 keeps OpenTelemetry exactly as follows
+(`observability::init`; `init_with(…, false)` is the 0.3 path).
+
 OpenTelemetry exports traces and pushes metrics (every
 `OTEL_METRIC_EXPORT_INTERVAL`, default 60 s — a cloud's backend has no
 `/metrics` to scrape) to one of two destinations:
@@ -356,6 +368,23 @@ default, or `slow`: `RESOURCE_EXHAUSTED` after 50 ms at a full queue, before
 the handler runs), `_HARD_MAX` (65536), `_START_THROTTLE` (half of it),
 `_BATCH_BYTES` (256 KiB), `_BATCH_WAIT` (a Go duration, `1s`) and `_QUEUES`
 (1) are read as Go reads them; the drain writes what is queued.
+
+Besides the calls, the recorder writes the process's in-process metrics
+(`w17_business::metrics::default_registry()`: counters, histograms with Go's
+`DURATION_BOUNDS`, gauges; the recorder's own `w17.sysevents.enqueued` /
+`dropped` / `batches` / `write_failures`, each with `service`) as one
+cumulative `KIND_METRICS` snapshot every `W17_SYSEVENTS_METRICS_INTERVAL`
+(`15s`; `off` writes none) and once more at the drain — never sampled out by
+the overload rule — and each call through the business companion (an egress
+client, a file store) as a `KIND_CLIENT` event: a child span of the call that
+made it, its peer the egress client's or the upload connection's name, its
+code (read from the trailers; `CANCELLED` when the reader drops the stream
+first), its upstream HTTP status when the error carries one; the companion
+receives that span as its `traceparent`. `sysevents::start_outbound(&ctx,
+peer, OutboundOptions { .. })` records any other outbound call the same way.
+Every batch carries `W17_ENV` and `W17_SERVICE_VERSION`. Before 0.3, the
+registry is also mirrored onto the OpenTelemetry meter provider while metrics
+are pushed.
 
 ## Tests
 

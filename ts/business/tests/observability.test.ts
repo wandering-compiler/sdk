@@ -1,6 +1,7 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import * as w17metrics from "../src/metrics.ts";
 import * as observability from "../src/observability.ts";
 
 // --- Where telemetry goes: w17's own shape or the standard OTLP variables -----
@@ -82,8 +83,13 @@ describe("standard OTLP export", () => {
       expect(obs.otel).toBe(true);
       const api = await import("@opentelemetry/api");
       api.metrics.getMeter("test").createCounter("w17_test_total").add(1);
+      // The SDK's own registry is mirrored onto the meter provider while
+      // metrics are pushed (a tier generated before 0.3).
+      expect(w17metrics.DEFAULT.mirror !== undefined).toBe(!extra.OTEL_METRICS_EXPORTER);
+      w17metrics.DEFAULT.counter("w17.test.mirrored", "{n}", "Mirrored.").add(1, { service: "svc" });
       observability.tracer()?.startSpan("x").end();
       await obs.shutdown();
+      expect(w17metrics.DEFAULT.mirror).toBeUndefined();
       return r.posts;
     } finally {
       await new Promise<void>((resolve) => r.server.close(() => resolve()));

@@ -14,9 +14,10 @@ import type { AnyMessage } from "../src/descriptors.ts";
 import * as egress from "../src/egress.ts";
 import { Code, StatusError, encodeRpcStatus, errorInfo } from "../src/errors.ts";
 import * as files from "../src/files.ts";
-import { ManifestError, applyEnvLegacy, fromObject, load, parseJSON, resetEnvLegacyWarnings } from "../src/manifest.ts";
+import { ManifestError, applyEnvLegacy, contract03, fromObject, load, parseJSON, resetEnvLegacyWarnings } from "../src/manifest.ts";
 import { BootError, Clients } from "../src/runtime.ts";
 import { Registry, toServiceError } from "../src/server.ts";
+import * as sysevents from "../src/sysevents.ts";
 import { MANIFEST, pool } from "./helpers.ts";
 
 type Obj = Record<string, any>;
@@ -76,6 +77,7 @@ describe("manifest format 2", () => {
 
   it("refuses what it does not read", () => {
     let d = conformance();
+    delete d.requires;
     d.format = 3;
     expect(() => fromObject(d)).toThrow(/format 3 is a newer manifest schema .*reads formats 1 and 2/);
     d.format = 1;
@@ -92,6 +94,7 @@ describe("manifest format 2", () => {
 
   it("reads requires", () => {
     const d = conformance();
+    delete d.requires;
     expect(fromObject(d).requires).toEqual([]);
     d.requires = null;
     expect(fromObject(d).requires).toEqual([]);
@@ -112,6 +115,17 @@ describe("manifest format 2", () => {
     d.requires = ["companion"];
     d.companion = null;
     expect(() => fromObject(d)).toThrow('manifest: requires "companion" but has no companion section');
+  });
+
+  it("contract03 tells a manifest codegen 0.3 wrote", () => {
+    const d = conformance();
+    delete d.requires;
+    expect(contract03(fromObject(d))).toBe(false); // 0.2: format 2 only with a companion, no requires
+    expect(contract03(fromObject({ ...d, requires: ["companion"] }))).toBe(true);
+    expect(contract03(fromObject({ ...d, env_legacy: [{ env: "A_B", legacy: ["C"] }] }))).toBe(true);
+    // 0.3 writes format 2 with no companion; 0.2 never did.
+    expect(contract03(fromObject({ ...d, companion: null }))).toBe(true);
+    expect(contract03(fromObject({ ...d, companion: null, format: 1 }))).toBe(false);
   });
 
   it("reads env_legacy", () => {
@@ -547,6 +561,47 @@ describe("over the wire", () => {
     expect(fake.putChunks).toEqual([]);
     expect(fake.putEnds).toEqual([0n]);
     expect((await store.read(new Context(), handle)).length).toBe(0);
+  });
+
+  it("companion calls are outbound calls of the system events", async () => {
+    const sink = new sysevents.MemorySink();
+    const rec = new sysevents.Recorder({ service: "notes-business", origin: "business", batchWaitMs: 10 }, sink);
+    const restore = sysevents.setProcess(rec);
+    let call: sysevents.Admitted;
+    try {
+      call = await rec.admit("/conformance.v1.NoteService/Echo", new Context());
+      const ctx = sysevents.withTrace(new Context(), call.trace);
+      await clients.egress("echo").GetEcho(ctx, getEcho("7"));
+      await expect(clients.egress("echo").GetEcho(ctx, getEcho("missing"))).rejects.toThrow(StatusError);
+      const store = clients.store("notes-files");
+      const handle = await store.put(ctx, "conformance.v1.NoteFile.file", new Uint8Array([1, 2, 3]));
+      expect([...(await store.read(ctx, handle))]).toEqual([1, 2, 3]);
+    } finally {
+      restore();
+    }
+    await rec.close(1000);
+    const evs = sink.batches
+      .flatMap((b) => pool().message("w17.sysevents.SystemEvents").fromBinary(b).events as AnyMessage[])
+      .filter((e) => e.kind === sysevents.KIND_CLIENT);
+    expect(evs.map((e) => [e.outbound.peer, e.outbound.name, e.code])).toEqual([
+      ["echo", "echo GetEcho", 0],
+      ["echo", "echo GetEcho", Code.NOT_FOUND],
+      ["notes-files", "notes-files Put", 0],
+      ["notes-files", "notes-files Open", 0],
+    ]);
+    expect(evs[1]!.outbound.httpStatus).toBe(404);
+    expect(evs[1]!.error).toBe("echo: upstream answered HTTP 404");
+    const hex = (b: Uint8Array) => Buffer.from(b).toString("hex");
+    for (const e of evs) {
+      expect(hex(e.traceId)).toBe(hex(call.trace.traceId));
+      expect(hex(e.parentSpanId)).toBe(hex(call.trace.spanId));
+      expect(e.outbound.attempts).toBe(1);
+      expect(e.outbound.attributes["rpc.method"]).toMatch(/^\//);
+    }
+    // The companion saw each outbound call's own span as the parent.
+    expect(fake.calls.slice(-4).map(([, c]) => c.incoming.first("traceparent"))).toEqual(
+      evs.map((e) => `00-${hex(e.traceId)}-${hex(e.spanId)}-01`),
+    );
   });
 
   it("put refusals", async () => {

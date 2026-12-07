@@ -10,6 +10,7 @@ import type { AnyMessage } from "../src/descriptors.ts";
 import { Code, StatusError, forUser } from "../src/errors.ts";
 import { fromObject } from "../src/manifest.ts";
 import { Registry } from "../src/server.ts";
+import * as metrics from "../src/metrics.ts";
 import * as sysevents from "../src/sysevents.ts";
 import { msg, pool, settled, sleep } from "./helpers.ts";
 
@@ -118,7 +119,7 @@ describe("configuration", () => {
   });
 
   it("reads the W17_SYSEVENTS* environment as Go's ConfigFromEnv", () => {
-    expect(sysevents.configFromEnv("svc", {})).toEqual([{ service: "svc" }, true]);
+    expect(sysevents.configFromEnv("svc", {})).toEqual([{ service: "svc", metricsIntervalMs: 15_000 }, true]);
     const [cfg, on] = sysevents.configFromEnv("svc", {
       W17_SYSEVENTS: "ON",
       W17_SYSEVENTS_OVERLOAD: "slow",
@@ -129,7 +130,16 @@ describe("configuration", () => {
       W17_SYSEVENTS_QUEUES: "4",
     });
     expect(on).toBe(true);
-    expect(cfg).toEqual({ service: "svc", overload: "slow", hardMax: 100, startThrottle: 10, batchBytes: 4096, batchWaitMs: 250, queues: 4 });
+    expect(cfg).toEqual({
+      service: "svc",
+      overload: "slow",
+      hardMax: 100,
+      startThrottle: 10,
+      batchBytes: 4096,
+      batchWaitMs: 250,
+      queues: 4,
+      metricsIntervalMs: 15_000,
+    });
     for (const off of ["off", "false", "0", "no"]) expect(sysevents.configFromEnv("s", { W17_SYSEVENTS: off })[1]).toBe(false);
     // What does not parse keeps its default, and system events stay on.
     const [bad, stillOn] = sysevents.configFromEnv("s", {
@@ -140,7 +150,7 @@ describe("configuration", () => {
       W17_SYSEVENTS_BATCH_WAIT: "-1s",
     });
     expect(stillOn).toBe(true);
-    expect(bad).toEqual({ service: "s" });
+    expect(bad).toEqual({ service: "s", metricsIntervalMs: 15_000 });
   });
 
   it("fills the defaults and clamps as Go's withDefaults", () => {
@@ -295,7 +305,7 @@ describe("the recorder", () => {
     await record(b.recorder!);
     await b.close(1000);
     expect(b.recorder!.closed).toBe(true);
-    expect(sink.events().map((e) => e.origin)).toEqual(["storage"]);
+    expect(sink.events().filter((e) => e.kind !== sysevents.KIND_METRICS).map((e) => e.origin)).toEqual(["storage"]);
   });
 });
 
@@ -363,6 +373,199 @@ async function listen(reg: Registry): Promise<[Server, number]> {
   );
   return [s, port];
 }
+
+describe("metrics snapshots and outbound calls", () => {
+  it("reads the metrics interval, W17_ENV and W17_SERVICE_VERSION", () => {
+    const [cfg] = sysevents.configFromEnv("s", {
+      W17_SYSEVENTS_METRICS_INTERVAL: "250ms",
+      W17_ENV: " staging ",
+      W17_SERVICE_VERSION: "v1.2.3",
+    });
+    expect(cfg).toMatchObject({ metricsIntervalMs: 250, environment: "staging", serviceVersion: "v1.2.3" });
+    for (const off of ["off", "0", "false", "no"]) {
+      expect(sysevents.configFromEnv("s", { W17_SYSEVENTS_METRICS_INTERVAL: off })[0].metricsIntervalMs).toBe(0);
+    }
+    expect(sysevents.configFromEnv("s", { W17_SYSEVENTS_METRICS_INTERVAL: "soon" })[0].metricsIntervalMs).toBe(15_000);
+    // The Config itself has no metrics loop unless asked (Go's zero value).
+    expect(sysevents.withDefaults({ service: "s" }).metricsIntervalMs).toBe(0);
+  });
+
+  it("a snapshot every interval and one more at close, in batches stamped with the build", async () => {
+    const reg = new metrics.Registry();
+    const sink = new GateSink(true);
+    const r = new sysevents.Recorder(
+      { service: "metrics-svc", origin: "business", batchWaitMs: 5, metricsIntervalMs: 30, metrics: reg, environment: "prod", serviceVersion: "v9" },
+      sink,
+    );
+    await record(r);
+    expect(await settled(() => sink.events().filter((e) => e.kind === sysevents.KIND_METRICS).length >= 2)).toBe(true);
+    const n = sink.events().filter((e) => e.kind === sysevents.KIND_METRICS).length;
+    expect(await r.close(1000)).toBe(true);
+    const snaps = sink.events().filter((e) => e.kind === sysevents.KIND_METRICS);
+    expect(snaps.length).toBeGreaterThan(n);
+    const last = snaps.at(-1)!;
+    expect(last.origin).toBe("business");
+    expect(last.typeId).toBe(0n);
+    expect(last.metrics.startUnixNano).toBe(reg.startUnixNano);
+    const enq = (last.metrics.series as AnyMessage[]).find((s) => s.name === "w17.sysevents.enqueued" && s.attributes.service === "metrics-svc")!;
+    expect(enq.unit).toBe("{event}");
+    expect(enq.value.case).toBe("intValue");
+    expect(enq.value.value).toBeGreaterThanOrEqual(2n);
+    expect((last.metrics.series as AnyMessage[]).some((s) => s.name === "w17.sysevents.batches")).toBe(true);
+    for (const b of sink.batches) expect([b.environment, b.serviceVersion]).toEqual(["prod", "v9"]);
+  });
+
+  it("a snapshot is not sampled out by the overload rule", async () => {
+    const sink = new GateSink();
+    const r = new sysevents.Recorder({ service: "s", hardMax: 4, startThrottle: 1, batchBytes: 1, metricsIntervalMs: 3_600_000 }, sink);
+    await record(r); // the writer holds it at the gate
+    await sleep(5);
+    await record(r); // depth 0: admitted
+    await record(r); // depth 1, the throttle's start: kept
+    const random = Math.random;
+    Math.random = () => 0.999;
+    try {
+      await record(r); // sampled out
+    } finally {
+      Math.random = random;
+    }
+    expect(r.stats().dropped).toBe(1);
+    expect(r.recordMetrics()).toBe(true);
+    sink.open();
+    expect(await r.close(2000)).toBe(true);
+    expect(sink.events().filter((e) => e.kind === sysevents.KIND_METRICS).length).toBe(2);
+  });
+
+  it("an outbound call is a child of the call, carrying its trace", async () => {
+    const sink = new GateSink(true);
+    const r = new sysevents.Recorder({ service: "s", origin: "business", batchWaitMs: 5 }, sink);
+    const restore = sysevents.setProcess(r);
+    const call = await r.admit("/x.S/M", new Context({ incoming: { traceparent: "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01" } }));
+    let t: sysevents.Trace;
+    try {
+      const hctx = sysevents.withTrace(new Context(), call.trace);
+      const [octx, ob] = sysevents.startOutbound(hctx, "quotes", {
+        method: "GET",
+        urlTemplate: "/q/{id}",
+        serverAddress: "api.example",
+        attrs: { n: 2 },
+      });
+      expect(sysevents.outboundFromContext(octx)).toBe(ob);
+      t = sysevents.traceFromContext(octx)!;
+      expect(hex(t.traceId)).toBe(hex(call.trace.traceId));
+      expect(hex(t.parentSpanId)).toBe(hex(call.trace.spanId));
+      expect(octx.outgoing.first("traceparent")).toBe(sysevents.traceparent(t));
+      ob!.setAttempts(2);
+      ob!.setHttpStatus(503);
+      ob!.note("egress.retry", { attempt: 1 });
+      ob!.setAttrs({ ok: true });
+      ob!.end(new StatusError(Code.UNAVAILABLE, "upstream 503"));
+      ob!.end(); // only the first end counts
+    } finally {
+      restore();
+    }
+    await r.close(1000);
+    const evs = sink.events().filter((e) => e.kind === sysevents.KIND_CLIENT);
+    expect(evs).toHaveLength(1);
+    const ev = evs[0]!;
+    expect(hex(ev.spanId)).toBe(hex(t.spanId));
+    expect(hex(ev.parentSpanId)).toBe(hex(call.trace.spanId));
+    expect([ev.code, ev.error, ev.origin]).toEqual([Code.UNAVAILABLE, "upstream 503", "business"]);
+    const o = ev.outbound;
+    expect([o.peer, o.method, o.urlTemplate, o.serverAddress, o.name]).toEqual(["quotes", "GET", "/q/{id}", "api.example", "quotes GET /q/{id}"]);
+    expect([o.attempts, o.httpStatus]).toEqual([2, 503]);
+    expect(o.attributes).toEqual({ n: "2", ok: "true" });
+    expect((o.notes as AnyMessage[]).map((n) => [n.name, n.attrs])).toEqual([["egress.retry", { attempt: "1" }]]);
+    expect(ev.durationNanos).toBeGreaterThan(0n);
+  });
+
+  it("an outbound call without a recorder records nothing; without a parent it is a root", async () => {
+    const restore = sysevents.setProcess(undefined);
+    try {
+      const ctx = new Context();
+      expect(sysevents.startOutbound(ctx, "x")).toEqual([ctx, undefined]);
+      const sink = new GateSink(true);
+      const r = new sysevents.Recorder({ service: "s", batchWaitMs: 5 }, sink);
+      sysevents.setProcess(r);
+      const [octx, ob] = sysevents.startOutbound(ctx, "x");
+      expect(sysevents.isRoot(sysevents.traceFromContext(octx)!)).toBe(true);
+      ob!.end();
+      await r.close(1000);
+      const [ev] = sink.events().filter((e) => e.kind === sysevents.KIND_CLIENT);
+      expect([ev!.parentSpanId.length, ev!.code, ev!.outbound.name]).toEqual([0, 0, "x"]);
+      expect(sysevents.startOutbound(ctx, "x")).toEqual([ctx, undefined]); // closed
+    } finally {
+      restore();
+    }
+  });
+});
+
+describe("in-process metrics", () => {
+  const series = (r: metrics.Registry, name: string, attrs: Record<string, string>) =>
+    r.snapshot().series.find((s) => s.name === name && JSON.stringify(s.attributes) === JSON.stringify(attrs));
+
+  it("a counter sums per attribute set whatever their order; a negative add is ignored", () => {
+    const r = new metrics.Registry();
+    const c = r.counter("w17.test.calls", "{call}", "Calls.");
+    const bound = c.bind({ route: "a" });
+    for (let i = 0; i < 10; i++) {
+      bound.add(1);
+      c.add(2, { route: "b", method: "GET" });
+      c.add(1, { method: "GET", route: "b" });
+    }
+    expect(series(r, "w17.test.calls", { route: "a" })!.intValue).toBe(10n);
+    expect(series(r, "w17.test.calls", { method: "GET", route: "b" })!.intValue).toBe(30n);
+    c.add(-5, { route: "a" });
+    expect(bound.value).toBe(10);
+  });
+
+  it("a histogram's buckets, sum and count; a gauge's last value", () => {
+    const r = new metrics.Registry();
+    const h = r.histogram("w17.test.wait", "s", "Wait.", [0.1, 1, 10]);
+    for (const v of [0.05, 0.1, 0.5, 1, 5, 10, 11, NaN]) h.record(v, { k: "v" });
+    const s = series(r, "w17.test.wait", { k: "v" })!;
+    expect([s.kind, s.unit, s.description]).toEqual([metrics.KIND_HISTOGRAM, "s", "Wait."]);
+    expect(s.histogram!.bucketCounts).toEqual([2n, 2n, 2n, 1n]);
+    expect(s.histogram!.count).toBe(7n);
+    expect(s.histogram!.sum).toBeCloseTo(27.65);
+    expect(r.histogram("w17.test.default", "", "").desc.bounds).toEqual(metrics.DEFAULT_BOUNDS);
+    expect(metrics.DURATION_BOUNDS).toEqual([0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 7.5, 10]);
+    const g = r.gauge("w17.test.depth", "{item}", "Depth.");
+    g.set(5);
+    g.set(3);
+    expect(series(r, "w17.test.depth", {})!.intValue).toBe(3n);
+  });
+
+  it("the same name is the same instrument; a clash of kinds is never reported", () => {
+    const r = new metrics.Registry();
+    const a = r.counter("x", "", "");
+    expect(r.counter("x", "", "")).toBe(a);
+    r.gauge("x", "", "").set(9);
+    a.add(1);
+    expect(r.snapshot().series.map((s) => [s.kind, s.intValue])).toEqual([[metrics.KIND_COUNTER, 1n]]);
+  });
+
+  it("a mirror takes every measurement of existing and later instruments", () => {
+    const r = new metrics.Registry();
+    const seen: unknown[] = [];
+    const c = r.counter("c", "", "", { scope: "sc" });
+    r.setMirror({
+      counter: (d) => (n, a) => seen.push([d.name, d.scope, n, a]),
+      histogram: (d) => (v, a) => seen.push([d.name, d.scope, v, a]),
+      gauge: () => undefined,
+    });
+    c.add(1, { k: "v" });
+    r.histogram("h", "", "").record(0.5);
+    r.gauge("g", "", "").set(1);
+    expect(seen).toEqual([
+      ["c", "sc", 1, { k: "v" }],
+      ["h", "", 0.5, {}],
+    ]);
+    r.setMirror(undefined);
+    c.add(1);
+    expect(seen).toHaveLength(2);
+  });
+});
 
 describe("served calls", () => {
   let servers: Server[] = [];

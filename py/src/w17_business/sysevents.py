@@ -29,6 +29,15 @@ calls carry ``traceparent`` naming the call's span as their parent (OTel's
 propagator replaces it when OpenTelemetry is on). ``trace_from_context(ctx)``
 returns it.
 
+Besides the calls, the recorder records the process's in-process metrics
+(``metrics.DEFAULT``: its own ``w17.sysevents.*`` counters among them) as a
+``KIND_METRICS`` event every ``W17_SYSEVENTS_METRICS_INTERVAL`` (15 s; ``off``
+turns it off) and once more at the drain — never dropped by the overload rule
+— and each call the tier makes through the business companion (an egress
+client, a file store) as a ``KIND_CLIENT`` event, a child of the call that made
+it (``start_outbound``). Every batch carries ``W17_ENV`` and
+``W17_SERVICE_VERSION`` (``SystemEvents.environment``, ``.service_version``).
+
 ``W17_SYSEVENTS=off`` turns it off; so does a manifest whose ``events``
 section names no broker DSN. The drain writes what is queued before the
 buses close.
@@ -53,6 +62,7 @@ from typing import Any, Protocol
 from grpclib.const import Status
 from grpclib.exceptions import GRPCError
 
+from . import metrics
 from .context import Context, Metadata
 
 __all__ = [
@@ -69,6 +79,19 @@ __all__ = [
     "ENV_BATCH_BYTES",
     "ENV_BATCH_WAIT",
     "ENV_QUEUES",
+    "ENV_METRICS_INTERVAL",
+    "ENV_ENVIRONMENT",
+    "ENV_SERVICE_VERSION",
+    "DEFAULT_METRICS_INTERVAL",
+    "KIND_UNARY",
+    "KIND_STREAM",
+    "KIND_METRICS",
+    "KIND_CLIENT",
+    "Outbound",
+    "start_outbound",
+    "outbound_from_context",
+    "process",
+    "set_process",
     "Config",
     "Stats",
     "Sink",
@@ -107,6 +130,10 @@ ENV_START_THROTTLE = "W17_SYSEVENTS_START_THROTTLE"  # entries
 ENV_BATCH_BYTES = "W17_SYSEVENTS_BATCH_BYTES"  # bytes
 ENV_BATCH_WAIT = "W17_SYSEVENTS_BATCH_WAIT"  # a Go duration (1s, 250ms)
 ENV_QUEUES = "W17_SYSEVENTS_QUEUES"  # count
+ENV_METRICS_INTERVAL = "W17_SYSEVENTS_METRICS_INTERVAL"  # a Go duration, or off
+#: Every batch is stamped with them (SystemEvents.environment, .service_version).
+ENV_ENVIRONMENT = "W17_ENV"
+ENV_SERVICE_VERSION = "W17_SERVICE_VERSION"
 
 DEFAULT_HARD_MAX = 65536
 DEFAULT_SLOW_WAIT = 0.050
@@ -114,11 +141,15 @@ DEFAULT_BATCH_BYTES = 256 << 10
 DEFAULT_BATCH_WAIT = 1.0
 DEFAULT_RETRY_MIN = 0.100
 DEFAULT_RETRY_MAX = 10.0
+#: The metrics interval config_from_env sets when W17_SYSEVENTS_METRICS_INTERVAL is unset.
+DEFAULT_METRICS_INTERVAL = 15.0
 #: One sink write attempt; a timed-out attempt is retried like a failed one.
 WRITE_TIMEOUT = 30.0
 
 KIND_UNARY = 1
 KIND_STREAM = 2
+KIND_METRICS = 3
+KIND_CLIENT = 4
 
 _U32 = (1 << 32) - 1
 
@@ -158,6 +189,15 @@ class Config:
     batch_wait: float = 0.0
     retry_min: float = 0.0
     retry_max: float = 0.0
+    #: Every this long the process's metrics (``metrics``' snapshot) are
+    #: recorded as one KIND_METRICS event, and once more at close; 0 → none
+    #: (config_from_env sets DEFAULT_METRICS_INTERVAL).
+    metrics_interval: float = 0.0
+    #: The registry snapshotted; None → metrics.DEFAULT.
+    metrics: metrics.Registry | None = field(default=None, compare=False)
+    #: Stamped on every batch; "" leaves them unset.
+    environment: str = ""
+    service_version: str = ""
 
     def with_defaults(self) -> Config:
         c = self
@@ -180,6 +220,8 @@ class Config:
             retry_min=retry_min,
             retry_max=max(retry_max, retry_min),
             instance=c.instance or socket.gethostname(),
+            metrics_interval=max(c.metrics_interval, 0.0),
+            metrics=c.metrics if c.metrics is not None else metrics.DEFAULT,
         )
 
 
@@ -258,6 +300,17 @@ def config_from_env(service: str, env: Mapping[str, str] | None = None) -> tuple
             batch_wait = ns / 1e9
         else:
             log.warning("sysevents: %s=%r is not a positive duration; using the default", ENV_BATCH_WAIT, v)
+    metrics_interval = DEFAULT_METRICS_INTERVAL
+    v = (env.get(ENV_METRICS_INTERVAL) or "").strip().lower()
+    if v in ("0", "off", "false", "no"):
+        metrics_interval = 0.0
+    elif v:
+        ns = parse_go_duration(v)
+        if ns is not None and ns >= 0:
+            metrics_interval = ns / 1e9
+        else:
+            log.warning("sysevents: %s=%r is not a duration (or off); using %gs", ENV_METRICS_INTERVAL, v,
+                        DEFAULT_METRICS_INTERVAL)
     cfg = Config(
         service=service,
         overload=overload,
@@ -266,6 +319,9 @@ def config_from_env(service: str, env: Mapping[str, str] | None = None) -> tuple
         batch_bytes=_env_int(env, ENV_BATCH_BYTES),
         queues=_env_int(env, ENV_QUEUES),
         batch_wait=batch_wait,
+        metrics_interval=metrics_interval,
+        environment=(env.get(ENV_ENVIRONMENT) or "").strip(),
+        service_version=(env.get(ENV_SERVICE_VERSION) or "").strip(),
     )
     return cfg, enabled
 
@@ -515,37 +571,43 @@ def _ctx_status(ctx: Context) -> GRPCError:
     return GRPCError(Status.DEADLINE_EXCEEDED, str(CtxError.DEADLINE_EXCEEDED))
 
 
+_SCOPE = "w17_business.sysevents"
+_enqueued_c = metrics.DEFAULT.counter("w17.sysevents.enqueued", "{event}", "System events queued.", scope=_SCOPE)
+_dropped_c = metrics.DEFAULT.counter("w17.sysevents.dropped", "{event}",
+                                     "System events dropped under overload or lost at shutdown.", scope=_SCOPE)
+_batches_c = metrics.DEFAULT.counter("w17.sysevents.batches", "{batch}", "System event batches written to the sink.",
+                                     scope=_SCOPE)
+_write_failures_c = metrics.DEFAULT.counter("w17.sysevents.write_failures", "{write}",
+                                            "Failed batch writes; each one is retried with backoff.", scope=_SCOPE)
+
+
 class _Instruments:
-    """w17.sysevents.{enqueued,dropped,batches,write_failures} on the global
-    OTel meter, when the SDK's metrics are on; nothing otherwise."""
+    """The recorder's own metrics on the process registry (Go's
+    sysevents/metrics.go), each series carrying ``service``:
+    w17.sysevents.{enqueued,dropped,batches,write_failures}."""
 
-    def __init__(self, service: str) -> None:
-        self.attrs = {"service": service}
-        self.on = False
-        from . import observability
-
-        if observability._state.get("meter_provider") is None:
-            return
-        try:
-            from opentelemetry import metrics
-
-            m = metrics.get_meter("w17_business.sysevents")
-            self.enqueued = m.create_counter("w17.sysevents.enqueued", unit="{event}", description="System events queued.")
-            self.dropped = m.create_counter(
-                "w17.sysevents.dropped", unit="{event}",
-                description="System events dropped under overload or lost at shutdown.")
-            self.batches = m.create_counter(
-                "w17.sysevents.batches", unit="{batch}", description="System event batches written to the sink.")
-            self.write_failures = m.create_counter(
-                "w17.sysevents.write_failures", unit="{write}",
-                description="Failed batch writes; each one is retried with backoff.")
-            self.on = True
-        except Exception:  # noqa: BLE001 — metrics never stop a call
-            self.on = False
+    def __init__(self, service: str, registry: metrics.Registry | None = None) -> None:
+        attrs = {"service": service}
+        if registry is None or registry is metrics.DEFAULT:
+            cs = (_enqueued_c, _dropped_c, _batches_c, _write_failures_c)
+        else:
+            cs = tuple(registry.counter(c.desc.name, c.desc.unit, c.desc.description, scope=_SCOPE)
+                       for c in (_enqueued_c, _dropped_c, _batches_c, _write_failures_c))
+        self.enqueued, self.dropped, self.batches, self.write_failures = (c.bind(attrs) for c in cs)
 
     def add(self, name: str, n: int) -> None:
-        if self.on and n:
-            getattr(self, name).add(n, self.attrs)
+        if n:
+            getattr(self, name).add(n)
+
+
+class _Built:
+    """An event built already (a metrics snapshot, an outbound call): the
+    writer takes it as it is."""
+
+    __slots__ = ("ev",)
+
+    def __init__(self, ev: Any) -> None:
+        self.ev = ev
 
 
 class Recorder:
@@ -562,13 +624,14 @@ class Recorder:
         self._since_batch = 0
         self._closed = sink is None
         self._abort = False
-        self._in = _Instruments(self.cfg.service)
+        self._in = _Instruments(self.cfg.service, self.cfg.metrics)
         if pool is None:
             from .descriptors import default_pool
 
             pool = default_pool()
         self._event_cls = pool.message("w17.sysevents.SystemEvent")
         self._batch_cls = pool.message("w17.sysevents.SystemEvents")
+        self._metrics_task: asyncio.Task[None] | None = None
         n = self.cfg.queues
         capacity = (self.cfg.hard_max + n - 1) // n
         start = self.cfg.start_throttle * capacity // self.cfg.hard_max
@@ -586,8 +649,94 @@ class Recorder:
     # --- the request path -------------------------------------------------------
 
     def _start_writers(self) -> None:
-        if not self._writers and self._queues:
-            self._writers = [asyncio.get_running_loop().create_task(self._write(q)) for q in self._queues]
+        """Start the writers (and the metrics loop) on the running loop, once:
+        on the first call, or ``start_background`` at boot."""
+        if not self._writers and self._queues and not self._closed:
+            loop = asyncio.get_running_loop()
+            self._writers = [loop.create_task(self._write(q)) for q in self._queues]
+            if self.cfg.metrics_interval > 0:
+                self._metrics_task = loop.create_task(self._metrics_loop())
+
+    def start_background(self) -> None:
+        """Start the writers and the metrics loop now (the runtime calls it
+        at boot, so a tier that serves no call still reports its metrics)."""
+        self._start_writers()
+
+    # --- metrics (recorder.go: metricsLoop) ---------------------------------------
+
+    async def _metrics_loop(self) -> None:
+        while True:
+            await asyncio.sleep(self.cfg.metrics_interval)
+            if self._closed:
+                return
+            self._record_metrics()
+
+    def _metrics_event(self) -> Any:
+        ev = self._event_cls(kind=KIND_METRICS, origin=self.cfg.origin, start_unix_nano=time.time_ns())
+        assert self.cfg.metrics is not None
+        self.cfg.metrics.snapshot().fill(ev.metrics)
+        return ev
+
+    def _record_metrics(self) -> bool:
+        """Queue one KIND_METRICS event, outside the overload rule: a free
+        slot or none — a full queue skips it (the next tick's snapshot carries
+        the same totals, and more)."""
+        if self._closed or not self._queues:
+            return False
+        q = self._queues[0]
+        if q.depth >= q.capacity:
+            return False
+        q.depth += 1
+        self._enqueue_built(q, self._metrics_event())
+        return True
+
+    def _enqueue_built(self, q: _Queue, ev: Any) -> None:
+        """Queue an event built already whose slot is held."""
+        q.items.append(_Built(ev))  # type: ignore[arg-type]
+        q.wake.set()
+        self._stats.enqueued += 1
+        self._in.add("enqueued", 1)
+
+    async def _record_last_metrics(self, timeout: float) -> None:
+        """The last snapshot, at close: it waits for room (the writers are
+        still draining) until ``timeout``."""
+        if self.cfg.metrics_interval <= 0 or not self._queues:
+            return
+        self._start_writers()
+        if self._metrics_task is not None:
+            self._metrics_task.cancel()
+            await asyncio.gather(self._metrics_task, return_exceptions=True)
+            self._metrics_task = None
+        q = self._queues[0]
+        deadline = time.monotonic() + max(timeout, 0.0)
+        while q.depth >= q.capacity:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return
+            try:
+                await asyncio.wait_for(q.changed().wait(), left)
+            except TimeoutError:
+                return
+        q.depth += 1
+        self._enqueue_built(q, self._metrics_event())
+
+    # --- outbound calls (outbound.go) ---------------------------------------------
+
+    def _record_outbound(self, ev: Any) -> None:
+        """Queue a KIND_CLIENT event under the drop rule whatever the overload
+        mode: an outbound call is never slowed by telemetry."""
+        if self._closed or not self._queues:
+            self._drop(1)
+            return
+        try:
+            self._start_writers()
+        except RuntimeError:  # no running loop: the writers start with the first call
+            pass
+        q = self._queues[type_id(ev.outbound.peer) % len(self._queues)]
+        if not q.admit_drop():
+            self._drop(1)
+            return
+        self._enqueue_built(q, ev)
 
     async def start(self, path: str, ctx: Context, *, stream: bool = False) -> tuple[_Pending, Context] | None:
         """Begin recording one call: its pending entry and the handler's ctx
@@ -691,7 +840,7 @@ class Recorder:
                 continue
             p = q.items.popleft()
             q.release()
-            ev = self._event(p)
+            ev = p.ev if type(p) is _Built else self._event(p)
             if not batch:
                 first_at = loop.time()
             batch.append(ev)
@@ -741,7 +890,8 @@ class Recorder:
         if self._abort:
             self._lost(len(events))
             return
-        batch = self._batch_cls(service=self.cfg.service, instance=self.cfg.instance, dropped=self._take_dropped())
+        batch = self._batch_cls(service=self.cfg.service, instance=self.cfg.instance, dropped=self._take_dropped(),
+                                environment=self.cfg.environment, service_version=self.cfg.service_version)
         batch.events.extend(events)
         backoff = self.cfg.retry_min
         failures = 0
@@ -790,6 +940,11 @@ class Recorder:
         queued, and return True once it is written — or False at ``timeout``,
         when what is still queued is dropped. May be called more than once."""
         first = not self._closed
+        if first:
+            # The last metrics snapshot goes in before the queue closes.
+            t0 = time.monotonic()
+            await self._record_last_metrics(timeout)
+            timeout -= time.monotonic() - t0
         self._closed = True
         if first or self._queues:
             for q in self._queues:
@@ -826,6 +981,140 @@ def _marshal(m: Any) -> bytes:
         return m.SerializeToString()
     except Exception:  # noqa: BLE001 — not a message, or it does not encode: no bytes
         return b""
+
+
+# --- outbound calls (outbound.go) ---------------------------------------------------
+
+_process: Recorder | None = None
+
+
+def process() -> Recorder | None:
+    """The process's recorder: the one ``open_stream`` opened, so a client
+    records an outbound call through it without plumbing; None when none is
+    open (recording then does nothing)."""
+    return _process
+
+
+def set_process(rec: Recorder | None) -> Callable[[], None]:
+    """Make ``rec`` the process's recorder; returns the restore (tests, and a
+    tier that builds its Recorder itself)."""
+    global _process
+    prev, _process = _process, rec
+
+    def restore() -> None:
+        global _process
+        _process = prev
+
+    return restore
+
+
+_OUTBOUND_KEY = object()
+
+
+def _attr_str(v: Any) -> str:
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, float):
+        return repr(v)
+    return str(v)
+
+
+class Outbound:
+    """One outbound call in progress: ``start_outbound`` begins it, ``end``
+    records it as one KIND_CLIENT event."""
+
+    def __init__(self, rec: Recorder, peer: str, trace: Trace, name: str, method: str, url_template: str,
+                 server_address: str, attrs: Mapping[str, Any] | None) -> None:
+        self._rec = rec
+        self.trace = trace
+        self.peer = peer
+        self.name = name
+        self.method = method
+        self.url_template = url_template
+        self.server_address = server_address
+        self.attempts = 0
+        self.http_status = 0
+        self.attributes: dict[str, str] = {k: _attr_str(v) for k, v in (attrs or {}).items()}
+        self.notes: list[tuple[str, int, dict[str, str]]] = []
+        self._start_ns = time.time_ns()
+        self._t0 = time.perf_counter_ns()
+        self._ended = False
+
+    def set_attempts(self, n: int) -> None:
+        """How many attempts the call has taken so far."""
+        self.attempts = max(int(n), 0)
+
+    def set_http_status(self, code: int) -> None:
+        """The HTTP status the last attempt was answered."""
+        self.http_status = max(int(code), 0)
+
+    def set_attrs(self, attrs: Mapping[str, Any]) -> None:
+        """Further attributes of the call."""
+        for k, v in attrs.items():
+            self.attributes[k] = _attr_str(v)
+
+    def note(self, name: str, attrs: Mapping[str, Any] | None = None) -> None:
+        """Something that happened during the call (a retry, a renewed token)."""
+        self.notes.append((name, time.time_ns(), {k: _attr_str(v) for k, v in (attrs or {}).items()}))
+
+    def end(self, err: BaseException | None = None) -> None:
+        """End the call with its outcome (None on success) and record it. Only
+        the first end counts."""
+        if self._ended:
+            return
+        self._ended = True
+        rec = self._rec
+        t = self.trace
+        ev = rec._event_cls(
+            kind=KIND_CLIENT,
+            start_unix_nano=self._start_ns,
+            duration_nanos=max(time.perf_counter_ns() - self._t0, 1),
+            trace_id=t.trace_id,
+            span_id=t.span_id,
+            origin=rec.cfg.origin,
+        )
+        if not t.is_root:
+            ev.parent_span_id = t.parent_span_id
+        o = ev.outbound
+        o.peer, o.name, o.method, o.url_template = self.peer, self.name, self.method, self.url_template
+        o.server_address, o.attempts, o.http_status = self.server_address, self.attempts, self.http_status
+        o.attributes.update(self.attributes)
+        for name, at, attrs in self.notes:
+            n = o.notes.add(name=name, time_unix_nano=at)
+            n.attrs.update(attrs)
+        if err is not None:
+            if isinstance(err, GRPCError):
+                ev.code, ev.error = err.status.value, err.message or ""
+            else:
+                ev.code, ev.error = Status.UNKNOWN.value, str(err)
+        rec._record_outbound(ev)
+
+
+def start_outbound(ctx: Context, peer: str, *, name: str = "", method: str = "", url_template: str = "",
+                   server_address: str = "", attrs: Mapping[str, Any] | None = None) -> tuple[Context, Outbound | None]:
+    """Begin an outbound call to ``peer`` (the client, or peer service, called):
+    a CLIENT span, child of the call being served (``trace_from_context``) — a
+    new root without one. The returned ctx carries it: its trace and
+    ``traceparent`` on the outgoing metadata name the outbound call, so the
+    callee continues it. ``Outbound.end`` records it into the process's
+    recorder as one KIND_CLIENT event. Without an open recorder it returns
+    ``ctx`` unchanged and None."""
+    rec = _process
+    if rec is None or rec._closed:
+        return ctx, None
+    parent = trace_from_context(ctx)
+    if parent is not None:
+        t = Trace(trace_id=parent.trace_id, span_id=_random_id(8), parent_span_id=parent.span_id, flags=parent.flags)
+    else:
+        t = new_trace(None)
+    ob = Outbound(rec, peer, t, name or " ".join(x for x in (peer, method, url_template) if x), method,
+                  url_template, server_address, attrs)
+    return _with_trace(ctx, t).with_value(_OUTBOUND_KEY, ob), ob
+
+
+def outbound_from_context(ctx: Context) -> Outbound | None:
+    """The outbound call ``ctx`` is in (``start_outbound``'s ctx); None outside one."""
+    return ctx.value(_OUTBOUND_KEY)
 
 
 # --- opening (stream.go) -------------------------------------------------------------
@@ -879,6 +1168,8 @@ async def open_stream(service: str, *, nats_dsn: str = "", redis_dsn: str = "", 
     publisher = await (connect or _connect)(nats_dsn, redis_dsn, domain)
     s = _Shared(Recorder(replace(cfg, origin=ORIGIN_BUSINESS), StreamSink(publisher)), publisher)
     _shared[key] = s
+    if _process is None:
+        set_process(s.rec)
     return Opened(s.rec, _release(key, s))
 
 
@@ -894,6 +1185,8 @@ def _release(key: str, s: _Shared) -> Callable[[float], Awaitable[None]]:
         if s.refs > 0:
             return
         _shared.pop(key, None)
+        if _process is s.rec:
+            set_process(None)
         t0 = time.monotonic()
         if not await s.rec.close(timeout):
             log.warning("sysevents: %s: the drain ended before every queued event was written (%d dropped)",

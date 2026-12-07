@@ -156,7 +156,7 @@ class Clients:
                 full = pool.service(e.service).full_name
             except KeyError as err:
                 raise BootError(f"companion: egress client {e.client}: service {e.service!r} is not in the descriptor set") from err
-            self._egress[e.client] = ServiceClient(conn, full, pool)
+            self._egress[e.client] = ServiceClient(conn.with_peer(e.client), full, pool)
         files = comp.files
         if files is None:
             return
@@ -165,7 +165,7 @@ class Clients:
         except KeyError as err:
             raise BootError(f"companion: files: service {files.service!r} is not in the descriptor set") from err
         for c in files.connections:
-            self._stores[c.name] = FileStore(conn, c, files.placements, pool)
+            self._stores[c.name] = FileStore(conn.with_peer(c.name), c, files.placements, pool)
 
     def egress(self, name: str) -> ServiceClient:
         """The egress client ``name`` (``"quotes"``) or the one serving the
@@ -271,7 +271,10 @@ class App:
         except ConfigError as e:
             raise BootError(str(e)) from e
         try:
-            self.obs = observability.init(m.bundle, scrub_fields=self.cfg.secret_env_names(), environ=self.env)
+            # A tier generated at w17 0.3 (its manifest's contract) runs without
+            # OpenTelemetry: its telemetry is the system events.
+            self.obs = observability.init(m.bundle, scrub_fields=self.cfg.secret_env_names(), environ=self.env,
+                                          otel=not m.contract_03)
         except ValueError as e:
             raise BootError(f"observability: {e}") from e
         self._catalogs()
@@ -282,6 +285,10 @@ class App:
             self.pool, m.emits, self.dispatcher, m.invalidates, services=tuple(s.name for s in m.services),
             tx_outcome=self.clients.transaction_outcome())
         self.registry.sysevents = self.sysevents.recorder
+        if self.sysevents.recorder is not None:
+            # The writers and the metrics loop run from boot: a tier that
+            # serves no call still reports its metrics.
+            self.sysevents.recorder.start_background()
         self._check_events()
         await self._register()
 

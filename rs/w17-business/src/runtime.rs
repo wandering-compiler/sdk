@@ -230,11 +230,14 @@ impl Clients {
         parse_addr(&addr).map_err(|e| {
             BootError::new(format!("companion: {}={addr:?}: {e}", comp.address_env))
         })?;
-        let ch = CompanionChannel(Arc::new(Outbound::new(
-            channel(&addr, env, "companion")?,
-            true,
-            streaming,
-        )));
+        let ch = CompanionChannel(
+            Arc::new(Outbound::new(
+                channel(&addr, env, "companion")?,
+                true,
+                streaming,
+            )),
+            None,
+        );
         for e in &comp.egress {
             if pool
                 .get_service_by_name(e.service.trim_start_matches('.'))
@@ -246,7 +249,7 @@ impl Clients {
                 )));
             }
             out.egress
-                .push((e.client.clone(), e.service.clone(), ch.clone()));
+                .push((e.client.clone(), e.service.clone(), ch.with_peer(&e.client)));
         }
         if let Some(files) = &comp.files {
             // The manifest reader holds the service to W17Files, which the SDK
@@ -255,7 +258,7 @@ impl Clients {
             for c in &files.connections {
                 out.stores.insert(
                     c.name.clone(),
-                    FileStore::new(ch.clone(), c.clone(), placements.clone()),
+                    FileStore::new(ch.with_peer(&c.name), c.clone(), placements.clone()),
                 );
             }
         }
@@ -377,8 +380,15 @@ impl App {
         };
         let cfg = Config::load(&manifest.config, &env, resolver.as_ref())
             .map_err(|e| BootError::new(e.0))?;
-        observability::init(&manifest.bundle, cfg.secret_env_names(), &env)
-            .map_err(|e| BootError::new(format!("observability: {e}")))?;
+        // A tier generated at w17 0.3 (its manifest's contract) runs without
+        // OpenTelemetry: its telemetry is the system events.
+        observability::init_with(
+            &manifest.bundle,
+            cfg.secret_env_names(),
+            &env,
+            !manifest.contract_03(),
+        )
+        .map_err(|e| BootError::new(format!("observability: {e}")))?;
         // The project's translation catalogs (`<PREFIX>_I18N_DIR`); problems
         // are logged, a sentence without a catalog renders as its msgid.
         crate::i18n::load_from_env(&manifest.env_prefix, &env);

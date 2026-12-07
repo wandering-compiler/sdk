@@ -41,7 +41,7 @@ import * as events from "./events.js";
 import { FileStore } from "./files.js";
 import { HealthService } from "./health.js";
 import * as i18n from "./i18n.js";
-import { type Manifest, applyEnvLegacy, emitsOf, invalidatesOf, load, manifestPath } from "./manifest.js";
+import { type Manifest, applyEnvLegacy, contract03, emitsOf, invalidatesOf, load, manifestPath } from "./manifest.js";
 import * as observability from "./observability.js";
 import * as principal from "./principal.js";
 import * as reflection from "./reflection.js";
@@ -173,7 +173,7 @@ export class Clients {
       } catch {
         throw new BootError(`companion: egress client ${e.client}: service ${JSON.stringify(e.service)} is not in the descriptor set`);
       }
-      this.#egress.set(e.client, new ServiceClient(conn, full, pool));
+      this.#egress.set(e.client, new ServiceClient(conn.withPeer(e.client), full, pool));
     }
     const files = comp.files;
     if (files === null) return;
@@ -182,7 +182,7 @@ export class Clients {
     } catch {
       throw new BootError(`companion: files: service ${JSON.stringify(files.service)} is not in the descriptor set`);
     }
-    for (const c of files.connections) this.#stores.set(c.name, new FileStore(conn, c, files.placements, pool));
+    for (const c of files.connections) this.#stores.set(c.name, new FileStore(conn.withPeer(c.name), c, files.placements, pool));
   }
 
   /** The egress client `name` (`"quotes"`) or the one serving the service `name` (`"clients.quotes.QuotesApi"`). */
@@ -288,7 +288,9 @@ export class App {
       throw e;
     }
     try {
-      this.obs = await observability.init(m.bundle, { scrubFields: this.cfg.secretEnvNames(), environ: this.env });
+      // A tier generated at w17 0.3 (its manifest's contract) runs without
+      // OpenTelemetry: its telemetry is the system events.
+      this.obs = await observability.init(m.bundle, { scrubFields: this.cfg.secretEnvNames(), environ: this.env, otel: !contract03(m) });
     } catch (e) {
       throw new BootError(`observability: ${msgOf(e)}`);
     }

@@ -197,6 +197,15 @@ Environment read by the runtime itself, as the Go runtime reads it:
 at boot; w17 0.4 removes it: secret values come from the console, set with
 `w17ctl secrets set` and handed to the process as env by `w17ctl secrets fetch`).
 
+A tier generated at w17 0.3 or later (codegen's 0.3 manifest contract:
+`format` 2 with `requires` / `env_legacy`, or without a companion) runs
+without OpenTelemetry: no OpenTelemetry module is even imported, the
+`OTEL_*` / `W17_OTEL_*` variables below are ignored (said once at boot), and
+its traces and metrics are the system events below, which the domain's
+telemetry subscriber exports (OTLP, Prometheus). Sentry stays. A tier
+generated before 0.3 keeps OpenTelemetry exactly as follows (the packages stay
+dependencies of `w17-business`, so its install does not change).
+
 Telemetry goes to one of two shapes of destination. w17's own is
 `W17_OTEL_ENDPOINT` (or an `OTEL_EXPORTER_OTLP_ENDPOINT` without a scheme):
 `host:port` of an OTLP/gRPC collector, TLS from `W17_OTEL_TLS` or the internal
@@ -228,6 +237,21 @@ default, or `slow`: wait up to 50 ms for room, then `RESOURCE_EXHAUSTED`),
 starts a trace); `sysevents.trace_from_context(ctx)` is its trace, and its
 storage calls carry its span as their parent. The drain writes what is queued
 before the buses close.
+
+Besides the calls, the recorder writes the process's in-process metrics
+(`w17_business.metrics.DEFAULT`: counters, histograms and gauges; the
+recorder's own `w17.sysevents.enqueued` / `dropped` / `batches` /
+`write_failures`, each with `service`) as one cumulative `KIND_METRICS`
+snapshot every `W17_SYSEVENTS_METRICS_INTERVAL` (`15s`; `off` turns it off)
+and once more at the drain — never sampled out by the overload rule — and
+each call through the business companion (an egress client, a file store) as
+a `KIND_CLIENT` event: a child span of the call that made it, its peer the
+egress client's or the upload connection's name, its code, its upstream HTTP
+status when the error carries one; the companion receives that span as its
+`traceparent`. `sysevents.start_outbound(ctx, peer, ...)` records any other
+outbound call the same way. Every batch carries `W17_ENV` and
+`W17_SERVICE_VERSION`. Before 0.3, the registry is also mirrored onto the
+OpenTelemetry meter provider when metrics are pushed.
 
 ## Tests
 

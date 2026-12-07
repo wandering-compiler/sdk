@@ -142,3 +142,36 @@ def test_metrics_exporter_none_pushes_only_traces(collector, monkeypatch):
     obs.shutdown(timeout=0.1)
     paths = collector.paths()
     assert "/v1/traces" in paths and "/v1/metrics" not in paths, paths
+
+
+def test_a_0_3_tier_loads_no_opentelemetry():
+    """init(otel=False) — a tier generated at w17 0.3 — imports no
+    OpenTelemetry module, whatever OTEL_* says, and installs nothing; the
+    SDK's metrics and traces are the system events'."""
+    import subprocess
+    import sys
+
+    code = """
+import sys
+from w17_business import observability, sysevents, metrics, runtime, client, server
+o = observability.init("svc", environ={"W17_OTEL_ENDPOINT": "127.0.0.1:1",
+                                       "OTEL_EXPORTER_OTLP_PROTOCOL": "http/json"}, otel=False)
+assert not o.otel and not o.metrics and observability.tracer() is None
+loaded = sorted(m for m in sys.modules if m.startswith("opentelemetry"))
+assert not loaded, loaded
+print("ok")
+"""
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60)
+    assert out.returncode == 0 and out.stdout.strip() == "ok", out.stderr
+
+
+def test_a_pre_0_3_tier_mirrors_the_sdk_metrics_onto_the_meter_provider(collector):
+    from w17_business import metrics
+
+    obs = observability.init("svc")
+    assert obs.metrics and metrics.DEFAULT._mirror is not None
+    c = metrics.DEFAULT.counter("w17.test.mirrored", "{n}", "Mirrored.", scope="w17_business.test")
+    c.add(1, {"service": "svc"})  # recorded onto the OTel meter as well
+    obs.shutdown(timeout=0.1)
+    assert metrics.DEFAULT._mirror is None
+    assert "/v1/metrics" in collector.paths()

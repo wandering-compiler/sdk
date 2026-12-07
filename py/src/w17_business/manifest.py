@@ -15,6 +15,8 @@ spec ``bundles/business-manifest`` is the contract; this module is its reader:
 - ``env_legacy`` lists the env variables the 0.3 contract renamed, each with
   its 0.2 names: ``apply_env_legacy`` fills the new name from an old one at
   boot (saying once to rename it), before anything reads the environment;
+- ``contract_03`` tells a manifest codegen 0.3 wrote from an older one: a
+  0.3 tier runs without OpenTelemetry (its telemetry is the system events);
 - ``system_events`` (optional, any format) names the tier's service on the
   system-event stream: ``{"service": "<name>"}``; absent, null or without a
   service, it is the bundle. The broker is the ``events`` section's;
@@ -295,6 +297,18 @@ class Manifest:
     system_events: SystemEvents | None = None
     base_dir: str = "."
     extra: dict[str, Any] = field(default_factory=dict, compare=False, hash=False)
+
+    @property
+    def contract_03(self) -> bool:
+        """Whether codegen 0.3 or newer wrote the manifest (its 0.3 contract).
+
+        Codegen 0.3 always writes ``format`` 2 (the schema major) and names a
+        companion in ``requires``, and lists its renamed variables in
+        ``env_legacy``; 0.2 wrote format 1 without a companion and format 2
+        only with one, never ``requires`` or ``env_legacy``. So: either 0.3 key
+        set, or format 2 without a companion. A 0.3 tier has no OpenTelemetry:
+        its telemetry is the system events (``runtime``)."""
+        return bool(self.requires or self.env_legacy) or (self.format >= 2 and self.companion is None)
 
     @property
     def system_events_service(self) -> str:

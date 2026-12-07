@@ -32,6 +32,16 @@
   propagators, installed only when traces are exported — as in Go, where the
   global propagator stays the no-op one otherwise.
 
+A tier generated at w17 0.3 or later (``Manifest.contract_03``) is booted
+with ``init(..., otel=False)``: Sentry only. No OpenTelemetry module is even
+imported — no tracer or meter provider, no propagator, no exporter; the
+``OTEL_*`` / ``W17_OTEL_*`` variables are ignored (said once); the trace
+context is the system events' (``sysevents``: ``traceparent`` in, out and on
+each companion call), and the SDK's metrics reach the domain's telemetry as
+``KIND_METRICS`` snapshots of ``metrics.DEFAULT``. A tier generated before 0.3
+keeps OpenTelemetry as it was, and its metrics registry is mirrored onto the
+meter provider (the ``w17.sysevents.*`` counters are pushed as before).
+
 ``report_error`` is ``observx.ReportError``: Sentry when on, the log always.
 """
 from __future__ import annotations
@@ -178,6 +188,11 @@ class Observability:
                 _state[key] = None
         _state["sentry"] = _state["otel"] = False
         _state["tracer"] = None
+        if _state.get("mirror"):
+            from . import metrics as _metrics
+
+            _metrics.DEFAULT.set_mirror(None)
+            _state["mirror"] = False
 
 
 def scrub_event(event: dict, scrub_fields: Iterable[str] = ()) -> dict:
@@ -241,16 +256,29 @@ def scrub_event(event: dict, scrub_fields: Iterable[str] = ()) -> dict:
     return event
 
 
-def init(service_name: str, *, scrub_fields: Iterable[str] = (), environ: dict[str, str] | None = None) -> Observability:
+def init(service_name: str, *, scrub_fields: Iterable[str] = (), environ: dict[str, str] | None = None,
+         otel: bool = True) -> Observability:
     """Turn Sentry and OpenTelemetry on per the environment.
+
+    ``otel=False`` (a tier generated at w17 0.3 or later) leaves
+    OpenTelemetry out entirely: nothing of it is imported or installed, and its
+    variables are not read (a set one is said once to be ignored).
 
     A bad value (an unknown ``W17_OTEL_TLS`` or ``OTEL_EXPORTER_OTLP_PROTOCOL``)
     raises: as in Go, the only valid recovery from a bad telemetry config is to
     fix it and restart."""
     env = os.environ if environ is None else environ
-    # Where telemetry goes, resolved first: a bad protocol refuses the boot
-    # before anything is installed.
-    sink = resolve_otlp(env)
+    if otel:
+        # Where telemetry goes, resolved first: a bad protocol refuses the boot
+        # before anything is installed.
+        sink = resolve_otlp(env)
+    else:
+        sink = OTLPSink()
+        set_vars = [k for k in ("W17_OTEL_ENDPOINT", *_STANDARD_ENDPOINTS) if env.get(k, "").strip()]
+        if set_vars:
+            log.info("observability: %s ignored — a tier generated at w17 0.3 exports no OpenTelemetry; "
+                     "its traces and metrics are the system events the domain's telemetry subscriber exports",
+                     ", ".join(set_vars))
     service_name = env.get("OTEL_SERVICE_NAME") or service_name
     version = env.get("W17_SERVICE_VERSION", "")
     environment = env.get("W17_ENV", "")
@@ -324,9 +352,47 @@ def init(service_name: str, *, scrub_fields: Iterable[str] = (), environ: dict[s
             metrics.set_meter_provider(meter_provider)
             _state["meter_provider"] = meter_provider
             metrics_pushed = True
+            # The SDK's in-process metrics (metrics.DEFAULT: w17.sysevents.*)
+            # are pushed through this provider too, as they were before the
+            # registry existed.
+            from . import metrics as _metrics
+
+            _metrics.DEFAULT.set_mirror(_OTelMirror(meter_provider))
+            _state["mirror"] = True
 
     _state["sentry"], _state["otel"] = sentry_on, otel_on
     return Observability(sentry_on, otel_on, metrics_pushed)
+
+
+class _OTelMirror:
+    """metrics.Mirror onto an OpenTelemetry meter provider: each instrument
+    recorded under its scope, with the same name, unit and description."""
+
+    def __init__(self, provider: Any) -> None:
+        self._provider = provider
+
+    def _meter(self, d: Any) -> Any:
+        return self._provider.get_meter(d.scope or "w17_business")
+
+    def counter(self, d: Any):
+        c = self._meter(d).create_counter(d.name, unit=d.unit, description=d.description)
+        return lambda n, attrs: c.add(n, dict(attrs))
+
+    def histogram(self, d: Any):
+        m = self._meter(d)
+        try:
+            h = m.create_histogram(d.name, unit=d.unit, description=d.description,
+                                   explicit_bucket_boundaries_advisory=list(d.bounds))
+        except TypeError:  # an API without bucket advice
+            h = m.create_histogram(d.name, unit=d.unit, description=d.description)
+        return lambda v, attrs: h.record(v, dict(attrs))
+
+    def gauge(self, d: Any):
+        create = getattr(self._meter(d), "create_gauge", None)
+        if create is None:
+            return None
+        g = create(d.name, unit=d.unit, description=d.description)
+        return lambda v, attrs: g.set(v, dict(attrs))
 
 
 def _exporters(sink: OTLPSink, env: Mapping[str, str], *, traces: bool, metrics: bool):

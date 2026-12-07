@@ -20,6 +20,15 @@
  *
  * One recorder per process: every node a process serves records into the
  * same queue ({@link open} shares it).
+ *
+ * Besides the calls, the recorder records the process's in-process metrics
+ * (`metrics.DEFAULT`: its own `w17.sysevents.*` counters among them) as a
+ * `KIND_METRICS` event every `W17_SYSEVENTS_METRICS_INTERVAL` (15 s; `off`
+ * turns it off) and once more at the drain — never dropped by the overload
+ * rule — and each call the tier makes through the business companion (an
+ * egress client, a file store) as a `KIND_CLIENT` event, a child of the call
+ * that made it ({@link startOutbound}). Every batch carries `W17_ENV` and
+ * `W17_SERVICE_VERSION` (`SystemEvents.environment`, `.service_version`).
  */
 
 import { randomFillSync } from "node:crypto";
@@ -31,6 +40,7 @@ import { Context, type Metadata } from "./context.js";
 import { getDefaultPool } from "./descriptors.js";
 import { Code, StatusError } from "./errors.js";
 import * as events from "./events.js";
+import * as metrics from "./metrics.js";
 import * as observability from "./observability.js";
 
 /** The eventbus channel of system events. */
@@ -55,6 +65,13 @@ export const ENV_START_THROTTLE = "W17_SYSEVENTS_START_THROTTLE";
 export const ENV_BATCH_BYTES = "W17_SYSEVENTS_BATCH_BYTES";
 export const ENV_BATCH_WAIT = "W17_SYSEVENTS_BATCH_WAIT";
 export const ENV_QUEUES = "W17_SYSEVENTS_QUEUES";
+/** A Go duration, or off. */
+export const ENV_METRICS_INTERVAL = "W17_SYSEVENTS_METRICS_INTERVAL";
+/** Every batch is stamped with them (SystemEvents.environment, .service_version). */
+export const ENV_ENVIRONMENT = "W17_ENV";
+export const ENV_SERVICE_VERSION = "W17_SERVICE_VERSION";
+/** The metrics interval configFromEnv sets when W17_SYSEVENTS_METRICS_INTERVAL is unset. */
+export const DEFAULT_METRICS_INTERVAL_MS = 15_000;
 
 export const DEFAULT_HARD_MAX = 65536;
 export const DEFAULT_SLOW_WAIT_MS = 50;
@@ -68,6 +85,8 @@ export const WRITE_TIMEOUT_MS = 30_000;
 /** The SystemEvent kinds (w17.sysevents.Kind). */
 export const KIND_UNARY = 1;
 export const KIND_STREAM = 2;
+export const KIND_METRICS = 3;
+export const KIND_CLIENT = 4;
 
 export type Overload = "drop" | "slow";
 
@@ -85,6 +104,17 @@ export interface Config {
   batchWaitMs?: number;
   retryMinMs?: number;
   retryMaxMs?: number;
+  /**
+   * Every this long the process's metrics (metrics' snapshot) are recorded as
+   * one KIND_METRICS event, and once more at close; 0 → none (configFromEnv
+   * sets DEFAULT_METRICS_INTERVAL_MS).
+   */
+  metricsIntervalMs?: number;
+  /** The registry snapshotted; undefined → metrics.DEFAULT. */
+  metrics?: metrics.Registry;
+  /** Stamped on every batch; "" leaves them unset. */
+  environment?: string;
+  serviceVersion?: string;
 }
 
 type Resolved = Required<Config>;
@@ -113,6 +143,10 @@ export function withDefaults(cfg: Config): Resolved {
     batchWaitMs: pos(cfg.batchWaitMs) || DEFAULT_BATCH_WAIT_MS,
     retryMinMs,
     retryMaxMs,
+    metricsIntervalMs: pos(cfg.metricsIntervalMs),
+    metrics: cfg.metrics ?? metrics.DEFAULT,
+    environment: cfg.environment ?? "",
+    serviceVersion: cfg.serviceVersion ?? "",
   };
 }
 
@@ -160,6 +194,20 @@ export function configFromEnv(service: string, env: Readonly<Record<string, stri
     if (ns !== undefined && ns > 0n) cfg.batchWaitMs = Number(ns) / 1e6;
     else observability.logger.warn(`sysevents: ${ENV_BATCH_WAIT}=${JSON.stringify(w)} is not a positive duration; using the default`);
   }
+  cfg.metricsIntervalMs = DEFAULT_METRICS_INTERVAL_MS;
+  const mi = get(ENV_METRICS_INTERVAL).toLowerCase();
+  if (["0", "off", "false", "no"].includes(mi)) cfg.metricsIntervalMs = 0;
+  else if (mi !== "") {
+    const ns = parseDuration(mi);
+    if (ns !== undefined && ns >= 0n) cfg.metricsIntervalMs = Number(ns) / 1e6;
+    else {
+      observability.logger.warn(
+        `sysevents: ${ENV_METRICS_INTERVAL}=${JSON.stringify(mi)} is not a duration (or off); using ${DEFAULT_METRICS_INTERVAL_MS / 1000}s`,
+      );
+    }
+  }
+  if (get(ENV_ENVIRONMENT)) cfg.environment = get(ENV_ENVIRONMENT);
+  if (get(ENV_SERVICE_VERSION)) cfg.serviceVersion = get(ENV_SERVICE_VERSION);
   return [cfg, enabled];
 }
 
@@ -407,6 +455,8 @@ export interface Pending {
   in: number;
   out: number;
   origin: string;
+  /** An event built (and encoded) already — a metrics snapshot, an outbound call: the writer takes it as it is. */
+  built?: Uint8Array;
 }
 
 type Waiter = { kind: "below" | "room"; resolve: (ok: boolean) => void };
@@ -528,28 +578,31 @@ export function now(): { wallNs: bigint; hr: bigint } {
   return { wallNs: ANCHOR_WALL + (hr - ANCHOR_HR), hr };
 }
 
+const SCOPE = "@w17/business/sysevents";
+function counters(r: metrics.Registry): metrics.Counter[] {
+  return [
+    r.counter("w17.sysevents.enqueued", "{event}", "System events queued.", { scope: SCOPE }),
+    r.counter("w17.sysevents.dropped", "{event}", "System events dropped under overload or lost at shutdown.", { scope: SCOPE }),
+    r.counter("w17.sysevents.batches", "{batch}", "System event batches written to the sink.", { scope: SCOPE }),
+    r.counter("w17.sysevents.write_failures", "{write}", "Failed batch writes; each one is retried with backoff.", { scope: SCOPE }),
+  ];
+}
+// Registered at load, as Go's package variables are.
+counters(metrics.DEFAULT);
+
+/**
+ * The recorder's own metrics on its registry (Go's sysevents/metrics.go),
+ * each series carrying `service`: w17.sysevents.{enqueued,dropped,batches,write_failures}.
+ */
 class Instruments {
-  readonly #attrs: Record<string, string>;
-  readonly #c: Partial<Record<"enqueued" | "dropped" | "batches" | "writeFailures", { add(n: number, a: Record<string, string>): void }>> = {};
-  constructor(service: string) {
-    this.#attrs = { service };
-    const api = observability.otelApi();
-    if (api === undefined) return;
-    try {
-      const m = api.metrics.getMeter("@w17/business/sysevents");
-      this.#c.enqueued = m.createCounter("w17.sysevents.enqueued", { description: "System events queued.", unit: "{event}" });
-      this.#c.dropped = m.createCounter("w17.sysevents.dropped", { description: "System events dropped under overload or lost at shutdown.", unit: "{event}" });
-      this.#c.batches = m.createCounter("w17.sysevents.batches", { description: "System event batches written to the sink.", unit: "{batch}" });
-      this.#c.writeFailures = m.createCounter("w17.sysevents.write_failures", {
-        description: "Failed batch writes; each one is retried with backoff.",
-        unit: "{write}",
-      });
-    } catch {
-      // metrics never stop a call
-    }
+  readonly #c: Record<"enqueued" | "dropped" | "batches" | "writeFailures", metrics.BoundCounter>;
+  constructor(service: string, registry: metrics.Registry) {
+    const a = { service };
+    const [enqueued, dropped, batches, writeFailures] = counters(registry).map((c) => c.bind(a));
+    this.#c = { enqueued: enqueued!, dropped: dropped!, batches: batches!, writeFailures: writeFailures! };
   }
   add(k: "enqueued" | "dropped" | "batches" | "writeFailures", n: number): void {
-    if (n) this.#c[k]?.add(n, this.#attrs);
+    if (n) this.#c[k].add(n);
   }
 }
 
@@ -570,13 +623,76 @@ class Core {
   constructor(cfg: Resolved, sink: Sink) {
     this.cfg = cfg;
     this.sink = sink;
-    this.in = new Instruments(cfg.service);
+    this.in = new Instruments(cfg.service, cfg.metrics);
     this.eventSchema = getDefaultPool().schema("w17.sysevents.SystemEvent");
     const capacity = Math.ceil(cfg.hardMax / cfg.queues);
     const start = Math.trunc((cfg.startThrottle * capacity) / cfg.hardMax);
     this.queues = Array.from({ length: cfg.queues }, () => new Queue(capacity, start));
     this.#aborted = new Promise((r) => (this.#abort = r));
     this.done = Promise.all(this.queues.map((q) => this.#run(q))).then(() => undefined);
+    if (cfg.metricsIntervalMs > 0) {
+      this.#metricsTimer = setInterval(() => this.recordMetrics(), cfg.metricsIntervalMs);
+      this.#metricsTimer.unref();
+    }
+  }
+
+  #metricsTimer: NodeJS.Timeout | undefined;
+
+  /** A KIND_METRICS event, encoded: the registry's cumulative snapshot. */
+  metricsEvent(): Uint8Array {
+    return toBinary(
+      this.eventSchema,
+      create(this.eventSchema, {
+        kind: KIND_METRICS,
+        origin: this.cfg.origin,
+        startUnixNano: now().wallNs,
+        metrics: metrics.snapshotInit(this.cfg.metrics.snapshot()),
+      }),
+    );
+  }
+
+  /**
+   * Queue one KIND_METRICS event outside the overload rule: a free slot or
+   * none — a full queue skips it (the next tick's snapshot carries the same
+   * totals, and more). Whether it was queued.
+   */
+  recordMetrics(): boolean {
+    const q = this.queues[0]!;
+    if (this.closed || q.depth >= q.capacity) return false;
+    q.depth++;
+    this.pushBuilt(q, this.metricsEvent());
+    return true;
+  }
+
+  /** The last snapshot, at close: it waits for room (the writers drain meanwhile) until deadline. */
+  async recordLastMetrics(deadline: number): Promise<void> {
+    if (this.#metricsTimer === undefined) return;
+    clearInterval(this.#metricsTimer);
+    this.#metricsTimer = undefined;
+    const q = this.queues[0]!;
+    while (q.depth >= q.capacity) {
+      if (performance.now() >= deadline) return;
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    q.depth++;
+    this.pushBuilt(q, this.metricsEvent());
+  }
+
+  /** Queue an encoded event whose slot is held. */
+  pushBuilt(q: Queue, ev: Uint8Array): void {
+    q.push({ built: ev } as Pending);
+    this.stats.enqueued++;
+    this.in.add("enqueued", 1);
+  }
+
+  /** Queue a KIND_CLIENT event under the drop rule whatever the overload mode: an outbound call is never slowed. */
+  recordOutbound(peer: string, ev: Uint8Array): void {
+    const q = this.queues[Number(typeIdCached(peer) % BigInt(this.queues.length))]!;
+    if (this.closed || !q.admitDrop()) {
+      this.drop(1);
+      return;
+    }
+    this.pushBuilt(q, ev);
   }
 
   drop(n: number): void {
@@ -649,7 +765,7 @@ class Core {
       }
       let ev: Uint8Array;
       try {
-        ev = this.event(p);
+        ev = p.built ?? this.event(p);
       } catch (e) {
         observability.logger.warn(`sysevents: ${this.cfg.service}: an event does not encode: ${observability.errorText(e, "message")}`);
         this.lost(1);
@@ -697,7 +813,7 @@ class Core {
       this.lost(evs.length);
       return;
     }
-    const raw = encodeBatch(this.cfg.service, this.cfg.instance, evs, this.#takeDropped());
+    const raw = encodeBatch(this.cfg.service, this.cfg.instance, evs, this.#takeDropped(), this.cfg.environment, this.cfg.serviceVersion);
     let backoff = this.cfg.retryMinMs;
     for (let failures = 0; ; failures++) {
       let timer: NodeJS.Timeout | undefined;
@@ -769,13 +885,22 @@ function varintLen(n: number): number {
   return l;
 }
 
-/** SystemEvents{service, instance, events, dropped}, from the encoded events. */
-export function encodeBatch(service: string, instance: string, evs: readonly Uint8Array[], dropped: number): Uint8Array {
+/** SystemEvents{service, instance, events, dropped, environment, service_version}, from the encoded events. */
+export function encodeBatch(
+  service: string,
+  instance: string,
+  evs: readonly Uint8Array[],
+  dropped: number,
+  environment = "",
+  serviceVersion = "",
+): Uint8Array {
   const w = new BinaryWriter();
   if (service) w.tag(1, WireType.LengthDelimited).string(service);
   if (instance) w.tag(2, WireType.LengthDelimited).string(instance);
   for (const e of evs) w.tag(3, WireType.LengthDelimited).bytes(e);
   if (dropped) w.tag(4, WireType.Varint).uint32(dropped);
+  if (environment) w.tag(5, WireType.LengthDelimited).string(environment);
+  if (serviceVersion) w.tag(6, WireType.LengthDelimited).string(serviceVersion);
   return w.finish();
 }
 
@@ -834,6 +959,22 @@ export class Recorder {
     return { ...this.#core.stats };
   }
 
+  /** @internal Queue one KIND_METRICS snapshot now (the interval's step); whether it was queued. */
+  recordMetrics(): boolean {
+    return this.#core.recordMetrics();
+  }
+
+  /** @internal An outbound call's KIND_CLIENT event ({@link Outbound.end}). */
+  recordOutbound(init: Record<string, unknown>): void {
+    const core = this.#core;
+    if (core.closed) {
+      core.drop(1);
+      return;
+    }
+    const o = init.outbound as { peer: string };
+    core.recordOutbound(o.peer, toBinary(core.eventSchema, create(core.eventSchema, { ...init, origin: this.origin })));
+  }
+
   /**
    * The step before a call's handler: its queue, a slot under
    * OverloadSlow (or the call's RESOURCE_EXHAUSTED / ctx error, thrown as a
@@ -890,6 +1031,12 @@ export class Recorder {
    */
   async close(timeoutMs: number): Promise<boolean> {
     const core = this.#core;
+    if (!core.closed) {
+      // The last metrics snapshot goes in before the queue closes.
+      const t0 = performance.now();
+      await core.recordLastMetrics(t0 + Math.max(timeoutMs, 0));
+      timeoutMs -= performance.now() - t0;
+    }
     core.close();
     let timer: NodeJS.Timeout | undefined;
     const ok = await Promise.race([
@@ -905,6 +1052,158 @@ export class Recorder {
     }
     return ok;
   }
+}
+
+// --- outbound calls (Go's outbound.go) ---------------------------------------------
+
+let theProcess: Recorder | undefined;
+
+/**
+ * The process's recorder: the one {@link open} opened first, so a client
+ * records an outbound call through it without plumbing; undefined when none
+ * is open (recording then does nothing).
+ */
+export function processRecorder(): Recorder | undefined {
+  return theProcess;
+}
+
+/** Make r the process's recorder; returns the restore (tests, and a tier that builds its Recorder itself). */
+export function setProcess(r: Recorder | undefined): () => void {
+  const prev = theProcess;
+  theProcess = r;
+  return () => {
+    theProcess = prev;
+  };
+}
+
+const OUTBOUND = Symbol("w17.sysevents.outbound");
+
+/** What an outbound call is as it begins. */
+export interface OutboundOptions {
+  /** The span name; "" → "<peer> <method> <url template>". */
+  name?: string;
+  /** The HTTP method, the destination's path template (never the raw URL), the host called. */
+  method?: string;
+  urlTemplate?: string;
+  serverAddress?: string;
+  /** Further attributes (Outbound.attributes). */
+  attrs?: Readonly<Record<string, string | number | boolean>>;
+}
+
+const attrString = (v: string | number | boolean): string => String(v);
+
+/** One outbound call in progress: {@link startOutbound} begins it, {@link Outbound.end} records it. */
+export class Outbound {
+  readonly #rec: Recorder;
+  readonly trace: Trace;
+  readonly #start = now();
+  readonly #o: {
+    peer: string;
+    name: string;
+    method: string;
+    urlTemplate: string;
+    serverAddress: string;
+    attempts: number;
+    httpStatus: number;
+    attributes: Record<string, string>;
+    notes: { name: string; timeUnixNano: bigint; attrs: Record<string, string> }[];
+  };
+  #ended = false;
+
+  /** @internal */
+  constructor(rec: Recorder, peer: string, trace: Trace, o: OutboundOptions) {
+    this.#rec = rec;
+    this.trace = trace;
+    const attributes: Record<string, string> = {};
+    for (const [k, v] of Object.entries(o.attrs ?? {})) attributes[k] = attrString(v);
+    this.#o = {
+      peer,
+      name: o.name || [peer, o.method ?? "", o.urlTemplate ?? ""].filter((x) => x !== "").join(" "),
+      method: o.method ?? "",
+      urlTemplate: o.urlTemplate ?? "",
+      serverAddress: o.serverAddress ?? "",
+      attempts: 0,
+      httpStatus: 0,
+      attributes,
+      notes: [],
+    };
+  }
+
+  /** How many attempts the call has taken so far. */
+  setAttempts(n: number): void {
+    this.#o.attempts = Math.max(Math.trunc(n), 0);
+  }
+
+  /** The HTTP status the last attempt was answered. */
+  setHttpStatus(code: number): void {
+    this.#o.httpStatus = Math.max(Math.trunc(code), 0);
+  }
+
+  /** Further attributes of the call. */
+  setAttrs(attrs: Readonly<Record<string, string | number | boolean>>): void {
+    for (const [k, v] of Object.entries(attrs)) this.#o.attributes[k] = attrString(v);
+  }
+
+  /** Something that happened during the call (a retry, a renewed token). */
+  note(name: string, attrs: Readonly<Record<string, string | number | boolean>> = {}): void {
+    const a: Record<string, string> = {};
+    for (const [k, v] of Object.entries(attrs)) a[k] = attrString(v);
+    this.#o.notes.push({ name, timeUnixNano: now().wallNs, attrs: a });
+  }
+
+  /** End the call with its outcome (undefined on success) and record it. Only the first end counts. */
+  end(err?: unknown): void {
+    if (this.#ended) return;
+    this.#ended = true;
+    const t = this.trace;
+    let dur = process.hrtime.bigint() - this.#start.hr;
+    if (dur <= 0n) dur = 1n;
+    const init: Record<string, unknown> = {
+      kind: KIND_CLIENT,
+      startUnixNano: this.#start.wallNs,
+      durationNanos: dur,
+      traceId: t.traceId,
+      spanId: t.spanId,
+      outbound: { ...this.#o },
+    };
+    if (!isRoot(t)) init.parentSpanId = t.parentSpanId;
+    if (err !== undefined && err !== null) {
+      if (err instanceof StatusError) {
+        init.code = err.code;
+        init.error = err.message;
+      } else {
+        init.code = Code.UNKNOWN;
+        init.error = observability.errorText(err, "message");
+      }
+    }
+    this.#rec.recordOutbound(init);
+  }
+}
+
+/**
+ * Begin an outbound call to peer (the client, or peer service, called): a
+ * CLIENT span, child of the call being served ({@link traceFromContext}) — a
+ * new root without one. The returned ctx carries it: its trace and
+ * `traceparent` on the outgoing metadata name the outbound call, so the
+ * callee continues it. {@link Outbound.end} records it into the process's
+ * recorder as one KIND_CLIENT event. Without an open recorder it returns ctx
+ * unchanged and undefined.
+ */
+export function startOutbound(ctx: Context, peer: string, o: OutboundOptions = {}): [Context, Outbound | undefined] {
+  const rec = theProcess;
+  if (rec === undefined || rec.closed) return [ctx, undefined];
+  const parent = traceFromContext(ctx);
+  const t: Trace =
+    parent !== undefined
+      ? { traceId: parent.traceId, spanId: randomId(8), parentSpanId: parent.spanId, flags: parent.flags }
+      : newTrace(undefined);
+  const ob = new Outbound(rec, peer, t, o);
+  return [withTrace(ctx, t).withValue(OUTBOUND, ob), ob];
+}
+
+/** The outbound call ctx is in ({@link startOutbound}'s ctx); undefined outside one. */
+export function outboundFromContext(ctx: Context): Outbound | undefined {
+  return ctx.value<Outbound>(OUTBOUND);
 }
 
 // --- open: the one recorder of a process ---------------------------------------
@@ -987,6 +1286,7 @@ export async function open(
   }
   s = { rec: new Recorder({ ...cfg, origin }, sink), sink, refs: 1 };
   shared.set(key, s);
+  theProcess ??= s.rec;
   return { recorder: s.rec, close: release(key, s) };
 }
 
@@ -997,6 +1297,7 @@ function release(key: string, s: Shared): (timeoutMs: number) => Promise<void> {
     once = true;
     if (--s.refs > 0) return;
     if (shared.get(key) === s) shared.delete(key);
+    if (theProcess === s.rec) theProcess = undefined;
     const start = performance.now();
     const ok = await s.rec.close(timeoutMs);
     if (!ok) {

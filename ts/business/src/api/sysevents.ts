@@ -1,7 +1,10 @@
 /**
  * The `sysevents` namespace of `@w17/business`: what a handler may read of
- * the system event its call becomes — the call's trace context — and the
- * names the stream and its type ids use. The recorder itself stays in
+ * the system event its call becomes — the call's trace context — the names
+ * the stream and its type ids use, and {@link startOutbound}, which records
+ * an outbound call the handler makes (one the SDK does not make for it: the
+ * companion's egress and file calls are recorded already) as a KIND_CLIENT
+ * event. The recorder itself stays in
  * ../sysevents.ts, outside the API: the runtime runs it.
  */
 
@@ -10,7 +13,11 @@ export {
   ORIGIN_BUSINESS,
   TOPIC_PREFIX,
   type Trace,
+  type Outbound,
+  type OutboundOptions,
   isRoot,
+  outboundFromContext,
+  startOutbound,
   parseTraceparent,
   topic,
   traceFromContext,

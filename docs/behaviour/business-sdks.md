@@ -47,7 +47,7 @@ row does not apply to that language, with the reason.
 | B9 | Clients of storage and of the tier itself | `client.py` — `Conn`, `ServiceClient`; `client.ts` — `Conn`, `ServiceClient`; `channel.rs` — `Outbound` |
 | B10 | Drain | `runtime.py` — `App`; `runtime.ts` — `App`; `runtime.rs` |
 | B11 | Business companion clients | `files.py`, `egress.py`; `files.ts`, `egress.ts`; `files.rs`, `egress.rs` |
-| B12 | System events | `sysevents.py` — `Recorder`, `open_stream`; `sysevents.ts` — `Recorder`, `openStream`; `sysevents.rs` — `Recorder`, `open_stream`; hooked in each `server` and drained by each `runtime` |
+| B12 | System events | `sysevents.py` — `Recorder`, `open_stream`, `start_outbound`, `metrics.py`; `sysevents.ts` — `Recorder`, `open`, `startOutbound`, `metrics.ts`; `sysevents.rs` — `Recorder`, `open`, `start_outbound`, `metrics.rs`; hooked in each `server`, each companion client (`client.py` / `client.ts` `CompanionConn`, `channel.rs` `CompanionChannel`), and drained by each `runtime`; the 0.3 contract (`Manifest.contract_03` / `contract03` / `Manifest::contract_03`) picks `observability` without OpenTelemetry |
 
 ## B1. Manifest
 
@@ -283,7 +283,19 @@ manifest's optional `system_events.service`, else its `bundle`. The environment 
 `ConfigFromEnv`: `W17_SYSEVENTS` (`on`/`off`, default on), `W17_SYSEVENTS_OVERLOAD`
 (`drop`/`slow`, default drop), `W17_SYSEVENTS_HARD_MAX` (65536), `W17_SYSEVENTS_START_THROTTLE`
 (half the hard max), `W17_SYSEVENTS_BATCH_BYTES` (256 KiB), `W17_SYSEVENTS_BATCH_WAIT` (a Go
-duration, `1s`), `W17_SYSEVENTS_QUEUES` (1).
+duration, `1s`), `W17_SYSEVENTS_QUEUES` (1), `W17_SYSEVENTS_METRICS_INTERVAL` (a Go duration,
+`15s`; `off` writes no snapshot), and `W17_ENV` / `W17_SERVICE_VERSION` stamped on every batch.
+
+**Telemetry without OpenTelemetry (0.3).** A manifest codegen 0.3 wrote — `format` 2 with
+`requires` or `env_legacy`, or format 2 without a companion (0.2 wrote format 2 only with one,
+and never those keys) — boots the tier without OpenTelemetry: no tracer or meter provider, no
+propagator, no exporter, the `OTEL_*` / `W17_OTEL_*` variables ignored (said once). Python
+imports no `opentelemetry` module and TypeScript no `@opentelemetry/*` package (both load them
+lazily, only on the pre-0.3 path; the packages stay dependencies, so an install does not
+change); Rust keeps the crates linked but builds and installs nothing of the SDK (no cargo
+feature). The trace context is the system events' and the metrics are the `KIND_METRICS`
+snapshots. An older manifest keeps OpenTelemetry as it was, with the in-process registry
+mirrored onto its meter provider.
 
 **Guarantees.**
 
@@ -297,6 +309,9 @@ duration, `1s`), `W17_SYSEVENTS_QUEUES` (1).
 | B12.6 | Under `drop` an event MUST be kept with probability (hard max − depth) / (hard max − start throttle) from the start throttle and dropped at the hard max, the drops counted on the next batch (`SystemEvents.dropped`); under `slow` a call MUST wait for room before its handler, up to 50 ms, and then answer `RESOURCE_EXHAUSTED` without running it (a caller whose deadline ends the wait gets that). | `test_overload_drop_counts_on_the_next_batch`, `test_drop_samples_between_start_and_hard_max`, `test_overload_slow_refuses_before_the_handler`, `test_slow_waits_for_room` | "OverloadDrop: a full queue drops, and the count rides on the next batch", "OverloadSlow: a call waits SlowWait for room, then RESOURCE_EXHAUSTED before its handler", "OverloadSlow at a full queue answers RESOURCE_EXHAUSTED without running the handler" | `a_full_queue_drops_and_the_next_batch_says_so`, `the_slow_overload_refuses_before_the_handler_at_a_full_queue` | — |
 | B12.7 | The environment MUST be read as Go's `ConfigFromEnv` reads it (a value that does not parse is logged and takes its default); `W17_SYSEVENTS=off`, or a manifest naming no broker DSN, MUST record nothing and say so once. | `test_config_from_env`, `test_parse_go_duration`, `test_open_stream_is_off_without_a_dsn_or_when_disabled`, `test_manifest_system_events_section` | "reads Go's durations", "reads the W17_SYSEVENTS* environment as Go's ConfigFromEnv", "fills the defaults and clamps as Go's withDefaults", "the manifest's system_events names the service; absent, the bundle does", "open: off, no broker, and one queue per process" | `config_from_env_reads_what_go_reads`, `durations_parse_as_go_parses_them`, `system_events_name_the_service_or_default_to_the_bundle` | `run.sh` (`W17_SYSEVENTS_BATCH_WAIT=200ms`) |
 | B12.8 | The drain MUST write what is queued after the calls ended and before the buses close, within the drain budget; what it cannot write in time is counted dropped; after it a call only calls through. | `test_close_drains_and_a_stuck_sink_is_abandoned` | "close writes what is queued; a stuck sink is abandoned at the deadline and counted" | `close_writes_what_is_queued_or_drops_it_at_the_budget` | — |
+| B12.9 | The process's in-process metrics (Go's `lib/metrics`: counters, histograms with `DurationBounds`, int gauges, string attributes; the recorder's `w17.sysevents.enqueued`/`dropped`/`batches`/`write_failures` with `service`, Go's names, units and descriptions) MUST be recorded as one cumulative `KIND_METRICS` event (origin `business`, type id 0) every `W17_SYSEVENTS_METRICS_INTERVAL` and once more at the drain, never sampled out by the overload rule (a full queue skips a tick; the drain's snapshot waits for room within the budget); every batch MUST carry `W17_ENV` and `W17_SERVICE_VERSION`. | `test_metrics_every_interval_and_at_close`, `test_metrics_are_not_dropped_by_overload`, `test_config_from_env_metrics_and_build`, `test_metrics.py` | "a snapshot every interval and one more at close, in batches stamped with the build", "a snapshot is not sampled out by the overload rule", "reads the metrics interval, W17_ENV and W17_SERVICE_VERSION", "in-process metrics" | `metrics_every_interval_and_at_close_in_batches_stamped_with_the_build`, `a_metrics_snapshot_is_not_sampled_out_by_the_overload_rule`, `config_from_env_reads_the_metrics_interval_and_the_build`, `a_counter_sums_per_attribute_set_whatever_their_order` | `TestSystemEventMetrics` |
+| B12.10 | Each call through the business companion (an egress client, a file store) MUST be one `KIND_CLIENT` event: a child span of the call being served (its trace, its span as the parent; a root without one), its peer the egress client's or the upload connection's name, one attempt, the code and message the caller got (`CANCELLED` for a stream its reader dropped), the upstream HTTP status an egress error carries; the companion MUST receive the outbound span as its `traceparent`. Without an open recorder nothing is recorded; an outbound event is subject to the drop rule whatever the overload mode. | `test_companion_calls_are_outbound_calls_of_the_system_events`, `test_outbound_is_a_child_of_the_call_and_carries_its_trace`, `test_outbound_root_and_without_a_recorder` | "companion calls are outbound calls of the system events", "an outbound call is a child of the call, carrying its trace", "an outbound call without a recorder records nothing; without a parent it is a root" | `an_outbound_call_is_a_child_of_the_call_carrying_its_trace`, `an_outbound_call_without_a_recorder_records_nothing_and_without_a_parent_is_a_root` (the channel: conformance only) | `TestSystemEventClient` |
+| B12.11 | A manifest on the 0.3 contract MUST boot without OpenTelemetry (nothing of its SDK built or installed; Python and TypeScript load none of its modules) and an older one MUST keep it, the in-process registry mirrored onto the meter provider. | `test_contract_03_tells_a_manifest_codegen_0_3_wrote`, `test_a_0_3_tier_loads_no_opentelemetry`, `test_a_pre_0_3_tier_mirrors_the_sdk_metrics_onto_the_meter_provider` | "contract03 tells a manifest codegen 0.3 wrote", "loads no OpenTelemetry package" (`otelfree.test.ts`), "traces and metrics reach /v1/traces and /v1/metrics with the headers" | `contract_03_tells_a_manifest_codegen_0_3_wrote`, `a_mirror_takes_every_measurement_of_existing_and_later_instruments` | — (the suite's manifest is on the 0.3 contract) |
 
 **Deliberate limits.**
 - The metadata's transport keys differ per language exactly as an envelope's do (B7's limit).
@@ -304,11 +319,13 @@ duration, `1s`), `W17_SYSEVENTS_QUEUES` (1).
   not (Go's interceptor sees every method of its server).
 - Every recorder reads the trace context from the `traceparent` header alone (Go's no longer
   falls back to an OpenTelemetry span on the context: since 0.3 the system events own the trace).
-- Go's recorder also records its process's in-process metrics as `KIND_METRICS` events (every
-  `W17_SYSEVENTS_METRICS_INTERVAL`, 15 s by default, and once at shutdown) and each outbound
-  call (an egress call, a mail send) as a `KIND_CLIENT` event; the three SDKs record neither yet
-  — their recorder's own metrics (`w17.sysevents.enqueued`, `dropped`, `batches`,
-  `write_failures`) exist only while the SDK's OpenTelemetry metrics are on.
+- The SDKs make no outbound HTTP call of their own: their `KIND_CLIENT` events are the companion
+  calls (whose egress retries and HTTP attempts the companion itself sees), so `attempts` is 1
+  and `method` / `url_template` are empty; an author records another outbound call with
+  `start_outbound` / `startOutbound`. No SDK serves its registry in the Prometheus text format
+  (Go's `metrics.Handler`): the domain's telemetry subscriber exports the snapshots.
+- With Sentry on, TypeScript's `@sentry/node` may load OpenTelemetry packages of its own (Sentry's
+  internals); the SDK installs none of them as a provider on a 0.3 tier.
 
 ## The author API across the four SDKs (0.3)
 

@@ -430,4 +430,129 @@ async def test_a_call_cut_off_by_its_deadline_records_it(stack, msg):
         stack.registry.sysevents = None
         await rec.close(1.0)
     ev = _events(sink)[0]
-    assert ev.code == Status.DEADLINE_EXCEEDED.value and ev.error == "context deadline exceeded"
+    # The server's own deadline (grpc-timeout) and the client's cancel at the
+    # same moment race: either ends the call, and the event records which.
+    assert ev.code in (Status.DEADLINE_EXCEEDED.value, Status.CANCELLED.value), ev
+    if ev.code == Status.DEADLINE_EXCEEDED.value:
+        assert ev.error == "context deadline exceeded"
+
+
+# --- metrics snapshots and outbound calls (round 2d) -------------------------------
+
+
+def _kind(sink, kind):
+    return [e for e in _events(sink) if e.kind == kind]
+
+
+def test_config_from_env_metrics_and_build(caplog):
+    cfg, _ = config_from_env("s", {})
+    assert cfg.metrics_interval == sysevents.DEFAULT_METRICS_INTERVAL == 15.0
+    assert (cfg.environment, cfg.service_version) == ("", "")
+    cfg, _ = config_from_env("s", {"W17_SYSEVENTS_METRICS_INTERVAL": "250ms", "W17_ENV": " staging ",
+                                   "W17_SERVICE_VERSION": "v1.2.3"})
+    assert cfg.metrics_interval == 0.25 and (cfg.environment, cfg.service_version) == ("staging", "v1.2.3")
+    for off in ("off", "0", "false", "no"):
+        assert config_from_env("s", {"W17_SYSEVENTS_METRICS_INTERVAL": off})[0].metrics_interval == 0
+    caplog.set_level(logging.WARNING, "w17_business.sysevents")
+    assert config_from_env("s", {"W17_SYSEVENTS_METRICS_INTERVAL": "soon"})[0].metrics_interval == 15.0
+    assert "W17_SYSEVENTS_METRICS_INTERVAL" in caplog.text
+    # Config itself has no metrics loop unless asked (Go's zero value).
+    assert Config().with_defaults().metrics_interval == 0
+
+
+async def test_metrics_every_interval_and_at_close(pool):
+    from w17_business import metrics
+
+    reg = metrics.Registry()
+    sink = MemorySink()
+    rec = Recorder(Config(service="metrics-svc", batch_wait=0.01, metrics_interval=0.05, metrics=reg,
+                          environment="prod", service_version="v9"), sink)
+    rec.start_background()
+    await _record(rec, pool)
+    await _until(lambda: len(_kind(sink, sysevents.KIND_METRICS)) >= 2)
+    n = len(_kind(sink, sysevents.KIND_METRICS))
+    assert await rec.close(1.0)
+    snaps = _kind(sink, sysevents.KIND_METRICS)
+    assert len(snaps) > n, "one more snapshot at close"
+    last = snaps[-1]
+    assert last.origin == "business" and last.type_id == 0 and last.start_unix_nano > 0
+    assert last.metrics.start_unix_nano == reg.start_unix_nano
+    by = {(s.name, tuple(sorted(s.attributes.items()))): s for s in last.metrics.series}
+    key = (("service", "metrics-svc"),)
+    assert by[("w17.sysevents.enqueued", key)].int_value >= 2
+    assert by[("w17.sysevents.enqueued", key)].unit == "{event}"
+    assert ("w17.sysevents.batches", key) in by
+    assert all((b.environment, b.service_version) == ("prod", "v9") for b in sink.batches)
+
+
+async def test_metrics_are_not_dropped_by_overload(pool, monkeypatch):
+    gate = Gate()
+    rec = Recorder(Config(service="s", hard_max=4, start_throttle=1, batch_bytes=1, batch_wait=60,
+                          metrics_interval=3600), gate)
+    rec.start_background()
+    await _record(rec, pool)
+    await asyncio.sleep(0.02)  # the writer holds it at the gate
+    await _record(rec, pool)  # depth 0: admitted
+    await _record(rec, pool)  # depth 1, the throttle's start: kept; the band is now past it
+    monkeypatch.setattr(sysevents.random, "random", lambda: 0.999)
+    await _record(rec, pool)  # sampled out
+    assert rec.stats().dropped == 1
+    assert rec._record_metrics(), "a snapshot takes a free slot whatever the overload rule says"
+    gate.open.set()
+    assert await rec.close(2.0)
+    assert [e.kind for b in gate.batches for e in b.events].count(sysevents.KIND_METRICS) == 2
+    assert rec.stats().written == 5
+
+
+async def test_outbound_is_a_child_of_the_call_and_carries_its_trace(pool):
+    sink = MemorySink()
+    rec = Recorder(Config(service="s", batch_wait=0.01), sink)
+    restore = sysevents.set_process(rec)
+    try:
+        p, hctx = await _record(rec, pool, ctx=_ctx(traceparent=TP))
+        octx, ob = sysevents.start_outbound(hctx, "quotes", method="GET", url_template="/q/{id}",
+                                            server_address="api.example", attrs={"n": 2})
+        assert ob is not None and sysevents.outbound_from_context(octx) is ob
+        t = sysevents.trace_from_context(octx)
+        assert t.trace_id == p.trace.trace_id and t.parent_span_id == p.trace.span_id and t.span_id != p.trace.span_id
+        assert octx.outgoing.first("traceparent") == t.traceparent()
+        ob.set_attempts(2)
+        ob.set_http_status(503)
+        ob.note("egress.retry", {"attempt": 1})
+        ob.set_attrs({"ok": True})
+        ob.end(GRPCError(Status.UNAVAILABLE, "upstream 503"))
+        ob.end(None)  # only the first end counts
+        await _until(lambda: _kind(sink, sysevents.KIND_CLIENT))
+    finally:
+        restore()
+    await rec.close(1.0)
+    [ev] = _kind(sink, sysevents.KIND_CLIENT)
+    assert ev.trace_id == p.trace.trace_id and ev.parent_span_id == p.trace.span_id and ev.span_id == t.span_id
+    assert ev.code == Status.UNAVAILABLE.value and ev.error == "upstream 503" and ev.origin == "business"
+    o = ev.outbound
+    assert (o.peer, o.method, o.url_template, o.server_address, o.name) == (
+        "quotes", "GET", "/q/{id}", "api.example", "quotes GET /q/{id}")
+    assert (o.attempts, o.http_status) == (2, 503)
+    assert dict(o.attributes) == {"n": "2", "ok": "true"}
+    assert [(n.name, dict(n.attrs)) for n in o.notes] == [("egress.retry", {"attempt": "1"})]
+    assert ev.duration_nanos > 0 and ev.start_unix_nano > 0
+
+
+async def test_outbound_root_and_without_a_recorder():
+    ctx = Context()
+    restore = sysevents.set_process(None)
+    try:
+        assert sysevents.start_outbound(ctx, "x") == (ctx, None)
+        sink = MemorySink()
+        rec = Recorder(Config(service="s", batch_wait=0.01), sink)
+        sysevents.set_process(rec)
+        octx, ob = sysevents.start_outbound(ctx, "x")
+        assert sysevents.trace_from_context(octx).is_root
+        ob.end()
+        await rec.close(1.0)
+        [ev] = _kind(sink, sysevents.KIND_CLIENT)
+        assert len(ev.parent_span_id) == 0 and ev.code == 0 and ev.outbound.name == "x"
+        # Closed: nothing more is recorded.
+        assert sysevents.start_outbound(ctx, "x") == (ctx, None)
+    finally:
+        restore()
