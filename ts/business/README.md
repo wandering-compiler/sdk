@@ -277,6 +277,7 @@ stderr (the exit status stays 0). Test files (`*.test.ts`, `*.spec.ts`) and
 | `egress.errorInfo(err)` → `{ domain, reason, metadata }` or `undefined`, `egress.upstreamStatus(err)` → the upstream's HTTP status or `undefined`, `files.isNotFound(err)` | reading a companion error |
 | `Registry.register / self / registerShutdown`, `Registry.pool.message(name)` | serving, composing, drain hooks, message types |
 | `sysevents.traceFromContext(ctx)` → `{ traceId, spanId, parentSpanId, flags }`, `sysevents.typeId(method)`, `sysevents.parseTraceparent / traceparent` | the call's system-event trace context (below), and the stream's type ids |
+| `sysevents.startOutbound(ctx, peer, { method, urlTemplate, serverAddress, attrs })` → `[ctx, Outbound]`, `Outbound.setAttempts / setHttpStatus / setAttrs / note / end(err)` | record an outbound call of your own as a `KIND_CLIENT` event (below) |
 
 Only what this table and the namespaces (`distx`, `egress`, `files`, `i18n`,
 `paging`, `principal`, `sysevents`, `observability.reportError / logger`) export is the
@@ -296,6 +297,16 @@ Environment read by the runtime itself, as the Go runtime reads it:
 at boot; w17 0.4 removes it: secret values come from the console, set with
 `w17ctl secrets set` and handed to the process as env by `w17ctl secrets fetch`), and
 `W17_BUSINESS_MANIFEST` / `W17_BUSINESS_PROJECT_ROOT` for the flags' defaults.
+
+A tier generated at w17 0.3 or later (codegen's 0.3 manifest contract:
+`format` 2 with `requires` / `env_legacy`, or without a companion) runs
+without OpenTelemetry: the SDK imports none of its packages (they are loaded
+with `import()` only when a pre-0.3 tier turns them on), the `OTEL_*` /
+`W17_OTEL_*` variables below are ignored (said once at boot), and its traces
+and metrics are the system events below, which the domain's telemetry
+subscriber exports (OTLP, Prometheus). Sentry stays. A tier generated before
+0.3 keeps OpenTelemetry exactly as follows (the packages stay dependencies of
+`@w17/business`, so nothing about its install changes).
 
 Telemetry goes where Go's `observx` sends it. `W17_OTEL_ENDPOINT` (or an
 `OTEL_EXPORTER_OTLP_ENDPOINT` without a scheme) is the `host:port` of an
@@ -348,7 +359,20 @@ stamped with the domain. `<service>` is the manifest's
 The call's trace continues the caller's `traceparent` (a new trace when there
 is none) with a span of its own; `sysevents.traceFromContext(ctx)` reads it,
 and the handler's own calls carry it as their parent (`traceparent`; with
-OpenTelemetry on, its span replaces it).
+OpenTelemetry on — a tier generated before 0.3 — its span replaces it).
+
+Besides the calls, the recorder writes the process's in-process metrics (the
+SDK's registry; the recorder's own `w17.sysevents.enqueued` / `dropped` /
+`batches` / `write_failures`, each with `service`) as one cumulative
+`KIND_METRICS` snapshot every `W17_SYSEVENTS_METRICS_INTERVAL` and once more at
+the drain — never sampled out by the overload rule — and each call through the
+business companion (an egress client, a file store) as a `KIND_CLIENT` event:
+a child span of the call that made it, its peer the egress client's or the
+upload connection's name, its code, its upstream HTTP status when the error
+carries one; the companion receives that span as its `traceparent`.
+`sysevents.startOutbound` records any other outbound call the same way. Every
+batch carries `W17_ENV` and `W17_SERVICE_VERSION`. Before 0.3, the registry is
+also mirrored onto the OpenTelemetry meter provider while metrics are pushed.
 
 A call is never answered differently because of telemetry, with one declared
 exception. The knobs, as Go's `sysevents.ConfigFromEnv` reads them (a value
@@ -363,13 +387,14 @@ that does not parse is logged and left at its default):
 | `W17_SYSEVENTS_BATCH_BYTES` | 262144 | a batch closes at this size |
 | `W17_SYSEVENTS_BATCH_WAIT` | `1s` | … or this long after its first event (a Go duration) |
 | `W17_SYSEVENTS_QUEUES` | 1 | the queue split by type id, each with its own writer |
+| `W17_SYSEVENTS_METRICS_INTERVAL` | `15s` | how often the metrics snapshot is written (a Go duration; `off` writes none) |
 
 A failed write is retried with backoff (100 ms doubling to 10 s); the queue
 fills meanwhile and the overload rule applies. The drain writes what is
 queued after the calls ended and before the event bus closes, within its
-budget; what is left then is dropped. With OpenTelemetry metrics on, the
-counters `w17.sysevents.enqueued`, `dropped`, `batches` and `write_failures`
-are exported.
+budget; what is left then is dropped. The counters `w17.sysevents.enqueued`,
+`dropped`, `batches` and `write_failures` ride in the metrics snapshots (and,
+before 0.3 with OpenTelemetry metrics on, are pushed through it as well).
 
 ## Tests
 

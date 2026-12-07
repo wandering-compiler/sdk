@@ -264,6 +264,19 @@ export interface Manifest {
   readonly extra: Readonly<Record<string, unknown>>;
 }
 
+/**
+ * Whether codegen 0.3 or newer wrote the manifest (its 0.3 contract).
+ *
+ * Codegen 0.3 always writes `format` 2 (the schema major), names a companion
+ * in `requires` and lists its renamed variables in `env_legacy`; 0.2 wrote
+ * format 1 without a companion and format 2 only with one, never `requires`
+ * or `env_legacy`. So: either 0.3 key set, or format 2 without a companion.
+ * A 0.3 tier has no OpenTelemetry: its telemetry is the system events.
+ */
+export function contract03(m: Pick<Manifest, "format" | "companion" | "requires" | "envLegacy">): boolean {
+  return m.requires.length > 0 || m.envLegacy.length > 0 || (m.format >= 2 && m.companion === null);
+}
+
 /** A path of the manifest, resolved against its directory. */
 export function manifestPath(m: Manifest, rel: string): string {
   return isAbsolute(rel) ? rel : normalize(join(m.baseDir, rel));

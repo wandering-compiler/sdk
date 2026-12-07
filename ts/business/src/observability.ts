@@ -39,11 +39,22 @@
  * ambient context manager: the server puts its span's OTel context on the
  * request's ctx, and a client call injects from the ctx it is given.
  *
+ * A tier generated at w17 0.3 or later (`contract03(manifest)`) is booted
+ * with `init(..., { otel: false })`: Sentry only. No OpenTelemetry package is
+ * imported by the SDK — no tracer or meter provider, no propagator, no
+ * exporter; the `OTEL_*` / `W17_OTEL_*` variables are ignored (said once); the
+ * trace context is the system events' (`traceparent` in, out and on each
+ * companion call), and the SDK's metrics reach the domain's telemetry as
+ * `KIND_METRICS` snapshots of `metrics.DEFAULT`. A tier generated before 0.3
+ * keeps OpenTelemetry as it was, and the metrics registry is mirrored onto its
+ * meter provider (the `w17.sysevents.*` counters are pushed as before).
+ *
  * `reportError` is `observx.ReportError`: Sentry when on, the log always.
  */
 
 import type { Context } from "./context.js";
 import { isCredentialKey } from "./credentials.js";
+import * as w17metrics from "./metrics.js";
 import * as tlsconfig from "./tlsconfig.js";
 import type { Env } from "./secrets.js";
 
@@ -270,6 +281,13 @@ const PROTOCOL_HTTP = "http/protobuf";
  * `protocol` for the standard one (the library reads the rest from the
  * environment); both empty = no export.
  */
+const STANDARD_ENDPOINTS = [
+  "OTEL_EXPORTER_OTLP_ENDPOINT",
+  "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
+  "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT",
+  "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT",
+] as const;
+
 export interface OtlpSink {
   endpoint: string;
   protocol: "" | "grpc" | "http/protobuf";
@@ -286,12 +304,7 @@ export function resolveOTLP(env: Env): OtlpSink {
   const branded = (env.W17_OTEL_ENDPOINT ?? "").trim();
   if (branded) return { endpoint: branded, protocol: "" };
   let std = false;
-  for (const k of [
-    "OTEL_EXPORTER_OTLP_ENDPOINT",
-    "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
-    "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT",
-    "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT",
-  ]) {
+  for (const k of STANDARD_ENDPOINTS) {
     const v = (env[k] ?? "").trim();
     if (!v) continue;
     std = true;
@@ -330,7 +343,7 @@ function millis(env: Env, key: string): number | undefined {
  */
 export async function init(
   serviceName: string,
-  opts: { scrubFields?: Iterable<string>; environ?: Env } = {},
+  opts: { scrubFields?: Iterable<string>; environ?: Env; otel?: boolean } = {},
 ): Promise<Observability> {
   const env = opts.environ ?? process.env;
   const service = env.OTEL_SERVICE_NAME || serviceName;
@@ -339,7 +352,20 @@ export async function init(
   let sentryOn = false;
   let otelOn = false;
 
-  const sink = resolveOTLP(env);
+  let sink: OtlpSink;
+  if (opts.otel === false) {
+    // A tier generated at w17 0.3: no OpenTelemetry at all.
+    sink = { endpoint: "", protocol: "" };
+    const set = ["W17_OTEL_ENDPOINT", ...STANDARD_ENDPOINTS].filter((k) => (env[k] ?? "").trim() !== "");
+    if (set.length) {
+      logger.info(
+        `observability: ${set.join(", ")} ignored — a tier generated at w17 0.3 exports no OpenTelemetry; ` +
+          "its traces and metrics are the system events the domain's telemetry subscriber exports",
+      );
+    }
+  } else {
+    sink = resolveOTLP(env);
+  }
   const endpoint = sink.endpoint;
   const sinkOn = endpoint !== "" || sink.protocol !== "";
   const traces = sinkOn && !signalOff(env, "TRACES");
@@ -457,11 +483,38 @@ export async function init(
       });
       if (api.metrics.setGlobalMeterProvider(meterProvider)) resets.push(() => api.metrics.disable());
       state.meterProvider = meterProvider;
+      // The SDK's in-process metrics (metrics.DEFAULT: w17.sysevents.*) are
+      // pushed through this provider too, as they were before the registry.
+      w17metrics.DEFAULT.setMirror(otelMirror(meterProvider));
+      resets.push(() => w17metrics.DEFAULT.setMirror(undefined));
     }
     state.globals = () => resets.forEach((r) => r());
     otelOn = true;
   }
   return new Observability(sentryOn, otelOn);
+}
+
+/** metrics.Mirror onto an OpenTelemetry meter provider: each instrument under its scope. */
+function otelMirror(mp: import("@opentelemetry/api").MeterProvider): w17metrics.Mirror {
+  const meter = (d: w17metrics.Desc) => mp.getMeter(d.scope || "w17_business");
+  return {
+    counter(d) {
+      const c = meter(d).createCounter(d.name, { description: d.description, unit: d.unit });
+      return (n, attrs) => c.add(n, attrs);
+    },
+    histogram(d) {
+      const h = meter(d).createHistogram(d.name, {
+        description: d.description,
+        unit: d.unit,
+        advice: { explicitBucketBoundaries: [...d.bounds] },
+      });
+      return (v, attrs) => h.record(v, attrs);
+    },
+    gauge(d) {
+      const g = meter(d).createGauge(d.name, { description: d.description, unit: d.unit });
+      return (v, attrs) => g.record(v, attrs);
+    },
+  };
 }
 
 /** The SDK's tracer, or undefined when OTel export is off. */
