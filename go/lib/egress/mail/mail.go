@@ -34,9 +34,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"go.opentelemetry.io/otel/attribute"
-	otelcodes "go.opentelemetry.io/otel/codes"
-	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -44,7 +41,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
-	"github.com/wandering-compiler/sdk/go/core/observx"
+	"github.com/wandering-compiler/sdk/go/lib/sysevents"
 	w17pb "github.com/wandering-compiler/sdk/go/pb/w17"
 )
 
@@ -237,24 +234,24 @@ func (c *caller) send(ctx context.Context, in *w17pb.MailMessage) (*w17pb.MailRe
 	if err != nil {
 		return nil, callError(codes.InvalidArgument, c.client, ReasonInvalid, err.Error(), nil)
 	}
-	ctx, span := observx.Tracer().Start(ctx, c.client+" send",
-		trace.WithSpanKind(trace.SpanKindClient),
-		trace.WithAttributes(
-			attribute.String("peer.service", c.client),
-			attribute.String("w17.mail.provider", string(c.dsn.Provider)),
-			attribute.String("server.address", c.dsn.Server()),
-			attribute.Int("w17.mail.recipients", len(m.recipients())),
-			attribute.Int("w17.mail.attachments", len(in.GetAttachments())),
-		))
-	defer span.End()
+	// The send is a CLIENT span: a system event of the process's recorder,
+	// and with observx linked (w17 0.2 and older) the OTel client span.
+	ctx, span := sysevents.StartOutbound(ctx, c.client, sysevents.OutboundOptions{
+		Name:          c.client + " send",
+		ServerAddress: c.dsn.Server(),
+		AttemptsKey:   "w17.mail.attempts",
+		Attrs: []sysevents.Attr{
+			sysevents.String("w17.mail.provider", string(c.dsn.Provider)),
+			sysevents.Int("w17.mail.recipients", len(m.recipients())),
+			sysevents.Int("w17.mail.attachments", len(in.GetAttachments())),
+		},
+	})
 	r, err := c.attempts(ctx, span, m)
-	if err != nil {
-		span.SetStatus(otelcodes.Error, err.Error())
-	}
+	span.End(err)
 	return r, err
 }
 
-func (c *caller) attempts(ctx context.Context, span trace.Span, m *message) (*w17pb.MailReceipt, error) {
+func (c *caller) attempts(ctx context.Context, span *sysevents.Outbound, m *message) (*w17pb.MailReceipt, error) {
 	ctx, cancel := context.WithTimeout(ctx, TotalTimeout)
 	defer cancel()
 	var raw []byte
@@ -265,7 +262,7 @@ func (c *caller) attempts(ctx context.Context, span trace.Span, m *message) (*w1
 		actx, acancel := context.WithTimeout(ctx, c.dsn.timeout())
 		id, o := c.sender.send(actx, m, raw)
 		acancel()
-		span.SetAttributes(attribute.Int("w17.mail.attempts", attempt))
+		span.SetAttempts(attempt)
 		if o.err == nil {
 			r := &w17pb.MailReceipt{ProviderId: id, Attempts: int32(attempt)} //nolint:gosec // G115: bounded by max_attempts
 			if c.sender.wantsMIME() {
@@ -283,11 +280,11 @@ func (c *caller) attempts(ctx context.Context, span trace.Span, m *message) (*w1
 		if o.wait > 0 {
 			d = min(o.wait, backoffCap)
 		}
-		span.AddEvent("mail.retry", trace.WithAttributes(
-			attribute.Int("attempt", attempt),
-			attribute.String("cause", status.Convert(o.err).Message()),
-			attribute.String("backoff", d.String()),
-		))
+		span.Note("mail.retry",
+			sysevents.Int("attempt", attempt),
+			sysevents.String("cause", status.Convert(o.err).Message()),
+			sysevents.String("backoff", d.String()),
+		)
 		if sleep(ctx, d) != nil {
 			return nil, c.ended(ctx, attempt, o.err)
 		}

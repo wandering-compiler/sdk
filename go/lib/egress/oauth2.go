@@ -14,9 +14,9 @@ import (
 	"sync"
 	"time"
 
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc/codes"
+
+	"github.com/wandering-compiler/sdk/go/lib/sysevents"
 )
 
 // The client-credentials grant (auth=oauth2_cc, RFC 6749 section 4.4).
@@ -163,7 +163,7 @@ type tokenResponse struct {
 // call (stop); an unreachable or failing endpoint is a transport failure the
 // call's own retries cover.
 func (c *caller) fetchToken(ctx context.Context, cv callEnv) (string, time.Duration, error) {
-	span := trace.SpanFromContext(ctx)
+	span := sysevents.OutboundFromContext(ctx)
 	form := url.Values{"grant_type": {"client_credentials"}}
 	if c.dsn.Scope != "" {
 		form.Set("scope", c.dsn.Scope)
@@ -193,7 +193,7 @@ func (c *caller) fetchToken(ctx context.Context, cv callEnv) (string, time.Durat
 	}
 	resp, err := c.http.Do(r)
 	if err != nil {
-		span.AddEvent("egress.token_request", trace.WithAttributes(attribute.String("outcome", "transport")))
+		span.Note("egress.token_request", sysevents.String("outcome", "transport"))
 		return "", 0, tokenTransportError{transportText(err)}
 	}
 	defer func() { _ = resp.Body.Close() }()
@@ -201,7 +201,7 @@ func (c *caller) fetchToken(ctx context.Context, cv callEnv) (string, time.Durat
 	if err != nil {
 		return "", 0, tokenTransportError{transportText(err)}
 	}
-	span.AddEvent("egress.token_request", trace.WithAttributes(attribute.Int("http.response.status_code", resp.StatusCode)))
+	span.Note("egress.token_request", sysevents.Int("http.response.status_code", resp.StatusCode))
 	var tr tokenResponse
 	_ = json.Unmarshal(raw, &tr)
 	meta := map[string]string{"http_status": strconv.Itoa(resp.StatusCode)}

@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/wandering-compiler/sdk/go/core/observx"
+	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
 	"github.com/wandering-compiler/sdk/go/service/tx/txscope"
 )
 
@@ -59,7 +59,7 @@ func OnCommit(ctx context.Context, fn func()) txscope.Outcome {
 	case txscope.NoScope, txscope.AlreadyCommitted:
 		fn()
 	case txscope.Discarded:
-		observx.ReportError(ctx, errors.New(
+		obscore.ReportError(ctx, errors.New(
 			"distx: OnCommit work dropped: it was registered after its transaction rolled back"))
 	}
 	return out
@@ -88,14 +88,14 @@ func OnCommitE(ctx context.Context, fn func(context.Context) error) (txscope.Out
 	hctx := context.WithoutCancel(ctx)
 	out := txscope.AfterCommit(ctx, func() {
 		if err := fn(hctx); err != nil {
-			observx.ReportError(hctx, fmt.Errorf("distx: OnCommitE work failed after the commit: %w", err))
+			obscore.ReportError(hctx, fmt.Errorf("distx: OnCommitE work failed after the commit: %w", err))
 		}
 	})
 	switch out {
 	case txscope.NoScope, txscope.AlreadyCommitted:
 		return out, fn(hctx)
 	case txscope.Discarded:
-		observx.ReportError(ctx, errors.New(
+		obscore.ReportError(ctx, errors.New(
 			"distx: OnCommitE work dropped: it was registered after its transaction rolled back"))
 	}
 	return out, nil

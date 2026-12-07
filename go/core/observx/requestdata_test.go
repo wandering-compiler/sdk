@@ -18,6 +18,7 @@ import (
 	"google.golang.org/protobuf/types/descriptorpb"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
+	"github.com/wandering-compiler/sdk/go/core/observx/requestlog"
 	"github.com/wandering-compiler/sdk/go/lib/redact"
 )
 
@@ -291,18 +292,14 @@ func TestMustInit_InstallsTheRequestLogsPipeline(t *testing.T) {
 		if err := MustInit(Config{ServiceName: "svc", OTelEndpoint: "127.0.0.1:1"}); err != nil {
 			t.Fatal(err)
 		}
-		mu.Lock()
-		got := requestLogger != nil
-		mu.Unlock()
+		got := requestlog.Provider() != nil
 		if got != c.want {
 			t.Errorf("mode %s: sink installed = %v", c.mode, got)
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		_ = Shutdown(ctx)
 		cancel()
-		mu.Lock()
-		left := requestLogger != nil
-		mu.Unlock()
+		left := requestlog.Provider() != nil
 		if left {
 			t.Errorf("mode %s: Shutdown left the sink", c.mode)
 		}

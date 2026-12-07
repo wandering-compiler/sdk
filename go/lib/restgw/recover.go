@@ -3,7 +3,7 @@
 // gateway's top middleware layer: any panic in a downstream
 // middleware OR handler converts to HTTP 500 with the standard
 // error envelope; the panic value + stack trace go to
-// `lib/observx.ReportError` (Sentry + OTel span tagged + log
+// `lib/obscore.ReportError` (Sentry + OTel span tagged + log
 // fallback). The panic VALUE never escapes to the client —
 // envelope message is the INTERNAL code's catalog sentence, in the
 // request's language.
@@ -25,14 +25,14 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/wandering-compiler/sdk/go/core/observx"
+	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
 )
 
 // RecoverPanicMiddleware wraps `next` with a deferred panic
 // recovery. On panic:
 //
 //  1. debug.Stack() + the panic value get formatted into an
-//     error and routed through observx.ReportError(ctx, err)
+//     error and routed through obscore.ReportError(ctx, err)
 //     — Sentry event with service tags + active OTel span
 //     gets the error attached.
 //  2. Response: HTTP 500 with the standard restgw envelope
@@ -47,7 +47,7 @@ func RecoverPanicMiddleware(next http.Handler) http.Handler {
 		// Outermost, so this is where the request gets its own
 		// error-tracker scope: breadcrumbs recorded while serving it
 		// stay with it.
-		if ctx := observx.WithRequestScope(r.Context()); ctx != r.Context() {
+		if ctx := obscore.WithRequestScope(r.Context()); ctx != r.Context() {
 			r = r.WithContext(ctx)
 		}
 		r = withCredentialRedactor(r)
@@ -68,7 +68,7 @@ func RecoverPanicMiddleware(next http.Handler) http.Handler {
 			if ctx == nil {
 				ctx = context.Background()
 			}
-			observx.ReportError(ctx, fmt.Errorf("PANIC %s %s: %v\n%s",
+			obscore.ReportError(ctx, fmt.Errorf("PANIC %s %s: %v\n%s",
 				r.Method, redactedPath(r), rec, debug.Stack()))
 			// Best-effort write — if the handler already
 			// flushed any bytes the response is mangled
@@ -99,6 +99,6 @@ func RecoverWSPump(ctx context.Context, conn *websocket.Conn, method string) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	observx.ReportError(ctx, fmt.Errorf("PANIC WS pump %s: %v\n%s", method, rec, debug.Stack()))
+	obscore.ReportError(ctx, fmt.Errorf("PANIC WS pump %s: %v\n%s", method, rec, debug.Stack()))
 	_ = conn.Close(websocket.StatusInternalError, "internal error")
 }

@@ -23,7 +23,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/wandering-compiler/sdk/go/core/grpcerr/dialect"
 	"github.com/wandering-compiler/sdk/go/core/grpcerr/internal/errcore"
-	"github.com/wandering-compiler/sdk/go/core/observx"
+	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
 	"github.com/wandering-compiler/sdk/go/lib/dqlbind"
 	"github.com/wandering-compiler/sdk/go/lib/i18n"
 	w17pb "github.com/wandering-compiler/sdk/go/pb/w17"
@@ -190,7 +190,7 @@ func forCallerOn(ctx context.Context, c codes.Code, method, dev, code, field, us
 //     {field, code, message} envelope as Stage-1.
 //  4. Constraint matched but unknown to registry →
 //     status.Error(FailedPrecondition) carrying the bare
-//     constraint name, AND an observx.ReportError (this is a
+//     constraint name, AND an obscore.ReportError (this is a
 //     genuine codegen gap — a constraint exists in DB but
 //     wasn't registered — so operators should see it as an
 //     exception). Client sees a generic prose.
@@ -326,10 +326,10 @@ func Wrap(ctx context.Context, method string, err error, registry *ConstraintReg
 		// to lib/observx (Sentry + OTel active span both get
 		// tagged with service metadata + trace_id; stderr
 		// fallback when neither exporter is configured).
-		observx.ReportError(ctx, fmt.Errorf("%s: %w", method, err))
+		obscore.ReportError(ctx, fmt.Errorf("%s: %w", method, err))
 		// Marked, so the gateway that writes this INTERNAL does not report it
-		// a second time, without the cause (observx.MarkReported).
-		return observx.MarkReported(forCaller(ctx, codes.Internal, method, "internal error", errcore.CodeInternal, errcore.UserMsgid(codes.Internal), nil))
+		// a second time, without the cause (obscore.MarkReported).
+		return obscore.MarkReported(forCaller(ctx, codes.Internal, method, "internal error", errcore.CodeInternal, errcore.UserMsgid(codes.Internal), nil))
 	}
 	info, found := lookupRegistry(registry, ce)
 	if !found {
@@ -339,7 +339,7 @@ func Wrap(ctx context.Context, method string, err error, registry *ConstraintReg
 		// real observx exception so operators SEE the gap, then
 		// surface FailedPrecondition with bare details so it can
 		// be grepped from logs too.
-		observx.ReportError(ctx, fmt.Errorf(
+		obscore.ReportError(ctx, fmt.Errorf(
 			"%s: unmapped %s constraint (name=%q table=%q cols=%v) — codegen registry gap",
 			method, ce.Kind, ce.Name, ce.Table, ce.Columns))
 		detail := ce.Kind
@@ -366,7 +366,7 @@ func Wrap(ctx context.Context, method string, err error, registry *ConstraintReg
 	// ConstraintName, table, raw SQLSTATE message) still rides the
 	// non-exception debug channel so devs can pull it up when
 	// triaging — gated behind W17_OBSERVX_DEBUG, off by default.
-	observx.ReportEvent(ctx, fmt.Errorf("%s: %s constraint hit (name=%q field=%q): %w",
+	obscore.ReportEvent(ctx, fmt.Errorf("%s: %s constraint hit (name=%q field=%q): %w",
 		method, ce.Kind, ce.Name, info.Field, err))
 	// The status MESSAGE names the field and says what is wrong with it.
 	// It used to read `<method>: not_null violation` — a sentence that
@@ -448,7 +448,7 @@ func CommitConstraint(ctx context.Context, method string, err error) (error, boo
 		if !ok {
 			continue
 		}
-		observx.ReportEvent(ctx, fmt.Errorf("%s: %s constraint violated at commit (name=%q table=%q): %w", method, ce.Kind, ce.Name, ce.Table, err))
+		obscore.ReportEvent(ctx, fmt.Errorf("%s: %s constraint violated at commit (name=%q table=%q): %w", method, ce.Kind, ce.Name, ce.Table, err))
 		dev := ce.Kind + " violation at commit"
 		if ce.Name != "" {
 			dev += " (constraint " + ce.Name + " on " + ce.Table + ")"
@@ -742,6 +742,6 @@ func reportOutage(ctx context.Context, method string, err error) {
 	}
 	outageReports.mu.Unlock()
 	if due {
-		observx.ReportError(ctx, fmt.Errorf("%s: the database is unreachable (reported at most once a minute while it lasts; calls get UNAVAILABLE): %w", method, err))
+		obscore.ReportError(ctx, fmt.Errorf("%s: the database is unreachable (reported at most once a minute while it lasts; calls get UNAVAILABLE): %w", method, err))
 	}
 }

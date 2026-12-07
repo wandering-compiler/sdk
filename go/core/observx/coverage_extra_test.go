@@ -11,6 +11,9 @@ import (
 	"go.opentelemetry.io/otel"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+
+	"github.com/wandering-compiler/sdk/go/core/observx/internal/coretest"
+	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
 )
 
 // fakeDSN is a syntactically valid Sentry DSN. sentry.Init accepts it and
@@ -46,7 +49,7 @@ func TestMustInit_FullStack(t *testing.T) {
 		t.Logf("Shutdown returned (tolerated): %v", err)
 	}
 	// Globals are reset by Shutdown.
-	if tracerProvider != nil || meterProvider != nil || otlpExporter != nil || sentryEnabled {
+	if tracerProvider != nil || meterProvider != nil || otlpExporter != nil || obscore.SentryEnabled() {
 		t.Error("Shutdown should have nil'd all global providers")
 	}
 }
@@ -134,9 +137,7 @@ func TestMustInit_FailureAfterSentryTearsItDown(t *testing.T) {
 	if err == nil {
 		t.Fatal("want an error for an unknown OTelTLS value")
 	}
-	mu.Lock()
-	on := sentryEnabled
-	mu.Unlock()
+	on := obscore.SentryEnabled()
 	if on {
 		t.Error("Sentry is still enabled after MustInit failed part-way")
 	}
@@ -155,20 +156,17 @@ func TestMustInit_AFailedReinitLeavesTheSettingsUnapplied(t *testing.T) {
 	if err := MustInit(Config{ServiceName: "first"}); err != nil {
 		t.Fatal(err)
 	}
-	mu.Lock()
-	wantDebug, wantMode, wantSample := debugEvents, requestMode, requestSample
-	mu.Unlock()
+	wantDebug, wantMode, wantSample := coretest.RequestState()
 
 	t.Setenv("W17_OBSERVX_DEBUG", "1")
 	t.Setenv("W17_OBSERVX_REQUEST_DATA", "all")
 	if err := MustInit(Config{ServiceName: "second", SentryDSN: "://not-a-valid-dsn"}); err == nil {
 		t.Fatal("want an error for a malformed Sentry DSN")
 	}
-	mu.Lock()
-	defer mu.Unlock()
-	if cfg.ServiceName != "first" {
-		t.Errorf("cfg.ServiceName = %q after a failed init, want the last successful one's", cfg.ServiceName)
+	if got := obscore.Current().ServiceName; got != "first" {
+		t.Errorf("cfg.ServiceName = %q after a failed init, want the last successful one's", got)
 	}
+	debugEvents, requestMode, requestSample := coretest.RequestState()
 	if debugEvents != wantDebug {
 		t.Errorf("debugEvents = %v after a failed init, want %v", debugEvents, wantDebug)
 	}

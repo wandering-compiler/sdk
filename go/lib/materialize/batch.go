@@ -7,7 +7,7 @@ import (
 	"runtime/debug"
 	"sync"
 
-	"github.com/wandering-compiler/sdk/go/core/observx"
+	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
 	"github.com/wandering-compiler/sdk/go/lib/adaptive"
 	"github.com/wandering-compiler/sdk/go/service/tx/txregistry"
 )
@@ -113,7 +113,7 @@ func FetchBatches[B any, T any](
 			// a clean error to the handler, mirroring the fn-error path.
 			defer func() {
 				if r := recover(); r != nil {
-					observx.ReportError(ctx, fmt.Errorf("PANIC materialize fetch window [%d:%d]: %v\n%s", w.lo, w.hi, r, debug.Stack()))
+					obscore.ReportError(ctx, fmt.Errorf("PANIC materialize fetch window [%d:%d]: %v\n%s", w.lo, w.hi, r, debug.Stack()))
 					mu.Lock()
 					if firstErr == nil {
 						firstErr = fmt.Errorf("panic in parallel materialize fetch: %v", r)

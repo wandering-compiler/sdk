@@ -20,7 +20,8 @@
 // injected ClientSet, the admin handlers' client). Tier-to-tier calls
 // then run as plain in-process function calls.
 //
-// Tracing stays functional: every call opens an OTel span named after
+// Tracing stays functional: with package observx linked (w17 0.2 and
+// older) every call opens an OTel span named after
 // the gRPC method, so a composed binary's traces show the same per-hop
 // breakdown the networked deployment would (one span per call instead
 // of the wire transport's client+server span pair — the same process,
@@ -43,9 +44,6 @@ import (
 	"runtime/debug"
 	"sync"
 
-	"go.opentelemetry.io/otel"
-	otelcodes "go.opentelemetry.io/otel/codes"
-	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc"
 	grpccodes "google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -53,13 +51,30 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	grpcerrgen "github.com/wandering-compiler/sdk/go/core/grpcerr/gen"
-	"github.com/wandering-compiler/sdk/go/core/observx"
+	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
+	"github.com/wandering-compiler/sdk/go/internal/otelhook"
 	"github.com/wandering-compiler/sdk/go/lib/paging"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 	"github.com/wandering-compiler/sdk/go/service/tx/txscope"
 )
 
-var tracer = otel.Tracer("github.com/wandering-compiler/sdk/go/service/inprocgrpc")
+// startSpan opens the call's internal OTel span when package observx
+// installed the OTel instrumentation (code generated for w17 0.2 and
+// older); otherwise the call opens none — a 0.3 binary records it as a
+// system event through the tier's interceptors.
+func startSpan(ctx context.Context, method string) (context.Context, otelhook.Span) {
+	if start := otelhook.StartSpan; start != nil {
+		return start(ctx, method, otelhook.SpanInternal)
+	}
+	return ctx, noSpan{}
+}
+
+type noSpan struct{}
+
+func (noSpan) SetAttributes(...otelhook.KV)    {}
+func (noSpan) AddEvent(string, ...otelhook.KV) {}
+func (noSpan) SetError(string)                 {}
+func (noSpan) End()                            {}
 
 // Conn is an in-process gRPC bridge — see the package doc. One Conn
 // represents one backend tier; register that tier's servers on it (via
@@ -306,7 +321,7 @@ func (c *Conn) invoke(ctx context.Context, method string, args, reply any, opts 
 		return status.Errorf(grpccodes.Unimplemented, "inprocgrpc: no in-process handler registered for %s", method)
 	}
 
-	ctx, span := tracer.Start(ctx, method, trace.WithSpanKind(trace.SpanKindInternal))
+	ctx, span := startSpan(ctx, method)
 	defer span.End()
 	// A re-hosted unary handler runs in-process on the caller's
 	// goroutine, so an uncaught panic would crash the whole composed
@@ -334,7 +349,7 @@ func (c *Conn) invoke(ctx context.Context, method string, args, reply any, opts 
 	resp, err := e.handler(e.impl, ctx, dec, c.interceptor)
 	if err != nil {
 		err = contextStatus(err)
-		span.SetStatus(otelcodes.Error, err.Error())
+		span.SetError(err.Error())
 		return err
 	}
 	if err := copyProto(reply, resp); err != nil {
@@ -553,7 +568,7 @@ func (c *Conn) NewStream(ctx context.Context, desc *grpc.StreamDesc, method stri
 	// caller's, so caller cancellation (or abandoning the stream) cancels
 	// the handler's context too.
 	serverBase := serverContext(ctx)
-	spanCtx, span := tracer.Start(serverBase, method, trace.WithSpanKind(trace.SpanKindInternal))
+	spanCtx, span := startSpan(serverBase, method)
 	serverCtx, cancel := context.WithCancel(spanCtx)
 
 	p := &inprocStream{
@@ -577,7 +592,7 @@ func (c *Conn) NewStream(ctx context.Context, desc *grpc.StreamDesc, method stri
 				// gateway relays this status to external callers). Mirrors
 				// grpcerrgen.RecoverStreamInterceptor; inline because we
 				// report completion via p.finish, not a return value.
-				observx.ReportError(serverCtx, fmt.Errorf("PANIC %s: %v\n%s", method, r, debug.Stack()))
+				obscore.ReportError(serverCtx, fmt.Errorf("PANIC %s: %v\n%s", method, r, debug.Stack()))
 				p.finish(status.Errorf(grpccodes.Internal, "%s: internal error", method))
 			}
 		}()
@@ -587,7 +602,7 @@ func (c *Conn) NewStream(ctx context.Context, desc *grpc.StreamDesc, method stri
 		// wiring passed a chain — see [WithStreamInterceptors].
 		err := contextStatus(c.dispatchStream(e, method, desc, p))
 		if err != nil {
-			span.SetStatus(otelcodes.Error, err.Error())
+			span.SetError(err.Error())
 		}
 		p.finish(err)
 	}()

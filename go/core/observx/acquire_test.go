@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"testing"
+
+	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
 )
 
 func acquireForTest(t *testing.T, c Config) func(context.Context) error {
@@ -84,8 +86,8 @@ func TestAcquire_HeldStateIsNotReplaced(t *testing.T) {
 	if meterProvider != installed {
 		t.Error("the held meter provider was replaced or shut down")
 	}
-	if cfg.ServiceName != "first" {
-		t.Errorf("service name = %q, want the held %q", cfg.ServiceName, "first")
+	if obscore.Current().ServiceName != "first" {
+		t.Errorf("service name = %q, want the held %q", obscore.Current().ServiceName, "first")
 	}
 }
 

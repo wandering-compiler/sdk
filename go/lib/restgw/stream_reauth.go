@@ -49,7 +49,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/wandering-compiler/sdk/go/core/observx"
+	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
 )
 
 // DefaultStreamReauthInterval bounds how long a revoked credential can keep
@@ -263,7 +263,7 @@ func reportUnansweredReauth(ctx context.Context, err error) {
 	if !reauthLastReport.CompareAndSwap(last, now) {
 		return
 	}
-	observx.ReportError(ctx, fmt.Errorf("stream re-auth: auth backend gave no verdict; streams stay open and are re-probed: %w", err))
+	obscore.ReportError(ctx, fmt.Errorf("stream re-auth: auth backend gave no verdict; streams stay open and are re-probed: %w", err))
 }
 
 // streamReauthProbeTimeout bounds one re-auth call. Generous relative to a

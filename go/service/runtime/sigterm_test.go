@@ -13,7 +13,7 @@ import (
 
 	"google.golang.org/grpc"
 
-	"github.com/wandering-compiler/sdk/go/core/observx"
+	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
 	"github.com/wandering-compiler/sdk/go/service/bootstrap"
 )
 
@@ -27,7 +27,7 @@ func TestGRPCComponent_SIGTERMExitsCleanly(t *testing.T) {
 			fmt.Println("registered")
 			return nil
 		}})
-		if err := bootstrap.Run(context.Background(), observx.Config{ServiceName: "sigterm-child"}, comp); err != nil {
+		if err := bootstrap.Run(context.Background(), obscore.Config{ServiceName: "sigterm-child"}, comp); err != nil {
 			fmt.Println("run error:", err)
 			os.Exit(2)
 		}

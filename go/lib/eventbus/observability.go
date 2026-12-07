@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/wandering-compiler/sdk/go/core/observx"
+	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
 )
 
 // Observer is the cross-cutting metrics + logs surface every
@@ -197,7 +197,7 @@ func reportBusFailure(stage, channel, topic string, err error) {
 // reportBusEvent logs err and hands it to the error reporter.
 func reportBusEvent(err error) {
 	log.Print(err)
-	observx.ReportError(context.Background(), err)
+	obscore.ReportError(context.Background(), err)
 }
 
 // guardedObserver recovers a panic raised by the Observer it wraps.
@@ -229,7 +229,7 @@ func recoverObserverPanic(callback, channel, topic string) {
 	if r := recover(); r != nil {
 		err := fmt.Errorf("PANIC eventbus observer %s: channel=%s topic=%s: %v\n%s", callback, channel, topic, r, debug.Stack())
 		log.Print(err)
-		observx.ReportError(context.Background(), err)
+		obscore.ReportError(context.Background(), err)
 	}
 }
 

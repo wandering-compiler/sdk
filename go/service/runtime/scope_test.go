@@ -10,7 +10,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
 
-	"github.com/wandering-compiler/sdk/go/core/observx"
+	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
 )
 
 // Unguarded reflection is refused at start through the front door too.
@@ -28,13 +28,13 @@ func TestGRPCComponent_UnguardedReflectionIsRefused(t *testing.T) {
 // The recovery interceptors give each request its own error-tracker scope,
 // so breadcrumbs recorded while serving it stay with it.
 func TestRecoveryInterceptors_GiveEachRequestItsOwnScope(t *testing.T) {
-	if err := observx.MustInit(observx.Config{ServiceName: "svc", SentryDSN: "https://abc123@127.0.0.1/1"}); err != nil {
+	if err := obscore.MustInit(obscore.Config{ServiceName: "svc", SentryDSN: "https://abc123@127.0.0.1/1"}); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
-		_ = observx.Shutdown(ctx)
+		_ = obscore.Shutdown(ctx)
 	})
 
 	var hubs []*sentry.Hub

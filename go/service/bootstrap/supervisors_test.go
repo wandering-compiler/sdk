@@ -7,7 +7,7 @@ import (
 
 	"go.opentelemetry.io/otel"
 
-	"github.com/wandering-compiler/sdk/go/core/observx"
+	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
 	"github.com/wandering-compiler/sdk/go/service/bootstrap"
 )
 
@@ -17,7 +17,7 @@ import (
 // finishes first does not shut it down under the other; with a different
 // Config the second is refused.
 func TestRun_SecondSupervisorDoesNotSwapObservability(t *testing.T) {
-	obs := observx.Config{ServiceName: "bootstrap-shared", EnableMetrics: true}
+	obs := obscore.Config{ServiceName: "bootstrap-shared", EnableMetrics: true}
 	ctxA, cancelA := context.WithCancel(context.Background())
 	started := make(chan struct{})
 	doneA := make(chan error, 1)
@@ -41,7 +41,7 @@ func TestRun_SecondSupervisorDoesNotSwapObservability(t *testing.T) {
 
 	// Different Config: refused before any component starts.
 	ran := false
-	err := bootstrap.Run(context.Background(), observx.Config{ServiceName: "bootstrap-other"},
+	err := bootstrap.Run(context.Background(), obscore.Config{ServiceName: "bootstrap-other"},
 		bootstrap.Func(func(context.Context) error { ran = true; return nil }))
 	if err == nil || !strings.Contains(err.Error(), "held by a running supervisor") {
 		t.Errorf("second supervisor with a different Config = %v, want a refusal", err)

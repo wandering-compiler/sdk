@@ -78,8 +78,13 @@ hand-import it.
 ```
 sdk/go/
 ├── core/       ← foundation both tiers (and other languages, conceptually) share
-│   ├── observx/     THE owner of Sentry + OTel: TracerProvider, per-RPC span,
-│   │                ReportError correlating Sentry ↔ trace. Configured by runtime.
+│   ├── observx/     Sentry + OTel as code generated for w17 0.2 and older uses
+│   │   │            them: obscore's names plus the OTel providers; importing it
+│   │   │            installs the OTel instrumentation into the shared packages.
+│   │   ├── obscore/ the OpenTelemetry-free core (0.3): Config, Sentry,
+│   │   │            ReportError/Event/Refusal tagged with the call's trace.
+│   │   └── requestlog/ the 0.2 request records' OTel log sink.
+│   ├── tracectx/    a call's W3C trace context, carried on its context.
 │   ├── grpcx/       gRPC client utilities: Pool + DialOpts (retry + keepalive
 │   │                service-config, the paired defaults).
 │   ├── healthz/     the liveness endpoint every HTTP listener answers, and the
@@ -99,7 +104,9 @@ sdk/go/
 │   │                gRPC lifecycle it composes lives in service/internal/server.
 │   ├── bootstrap/   the Component supervisor for composed `-server` binaries.
 │   │                RunGraceful drains the transport, THEN closes resources.
-│   ├── bizcompanion/ the business companion: egress clients + file storage
+│   ├── bizcompanion/ package companion for code generated before codegen 0.3,
+│   │                with OpenTelemetry (a 0.3 companion imports companion/).
+│   ├── companion/   the business companion: egress clients + file storage
 │   │                served over gRPC to a Python / TypeScript business tier.
 │   │                Main is the split bundle's whole main; Load + Register
 │   │                fold it into a composed binary.

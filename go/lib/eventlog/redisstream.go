@@ -15,7 +15,7 @@ import (
 	"github.com/google/uuid"
 	goredis "github.com/redis/go-redis/v9"
 
-	"github.com/wandering-compiler/sdk/go/core/observx"
+	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
 	"github.com/wandering-compiler/sdk/go/lib/dsnredact"
 	"github.com/wandering-compiler/sdk/go/lib/redisdsn"
 )
@@ -488,11 +488,11 @@ func (rc *redisConsumer) deadLetter(ctx context.Context, m goredis.XMessage, sub
 	if err != nil {
 		// Not stored: leave it pending, to be offered again, rather than
 		// lose it.
-		observx.ReportError(ctx, fmt.Errorf("eventlog: consumer %s: dead-lettering a batch failed (%w) after: %w", rc.r.name, err, cause))
+		obscore.ReportError(ctx, fmt.Errorf("eventlog: consumer %s: dead-lettering a batch failed (%w) after: %w", rc.r.name, err, cause))
 		return
 	}
 	rc.ack(ctx, m.ID)
-	observx.ReportError(ctx, fmt.Errorf("eventlog: consumer %s: a batch moved to %s: %w", rc.r.name, RedisDeadLetterKey, cause))
+	obscore.ReportError(ctx, fmt.Errorf("eventlog: consumer %s: a batch moved to %s: %w", rc.r.name, RedisDeadLetterKey, cause))
 }
 
 func (cfg ConsumerConfig) claimEvery() time.Duration {

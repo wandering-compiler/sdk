@@ -12,7 +12,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
-	"github.com/wandering-compiler/sdk/go/core/observx"
+	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
 	distxpb "github.com/wandering-compiler/sdk/go/pb/common/distx"
 	"github.com/wandering-compiler/sdk/go/service/tx/txregistry"
 	"github.com/wandering-compiler/sdk/go/service/tx/txscope"
@@ -295,7 +295,7 @@ func (h *TxHandle) Commit(ctx context.Context) error {
 	// roll back a transaction that already landed (distx.Run's deferred
 	// rollback). txscope runs every hook and hands back what panicked.
 	for _, p := range h.scope.Committed() {
-		observx.ReportError(context.WithoutCancel(ctx),
+		obscore.ReportError(context.WithoutCancel(ctx),
 			fmt.Errorf("distx: work parked on committed transaction %s panicked: %v", h.txID, p))
 	}
 	return nil
@@ -367,7 +367,7 @@ func (h *TxHandle) settleAmbiguousCommit(ctx context.Context, commitErr error) e
 	if h.scope != nil {
 		pending = h.scope.Pending()
 	}
-	observx.ReportError(context.WithoutCancel(ctx), fmt.Errorf(
+	obscore.ReportError(context.WithoutCancel(ctx), fmt.Errorf(
 		"distx: the outcome of committing transaction %s is unknown — the commit call failed (%w) and the transaction could no longer be rolled back (%w); its writes may have landed, and %d piece(s) of work waiting for the commit were not run",
 		h.txID, commitErr, rerr, pending))
 	return fmt.Errorf("%w: transaction %s: %w", ErrCommitOutcomeUnknown, h.txID, commitErr)

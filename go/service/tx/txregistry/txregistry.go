@@ -32,7 +32,7 @@ import (
 
 	"google.golang.org/grpc/metadata"
 
-	"github.com/wandering-compiler/sdk/go/core/observx"
+	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
 	"github.com/wandering-compiler/sdk/go/service/tx/txscope"
 )
 
@@ -428,7 +428,7 @@ func DeferUntilCommit(ctx context.Context, reg CommitHook, fn func()) DeferOutco
 		// The method returned after its transaction was rolled back — its
 		// writes are gone, so its announcement goes too. Rare by
 		// construction, so it is said once rather than dropped in silence.
-		observx.ReportError(ctx, errors.New(
+		obscore.ReportError(ctx, errors.New(
 			"txregistry: dropped an announcement made after its in-process transaction rolled back"))
 		return EmitDropped
 	case txscope.AlreadyCommitted:
@@ -449,7 +449,7 @@ func DeferUntilCommit(ctx context.Context, reg CommitHook, fn func()) DeferOutco
 	}
 	// Dropping work silently is its own failure mode, so say so once,
 	// on the path that is rare by construction.
-	observx.ReportError(ctx, fmt.Errorf(
+	obscore.ReportError(ctx, fmt.Errorf(
 		"txregistry: dropped the deferred announcement of tx %q: the transaction was committed or rolled back before the emit registered", txID))
 	return EmitDropped
 }

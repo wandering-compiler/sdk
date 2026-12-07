@@ -17,7 +17,7 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/messaging/azservicebus/admin"
 	"github.com/google/uuid"
 
-	"github.com/wandering-compiler/sdk/go/core/observx"
+	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
 )
 
 // The request stream on Azure Service Bus, for a deploy target that gives the
@@ -335,8 +335,8 @@ func sbDeadLetter(ctx context.Context, recv *azservicebus.Receiver, m *azservice
 	}
 	if err := recv.DeadLetterMessage(ctx, m, &azservicebus.DeadLetterOptions{Reason: &reason, ErrorDescription: &desc}); err != nil {
 		// Not moved: the lock runs out and the batch is offered again.
-		observx.ReportError(ctx, fmt.Errorf("eventlog: consumer %s: dead-lettering a batch failed (%w) after: %w", name, err, cause))
+		obscore.ReportError(ctx, fmt.Errorf("eventlog: consumer %s: dead-lettering a batch failed (%w) after: %w", name, err, cause))
 		return
 	}
-	observx.ReportError(ctx, fmt.Errorf("eventlog: consumer %s: a batch moved to the dead-letter queue of %s: %w", name, ServiceBusRequestTopic, cause))
+	obscore.ReportError(ctx, fmt.Errorf("eventlog: consumer %s: a batch moved to the dead-letter queue of %s: %w", name, ServiceBusRequestTopic, cause))
 }

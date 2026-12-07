@@ -13,7 +13,7 @@
 // as one a Go tier stored: the same function made it.
 //
 // The server reads no environment and no manifest; it is handed the opened
-// stores and the placements (the business companion, go/service/bizcompanion,
+// stores and the placements (the business companion, go/service/companion,
 // builds them from the manifest). Every refusal is a status carrying a
 // google.rpc.ErrorInfo with domain [Domain]; no message ever contains a store
 // root, a bucket URL or a credential — a driver's own error text is reported
@@ -35,7 +35,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/wandering-compiler/sdk/go/core/observx"
+	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
 	"github.com/wandering-compiler/sdk/go/lib/kvfs"
 	filespb "github.com/wandering-compiler/sdk/go/pb/common/files"
 )
@@ -321,7 +321,7 @@ func storeError(ctx context.Context, op, connection string, err error) error {
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return status.FromContextError(ctxErr).Err()
 	}
-	observx.ReportError(ctx, fmt.Errorf("kvfsgrpc: %s on connection %s: %w", op, connection, err))
+	obscore.ReportError(ctx, fmt.Errorf("kvfsgrpc: %s on connection %s: %w", op, connection, err))
 	code := codes.Internal
 	if transportFailure(err) {
 		code = codes.Unavailable

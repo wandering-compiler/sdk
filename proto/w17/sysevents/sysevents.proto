@@ -23,6 +23,13 @@ enum Kind {
   // KIND_STREAM — a streaming call, recorded once when it ended: counts,
   // duration and code; no bodies.
   KIND_STREAM = 2;
+  // KIND_METRICS — not a call: the recording process's metrics, cumulative
+  // since it started (SystemEvent.metrics). Emitted every metrics interval
+  // and once more at shutdown; never dropped by the overload rule.
+  KIND_METRICS = 3;
+  // KIND_CLIENT — an outbound call the process made (an egress call, a mail
+  // send): a child span of the call that made it (SystemEvent.outbound).
+  KIND_CLIENT = 4;
 }
 
 // SystemEvent is one call.
@@ -87,6 +94,123 @@ message SystemEvent {
   // the HTTP status, the client, consent and the declared purposes. Unset
   // on an inner node (storage, business).
   Edge edge = 16;
+
+  // metrics — the process's metrics snapshot; set on a KIND_METRICS event
+  // only.
+  MetricsSnapshot metrics = 17;
+
+  // outbound — what a KIND_CLIENT event's outbound call was; unset on every
+  // other kind.
+  Outbound outbound = 18;
+}
+
+// MetricsSnapshot is a process's metrics at one instant: every series'
+// cumulative value since start_unix_nano, so a lost or repeated snapshot
+// does not corrupt a total — the latest one per instance is the truth.
+message MetricsSnapshot {
+  // start_unix_nano — when the process (its metrics registry) started.
+  int64 start_unix_nano = 1;
+
+  // time_unix_nano — when the snapshot was taken.
+  int64 time_unix_nano = 2;
+
+  // series — one per instrument and attribute set.
+  repeated MetricSeries series = 3;
+}
+
+// MetricKind is what a MetricSeries measures.
+enum MetricKind {
+  METRIC_KIND_UNSPECIFIED = 0;
+  // METRIC_KIND_COUNTER — a monotonic sum.
+  METRIC_KIND_COUNTER = 1;
+  // METRIC_KIND_HISTOGRAM — a distribution: bucket counts, sum and count.
+  METRIC_KIND_HISTOGRAM = 2;
+  // METRIC_KIND_GAUGE — the last value set.
+  METRIC_KIND_GAUGE = 3;
+}
+
+// MetricSeries is one instrument at one attribute set.
+message MetricSeries {
+  // name — the instrument's name (w17.sysevents.enqueued, …).
+  string name = 1;
+
+  // unit — its UCUM unit (s, {event}, …); may be empty.
+  string unit = 2;
+
+  // kind — counter, histogram or gauge.
+  MetricKind kind = 3;
+
+  // attributes — the series' attributes.
+  map<string, string> attributes = 4;
+
+  // description — the instrument's description.
+  string description = 5;
+
+  // value — a counter's or gauge's value, or a histogram's data.
+  oneof value {
+    int64 int_value = 6;
+    double double_value = 7;
+    HistogramData histogram = 8;
+  }
+}
+
+// HistogramData is a histogram's cumulative distribution.
+message HistogramData {
+  // bounds — the explicit upper bounds of the buckets, ascending.
+  repeated double bounds = 1;
+
+  // bucket_counts — len(bounds)+1 counts; the last is above every bound.
+  repeated uint64 bucket_counts = 2;
+
+  // sum — the sum of the recorded values.
+  double sum = 3;
+
+  // count — how many values were recorded.
+  uint64 count = 4;
+}
+
+// Outbound is an outbound call as its KIND_CLIENT event records it.
+message Outbound {
+  // peer — the client (peer service) called: the egress client's name.
+  string peer = 1;
+
+  // method — the HTTP method, when the call is HTTP.
+  string method = 2;
+
+  // url_template — the destination's path template, never the raw URL.
+  string url_template = 3;
+
+  // server_address — the host called.
+  string server_address = 4;
+
+  // http_status — the last HTTP status answered; 0 when none was.
+  uint32 http_status = 5;
+
+  // attempts — how many attempts the call took.
+  uint32 attempts = 6;
+
+  // notes — what happened along the way: retry, token_renewed,
+  // decode_issue, token_request.
+  repeated Note notes = 7;
+
+  // name — the call's span name ("<peer> <method> <url_template>").
+  string name = 8;
+
+  // attributes — further attributes of the call (the mail provider, the
+  // recipient count, …).
+  map<string, string> attributes = 9;
+}
+
+// Note is one thing that happened during an outbound call.
+message Note {
+  // name — what happened (egress.retry, egress.token_renewed, …).
+  string name = 1;
+
+  // time_unix_nano — when.
+  int64 time_unix_nano = 2;
+
+  // attrs — its attributes.
+  map<string, string> attrs = 3;
 }
 
 // Edge is what an edge node adds to the call it recorded.
@@ -115,6 +239,9 @@ message Edge {
 
   // request_id — the request's id, as the edge read or assigned it.
   string request_id = 7;
+
+  // http_method — the HTTP method of the request; empty off HTTP.
+  string http_method = 8;
 }
 
 // Client is what a request says about its client.
@@ -157,4 +284,12 @@ message SystemEvents {
   // dropped — events the replica dropped under overload since its previous
   // batch.
   uint32 dropped = 4;
+
+  // environment — the deployment stage the replica runs in (W17_ENV);
+  // empty when unset.
+  string environment = 5;
+
+  // service_version — the replica's build (W17_SERVICE_VERSION); empty when
+  // unset.
+  string service_version = 6;
 }

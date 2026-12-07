@@ -13,7 +13,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/wandering-compiler/sdk/go/core/observx"
+	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
 	"github.com/wandering-compiler/sdk/go/lib/i18n"
 	"github.com/wandering-compiler/sdk/go/lib/ratelimit"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
@@ -188,7 +188,7 @@ func (s *Server) requireToken(next http.Handler) http.Handler {
 		case isUnauthenticated(err):
 			s.challenge(w, http.StatusUnauthorized, "invalid_token", "the token is not valid for this resource")
 		default:
-			observx.ReportError(r.Context(), fmt.Errorf("mcp: token check: %w", err))
+			obscore.ReportError(r.Context(), fmt.Errorf("mcp: token check: %w", err))
 			http.Error(w, i18n.T(requestContext(r), restgw.MsgidAuthUnavailable, nil), http.StatusServiceUnavailable)
 		}
 	})
