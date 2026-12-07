@@ -29,6 +29,7 @@ of the storage-transaction or paging headers (see the class).
 from __future__ import annotations
 
 import asyncio
+import copy
 import random
 from collections.abc import AsyncIterable, AsyncIterator, Iterable
 from typing import Any
@@ -39,7 +40,7 @@ from grpclib.const import Cardinality, Status
 from grpclib.exceptions import GRPCError, StreamTerminatedError
 from grpclib.metadata import Deadline
 
-from . import observability, paging, principal, tlsconfig
+from . import observability, paging, principal, sysevents, tlsconfig
 from .context import Context, CtxError, Metadata
 from .descriptors import MethodInfo, Pool, default_pool
 from .errors import StatusDetailsCodec
@@ -275,7 +276,39 @@ class CompanionConn(Conn):
       relayed back.
 
     The principal, trace context, ``w17-language`` / ``w17-format-locale`` /
-    ``w17-label-*`` and the deadline go out as on a storage call."""
+    ``w17-label-*`` and the deadline go out as on a storage call.
+
+    Every call is an outbound call of the system events (``sysevents.start_outbound``):
+    a ``KIND_CLIENT`` event whose peer is the egress client's or the upload
+    connection's name (``with_peer``), a child of the call being served, its
+    ``traceparent`` sent to the companion."""
+
+    peer = ""
+
+    def with_peer(self, peer: str) -> CompanionConn:
+        """This connection (the same channel) with its calls recorded under ``peer``."""
+        c = copy.copy(self)
+        c.peer = peer
+        return c
+
+    def _outbound(self, ctx: Context, m: MethodInfo) -> tuple[Context, sysevents.Outbound | None]:
+        peer = self.peer or m.service
+        ctx, ob = sysevents.start_outbound(ctx, peer, name=f"{peer} {m.name}", attrs={"rpc.method": m.path})
+        if ob is not None:
+            ob.set_attempts(1)  # one attempt: the companion retries, the SDK never does
+        return ctx, ob
+
+    @staticmethod
+    def _end(ob: sysevents.Outbound | None, err: BaseException | None) -> None:
+        if ob is None:
+            return
+        if err is not None:
+            from .egress import upstream_status
+
+            st = upstream_status(err)
+            if st is not None:
+                ob.set_http_status(st)
+        ob.end(err)
 
     def _prepare(self, ctx: Context) -> tuple[list[tuple[str, str]], Deadline | None]:
         pairs, deadline = super()._prepare(ctx)
@@ -284,6 +317,16 @@ class CompanionConn(Conn):
     async def unary(self, ctx: Context, m: MethodInfo, req: Any, *, timeout: float | None = None) -> tuple[Any, Metadata]:
         if timeout is not None:
             ctx = ctx.with_timeout(timeout)
+        ctx, ob = self._outbound(ctx, m)
+        try:
+            out = await self._unary_once(ctx, m, req)
+        except BaseException as e:
+            self._end(ob, e if not isinstance(e, asyncio.CancelledError) else GRPCError(Status.CANCELLED, "context canceled"))
+            raise
+        self._end(ob, None)
+        return out
+
+    async def _unary_once(self, ctx: Context, m: MethodInfo, req: Any) -> tuple[Any, Metadata]:
         pairs, deadline = self._prepare(ctx)
         try:
             async with self.channel.request(
@@ -302,6 +345,35 @@ class CompanionConn(Conn):
         return reply, header
 
     async def client_stream(self, ctx: Context, m: MethodInfo, reqs: Iterable[Any] | AsyncIterable[Any]) -> Any:
+        ctx, ob = self._outbound(ctx, m)
+        try:
+            out = await self._client_stream_once(ctx, m, reqs)
+        except BaseException as e:
+            self._end(ob, e if not isinstance(e, asyncio.CancelledError) else GRPCError(Status.CANCELLED, "context canceled"))
+            raise
+        self._end(ob, None)
+        return out
+
+    async def server_stream(self, ctx: Context, m: MethodInfo, req: Any) -> AsyncIterator[Any]:
+        ctx, ob = self._outbound(ctx, m)
+        err: BaseException | None = None
+        try:
+            async for reply in super().server_stream(ctx, m, req):
+                yield reply
+        except asyncio.CancelledError:
+            err = GRPCError(Status.CANCELLED, "context canceled")
+            raise
+        except GeneratorExit:
+            # The reader stopped early: the call was cancelled on its side.
+            err = GRPCError(Status.CANCELLED, "context canceled")
+            raise
+        except BaseException as e:
+            err = e
+            raise
+        finally:
+            self._end(ob, err)
+
+    async def _client_stream_once(self, ctx: Context, m: MethodInfo, reqs: Iterable[Any] | AsyncIterable[Any]) -> Any:
         pairs, deadline = self._prepare(ctx)
         try:
             async with self.channel.request(

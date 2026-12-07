@@ -25,12 +25,19 @@ import (
 // recorder (go/lib/sysevents) writes them — channel `w17-system`, topic
 // `sysevents.<service>`, stamped with the domain — and sdk/go's subscriber
 // reads them. The tier's service name is its bundle (notes-business), its
-// origin `business`.
+// origin `business`. Besides its calls the tier records its in-process
+// metrics (KIND_METRICS, every W17_SYSEVENTS_METRICS_INTERVAL — run.sh sets
+// 500ms) and each call it makes through the business companion (KIND_CLIENT,
+// a child of the call that made it); every batch carries W17_ENV and
+// W17_SERVICE_VERSION (run.sh: conformance, conformance-build).
 //
 // This file is the same in every language's copy of the suite.
 
 const (
 	syseventsService = "notes-business"
+	// What run.sh sets W17_ENV and W17_SERVICE_VERSION to.
+	syseventsEnv     = "conformance"
+	syseventsVersion = "conformance-build"
 	// The caller's trace context on the traced call.
 	callerTrace = "4bf92f3577b34da6a3ce929d0e0e4736"
 	callerSpan  = "00f067aa0ba902b7"
@@ -341,5 +348,115 @@ func TestSystemEventStream(t *testing.T) {
 	}
 	if ev.GetCode() != 0 || len(ev.GetRequest()) != 0 || len(ev.GetResponse()) != 0 {
 		t.Errorf("code %d request %x response %x, want OK and no bodies", ev.GetCode(), ev.GetRequest(), ev.GetResponse())
+	}
+}
+
+// findWhere waits for the first event match accepts, and returns it with its
+// batch.
+func (c *sysCollector) findWhere(t *testing.T, what string, match func(*syseventspb.SystemEvent) bool) (*syseventspb.SystemEvents, *syseventspb.SystemEvent) {
+	t.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	for time.Now().Before(deadline) {
+		c.mu.Lock()
+		for _, b := range c.raw {
+			for _, ev := range b.GetEvents() {
+				if match(ev) {
+					c.mu.Unlock()
+					return b, ev
+				}
+			}
+		}
+		c.mu.Unlock()
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("no %s within 20s", what)
+	return nil, nil
+}
+
+// The tier's in-process metrics arrive as KIND_METRICS events: a cumulative
+// snapshot carrying the recorder's own w17.sysevents.* counters for its
+// service, in a batch stamped with the environment and the build.
+func TestSystemEventMetrics(t *testing.T) {
+	c := sysEvents(t)
+	// A call first, so the enqueued counter is past zero in a later snapshot.
+	ctx, cancel := timeout(gatewayCtx(t, "x-sysevents-case", "metrics"), 5*time.Second)
+	defer cancel()
+	if _, err := env.call(ctx, "Whoami", env.msg("WhoamiRequest"), "WhoamiResponse"); err != nil {
+		t.Fatal(err)
+	}
+	c.find(t, "metrics")
+	enqueued := func(ev *syseventspb.SystemEvent) *syseventspb.MetricSeries {
+		for _, s := range ev.GetMetrics().GetSeries() {
+			if s.GetName() == "w17.sysevents.enqueued" && s.GetAttributes()["service"] == syseventsService {
+				return s
+			}
+		}
+		return nil
+	}
+	b, ev := c.findWhere(t, "KIND_METRICS event with w17.sysevents.enqueued > 0", func(ev *syseventspb.SystemEvent) bool {
+		s := enqueued(ev)
+		return ev.GetKind() == syseventspb.Kind_KIND_METRICS && s != nil && s.GetIntValue() > 0
+	})
+	if b.GetService() != syseventsService || b.GetInstance() == "" {
+		t.Errorf("batch service %q instance %q", b.GetService(), b.GetInstance())
+	}
+	if b.GetEnvironment() != syseventsEnv || b.GetServiceVersion() != syseventsVersion {
+		t.Errorf("batch environment %q service_version %q, want %q and %q (W17_ENV, W17_SERVICE_VERSION)",
+			b.GetEnvironment(), b.GetServiceVersion(), syseventsEnv, syseventsVersion)
+	}
+	if ev.GetOrigin() != sysevents.OriginBusiness || ev.GetTypeId() != 0 || ev.GetStartUnixNano() == 0 {
+		t.Errorf("metrics event origin %q type id %x start %d", ev.GetOrigin(), ev.GetTypeId(), ev.GetStartUnixNano())
+	}
+	m := ev.GetMetrics()
+	if m.GetStartUnixNano() == 0 || m.GetTimeUnixNano() < m.GetStartUnixNano() {
+		t.Errorf("snapshot start %d time %d", m.GetStartUnixNano(), m.GetTimeUnixNano())
+	}
+	s := enqueued(ev)
+	if s.GetKind() != syseventspb.MetricKind_METRIC_KIND_COUNTER || s.GetUnit() != "{event}" || s.GetDescription() == "" {
+		t.Errorf("w17.sysevents.enqueued: kind %s unit %q description %q", s.GetKind(), s.GetUnit(), s.GetDescription())
+	}
+	names := map[string]bool{}
+	for _, s := range m.GetSeries() {
+		names[s.GetName()] = true
+	}
+	if !names["w17.sysevents.batches"] {
+		t.Errorf("no w17.sysevents.batches series: %v", names)
+	}
+}
+
+// A call through the business companion is a KIND_CLIENT event: a child of
+// the call that made it, its peer the egress client, and the companion saw
+// the outbound call's own span as its parent.
+func TestSystemEventClient(t *testing.T) {
+	c := sysEvents(t)
+	mark := env.companionCount()
+	ctx, cancel := timeout(gatewayCtx(t, "x-sysevents-case", "client"), 10*time.Second)
+	defer cancel()
+	if _, err := env.call(ctx, "Echo", set(env.msg("EchoRequest"), map[string]any{"id": "42"}), "EchoResponse"); err != nil {
+		t.Fatal(err)
+	}
+	_, call, _ := c.find(t, "client")
+	_, ev := c.findWhere(t, "KIND_CLIENT child of the Echo call", func(ev *syseventspb.SystemEvent) bool {
+		return ev.GetKind() == syseventspb.Kind_KIND_CLIENT && bytes.Equal(ev.GetParentSpanId(), call.GetSpanId())
+	})
+	if !bytes.Equal(ev.GetTraceId(), call.GetTraceId()) {
+		t.Errorf("client trace %x, want the call's %x", ev.GetTraceId(), call.GetTraceId())
+	}
+	if len(ev.GetSpanId()) != 8 || bytes.Equal(ev.GetSpanId(), call.GetSpanId()) {
+		t.Errorf("client span %x: an outbound call has its own span", ev.GetSpanId())
+	}
+	if ev.GetOrigin() != sysevents.OriginBusiness || ev.GetCode() != 0 || ev.GetDurationNanos() <= 0 {
+		t.Errorf("client origin %q code %d duration %d", ev.GetOrigin(), ev.GetCode(), ev.GetDurationNanos())
+	}
+	if o := ev.GetOutbound(); o.GetPeer() != "echo" || o.GetAttempts() != 1 || o.GetName() == "" {
+		t.Errorf("outbound peer %q attempts %d name %q, want echo, 1, a name", o.GetPeer(), o.GetAttempts(), o.GetName())
+	}
+	calls := env.companionSince(mark)
+	if len(calls) != 1 {
+		t.Fatalf("companion calls %v", calls)
+	}
+	want := "00-" + hex.EncodeToString(ev.GetTraceId()) + "-" + hex.EncodeToString(ev.GetSpanId()) + "-01"
+	if got := calls[0].md.Get("traceparent"); len(got) != 1 || got[0] != want {
+		t.Errorf("the companion saw traceparent %v, want [%s]: the outbound call's span", got, want)
 	}
 }

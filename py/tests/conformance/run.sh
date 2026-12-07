@@ -72,6 +72,9 @@ docker run -d --name "$BIZ" --network "$NET" \
 	-e NOTES_API_TOKEN=conformance \
 	-e NOTES_I18N_DIR=/app/service/i18n \
 	-e W17_SYSEVENTS_BATCH_WAIT=200ms \
+	-e W17_SYSEVENTS_METRICS_INTERVAL=500ms \
+	-e W17_ENV=conformance \
+	-e W17_SERVICE_VERSION=conformance-build \
 	"$IMAGE" >/dev/null
 
 rc=$(docker wait "$HARNESS")
