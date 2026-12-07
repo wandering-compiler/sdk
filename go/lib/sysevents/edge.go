@@ -43,6 +43,10 @@ type Method struct {
 	// Response: the response is recorded too ((w17.request_events).response);
 	// otherwise only the request and the outcome.
 	Response bool
+	// Sync: the call is not answered before its event is stored
+	// ((w17.request_events).audit_mode = AUDIT_MODE_SYNC) — see
+	// [Call.Finish].
+	Sync bool
 }
 
 // Describe names the method serving the request: its type id, route and
@@ -60,6 +64,7 @@ func (c *Call) Describe(m *Method) {
 	}
 	c.purposes, c.purposesSet = m.Purposes, true
 	c.keepResponse = m.Response
+	c.sync = m.Sync
 	c.mu.Unlock()
 }
 
@@ -267,11 +272,21 @@ func (r *Recorder) StartEdge(ctx context.Context, s EdgeStart) (context.Context,
 		return ctx, func() {}, err
 	}
 	t := callTrace(md)
-	c := &Call{}
+	c := &Call{syncWait: r.cfg.SyncWait}
 	e := &edgeCall{ip: s.ClientIP, userAgent: s.UserAgent, referrer: s.Referrer, requestID: s.RequestID, purposes: s.Purposes}
+	c.finish = func(int) <-chan error {
+		return r.enqueueSync(q, c.pending(md, start, t, origin, e), slot)
+	}
 	var once atomic.Bool
 	end := func() {
 		if once.Swap(true) {
+			return
+		}
+		// A sync call is stored before it is answered: end runs before
+		// the gRPC answer, so it waits here (Finish; nothing when a
+		// backend call already finished it).
+		c.Finish(context.Background(), 0)
+		if c.finished.Load() {
 			return
 		}
 		r.enqueue(q, c.pending(md, start, t, origin, e), slot)
@@ -358,5 +373,9 @@ func (c *edgeConn) Invoke(ctx context.Context, method string, args, reply any, o
 	err := c.ClientConnInterface.Invoke(ctx, method, args, reply, opts...)
 	resp, _ := reply.(proto.Message)
 	call.SetResult(resp, err)
+	if err == nil {
+		// A sync method's page is rendered only once its event is stored.
+		call.Finish(ctx, http.StatusOK)
+	}
 	return err
 }

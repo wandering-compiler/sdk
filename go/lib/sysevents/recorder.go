@@ -182,6 +182,9 @@ type pending struct {
 	origin    string
 	// chain is the origins the call was made under (SystemEvent.chain).
 	chain []string
+	// done, on a sync call, hears whether its batch was stored: the writer
+	// closes the batch at once and answers on it.
+	done chan error
 	// edge is what an HTTP edge saw; nil on a gRPC call.
 	edge *edgeCall
 	// ev is an event built already (a metrics snapshot, an outbound
@@ -384,6 +387,39 @@ func (r *Recorder) enqueue(q *queue, p *pending, slot bool) {
 	r.in.add(r.in.enqueued, 1)
 }
 
+// enqueueSync hands a sync call's event to the queue and returns the
+// channel its batch's outcome arrives on. Unlike enqueue it does not let
+// the overload rule drop the event: without a slot it waits for room, up
+// to SyncWait.
+func (r *Recorder) enqueueSync(q *queue, p *pending, slot bool) <-chan error {
+	p.done = make(chan error, 1)
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if r.closed.Load() {
+		if slot {
+			q.release()
+		}
+		r.drop(1)
+		p.done <- errRecorderClosed
+		return p.done
+	}
+	if !slot {
+		t := time.NewTimer(r.cfg.SyncWait)
+		select {
+		case q.slots <- struct{}{}:
+			t.Stop()
+		case <-t.C:
+			r.drop(1)
+			p.done <- errNoRoom
+			return p.done
+		}
+	}
+	q.items <- p // never blocks: a slot is held for it
+	r.enqueued.Add(1)
+	r.in.add(r.in.enqueued, 1)
+	return p.done
+}
+
 // drop counts n events that will not be recorded; the next batch reports
 // them.
 func (r *Recorder) drop(n int) {
@@ -394,6 +430,13 @@ func (r *Recorder) drop(n int) {
 
 // errFull is admitSlow's answer when no room came within SlowWait.
 var errFull = errors.New("sysevents: the queue is full")
+
+// The outcomes a sync call ([Call.Finish]) can hear besides nil.
+var (
+	errRecorderClosed = errors.New("sysevents: the recorder is closed")
+	errNoRoom         = errors.New("sysevents: no room in the queue within the sync wait")
+	errAbandoned      = errors.New("sysevents: the batch was abandoned at close")
+)
 
 // queue is one bounded queue and its overload state. slots is the depth:
 // a slot is taken before an event is sent on items (so a send never
