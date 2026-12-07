@@ -11,7 +11,7 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
-	"github.com/wandering-compiler/sdk/go/core/observx"
+	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
 )
 
 // HeaderOrgs is the NATS header naming the organizations a batch's records
@@ -166,7 +166,7 @@ func EnsureStream(ctx context.Context, js jetstream.JetStream, name string, subj
 				// Reported, not only logged: the cap stays until the
 				// stream is edited (EnsureStream never changes an
 				// existing stream).
-				observx.ReportError(ctx, fmt.Errorf("eventlog: stream %s capped at %d MiB: the JetStream server has no room for the %d MiB asked — raise its storage (max_file_store) and the stream's max_bytes", name, l.MaxBytes>>20, want>>20))
+				obscore.ReportError(ctx, fmt.Errorf("eventlog: stream %s capped at %d MiB: the JetStream server has no room for the %d MiB asked — raise its storage (max_file_store) and the stream's max_bytes", name, l.MaxBytes>>20, want>>20))
 			}
 			return nil
 		case errors.Is(err, jetstream.ErrStreamNameAlreadyInUse):

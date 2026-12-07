@@ -225,6 +225,7 @@ func (c *Call) CountOut() {
 // in the background.
 type edgeCall struct {
 	route, ip, userAgent, referrer, requestID string
+	httpMethod                                string
 	utm                                       map[string]string
 	status                                    int
 	consent                                   *bool
@@ -245,6 +246,7 @@ func (e *edgeCall) proto() *syseventspb.Edge {
 		Purposes:         e.purposes,
 		Refused:          e.refused,
 		RequestId:        e.requestID,
+		HttpMethod:       e.httpMethod,
 	}
 	if e.ip != "" || e.userAgent != "" || e.referrer != "" || len(e.utm) > 0 {
 		out.Client = &syseventspb.Client{Ip: e.ip, UserAgent: e.userAgent, Referrer: e.referrer, Utm: e.utm}
@@ -297,6 +299,9 @@ func (r *Recorder) HTTPMiddleware(opts HTTPOptions) func(http.Handler) http.Hand
 				userAgent: req.UserAgent(),
 				referrer:  req.Referer(),
 				utm:       utmOf(req),
+				// The method is one of a handful of tokens; anything else
+				// a client sends is not carried (it would be a label).
+				httpMethod: knownHTTPMethod(req.Method),
 			}
 			if opts.RequestIDFrom != nil {
 				e.requestID = opts.RequestIDFrom(ctx)
@@ -314,7 +319,7 @@ func (r *Recorder) HTTPMiddleware(opts HTTPOptions) func(http.Handler) http.Hand
 				}
 			}
 			md, _ := metadata.FromIncomingContext(ctx)
-			t := newTrace(ctx, req.Header.Get(TraceparentKey))
+			t := newTrace(req.Header.Get(TraceparentKey))
 			c := &Call{}
 			sw := &statusWriter{ResponseWriter: w, call: c}
 			hctx := context.WithValue(withTrace(ctx, t), callKey{}, c)
@@ -337,6 +342,17 @@ func (r *Recorder) HTTPMiddleware(opts HTTPOptions) func(http.Handler) http.Hand
 			returned = true
 		})
 	}
+}
+
+// knownHTTPMethod is m when it is a standard HTTP method, else "_OTHER"
+// (OpenTelemetry's semantic conventions' value for any other method).
+func knownHTTPMethod(m string) string {
+	switch m {
+	case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch,
+		http.MethodDelete, http.MethodConnect, http.MethodOptions, http.MethodTrace:
+		return m
+	}
+	return "_OTHER"
 }
 
 // clientIP is the client's address: the peer, or, behind a trusted proxy,

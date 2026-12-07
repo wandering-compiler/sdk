@@ -15,14 +15,11 @@ import (
 	"strings"
 	"time"
 
-	"go.opentelemetry.io/otel/attribute"
-	otelcodes "go.opentelemetry.io/otel/codes"
-	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/wandering-compiler/sdk/go/core/observx"
 	"github.com/wandering-compiler/sdk/go/lib/egress/wire"
+	"github.com/wandering-compiler/sdk/go/lib/sysevents"
 	w17pb "github.com/wandering-compiler/sdk/go/pb/w17"
 )
 
@@ -193,26 +190,24 @@ func (c *caller) do(ctx context.Context, m *method, in, out proto.Message) error
 	if wire.IsSOAP(m.call) {
 		where = m.call.GetOperationId()
 	}
-	ctx, span := observx.Tracer().Start(ctx, c.client+" "+m.call.GetMethod()+" "+where,
-		trace.WithSpanKind(trace.SpanKindClient),
-		trace.WithAttributes(
-			attribute.String("peer.service", c.client),
-			attribute.String("http.request.method", m.call.GetMethod()),
-			attribute.String("url.template", where),
-			attribute.String("server.address", cv.base.Host),
-		))
-	defer span.End()
+	// The call is a CLIENT span: a system event of the process's recorder,
+	// and with observx linked (w17 0.2 and older) the OTel client span.
+	ctx, span := sysevents.StartOutbound(ctx, c.client, sysevents.OutboundOptions{
+		Name:          c.client + " " + m.call.GetMethod() + " " + where,
+		Method:        m.call.GetMethod(),
+		URLTemplate:   where,
+		ServerAddress: cv.base.Host,
+		AttemptsKey:   "w17.egress.attempts",
+	})
 	err = c.attempts(ctx, span, m, in, out, cv)
 	if c.budget != nil {
 		c.budget.record(cv.base.Host, err)
 	}
-	if err != nil {
-		span.SetStatus(otelcodes.Error, err.Error())
-	}
+	span.End(err)
 	return err
 }
 
-func (c *caller) attempts(ctx context.Context, span trace.Span, m *method, in, out proto.Message, cv callEnv) error {
+func (c *caller) attempts(ctx context.Context, span *sysevents.Outbound, m *method, in, out proto.Message, cv callEnv) error {
 	ctx, cancel := context.WithTimeout(ctx, TotalTimeout)
 	defer cancel()
 
@@ -256,9 +251,9 @@ func (c *caller) attempts(ctx context.Context, span trace.Span, m *method, in, o
 		} else {
 			status, respBody, location, wait, err = c.attempt(ctx, m, target, req.Header, body, contentType, out, cv)
 		}
-		span.SetAttributes(attribute.Int("w17.egress.attempts", attempt))
+		span.SetAttempts(attempt)
 		if err == nil && wire.Accepted(m.call, status) {
-			span.SetAttributes(attribute.Int("http.response.status_code", status))
+			span.SetHTTPStatus(status)
 			return nil
 		}
 		if err == nil && status == http.StatusUnauthorized && c.tokens != nil && !renewed {
@@ -269,7 +264,7 @@ func (c *caller) attempts(ctx context.Context, span trace.Span, m *method, in, o
 			// idempotent; the second 401 is the answer.
 			renewed = true
 			c.tokens.drop(cv, cv.token)
-			span.AddEvent("egress.token_renewed", trace.WithAttributes(attribute.String("cause", "HTTP 401")))
+			span.Note("egress.token_renewed", sysevents.String("cause", "HTTP 401"))
 			attempt--
 			continue
 		}
@@ -287,7 +282,7 @@ func (c *caller) attempts(ctx context.Context, span trace.Span, m *method, in, o
 			final = callError(codes.Unavailable, c.client, ReasonTransport, "upstream unreachable: "+msg,
 				map[string]string{"attempts": strconv.Itoa(attempt)})
 		default:
-			span.SetAttributes(attribute.Int("http.response.status_code", status))
+			span.SetHTTPStatus(status)
 			cause = "HTTP " + strconv.Itoa(status)
 			final = httpError(c.client, status, attempt, respBody, location, c.dsn.PerCall)
 			if soap {
@@ -321,11 +316,11 @@ func (c *caller) attempts(ctx context.Context, span trace.Span, m *method, in, o
 		}
 		// Every retry is visible: a swallowed one makes a wedged client
 		// look like an idle healthy one.
-		span.AddEvent("egress.retry", trace.WithAttributes(
-			attribute.Int("attempt", attempt),
-			attribute.String("cause", cause),
-			attribute.String("backoff", d.String()),
-		))
+		span.Note("egress.retry",
+			sysevents.Int("attempt", attempt),
+			sysevents.String("cause", cause),
+			sysevents.String("backoff", d.String()),
+		)
 		if sleep(ctx, d) != nil {
 			return c.ended(ctx, attempt, cause)
 		}
@@ -455,10 +450,9 @@ func (c *caller) attempt(ctx context.Context, m *method, target *url.URL, header
 		return resp.StatusCode, nil, "", 0, nil
 	}
 	if len(bytes.TrimSpace(raw)) > 0 {
-		span := trace.SpanFromContext(ctx)
+		span := sysevents.OutboundFromContext(ctx)
 		uo := wire.UnmarshalOptions{Report: func(i wire.Issue) {
-			span.AddEvent("egress.decode_issue", trace.WithAttributes(
-				attribute.String("path", i.Path), attribute.String("issue", i.Message)))
+			span.Note("egress.decode_issue", sysevents.String("path", i.Path), sysevents.String("issue", i.Message))
 		}}
 		if err := uo.Unmarshal(raw, out); err != nil {
 			return 0, nil, "", 0, stop(callError(codes.Internal, c.client, ReasonUndecodable,

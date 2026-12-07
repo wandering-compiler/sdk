@@ -27,7 +27,7 @@ import (
 	"github.com/wandering-compiler/sdk/go/core/grpcerr"
 	"github.com/wandering-compiler/sdk/go/core/healthz"
 	"github.com/wandering-compiler/sdk/go/core/lifecycle"
-	"github.com/wandering-compiler/sdk/go/core/observx"
+	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
 	"github.com/wandering-compiler/sdk/go/lib/acllock"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 	"github.com/wandering-compiler/sdk/go/lib/protojsonx"
@@ -358,10 +358,10 @@ func (s *Server) AddTool(name, description string, rawInputSchema json.RawMessag
 func recoverTool(name string, h mcpserver.ToolHandlerFunc) mcpserver.ToolHandlerFunc {
 	return func(ctx context.Context, req mcp.CallToolRequest) (res *mcp.CallToolResult, err error) {
 		// One tool call is one request for the error tracker.
-		ctx = observx.WithRequestScope(ctx)
+		ctx = obscore.WithRequestScope(ctx)
 		defer func() {
 			if r := recover(); r != nil {
-				observx.ReportError(ctx, fmt.Errorf("PANIC MCP tool %q: %v\n%s", name, r, debug.Stack()))
+				obscore.ReportError(ctx, fmt.Errorf("PANIC MCP tool %q: %v\n%s", name, r, debug.Stack()))
 				res = toolErrorResult(ctx, status.Error(codes.Internal, ""))
 				err = nil
 			}
@@ -418,7 +418,7 @@ func (s *Server) filterTools(ctx context.Context, tools []mcp.Tool) []mcp.Tool {
 func (s *Server) resolvePermsSafe(ctx context.Context) (perms []int32) {
 	defer func() {
 		if r := recover(); r != nil {
-			observx.ReportError(ctx, fmt.Errorf("PANIC MCP permResolver (tools/list): %v\n%s", r, debug.Stack()))
+			obscore.ReportError(ctx, fmt.Errorf("PANIC MCP permResolver (tools/list): %v\n%s", r, debug.Stack()))
 			perms = nil // fail closed
 		}
 	}()

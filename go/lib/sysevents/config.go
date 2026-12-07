@@ -28,6 +28,13 @@
 // only the edge sees (SystemEvent.edge) — refused requests included. The
 // stream is read by package subscriber.
 //
+// Besides the calls, the Recorder records the process's in-process metrics
+// (lib/metrics) as a KIND_METRICS event every [Config.MetricsInterval] and
+// once more at Close, and each outbound call a library makes
+// ([StartOutbound] — an egress call, a mail send) as a KIND_CLIENT event:
+// with no tracing SDK linked, the domain's telemetry subscriber (package
+// telemetry) turns the stream into traces and metrics.
+//
 // A call is never answered differently because of telemetry, with one
 // declared exception: [OverloadSlow] answers RESOURCE_EXHAUSTED when the
 // queue stays full for [Config.SlowWait]. It decides that before the
@@ -40,6 +47,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/wandering-compiler/sdk/go/lib/metrics"
 )
 
 // Overload selects what a call does when the queue is under pressure.
@@ -91,7 +100,18 @@ const (
 	EnvBatchBytes    = "W17_SYSEVENTS_BATCH_BYTES"    // bytes
 	EnvBatchWait     = "W17_SYSEVENTS_BATCH_WAIT"     // a Go duration (1s, 250ms)
 	EnvQueues        = "W17_SYSEVENTS_QUEUES"         // count
+	// EnvMetricsInterval is how often the process's metrics snapshot is
+	// recorded (a Go duration; default 15s); 0 or off records none.
+	EnvMetricsInterval = "W17_SYSEVENTS_METRICS_INTERVAL"
+	// EnvEnvironment and EnvServiceVersion stamp every batch
+	// (SystemEvents.environment, .service_version).
+	EnvEnvironment    = "W17_ENV"
+	EnvServiceVersion = "W17_SERVICE_VERSION"
 )
+
+// DefaultMetricsInterval is the metrics interval [ConfigFromEnv] sets when
+// W17_SYSEVENTS_METRICS_INTERVAL is unset.
+const DefaultMetricsInterval = 15 * time.Second
 
 // Config configures a [Recorder]. Zero fields take their defaults.
 type Config struct {
@@ -131,6 +151,15 @@ type Config struct {
 	RetryMin, RetryMax time.Duration
 	// Sink takes the batches. nil → the Recorder records nothing.
 	Sink Sink
+	// MetricsInterval: every this long the Recorder records the process's
+	// metrics (Metrics' snapshot) as one KIND_METRICS event, and once more
+	// at Close. 0 → none (ConfigFromEnv sets DefaultMetricsInterval).
+	MetricsInterval time.Duration
+	// Metrics is the registry snapshotted; nil → metrics.Default.
+	Metrics *metrics.Registry
+	// Environment and ServiceVersion stamp every batch
+	// (SystemEvents.environment, .service_version); "" leaves them unset.
+	Environment, ServiceVersion string
 }
 
 // withDefaults fills the zero fields and clamps the inconsistent ones.
@@ -174,6 +203,12 @@ func (c Config) withDefaults() Config {
 	if c.Instance == "" {
 		c.Instance, _ = os.Hostname()
 	}
+	if c.MetricsInterval < 0 {
+		c.MetricsInterval = 0
+	}
+	if c.Metrics == nil {
+		c.Metrics = metrics.Default
+	}
 	return c
 }
 
@@ -207,6 +242,20 @@ func configFromEnv(service string, getenv func(string) string) (Config, bool) {
 	cfg.StartThrottle = envInt(getenv, EnvStartThrottle)
 	cfg.BatchBytes = envInt(getenv, EnvBatchBytes)
 	cfg.Queues = envInt(getenv, EnvQueues)
+	cfg.Environment = strings.TrimSpace(getenv(EnvEnvironment))
+	cfg.ServiceVersion = strings.TrimSpace(getenv(EnvServiceVersion))
+	cfg.MetricsInterval = DefaultMetricsInterval
+	switch v := strings.ToLower(strings.TrimSpace(getenv(EnvMetricsInterval))); v {
+	case "":
+	case "0", "off", "false", "no":
+		cfg.MetricsInterval = 0
+	default:
+		if d, err := time.ParseDuration(v); err == nil && d >= 0 {
+			cfg.MetricsInterval = d
+		} else {
+			log.Printf("sysevents: %s=%q is not a duration (or off); using %s", EnvMetricsInterval, v, DefaultMetricsInterval)
+		}
+	}
 	if v := strings.TrimSpace(getenv(EnvBatchWait)); v != "" {
 		if d, err := time.ParseDuration(v); err == nil && d > 0 {
 			cfg.BatchWait = d

@@ -11,13 +11,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/wandering-compiler/sdk/go/core/observx"
+	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
 	"github.com/wandering-compiler/sdk/go/service/bootstrap"
 )
 
 // testObs is a minimal observx config — empty DSN/endpoint keep
 // both exporters off, so MustInit is a cheap no-op wiring.
-var testObs = observx.Config{ServiceName: "bootstrap-test"}
+var testObs = obscore.Config{ServiceName: "bootstrap-test"}
 
 // All components stop when the parent context is cancelled, and Run
 // returns nil on a clean ctx-driven stop.

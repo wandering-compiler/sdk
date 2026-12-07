@@ -9,7 +9,7 @@ import (
 
 	"google.golang.org/protobuf/encoding/protowire"
 
-	"github.com/wandering-compiler/sdk/go/core/observx"
+	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
 	"github.com/wandering-compiler/sdk/go/lib/eventbus"
 )
 
@@ -636,7 +636,7 @@ func (e *EventbusEventSource) reportTranscodeFailure(ctx context.Context, channe
 	// channel and topic are %q-quoted (no line breaks reach the log), more is
 	// a count, and err is the transcoder's.
 	log.Printf("restgw: /w17-events dropped an event it could not transcode (channel %q, topic %q): %v%s", channel, topic, err, more) //nolint:gosec // G706: see above
-	observx.ReportError(ctx, fmt.Errorf("w17-events transcode (channel %q, topic %q)%s: %w", channel, topic, more, err))
+	obscore.ReportError(ctx, fmt.Errorf("w17-events transcode (channel %q, topic %q)%s: %w", channel, topic, more, err))
 }
 
 // anyInterested reports whether at least one connected client

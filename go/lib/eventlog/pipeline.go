@@ -48,7 +48,7 @@ import (
 	"golang.org/x/sync/semaphore"
 	"google.golang.org/protobuf/encoding/protowire"
 
-	"github.com/wandering-compiler/sdk/go/core/observx"
+	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
 )
 
 // Field numbers of the batch message (see the package doc).
@@ -216,7 +216,7 @@ func (p *Pipeline[T]) recovered(where string, r any) error {
 	err := fmt.Errorf("%w in %s: %v", ErrPanic, where, r)
 	now := time.Now().UnixNano()
 	if last := p.lastPanicReport.Load(); now-last >= int64(time.Second) && p.lastPanicReport.CompareAndSwap(last, now) {
-		observx.ReportError(context.Background(), fmt.Errorf("eventlog: %w (%d so far)", err, p.panics.Load()))
+		obscore.ReportError(context.Background(), fmt.Errorf("eventlog: %w (%d so far)", err, p.panics.Load()))
 	}
 	return err
 }

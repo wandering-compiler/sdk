@@ -59,7 +59,7 @@ runtime applies the same middleware. Authors depend on it by git tag
 
 Every business SDK reaches the project's egress clients and the domain's upload
 file stores through the **business companion**, the Go half of a non-Go
-business tier: `go/service/bizcompanion` serves the same `go/lib/egress` and
+business tier: `go/service/companion` (`go/service/bizcompanion` for code generated before 0.3) serves the same `go/lib/egress` and
 `go/lib/kvfs` code a Go tier runs in-process, over gRPC (the clients' own
 services, and `w17.common.files.W17Files` from `proto/common/files/`), so the
 DSNs, retries, errors, handles and on-disk layout are Go's.

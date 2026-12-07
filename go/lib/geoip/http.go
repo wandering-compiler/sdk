@@ -7,7 +7,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/wandering-compiler/sdk/go/core/observx"
+	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
 	"github.com/wandering-compiler/sdk/go/lib/i18n"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 )
@@ -41,7 +41,7 @@ func admit(g *Gate, p *Policy, w http.ResponseWriter, r *http.Request, clientAdd
 	if v.Allowed {
 		return true
 	}
-	observx.ReportRefusal(ctx, status.Error(codes.PermissionDenied,
+	obscore.ReportRefusal(ctx, status.Error(codes.PermissionDenied,
 		fmt.Sprintf("geo: refused (%s, country %q, policy %s)", v.Reason, v.Country, p)))
 	sentence := i18n.T(ctx, MsgidRefused, nil)
 	restgw.WriteErrorWithDetails(w, http.StatusForbidden, restgw.GRPCCodeName(codes.PermissionDenied), sentence,

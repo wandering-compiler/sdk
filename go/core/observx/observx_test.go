@@ -6,13 +6,17 @@ import (
 	"errors"
 	"log"
 	"strings"
+	"sync"
 	"testing"
-	"time"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/codes"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+
+	"github.com/wandering-compiler/sdk/go/core/observx/internal/coretest"
+	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
+	"github.com/wandering-compiler/sdk/go/core/observx/requestlog"
 )
 
 // resetForTest tears down the global state so tests don't
@@ -24,21 +28,16 @@ func resetForTest(t *testing.T) {
 	tracerProvider = nil
 	meterProvider = nil
 	loggerProvider = nil
-	requestLogger = nil
 	otlpExporter = nil
-	sentryEnabled = false
-	sentryClient = nil
-	debugEvents = false
-	requestMode, requestSample = RequestDataAll, 1
-	cfg = Config{}
 	mu.Unlock()
-	for _, l := range limiters {
-		l.mu.Lock()
-		l.tokens, l.last, l.suppressed, l.now = l.burst, time.Time{}, 0, time.Now
-		l.mu.Unlock()
-	}
+	requestlog.Use(nil)
+	coretest.Reset()
 	otel.SetTracerProvider(sdktrace.NewTracerProvider()) // reset to a clean noop-equivalent
 }
+
+// mu orders the tests' reads of the provider state; obscore's own lock
+// guards it while an init runs, and the tests run one at a time.
+var mu sync.Mutex
 
 func TestMustInit_ServiceNameRequired(t *testing.T) {
 	resetForTest(t)
@@ -97,7 +96,7 @@ func TestReportError_AttachesToActiveOTelSpan(t *testing.T) {
 	otel.SetTracerProvider(tp)
 	defer func() { _ = tp.Shutdown(context.Background()) }()
 
-	cfg = Config{ServiceName: "test"} // bypass MustInit since we set TP manually
+	coretest.SetServiceName("test") // bypass MustInit since we set TP manually
 
 	ctx, span := tp.Tracer("test").Start(context.Background(), "test-span")
 	ReportError(ctx, errors.New("captured"))
@@ -173,8 +172,8 @@ func TestReportEvent_SpanEvent_NoErrorStatus(t *testing.T) {
 	otel.SetTracerProvider(tp)
 	defer func() { _ = tp.Shutdown(context.Background()) }()
 
-	cfg = Config{ServiceName: "test"} // bypass MustInit since we set TP manually
-	debugEvents = true                // enable the channel directly
+	coretest.SetServiceName("test") // bypass MustInit since we set TP manually
+	coretest.SetDebugEvents(true)   // enable the channel directly
 
 	ctx, span := tp.Tracer("test").Start(context.Background(), "test-span")
 	ReportEvent(ctx, errors.New("mapped constraint"))
@@ -221,8 +220,8 @@ func TestMustInit_OTelServiceNameOverride(t *testing.T) {
 		t.Fatalf("init: %v", err)
 	}
 	defer func() { _ = Shutdown(context.Background()) }()
-	if cfg.ServiceName != "tagged-canary" {
-		t.Errorf("ServiceName = %q, want OTEL_SERVICE_NAME override", cfg.ServiceName)
+	if obscore.Current().ServiceName != "tagged-canary" {
+		t.Errorf("ServiceName = %q, want OTEL_SERVICE_NAME override", obscore.Current().ServiceName)
 	}
 }
 
@@ -235,8 +234,8 @@ func TestMustInit_OTelServiceNameEmptyKeepsConfig(t *testing.T) {
 		t.Fatalf("init: %v", err)
 	}
 	defer func() { _ = Shutdown(context.Background()) }()
-	if cfg.ServiceName != "kept-name" {
-		t.Errorf("ServiceName = %q, want kept-name", cfg.ServiceName)
+	if obscore.Current().ServiceName != "kept-name" {
+		t.Errorf("ServiceName = %q, want kept-name", obscore.Current().ServiceName)
 	}
 }
 
@@ -247,18 +246,18 @@ func TestMustInit_OTelEndpointFallback(t *testing.T) {
 	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "fallback:4317")
 	// No real exporter dial — pass invalid endpoint inside
 	// the Init flow, which will accept the address but fail
-	// to connect lazily. We assert cfg.OTelEndpoint got
+	// to connect lazily. We assert obscore.Current().OTelEndpoint got
 	// populated, not that the exporter dialed.
 	defer func() {
 		// init may fail at exporter dial; that's OK for the
-		// fallback assertion. We check cfg.OTelEndpoint
+		// fallback assertion. We check obscore.Current().OTelEndpoint
 		// after the lock-protected assignment.
 		_ = recover()
 	}()
 	_ = MustInit(Config{ServiceName: "test", OTelEndpoint: ""})
 	defer func() { _ = Shutdown(context.Background()) }()
-	if cfg.OTelEndpoint != "fallback:4317" {
-		t.Errorf("OTelEndpoint = %q, want fallback:4317 from OTEL_EXPORTER_OTLP_ENDPOINT", cfg.OTelEndpoint)
+	if obscore.Current().OTelEndpoint != "fallback:4317" {
+		t.Errorf("OTelEndpoint = %q, want fallback:4317 from OTEL_EXPORTER_OTLP_ENDPOINT", obscore.Current().OTelEndpoint)
 	}
 }
 
@@ -271,8 +270,8 @@ func TestMustInit_W17OTelEndpointWinsOverFallback(t *testing.T) {
 	defer func() { _ = recover() }()
 	_ = MustInit(Config{ServiceName: "test", OTelEndpoint: "branded:4317"})
 	defer func() { _ = Shutdown(context.Background()) }()
-	if cfg.OTelEndpoint != "branded:4317" {
-		t.Errorf("OTelEndpoint = %q, want branded:4317 (W17 wins over SDK env)", cfg.OTelEndpoint)
+	if obscore.Current().OTelEndpoint != "branded:4317" {
+		t.Errorf("OTelEndpoint = %q, want branded:4317 (W17 wins over SDK env)", obscore.Current().OTelEndpoint)
 	}
 }
 
@@ -305,3 +304,12 @@ func TestReportError_StderrFallbackEscapesLineBreaks(t *testing.T) {
 		t.Errorf("line breaks not escaped visibly: %q", out)
 	}
 }
+
+// The bounds obscore cuts a report's request data to (requestdata.go).
+const (
+	requestDataCeiling         = 16 << 10
+	requestDataRenderedCeiling = 4 * requestDataCeiling
+)
+
+// logBurst is obscore's log budget burst per channel.
+const logBurst = 50

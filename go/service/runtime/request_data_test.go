@@ -12,7 +12,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
 
-	"github.com/wandering-compiler/sdk/go/core/observx"
+	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
 	"github.com/wandering-compiler/sdk/go/lib/redact"
 )
 
@@ -28,7 +28,7 @@ func TestRecoverUnary_ErrorCarriesTheRequest(t *testing.T) {
 	req := &descriptorpb.FieldDescriptorProto{Name: proto.String("plain-value"), DefaultValue: proto.String("DECOY")}
 	info := &grpc.UnaryServerInfo{FullMethod: "/app.Storage/Create"}
 	_, _ = recoveryUnaryInterceptor(context.Background(), req, info, func(ctx context.Context, _ any) (any, error) {
-		observx.ReportError(ctx, context.DeadlineExceeded)
+		obscore.ReportError(ctx, context.DeadlineExceeded)
 		return nil, nil
 	})
 	line := buf.String()

@@ -302,10 +302,12 @@ duration, `1s`), `W17_SYSEVENTS_QUEUES` (1).
 - The metadata's transport keys differ per language exactly as an envelope's do (B7's limit).
 - Only the methods the registry serves are recorded: the health and reflection services are
   not (Go's interceptor sees every method of its server).
-- Go's recorder reads the OpenTelemetry span context on the handler's context when a call
-  carries no `traceparent`; the SDKs read the header alone (their OpenTelemetry server span is
-  started from that same header, so the two agree).
-- The recorder's own metrics (`w17.sysevents.enqueued`, `dropped`, `batches`,
+- Every recorder reads the trace context from the `traceparent` header alone (Go's no longer
+  falls back to an OpenTelemetry span on the context: since 0.3 the system events own the trace).
+- Go's recorder also records its process's in-process metrics as `KIND_METRICS` events (every
+  `W17_SYSEVENTS_METRICS_INTERVAL`, 15 s by default, and once at shutdown) and each outbound
+  call (an egress call, a mail send) as a `KIND_CLIENT` event; the three SDKs record neither yet
+  — their recorder's own metrics (`w17.sysevents.enqueued`, `dropped`, `batches`,
   `write_failures`) exist only while the SDK's OpenTelemetry metrics are on.
 
 ## The author API across the four SDKs (0.3)

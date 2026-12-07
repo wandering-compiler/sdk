@@ -47,11 +47,10 @@ import (
 	"sync"
 
 	"github.com/go-chi/chi/v5"
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/wandering-compiler/sdk/go/internal/otelhook"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 )
 
@@ -180,8 +179,8 @@ func WithURLCredential(r *http.Request, value string) *http.Request {
 		if rd, ok := r.Context().Value(redactorKey{}).(*credentialRedactor); ok {
 			rd.add(value)
 		}
-		if span := trace.SpanFromContext(r.Context()); span.IsRecording() {
-			span.SetAttributes(attribute.String("url.path", redactedPath(r)))
+		if set := otelhook.SetSpanAttributes; set != nil {
+			set(r.Context(), otelhook.KV{Key: "url.path", Value: redactedPath(r)})
 		}
 	}
 	cloned := r.Clone(r.Context())

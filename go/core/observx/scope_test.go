@@ -14,6 +14,8 @@ import (
 	"go.opentelemetry.io/otel/codes"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+
+	"github.com/wandering-compiler/sdk/go/core/observx/internal/coretest"
 )
 
 // captureSentry initialises observx with Sentry on and returns the events
@@ -23,13 +25,13 @@ func captureSentry(t *testing.T) func() []*sentry.Event {
 	resetForTest(t)
 	var mu sync.Mutex
 	var events []*sentry.Event
-	sentryBeforeSend = func(e *sentry.Event, _ *sentry.EventHint) *sentry.Event {
+	coretest.SetSentryBeforeSend(func(e *sentry.Event, _ *sentry.EventHint) *sentry.Event {
 		mu.Lock()
 		events = append(events, e)
 		mu.Unlock()
 		return nil
-	}
-	t.Cleanup(func() { sentryBeforeSend = nil })
+	})
+	t.Cleanup(func() { coretest.SetSentryBeforeSend(nil) })
 	if err := MustInit(Config{ServiceName: "svc", SentryDSN: fakeDSN}); err != nil {
 		t.Fatal(err)
 	}
@@ -161,9 +163,7 @@ func TestReportRefusal_LogVolumeIsBounded(t *testing.T) {
 	buf := silenceLog(t)
 
 	now := time.Unix(1_700_000_000, 0)
-	refusalLog.mu.Lock()
-	refusalLog.now = func() time.Time { return now }
-	refusalLog.mu.Unlock()
+	coretest.SetRefusalClock(func() time.Time { return now })
 
 	for i := 0; i < 10_000; i++ {
 		ReportRefusal(context.Background(), errors.New("bad token"))

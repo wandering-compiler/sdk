@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"runtime/debug"
 
-	"github.com/wandering-compiler/sdk/go/core/observx"
+	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -31,11 +31,11 @@ func RecoverUnaryInterceptor(
 ) (resp any, err error) {
 	// The request, for an error reported while serving it to carry.
 	if m, ok := req.(proto.Message); ok {
-		ctx = observx.WithRequest(ctx, info.FullMethod, m)
+		ctx = obscore.WithRequest(ctx, info.FullMethod, m)
 	}
 	defer func() {
 		if r := recover(); r != nil {
-			observx.ReportError(ctx, fmt.Errorf("PANIC %s: %v\n%s", info.FullMethod, r, debug.Stack()))
+			obscore.ReportError(ctx, fmt.Errorf("PANIC %s: %v\n%s", info.FullMethod, r, debug.Stack()))
 			err = status.Errorf(codes.Internal, "%s: internal error", info.FullMethod)
 		}
 	}()
@@ -56,7 +56,7 @@ func RecoverStreamInterceptor(
 ) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			observx.ReportError(ss.Context(), fmt.Errorf("PANIC %s: %v\n%s", info.FullMethod, r, debug.Stack()))
+			obscore.ReportError(ss.Context(), fmt.Errorf("PANIC %s: %v\n%s", info.FullMethod, r, debug.Stack()))
 			err = status.Errorf(codes.Internal, "%s: internal error", info.FullMethod)
 		}
 	}()
@@ -76,7 +76,7 @@ func RecoverStreamInterceptor(
 // statement of the pump: `defer grpcerrgen.RecoverPump(ctx, "Svc.M", errc)`.
 func RecoverPump(ctx context.Context, label string, errc chan<- error) {
 	if r := recover(); r != nil {
-		observx.ReportError(ctx, fmt.Errorf("PANIC %s: %v\n%s", label, r, debug.Stack()))
+		obscore.ReportError(ctx, fmt.Errorf("PANIC %s: %v\n%s", label, r, debug.Stack()))
 		errc <- status.Errorf(codes.Internal, "%s: internal error", label)
 	}
 }
@@ -121,7 +121,7 @@ func RecoverPanic(ctx context.Context, method string, errOut *error) {
 	// panic(string) cases land in one shape. ctx propagates
 	// the OTel trace + service metadata so Sentry events +
 	// OTel spans cross-link.
-	observx.ReportError(ctx, fmt.Errorf("PANIC %s: %v\n%s", method, r, stack))
+	obscore.ReportError(ctx, fmt.Errorf("PANIC %s: %v\n%s", method, r, stack))
 	if errOut != nil {
 		*errOut = status.Errorf(codes.Internal, "%s: internal error", method)
 	}

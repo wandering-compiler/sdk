@@ -11,6 +11,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoregistry"
 
 	"github.com/wandering-compiler/sdk/go/lib/sysevents"
+	syseventspb "github.com/wandering-compiler/sdk/go/pb/w17/sysevents"
 )
 
 // A project whose bus is Redis alone: the Recorder Open starts writes to
@@ -51,6 +52,9 @@ func TestOpenAndServe_Redis(t *testing.T) {
 	if err != nil || r == nil {
 		t.Fatalf("Open: %v %v", r, err)
 	}
+	if sysevents.Process() != r {
+		t.Fatal("Open did not make its Recorder the process's")
+	}
 	call := r.UnaryServerInterceptor()
 	for range calls {
 		if _, err := call(context.Background(), newReq("t", "p", "n", "k"), &grpc.UnaryServerInfo{FullMethod: createMethod}, func(context.Context, any) (any, error) {
@@ -61,6 +65,9 @@ func TestOpenAndServe_Redis(t *testing.T) {
 	}
 	if err := closeFn(context.Background()); err != nil {
 		t.Fatal(err)
+	}
+	if sysevents.Process() != nil {
+		t.Fatal("the closed Recorder is still the process's")
 	}
 	select {
 	case <-done:
@@ -74,6 +81,11 @@ func TestOpenAndServe_Redis(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	for _, e := range got {
+		if e.Raw.GetKind() == syseventspb.Kind_KIND_METRICS {
+			// The process's metrics snapshot (W17_SYSEVENTS_METRICS_INTERVAL,
+			// and one at close): not a call.
+			continue
+		}
 		if e.Raw.GetOrigin() != sysevents.OriginBusiness || e.Method != createMethod {
 			t.Fatalf("event: %v", e.Raw)
 		}

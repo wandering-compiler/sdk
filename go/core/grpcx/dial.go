@@ -8,12 +8,12 @@ import (
 	"os"
 	"time"
 
-	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/keepalive"
 
+	"github.com/wandering-compiler/sdk/go/internal/otelhook"
 	"github.com/wandering-compiler/sdk/go/lib/grpcclient"
 	"github.com/wandering-compiler/sdk/go/lib/paging"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
@@ -82,13 +82,16 @@ var defaultClientKeepalive = keepalive.ClientParameters{
 // bool is decided by the caller from the global switch — see
 // [InternalTLSEnabled]; the whole stack is TLS or none of it is.
 func DialOpts(enabled bool) []grpc.DialOption {
-	opts := []grpc.DialOption{
-		grpc.WithStatsHandler(otelgrpc.NewClientHandler()),
+	var opts []grpc.DialOption
+	if h := otelhook.GRPCClientStatsHandler; h != nil {
+		opts = append(opts, grpc.WithStatsHandler(h()))
+	}
+	opts = append(opts,
 		grpc.WithChainUnaryInterceptor(forwardPrincipalUnaryInterceptor, paging.RelayPositionUnaryInterceptor),
 		grpc.WithChainStreamInterceptor(forwardPrincipalStreamInterceptor),
 		grpc.WithDefaultServiceConfig(defaultServiceConfig),
 		grpc.WithKeepaliveParams(defaultClientKeepalive),
-	}
+	)
 	if !enabled {
 		return append(opts, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	}

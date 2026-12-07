@@ -8,10 +8,6 @@ import (
 	"time"
 
 	"github.com/bufbuild/protocompile"
-	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/attribute"
-	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
-	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
@@ -20,6 +16,7 @@ import (
 	"google.golang.org/protobuf/types/dynamicpb"
 
 	"github.com/wandering-compiler/sdk/go/lib/eventbus"
+	"github.com/wandering-compiler/sdk/go/lib/metrics"
 	"github.com/wandering-compiler/sdk/go/lib/redact"
 	"github.com/wandering-compiler/sdk/go/lib/sysevents"
 	syseventspb "github.com/wandering-compiler/sdk/go/pb/w17/sysevents"
@@ -52,7 +49,6 @@ var (
 	testFiles *protoregistry.Files
 	reqDesc   protoreflect.MessageDescriptor
 	resDesc   protoreflect.MessageDescriptor
-	reader    *sdkmetric.ManualReader
 )
 
 func setup(t testing.TB) {
@@ -76,8 +72,6 @@ func setup(t testing.TB) {
 			"sysevsubtest.Inner":     {Skip: []protowire.Number{2}},
 			"sysevsubtest.CreateRes": {Skip: []protowire.Number{2}},
 		})
-		reader = sdkmetric.NewManualReader()
-		otel.SetMeterProvider(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)))
 	})
 }
 
@@ -241,23 +235,14 @@ func (k *keep) all() []*Batch {
 	return append([]*Batch(nil), k.batches...)
 }
 
+// counter is the subscriber's counter name for consumer, read from the
+// process registry the instruments record into.
 func counter(t *testing.T, name, consumer string) int64 {
 	t.Helper()
-	var rm metricdata.ResourceMetrics
-	if err := reader.Collect(context.Background(), &rm); err != nil {
-		t.Fatal(err)
-	}
 	var n int64
-	for _, sm := range rm.ScopeMetrics {
-		for _, m := range sm.Metrics {
-			if m.Name != name {
-				continue
-			}
-			for _, dp := range m.Data.(metricdata.Sum[int64]).DataPoints {
-				if v, _ := dp.Attributes.Value(attribute.Key("consumer")); v.AsString() == consumer {
-					n += dp.Value
-				}
-			}
+	for _, s := range metrics.Default.Snapshot().GetSeries() {
+		if s.GetName() == name && s.GetAttributes()["consumer"] == consumer {
+			n += s.GetIntValue()
 		}
 	}
 	return n

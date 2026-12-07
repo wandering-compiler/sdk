@@ -47,15 +47,13 @@ import (
 	"strings"
 	"time"
 
-	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/metric"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/reflect/protoregistry"
 	"google.golang.org/protobuf/types/dynamicpb"
 
 	"github.com/wandering-compiler/sdk/go/lib/eventbus"
+	"github.com/wandering-compiler/sdk/go/lib/metrics"
 	"github.com/wandering-compiler/sdk/go/lib/redact"
 	"github.com/wandering-compiler/sdk/go/lib/sysevents"
 	syseventspb "github.com/wandering-compiler/sdk/go/pb/w17/sysevents"
@@ -109,6 +107,9 @@ type Batch struct {
 	// Dropped counts the events that replica dropped under overload since
 	// its previous batch.
 	Dropped uint32
+	// Environment and ServiceVersion are the replica's deployment stage
+	// and build, when it stamps them.
+	Environment, ServiceVersion string
 	// Events are the batch's calls, in the order they were queued.
 	Events []*Event
 }
@@ -243,7 +244,6 @@ type runner struct {
 	types     *protoregistry.Types
 	consumers []*consumer
 	sem       chan struct{}
-	in        *instruments
 	// abandon ends the Drop consumers' ctx once stop returns: one it gave
 	// up waiting for is told to stop.
 	abandon context.CancelFunc
@@ -251,9 +251,10 @@ type runner struct {
 
 type consumer struct {
 	Registered
-	buf   chan *Batch
-	done  chan struct{}
-	attrs metric.MeasurementOption // consumer=<Name>
+	buf  chan *Batch
+	done chan struct{}
+	// consumed and dropped are its series (consumer=<Name>).
+	consumed, dropped *metrics.BoundCounter
 }
 
 func newRunner(opts Options) (*runner, error) {
@@ -269,7 +270,7 @@ func newRunner(opts Options) (*runner, error) {
 	if conc < 1 {
 		conc = 1
 	}
-	s := &runner{methods: methodTable(files), types: types, sem: make(chan struct{}, conc), in: newInstruments()}
+	s := &runner{methods: methodTable(files), types: types, sem: make(chan struct{}, conc)}
 	seen := map[string]bool{}
 	for i, reg := range opts.Consumers {
 		if reg.Consumer == nil {
@@ -282,7 +283,7 @@ func newRunner(opts Options) (*runner, error) {
 			return nil, fmt.Errorf("subscriber: two consumers are named %q", reg.Name)
 		}
 		seen[reg.Name] = true
-		c := &consumer{Registered: reg, attrs: s.in.attrs(reg.Name)}
+		c := &consumer{Registered: reg, consumed: consumedC.With(metrics.A("consumer", reg.Name)), dropped: consumerDroppedC.With(metrics.A("consumer", reg.Name))}
 		if reg.Strategy == Drop {
 			n := reg.DropBuffer
 			if n <= 0 {
@@ -366,7 +367,7 @@ func (s *runner) consumeDrop(ctx context.Context, c *consumer, b *Batch) {
 		log.Printf("subscriber: consumer %q (drop) failed a batch of %d events from %s: %v", c.Name, len(b.Events), b.Service, err)
 		return
 	}
-	s.in.add(s.in.consumed, len(b.Events), c.attrs)
+	c.consumed.Add(int64(len(b.Events)))
 }
 
 // handle is the delivery handler: decode the batch once, hand it to every
@@ -390,7 +391,7 @@ func (s *runner) handle(ctx context.Context, _ string, envelope []byte) error {
 			select {
 			case c.buf <- b:
 			default:
-				s.in.add(s.in.dropped, len(b.Events), c.attrs)
+				c.dropped.Add(int64(len(b.Events)))
 			}
 			continue
 		}
@@ -398,7 +399,7 @@ func (s *runner) handle(ctx context.Context, _ string, envelope []byte) error {
 			errs = append(errs, fmt.Errorf("consumer %q: %w", c.Name, err))
 			continue
 		}
-		s.in.add(s.in.consumed, len(b.Events), c.attrs)
+		c.consumed.Add(int64(len(b.Events)))
 	}
 	if len(errs) > 0 {
 		return fmt.Errorf("subscriber: batch of %d events from %s: %w", len(b.Events), raw.GetService(), errors.Join(errs...))
@@ -408,7 +409,11 @@ func (s *runner) handle(ctx context.Context, _ string, envelope []byte) error {
 
 // decode turns a written batch into the consumers' one.
 func (s *runner) decode(raw *syseventspb.SystemEvents) *Batch {
-	b := &Batch{Service: raw.GetService(), Instance: raw.GetInstance(), Dropped: raw.GetDropped(), Events: make([]*Event, len(raw.GetEvents()))}
+	b := &Batch{
+		Service: raw.GetService(), Instance: raw.GetInstance(), Dropped: raw.GetDropped(),
+		Environment: raw.GetEnvironment(), ServiceVersion: raw.GetServiceVersion(),
+		Events: make([]*Event, len(raw.GetEvents())),
+	}
 	for i, ev := range raw.GetEvents() {
 		b.Events[i] = s.event(ev)
 	}
@@ -466,33 +471,17 @@ func (s *runner) newMessage(md protoreflect.MessageDescriptor) proto.Message {
 	return dynamicpb.NewMessage(md)
 }
 
-// instruments are the subscriber's metrics, on the global meter provider:
+// The subscriber's metrics, on the process registry (metrics.Default),
+// each carrying `consumer`:
 //
 //	w17.sysevents.consumed          events a consumer took
 //	w17.sysevents.consumer_dropped  events a Drop consumer's full buffer dropped
-//
-// each carrying `consumer`.
-type instruments struct {
-	consumed, dropped metric.Int64Counter
-}
+var (
+	consumedC        = metrics.Default.Counter("w17.sysevents.consumed", "{event}", "System events a consumer took.", metrics.Scope(metricsScope))
+	consumerDroppedC = metrics.Default.Counter("w17.sysevents.consumer_dropped", "{event}", "System events a Drop consumer's full buffer dropped.", metrics.Scope(metricsScope))
+)
 
-func newInstruments() *instruments {
-	m := otel.Meter("github.com/wandering-compiler/sdk/go/lib/sysevents/subscriber")
-	in := &instruments{}
-	in.consumed, _ = m.Int64Counter("w17.sysevents.consumed", metric.WithDescription("System events a consumer took."), metric.WithUnit("{event}"))
-	in.dropped, _ = m.Int64Counter("w17.sysevents.consumer_dropped", metric.WithDescription("System events a Drop consumer's full buffer dropped."), metric.WithUnit("{event}"))
-	return in
-}
-
-func (in *instruments) attrs(name string) metric.MeasurementOption {
-	return metric.WithAttributes(attribute.String("consumer", name))
-}
-
-func (in *instruments) add(c metric.Int64Counter, n int, attrs metric.MeasurementOption) {
-	if c != nil && n != 0 {
-		c.Add(context.Background(), int64(n), attrs)
-	}
-}
+const metricsScope = "github.com/wandering-compiler/sdk/go/lib/sysevents/subscriber"
 
 // EnvConcurrency is the environment a generated subscriber reads its
 // Options.Concurrency from ([ConcurrencyFromEnv]).

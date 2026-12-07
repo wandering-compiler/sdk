@@ -7,7 +7,7 @@ import (
 
 	"google.golang.org/grpc"
 
-	"github.com/wandering-compiler/sdk/go/core/observx"
+	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
 	"github.com/wandering-compiler/sdk/go/service/bootstrap"
 )
 
@@ -33,7 +33,7 @@ func TestGRPCComponent_ShutdownHooksEndBeforeTheSupervisorsDeadline(t *testing.T
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- bootstrap.Run(ctx, observx.Config{ServiceName: "teardown-bound"}, GRPCComponent(cfg)) }()
+	go func() { done <- bootstrap.Run(ctx, obscore.Config{ServiceName: "teardown-bound"}, GRPCComponent(cfg)) }()
 	time.Sleep(200 * time.Millisecond)
 	start := time.Now()
 	cancel()

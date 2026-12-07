@@ -58,7 +58,7 @@ import (
 	"github.com/wandering-compiler/sdk/go/lib/paging"
 	distxpb "github.com/wandering-compiler/sdk/go/pb/common/distx"
 	w17pb "github.com/wandering-compiler/sdk/go/pb/w17"
-	"github.com/wandering-compiler/sdk/go/service/bizcompanion"
+	bizcompanion "github.com/wandering-compiler/sdk/go/service/companion"
 	"github.com/wandering-compiler/sdk/go/service/tx/distx"
 	"github.com/wandering-compiler/sdk/go/service/tx/txregistry"
 )

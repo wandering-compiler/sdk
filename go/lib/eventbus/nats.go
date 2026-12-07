@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/wandering-compiler/sdk/go/core/observx"
+	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
 	"github.com/wandering-compiler/sdk/go/lib/dsnredact"
 	"log"
 	"net"
@@ -305,7 +305,7 @@ func NewNatsBus(opts NatsBusOptions) (*NatsBus, error) {
 			// rest of its life and must be restarted. (Never reached by our own
 			// Close — see NoCallbacksAfterClientClose above.)
 			log.Print("eventbus nats: connection CLOSED for good — this process will deliver nothing until it is restarted")
-			observx.ReportError(context.Background(), errors.New("eventbus nats: connection closed permanently"))
+			obscore.ReportError(context.Background(), errors.New("eventbus nats: connection closed permanently"))
 		}),
 		natsgo.ErrorHandler(func(_ *natsgo.Conn, sub *natsgo.Subscription, aerr error) {
 			subject := ""

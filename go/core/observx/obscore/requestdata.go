@@ -1,4 +1,4 @@
-package observx
+package obscore
 
 import (
 	"context"
@@ -10,13 +10,10 @@ import (
 	"strings"
 
 	"github.com/getsentry/sentry-go"
-	"go.opentelemetry.io/otel/attribute"
-	otellog "go.opentelemetry.io/otel/log"
-	lognoop "go.opentelemetry.io/otel/log/noop"
-	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/wandering-compiler/sdk/go/internal/otelhook"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 	"github.com/wandering-compiler/sdk/go/lib/redact"
 )
@@ -30,8 +27,8 @@ import (
 //
 //   - Sentry: a `request` context (method, type, the fields as JSON, what was
 //     cut) and the tags `method`, `org_id`, `user_id`;
-//   - OTel: an `observx.request` event on the failing span — never on a span
-//     that did not fail;
+//   - OTel (with package observx's setup installed): an `observx.request`
+//     event on the failing span — never on a span that did not fail;
 //   - the stderr fallback line, when Sentry is off.
 //
 // W17_OBSERVX_REQUEST_DATA chooses how far the data travels:
@@ -39,6 +36,7 @@ import (
 //	all     (default) errors carry it, and so does every request's record in
 //	        the request stream's telemetry sink, sampled by
 //	        W17_OBSERVX_REQUEST_DATA_SAMPLE (0–1, default 1) — see [SampleRequestData]
+//	        (the sink is package observx's OTel log export)
 //	errors  only errors carry it
 //	off     nothing carries it; [WithRequest] stores nothing
 //
@@ -125,41 +123,6 @@ func SampleRequestData() bool {
 		return false
 	}
 	return sample >= 1 || rand.Float64() < sample //nolint:gosec // G404: a telemetry sample, nothing to guess
-}
-
-// requestLogger is the request telemetry sink's provider: the one MustInit
-// installed, or one a binary brought ([UseRequestLogger]); nil = no sink.
-var requestLogger otellog.LoggerProvider
-
-// UseRequestLogger makes p the request event stream's telemetry sink — for a
-// binary that runs its own OTel logs pipeline (MustInit installs one itself
-// when it exports to OTel). nil removes it.
-func UseRequestLogger(p otellog.LoggerProvider) {
-	mu.Lock()
-	defer mu.Unlock()
-	requestLogger = p
-}
-
-// RequestLogger is the logger the request event stream's telemetry sink
-// emits through; a no-op logger without a sink.
-func RequestLogger() otellog.Logger {
-	mu.Lock()
-	p := requestLogger
-	mu.Unlock()
-	if p == nil {
-		return lognoop.NewLoggerProvider().Logger("w17.requests")
-	}
-	return p.Logger("w17.requests")
-}
-
-// SampleRequestTelemetry decides, for one request, whether its record also
-// goes to the telemetry backend: a sink is installed and SampleRequestData
-// says yes. Without a sink it is false, so nothing is rendered for nobody.
-func SampleRequestTelemetry() bool {
-	mu.Lock()
-	on := requestLogger != nil
-	mu.Unlock()
-	return on && SampleRequestData()
 }
 
 type requestKey struct{}
@@ -250,20 +213,20 @@ func (r *requestReport) sentryContext() sentry.Context {
 	return c
 }
 
-func (r *requestReport) spanEvent(span trace.Span) {
-	attrs := []attribute.KeyValue{
-		attribute.String("request.method", r.method),
-		attribute.String("request.type", r.typ),
+// spanAttrs are the `observx.request` span event's attributes.
+func (r *requestReport) spanAttrs() []otelhook.KV {
+	attrs := []otelhook.KV{
+		{Key: "request.method", Value: r.method},
+		{Key: "request.type", Value: r.typ},
 	}
 	if r.omitted != "" {
-		attrs = append(attrs, attribute.String("request.omitted", r.omitted))
-	} else {
-		attrs = append(attrs, attribute.String("request.data", string(r.data)))
-		if len(r.cut) > 0 {
-			attrs = append(attrs, attribute.StringSlice("request.truncated", r.cut))
-		}
+		return append(attrs, otelhook.KV{Key: "request.omitted", Value: r.omitted})
 	}
-	span.AddEvent("observx.request", trace.WithAttributes(attrs...))
+	attrs = append(attrs, otelhook.KV{Key: "request.data", Value: string(r.data)})
+	if len(r.cut) > 0 {
+		attrs = append(attrs, otelhook.KV{Key: "request.truncated", Value: r.cut})
+	}
+	return attrs
 }
 
 func (r *requestReport) logSuffix() string {

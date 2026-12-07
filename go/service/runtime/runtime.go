@@ -3,7 +3,9 @@
 // [bootstrap.Component]:
 //
 //   - the per-RPC OTel server span via the standard otelgrpc stats
-//     handler;
+//     handler, when package observx (code generated for w17 0.2 and
+//     older) is linked; a 0.3 binary records its calls as system events
+//     through its interceptors instead;
 //   - the caller's interceptor chain (rollback, eventbus emit, …)
 //     chained after it;
 //   - the internal-mesh TLS posture from the stack-wide switch
@@ -33,12 +35,12 @@ import (
 	"strings"
 	"time"
 
-	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/keepalive"
 
 	"github.com/wandering-compiler/sdk/go/core/lifecycle"
-	"github.com/wandering-compiler/sdk/go/core/observx"
+	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
+	"github.com/wandering-compiler/sdk/go/internal/otelhook"
 	"github.com/wandering-compiler/sdk/go/lib/grpcserver"
 	"github.com/wandering-compiler/sdk/go/service/bootstrap"
 	"github.com/wandering-compiler/sdk/go/service/internal/server"
@@ -46,16 +48,16 @@ import (
 )
 
 // Config is the input to [Serve]. The observability fields map
-// straight onto [observx.Config]; the rest configure the gRPC
+// straight onto [obscore.Config]; the rest configure the gRPC
 // server lifecycle.
 type Config struct {
-	// --- observability (→ observx.Config) ---
+	// --- observability (→ obscore.Config) ---
 	ServiceName    string  // required; lowercase kebab-case (e.g. "app-storage")
 	ServiceVersion string  // build id / sha; optional
 	Environment    string  // prod / staging / dev; optional
 	SentryDSN      string  // empty = Sentry off
 	OTelEndpoint   string  // empty = OTLP trace export off
-	OTelTLS        string  // OTLP transport: "" follows W17_INTERNAL_TLS; see observx.Config.OTelTLS
+	OTelTLS        string  // OTLP transport: "" follows W17_INTERNAL_TLS; see obscore.Config.OTelTLS
 	SampleRate     float64 // 0 → 100% when OTel on
 	EnableMetrics  bool    // Prometheus MeterProvider (gateways)
 
@@ -125,17 +127,17 @@ type Config struct {
 	// than run under it.
 	// Each is bounded by the same 30s teardown context. A hook's
 	// error does not stop the later hooks; it is reported through
-	// observx.ReportError (best-effort drain on the way down, but
+	// obscore.ReportError (best-effort drain on the way down, but
 	// never a silent one).
 	Shutdowns []func(context.Context) error
 }
 
 // ObservxConfig projects the observability fields of cfg onto an
-// [observx.Config] — the input the supervisor ([bootstrap.Run])
+// [obscore.Config] — the input the supervisor ([bootstrap.Run])
 // initialises once for the whole process. A caller composing this
 // gRPC component with others passes this to the supervisor.
-func (cfg Config) ObservxConfig() observx.Config {
-	return observx.Config{
+func (cfg Config) ObservxConfig() obscore.Config {
+	return obscore.Config{
 		ServiceName:    cfg.ServiceName,
 		ServiceVersion: cfg.ServiceVersion,
 		Environment:    cfg.Environment,
@@ -184,7 +186,7 @@ func GRPCComponent(cfg Config) bootstrap.Component {
 				// releases what they would have closed.
 				if abandoned := handlers.wait(handlerReturnGrace); len(abandoned) > 0 {
 					reason := fmt.Sprintf("%d gRPC handler(s) still running after the server stopped: %s", len(abandoned), strings.Join(abandoned, ", "))
-					observx.ReportError(context.Background(), fmt.Errorf("runtime: %s; shutdown hooks skipped", reason))
+					obscore.ReportError(context.Background(), fmt.Errorf("runtime: %s; shutdown hooks skipped", reason))
 					bootstrap.HoldResources(ctx, reason)
 					return
 				}
@@ -207,10 +209,13 @@ func serverOptions(cfg Config, lookup grpcserver.LookupFunc, handlers *inflight)
 	}
 
 	opts := make([]grpc.ServerOption, 0, len(cfg.ServerOptions)+8)
-	// otelgrpc stats handler creates the per-RPC server span that
+	// The otelgrpc stats handler creates the per-RPC server span that
 	// observx reads in error paths + business code reads via
-	// trace.SpanFromContext.
-	opts = append(opts, grpc.StatsHandler(otelgrpc.NewServerHandler()))
+	// trace.SpanFromContext — installed only with observx linked (w17
+	// 0.2 and older); otherwise no tracing SDK is involved.
+	if h := otelhook.GRPCServerStatsHandler; h != nil {
+		opts = append(opts, grpc.StatsHandler(h()))
+	}
 	// Keepalive — the SERVER half of the paired posture set by the
 	// w17 clients (lib/grpcclient + toolkit/grpcx dial with Time=30s,
 	// PermitWithoutStream=true). EnforcementPolicy PERMITS those pings;
@@ -280,7 +285,7 @@ func waitAfterCommit(parent context.Context) {
 	ctx, cancel := context.WithTimeout(parent, shutdownDrainTimeout)
 	defer cancel()
 	if err := txregistry.WaitAfterCommit(ctx); err != nil {
-		observx.ReportError(ctx, fmt.Errorf("runtime: after-commit work still running after %s; shutting down without it: %w", shutdownDrainTimeout, err))
+		obscore.ReportError(ctx, fmt.Errorf("runtime: after-commit work still running after %s; shutting down without it: %w", shutdownDrainTimeout, err))
 	}
 }
 
@@ -321,7 +326,7 @@ func runShutdowns(parent context.Context, hooks []func(context.Context) error) {
 			continue
 		}
 		if err := fn(drainCtx); err != nil {
-			observx.ReportError(drainCtx, fmt.Errorf("runtime: shutdown hook %d: %w", i, err))
+			obscore.ReportError(drainCtx, fmt.Errorf("runtime: shutdown hook %d: %w", i, err))
 		}
 	}
 }

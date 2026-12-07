@@ -21,7 +21,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/reflect/protoregistry"
 
-	"github.com/wandering-compiler/sdk/go/core/observx"
+	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
 	"github.com/wandering-compiler/sdk/go/lib/dsnredact"
 	w17pb "github.com/wandering-compiler/sdk/go/pb/w17"
 )
@@ -386,7 +386,7 @@ func deadLetter(ctx context.Context, msg jetstream.Msg, cfg ConsumerConfig, dlq,
 		// rather than lose it. The broker consumer has no cap (Run), so
 		// it is offered until the dead letter stream takes it.
 		_ = msg.NakWithDelay(cfg.Backoff(attempt))
-		observx.ReportError(ctx, fmt.Errorf("eventlog: consumer %s: dead-lettering a batch failed (%w) after: %w", name, err, cause))
+		obscore.ReportError(ctx, fmt.Errorf("eventlog: consumer %s: dead-lettering a batch failed (%w) after: %w", name, err, cause))
 		return
 	}
 	_ = msg.Term()
@@ -395,7 +395,7 @@ func deadLetter(ctx context.Context, msg jetstream.Msg, cfg ConsumerConfig, dlq,
 		// earlier attempt whose Term did not land): nothing new to report.
 		return
 	}
-	observx.ReportError(ctx, fmt.Errorf("eventlog: consumer %s: a batch moved to %s: %w", name, dlq, cause))
+	obscore.ReportError(ctx, fmt.Errorf("eventlog: consumer %s: a batch moved to %s: %w", name, dlq, cause))
 }
 
 // DecodeBatch reads a published batch, keeping the records that serve

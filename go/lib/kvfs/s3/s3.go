@@ -41,7 +41,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/aws/smithy-go"
 
-	"github.com/wandering-compiler/sdk/go/core/observx"
+	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
 	"github.com/wandering-compiler/sdk/go/lib/kvfs"
 )
 
@@ -261,7 +261,7 @@ func (d *Driver) PutFromTempFile(ctx context.Context, key, tmpPath string) (stri
 		return "", d.wrap("put", key, err)
 	}
 	if err := removeStaging(tmpPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-		observx.ReportError(context.WithoutCancel(ctx), fmt.Errorf("kvfs s3: put %s: stored, but the staging file %s stays: %w", key, tmpPath, err))
+		obscore.ReportError(context.WithoutCancel(ctx), fmt.Errorf("kvfs s3: put %s: stored, but the staging file %s stays: %w", key, tmpPath, err))
 	}
 	return key, nil
 }

@@ -8,7 +8,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/wandering-compiler/sdk/go/core/grpcerr"
-	"github.com/wandering-compiler/sdk/go/core/observx"
+	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
 	"github.com/wandering-compiler/sdk/go/lib/i18n"
 	w17pb "github.com/wandering-compiler/sdk/go/pb/w17"
 )
@@ -206,25 +206,25 @@ func ClientError(ctx context.Context, err error) (codes.Code, string, []FieldErr
 // is still retrievable when triaging without marking a span failed or paging
 // anyone.
 //
-// ⚠️ That second half used to go to observx.ReportEvent, which is SILENT unless
+// ⚠️ That second half used to go to obscore.ReportEvent, which is SILENT unless
 // W17_OBSERVX_DEBUG is set. The sentence above was therefore not true of a
 // default deployment: "retrievable when triaging" was "gone". It mattered the
 // moment refusals stopped telling the CALLER why — the operator's copy would
 // have had nowhere left to land, and the fix for a leak would have been to
-// delete the information. observx.ReportRefusal is the channel that claim
+// delete the information. obscore.ReportRefusal is the channel that claim
 // describes.
 func reportByCode(ctx context.Context, c codes.Code, err error) {
 	if IsServerFault(c) {
 		// A tier behind the gateway already reported this one, with its
-		// cause (observx.MarkReported): a second exception would be the
+		// cause (obscore.MarkReported): a second exception would be the
 		// same incident again without it.
-		if observx.AlreadyReported(err) {
+		if obscore.AlreadyReported(err) {
 			return
 		}
-		observx.ReportError(ctx, err)
+		obscore.ReportError(ctx, err)
 		return
 	}
-	observx.ReportRefusal(ctx, err)
+	obscore.ReportRefusal(ctx, err)
 }
 
 // IsServerFault reports whether a gRPC code is a server fault — reported on

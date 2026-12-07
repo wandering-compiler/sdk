@@ -12,7 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/coder/websocket"
-	"github.com/wandering-compiler/sdk/go/core/observx"
+	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 )
@@ -204,7 +204,7 @@ func WriteSSEGRPCErrorCtx(ctx context.Context, w http.ResponseWriter, flusher ht
 	// Non-status (transport / unexpected): its text carries internal
 	// topology, so it is logged and genericised — as the unary path
 	// does; this leg used to emit it raw.
-	observx.ReportError(ctx, err)
+	obscore.ReportError(ctx, err)
 	WriteSSEError(w, flusher, "INTERNAL", internalSentence(ctx))
 }
 
@@ -653,7 +653,7 @@ func WSWriteGRPCError(ctx context.Context, conn *websocket.Conn, err error) {
 	}
 	// Non-status (transport / unexpected): logged + genericised, matching
 	// the unary path. This leg was emitting it raw.
-	observx.ReportError(ctx, err)
+	obscore.ReportError(ctx, err)
 	WSWriteError(ctx, conn, "INTERNAL", internalSentence(ctx))
 }
 

@@ -32,11 +32,10 @@ import (
 	"sync"
 	"time"
 
-	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/metric"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+
+	"github.com/wandering-compiler/sdk/go/lib/metrics"
 )
 
 // Config configures a Limiter.
@@ -76,9 +75,13 @@ type Limiter struct {
 	sinceCut int // calls since the last decrease
 	window   []time.Duration
 	next     int
-	gauge    metric.Int64Gauge
-	label    attribute.KeyValue
+	gauge    *metrics.BoundGauge
 }
+
+// limitG is w17.adaptive.limit, on the process registry (metrics.Default),
+// carrying the limiter's `name`.
+var limitG = metrics.Default.Gauge("w17.adaptive.limit", "{call}", "The current adaptive concurrency limit.",
+	metrics.Scope("github.com/wandering-compiler/sdk/go/lib/adaptive"))
 
 // New returns a Limiter for cfg, with the defaults filled in.
 func New(cfg Config) *Limiter {
@@ -106,10 +109,8 @@ func New(cfg Config) *Limiter {
 	if cfg.Saturated <= 0 || cfg.Saturated > 1 {
 		cfg.Saturated = 0.9
 	}
-	l := &Limiter{cfg: cfg, limit: cfg.Initial, label: attribute.String("name", cfg.Name)}
+	l := &Limiter{cfg: cfg, limit: cfg.Initial, gauge: limitG.With(metrics.A("name", cfg.Name))}
 	l.cond = sync.NewCond(&l.mu)
-	l.gauge, _ = otel.GetMeterProvider().Meter("github.com/wandering-compiler/sdk/go/lib/adaptive").
-		Int64Gauge("w17.adaptive.limit", metric.WithDescription("The current adaptive concurrency limit."), metric.WithUnit("{call}"))
 	l.record()
 	return l
 }
@@ -228,9 +229,7 @@ func (l *Limiter) baseline() time.Duration {
 }
 
 func (l *Limiter) record() {
-	if l.gauge != nil {
-		l.gauge.Record(context.Background(), int64(l.limit), metric.WithAttributes(l.label))
-	}
+	l.gauge.Set(int64(l.limit))
 }
 
 // Overload reports an error that means "too much load", not "this call is
