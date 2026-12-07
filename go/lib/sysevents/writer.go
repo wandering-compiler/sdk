@@ -26,19 +26,24 @@ const writeTimeout = 30 * time.Second
 func (r *Recorder) write(q *queue) {
 	defer r.wg.Done()
 	var (
-		batch  []*syseventspb.SystemEvent
-		size   int
-		timer  = time.NewTimer(time.Hour)
-		timerC <-chan time.Time
+		batch   []*syseventspb.SystemEvent
+		size    int
+		timer   = time.NewTimer(time.Hour)
+		timerC  <-chan time.Time
+		waiters []chan error
 	)
 	timer.Stop()
 	flush := func() {
 		timer.Stop()
 		timerC = nil
+		var err error
 		if len(batch) > 0 {
-			r.flush(batch)
+			err = r.flush(batch)
 		}
-		batch, size = nil, 0
+		for _, w := range waiters {
+			w <- err
+		}
+		batch, size, waiters = nil, 0, nil
 	}
 	for {
 		select {
@@ -56,6 +61,13 @@ func (r *Recorder) write(q *queue) {
 			batch = append(batch, ev)
 			n := proto.Size(ev)
 			size += protowire.SizeTag(3) + protowire.SizeBytes(n)
+			if p.done != nil {
+				// A sync call waits for its event to be stored: its batch
+				// closes now.
+				waiters = append(waiters, p.done)
+				flush()
+				continue
+			}
 			if size >= r.cfg.BatchBytes {
 				flush()
 			}
@@ -126,11 +138,12 @@ func marshal(m any) []byte {
 // flush writes one batch, retrying with backoff while the sink fails —
 // the queue fills meanwhile and the overload rule applies. The drops since
 // the previous batch ride on it. Once Close's ctx ended, the batch is
-// abandoned and its events count as dropped.
-func (r *Recorder) flush(events []*syseventspb.SystemEvent) {
+// abandoned and its events count as dropped. It reports whether the sink
+// took the batch (nil) or it was abandoned.
+func (r *Recorder) flush(events []*syseventspb.SystemEvent) error {
 	if r.abortCtx.Err() != nil {
 		r.lost(len(events))
-		return
+		return errAbandoned
 	}
 	batch := &syseventspb.SystemEvents{
 		Service:  r.cfg.Service,
@@ -153,7 +166,7 @@ func (r *Recorder) flush(events []*syseventspb.SystemEvent) {
 			r.batches.Add(1)
 			r.written.Add(uint64(len(events)))
 			r.in.add(r.in.batches, 1)
-			return
+			return nil
 		}
 		r.writeFailures.Add(1)
 		r.in.add(r.in.writeFailure, 1)
@@ -166,7 +179,7 @@ func (r *Recorder) flush(events []*syseventspb.SystemEvent) {
 		case <-r.abortCtx.Done():
 			t.Stop()
 			r.lost(len(events))
-			return
+			return errAbandoned
 		}
 		backoff = min(2*backoff, r.cfg.RetryMax)
 	}

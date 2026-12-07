@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"log"
 	"net"
 	"net/http"
 	"net/netip"
@@ -89,6 +90,50 @@ type Call struct {
 	purposesSet bool
 	// keepResponse: the described method records its response (SetResult).
 	keepResponse bool
+	// sync: the described method is answered only once its event is stored
+	// (Finish).
+	sync bool
+	// finish records the event now, with the HTTP status given (0 on a
+	// gRPC edge), and returns where its batch's outcome arrives; set by the
+	// edge that recorded the request. finished: it ran, so the edge's own
+	// end records nothing more.
+	finish   func(httpStatus int) <-chan error
+	syncWait time.Duration
+	finished atomic.Bool
+}
+
+// Finish stores a sync call's event before the call is answered
+// ((w17.request_events).audit_mode = AUDIT_MODE_SYNC): the event is
+// recorded now, with httpStatus (the status the handler is about to write;
+// 0 on a gRPC edge), its batch is closed at once, and Finish waits for the
+// sink to take it — at most the Recorder's SyncWait, and never past ctx. A
+// wait that runs out is logged and the call goes on, its event still
+// queued. A call whose method is not sync, or that is finished already,
+// is left to the edge: Finish does nothing.
+func (c *Call) Finish(ctx context.Context, httpStatus int) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	isSync, finish, method := c.sync, c.finish, c.method
+	c.mu.Unlock()
+	if !isSync || finish == nil || c.finished.Swap(true) {
+		return
+	}
+	done := finish(httpStatus)
+	wait := c.syncWait
+	t := time.NewTimer(wait)
+	defer t.Stop()
+	select {
+	case err := <-done:
+		if err != nil {
+			log.Printf("sysevents: %s: a sync call's event was not stored: %v", method, err)
+		}
+	case <-t.C:
+		log.Printf("sysevents: %s: a sync call's event was not stored within %s; answering, the event still queued", method, wait)
+	case <-ctx.Done():
+		log.Printf("sysevents: %s: the caller left before a sync call's event was stored; the event is still queued", method)
+	}
 }
 
 type callKey struct{}
@@ -320,7 +365,11 @@ func (r *Recorder) HTTPMiddleware(opts HTTPOptions) func(http.Handler) http.Hand
 			}
 			md, _ := metadata.FromIncomingContext(ctx)
 			t := newTrace(req.Header.Get(TraceparentKey))
-			c := &Call{}
+			c := &Call{syncWait: r.cfg.SyncWait}
+			c.finish = func(status int) <-chan error {
+				e.status = status
+				return r.enqueueSync(q, c.pending(md, start, t, reqOrigin, e), slot)
+			}
 			sw := &statusWriter{ResponseWriter: w, call: c}
 			// An edge starts the chain: a client's `w17-origins` is not read.
 			hctx := context.WithValue(withChain(withTrace(ctx, t), under(nil, reqOrigin)), callKey{}, c)
@@ -329,6 +378,10 @@ func (r *Recorder) HTTPMiddleware(opts HTTPOptions) func(http.Handler) http.Hand
 			// on unrecovered to whatever answers it.
 			returned := false
 			defer func() {
+				if c.finished.Load() {
+					// A sync call: Finish recorded it before the answer.
+					return
+				}
 				e.status = sw.status
 				switch {
 				case e.status != 0:
