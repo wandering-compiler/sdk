@@ -69,3 +69,29 @@ func TestOpen_FoldedNodesShareOneQueue(t *testing.T) {
 	}
 	_ = closeAgain(ctx)
 }
+
+// SetProcessService names the process: a composed binary's queue carries
+// the binary's name, not the first folded node's.
+func TestOpen_ProcessServiceNamesTheQueue(t *testing.T) {
+	t.Setenv(EnvEnabled, "on")
+	SetProcessService("app-server")
+	defer SetProcessService("")
+	dsn := "redis://" + miniredis.RunT(t).Addr() + "/0"
+	st, closeST, err := Open("app-storage", OriginStorage, StreamOptions{RedisDSN: dsn, Domain: "app", DurablePrefix: "app-sysevents"})
+	if err != nil || st == nil {
+		t.Fatalf("Open: %v %v", st, err)
+	}
+	defer func() { _ = closeST(context.Background()) }()
+	if st.cfg.Service != "app-server" {
+		t.Fatalf("service %q, want the process's", st.cfg.Service)
+	}
+	SetProcessService("")
+	other, closeOther, err := Open("billing-storage", OriginStorage, StreamOptions{RedisDSN: dsn, Domain: "billing", DurablePrefix: "billing-sysevents"})
+	if err != nil || other == nil {
+		t.Fatalf("Open: %v %v", other, err)
+	}
+	defer func() { _ = closeOther(context.Background()) }()
+	if other.cfg.Service != "billing-storage" {
+		t.Fatalf("cleared: service %q", other.cfg.Service)
+	}
+}

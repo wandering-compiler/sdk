@@ -675,15 +675,3 @@ func TestNoSink_CallsThrough(t *testing.T) {
 		}
 	}
 }
-
-// W17_SERVICE_NAME names the process in place of the code's service: a
-// composed binary reports as itself, whichever folded node opens first.
-func TestConfigFromEnv_ServiceName(t *testing.T) {
-	env := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
-	if cfg, _ := configFromEnv("app-storage", env(map[string]string{EnvServiceName: " app-server "})); cfg.Service != "app-server" {
-		t.Fatalf("override: %q", cfg.Service)
-	}
-	if cfg, _ := configFromEnv("app-storage", env(nil)); cfg.Service != "app-storage" {
-		t.Fatalf("unset: %q", cfg.Service)
-	}
-}
