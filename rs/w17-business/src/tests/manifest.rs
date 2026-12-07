@@ -479,3 +479,25 @@ fn system_events_name_the_service_or_default_to_the_bundle() {
     );
     assert!(refused(min(json!({"system_events": "x"}))).contains("system_events"));
 }
+
+#[test]
+fn contract_03_tells_a_manifest_codegen_0_3_wrote() {
+    let m = |v: Value| from_value(&v, Path::new(".")).unwrap();
+    let d = companion(json!({"address_env": "A"}));
+    assert!(
+        !m(d.clone()).contract_03(),
+        "0.2: format 2 only with a companion, no requires"
+    );
+    let mut r = d.clone();
+    r["requires"] = json!(["companion"]);
+    assert!(m(r).contract_03());
+    let mut l = d.clone();
+    l["env_legacy"] = json!([{"env": "A_B", "legacy": ["C"]}]);
+    assert!(m(l).contract_03());
+    assert!(
+        m(min(json!({"format": 2}))).contract_03(),
+        "0.3 writes format 2 with no companion; 0.2 never did"
+    );
+    assert!(!m(min(json!({}))).contract_03());
+    assert!(load(&conformance()).unwrap().contract_03());
+}

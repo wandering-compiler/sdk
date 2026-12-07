@@ -1,5 +1,6 @@
 {
   "format": 2,
+  "requires": ["companion"],
   "domain": "notes",
   "bundle": "notes-business",
   "language": "rust",

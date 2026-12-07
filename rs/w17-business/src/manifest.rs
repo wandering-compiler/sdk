@@ -294,6 +294,20 @@ pub struct SystemEvents {
 }
 
 impl Manifest {
+    /// Whether codegen 0.3 or newer wrote the manifest (its 0.3 contract).
+    ///
+    /// Codegen 0.3 always writes `format` 2 (the schema major), names a
+    /// companion in `requires` and lists its renamed variables in
+    /// `env_legacy`; 0.2 wrote format 1 without a companion and format 2 only
+    /// with one, never `requires` or `env_legacy`. So: either 0.3 key set, or
+    /// format 2 without a companion. A 0.3 tier has no OpenTelemetry: its
+    /// telemetry is the system events.
+    pub fn contract_03(&self) -> bool {
+        !self.requires.is_empty()
+            || !self.env_legacy.is_empty()
+            || (self.format >= 2 && self.companion.is_none())
+    }
+
     /// The service name system events are recorded under: the
     /// `system_events.service`, else the bundle.
     pub fn system_events_service(&self) -> &str {

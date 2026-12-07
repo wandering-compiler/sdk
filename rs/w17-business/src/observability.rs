@@ -35,6 +35,18 @@
 //! its span's context there, and a channel injects from the context of the
 //! call it sends.
 //!
+//! A tier generated at w17 0.3 or later ([`crate::manifest::Manifest::contract_03`])
+//! is booted with [`init_with`]`(…, false)`: Sentry only. No tracer or meter
+//! provider, no propagator, no exporter is built or installed (the
+//! OpenTelemetry crates stay linked — the API's no-op globals cost nothing
+//! — but nothing of the SDK runs); the `OTEL_*` / `W17_OTEL_*` variables are
+//! ignored (said once); the trace context is the system events'
+//! (`traceparent` in, out and on each companion call), and the SDK's metrics
+//! reach the domain's telemetry as `KIND_METRICS` snapshots of
+//! [`crate::metrics::default_registry`]. A tier generated before 0.3 keeps
+//! OpenTelemetry as it was, and the metrics registry is mirrored onto its
+//! meter provider (the `w17.sysevents.*` counters are pushed as before).
+//!
 //! [`report_error`] is `observx.ReportError`: Sentry when on, the log always.
 
 use std::{
@@ -90,6 +102,13 @@ impl OtlpSink {
 }
 
 /// Pick the sink from the environment, as Go's `resolveOTLP`.
+const STANDARD_ENDPOINTS: [&str; 4] = [
+    "OTEL_EXPORTER_OTLP_ENDPOINT",
+    "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
+    "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT",
+    "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT",
+];
+
 pub(crate) fn resolve_otlp(get: &dyn Fn(&str) -> String) -> Result<OtlpSink, String> {
     let branded = get("W17_OTEL_ENDPOINT");
     if !branded.is_empty() {
@@ -99,12 +118,7 @@ pub(crate) fn resolve_otlp(get: &dyn Fn(&str) -> String) -> Result<OtlpSink, Str
         });
     }
     let mut standard = false;
-    for k in [
-        "OTEL_EXPORTER_OTLP_ENDPOINT",
-        "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
-        "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT",
-        "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT",
-    ] {
+    for k in STANDARD_ENDPOINTS {
         let v = get(k);
         let v = v.trim();
         if v.is_empty() {
@@ -322,16 +336,6 @@ fn log(level: &str, text: &str) {
     }
 }
 
-/// Whether OpenTelemetry metrics are exported (the global meter provider is
-/// the SDK's).
-pub(crate) fn metrics_on() -> bool {
-    STATE
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .as_ref()
-        .is_some_and(|s| s.meter.is_some())
-}
-
 /// An informational log line.
 pub fn info(text: &str) {
     log("INFO", text);
@@ -469,7 +473,20 @@ pub fn init(
     scrub_fields: Vec<String>,
     env: &Env,
 ) -> Result<Observability, InitError> {
-    init_inner(service, scrub_fields, env).map_err(InitError)
+    init_with(service, scrub_fields, env, true)
+}
+
+/// [`init`], with OpenTelemetry only when `otel` is true. `false` (a tier
+/// generated at w17 0.3 or later) builds and installs nothing of it, reads
+/// none of its variables (a set one is said once to be ignored) and turns
+/// Sentry on as [`init`] does.
+pub fn init_with(
+    service: &str,
+    scrub_fields: Vec<String>,
+    env: &Env,
+    otel: bool,
+) -> Result<Observability, InitError> {
+    init_inner(service, scrub_fields, env, otel).map_err(InitError)
 }
 
 /// A telemetry configuration [`init`] refuses; the message names the
@@ -504,6 +521,7 @@ fn init_inner(
     service: &str,
     scrub_fields: Vec<String>,
     env: &Env,
+    otel: bool,
 ) -> Result<Observability, String> {
     let get = |k: &str| env.get(k).cloned().unwrap_or_default();
     let service = Some(get("OTEL_SERVICE_NAME"))
@@ -514,7 +532,22 @@ fn init_inner(
     // The branded W17_OTEL_ENDPOINT, else the standard OTEL_EXPORTER_OTLP_*
     // a cloud's agent or an operator injects; a host:port
     // OTEL_EXPORTER_OTLP_ENDPOINT reads as the branded one, as it always did.
-    let sink = resolve_otlp(&get)?;
+    let sink = if otel {
+        resolve_otlp(&get)?
+    } else {
+        let set: Vec<&str> = std::iter::once("W17_OTEL_ENDPOINT")
+            .chain(STANDARD_ENDPOINTS)
+            .filter(|k| !get(k).trim().is_empty())
+            .collect();
+        if !set.is_empty() {
+            info(&format!(
+                "observability: {} ignored — a tier generated at w17 0.3 exports no OpenTelemetry; its traces and \
+                 metrics are the system events the domain's telemetry subscriber exports",
+                set.join(", ")
+            ));
+        }
+        OtlpSink::default()
+    };
     let traces = sink.on() && !signal_off(&get, "TRACES");
     let metrics = sink.on() && !signal_off(&get, "METRICS");
     let mut secure = false;
@@ -568,18 +601,20 @@ fn init_inner(
         SENTRY_ON.store(true, Ordering::Relaxed);
     }
 
-    let resource = opentelemetry_sdk::Resource::builder()
-        .with_attributes([
-            KeyValue::new("service.name", service.clone()),
-            KeyValue::new("service.version", version.clone()),
-            KeyValue::new("deployment.environment.name", environment.clone()),
-        ])
-        .build();
+    let resource = || {
+        opentelemetry_sdk::Resource::builder()
+            .with_attributes([
+                KeyValue::new("service.name", service.clone()),
+                KeyValue::new("service.version", version.clone()),
+                KeyValue::new("deployment.environment.name", environment.clone()),
+            ])
+            .build()
+    };
     if traces {
         let exporter = span_exporter(&sink, secure, env)?;
         let provider = SdkTracerProvider::builder()
             .with_batch_exporter(exporter)
-            .with_resource(resource.clone())
+            .with_resource(resource())
             .with_sampler(Sampler::ParentBased(Box::new(Sampler::TraceIdRatioBased(
                 1.0,
             ))))
@@ -600,9 +635,12 @@ fn init_inner(
         let exporter = metric_exporter(&sink, secure, env)?;
         let meter = SdkMeterProvider::builder()
             .with_periodic_exporter(exporter)
-            .with_resource(resource)
+            .with_resource(resource())
             .build();
         opentelemetry::global::set_meter_provider(meter.clone());
+        // The SDK's in-process metrics (w17.sysevents.*) are pushed through
+        // this provider too, as they were before the registry.
+        crate::metrics::default_registry().set_mirror(Some(Arc::new(OtelMirror(meter.clone()))));
         state.meter = Some(meter);
     }
     let out = Observability {
@@ -629,13 +667,71 @@ pub fn shutdown(timeout: Duration) {
     {
         warn(&format!("otel shutdown: {e}"));
     }
-    if let Some(m) = state.meter
-        && let Err(e) = m.shutdown_with_timeout(timeout)
-    {
-        warn(&format!("otel metrics shutdown: {e}"));
+    if let Some(m) = state.meter {
+        crate::metrics::default_registry().set_mirror(None);
+        if let Err(e) = m.shutdown_with_timeout(timeout) {
+            warn(&format!("otel metrics shutdown: {e}"));
+        }
     }
     SENTRY_ON.store(false, Ordering::Relaxed);
     OTEL_ON.store(false, Ordering::Relaxed);
+}
+
+/// `metrics::Mirror` onto an OpenTelemetry meter provider: each instrument
+/// recorded under its scope, with the same name, unit and description.
+struct OtelMirror(SdkMeterProvider);
+
+fn otel_attrs(attrs: &crate::metrics::Attrs) -> Vec<KeyValue> {
+    attrs
+        .iter()
+        .map(|(k, v)| KeyValue::new(k.clone(), v.clone()))
+        .collect()
+}
+
+impl OtelMirror {
+    fn meter(&self, d: &crate::metrics::Desc) -> opentelemetry::metrics::Meter {
+        use opentelemetry::metrics::MeterProvider as _;
+        let scope = if d.scope.is_empty() {
+            "w17_business".to_string()
+        } else {
+            d.scope.clone()
+        };
+        self.0
+            .meter_with_scope(opentelemetry::InstrumentationScope::builder(scope).build())
+    }
+}
+
+impl crate::metrics::Mirror for OtelMirror {
+    fn counter(&self, d: &crate::metrics::Desc) -> Option<crate::metrics::CounterFn> {
+        let c = self
+            .meter(d)
+            .u64_counter(d.name.clone())
+            .with_description(d.description.clone())
+            .with_unit(d.unit.clone())
+            .build();
+        Some(Arc::new(move |n, attrs| c.add(n, &otel_attrs(attrs))))
+    }
+
+    fn histogram(&self, d: &crate::metrics::Desc) -> Option<crate::metrics::HistogramFn> {
+        let h = self
+            .meter(d)
+            .f64_histogram(d.name.clone())
+            .with_description(d.description.clone())
+            .with_unit(d.unit.clone())
+            .with_boundaries(d.bounds.clone())
+            .build();
+        Some(Arc::new(move |v, attrs| h.record(v, &otel_attrs(attrs))))
+    }
+
+    fn gauge(&self, d: &crate::metrics::Desc) -> Option<crate::metrics::GaugeFn> {
+        let g = self
+            .meter(d)
+            .i64_gauge(d.name.clone())
+            .with_description(d.description.clone())
+            .with_unit(d.unit.clone())
+            .build();
+        Some(Arc::new(move |v, attrs| g.record(v, &otel_attrs(attrs))))
+    }
 }
 
 struct HeaderExtractor<'a>(&'a HeaderMap);

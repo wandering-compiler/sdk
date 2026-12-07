@@ -26,7 +26,11 @@
 //! call (the egress runtime already retried what is safe to retry, and a
 //! `Put` stream cannot be replayed), and none of the storage-transaction or
 //! paging headers (`w17-tx-id`, `w17-conn-id`, `x-w17-paging-*`) — nor a
-//! page position relayed back.
+//! page position relayed back. Each companion call is an outbound call of
+//! the system events ([`crate::sysevents::start_outbound`]): a `KIND_CLIENT`
+//! event whose peer is the egress client's or the upload connection's name,
+//! a child of the call being served, its `traceparent` sent to the companion,
+//! its code read from the response's trailers.
 
 use std::{
     collections::HashSet,
@@ -49,6 +53,7 @@ use crate::{
     ctx::{Ctx, CtxError},
     metadata::Metadata,
     observability, paging, principal,
+    sysevents::{self, OutboundOptions},
 };
 
 pub(crate) type BoxError = Box<dyn std::error::Error + Send + Sync>;
@@ -190,6 +195,85 @@ impl Outbound {
         })
     }
 
+    /// A companion call: one attempt, recorded as an outbound call of the
+    /// system events under `peer` (the service when `None`).
+    async fn call_companion(
+        self: Arc<Self>,
+        req: http::Request<Body>,
+        peer: Option<Arc<str>>,
+    ) -> Result<http::Response<Body>, BoxError> {
+        let Some(ctx) = req.extensions().get::<Ctx>().cloned() else {
+            return Ok(Status::failed_precondition(NO_CONTEXT).into_http());
+        };
+        if let Some(why) = ctx.err() {
+            return Ok(why.status().into_http());
+        }
+        let (mut parts, body) = req.into_parts();
+        parts.extensions = http::Extensions::new();
+        let path = parts.uri.path().to_string();
+        let (service, method) = path
+            .trim_start_matches('/')
+            .split_once('/')
+            .unwrap_or((path.as_str(), ""));
+        let peer = peer.as_deref().unwrap_or(service).to_string();
+        let (ctx, ob) = sysevents::start_outbound(
+            &ctx,
+            &peer,
+            OutboundOptions {
+                name: format!("{peer} {method}"),
+                attrs: vec![("rpc.method".to_string(), path.clone())],
+                ..OutboundOptions::default()
+            },
+        );
+        // One attempt: the companion retries, the SDK never does.
+        if let Some(ob) = &ob {
+            ob.set_attempts(1);
+        }
+        self.stamp(&ctx, &mut parts.headers);
+        Ok(
+            match self
+                .send(&ctx, http::Request::from_parts(parts, body))
+                .await
+            {
+                Sent::Response(resp) => {
+                    let resp = self.finish(&ctx, resp);
+                    match ob {
+                        None => resp,
+                        // A trailers-only answer carries its status in the
+                        // headers; any other one in the trailers at the end
+                        // of its body.
+                        Some(ob) => match Status::from_header_map(resp.headers()) {
+                            Some(st) => {
+                                end_outbound(&ob, &st);
+                                resp
+                            }
+                            None => resp.map(|b| {
+                                Body::new(OutboundBody {
+                                    inner: b,
+                                    ob: Some(ob),
+                                })
+                            }),
+                        },
+                    }
+                }
+                Sent::Transport(e) => {
+                    let st = Status::unavailable(e);
+                    if let Some(ob) = &ob {
+                        end_outbound(ob, &st);
+                    }
+                    st.into_http()
+                }
+                Sent::Done(why) => {
+                    let st = why.status();
+                    if let Some(ob) = &ob {
+                        end_outbound(ob, &st);
+                    }
+                    st.into_http()
+                }
+            },
+        )
+    }
+
     async fn call(
         self: Arc<Self>,
         req: http::Request<Body>,
@@ -258,6 +342,73 @@ impl Outbound {
                 _ = tokio::time::sleep(pause) => {}
                 why = ctx.done() => return Ok(why.status().into_http()),
             }
+        }
+    }
+}
+
+/// Ends an outbound call with `st`, its upstream HTTP status (an egress
+/// error's `UPSTREAM_HTTP_<n>`) recorded when it carries one.
+fn end_outbound(ob: &sysevents::Outbound, st: &Status) {
+    if st.code() == tonic::Code::Ok {
+        ob.end(None);
+        return;
+    }
+    if let Some(n) = crate::egress::upstream_status(st) {
+        ob.set_http_status(u32::from(n));
+    }
+    ob.end(Some(st));
+}
+
+/// A companion response body that ends its outbound call with the status
+/// its trailers carry — or `CANCELLED` when the reader drops it first.
+struct OutboundBody {
+    inner: Body,
+    ob: Option<Arc<sysevents::Outbound>>,
+}
+
+impl HttpBody for OutboundBody {
+    type Data = Bytes;
+    type Error = Status;
+
+    fn poll_frame(
+        self: Pin<&mut Self>,
+        cx: &mut TaskContext<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, Status>>> {
+        let this = self.get_mut();
+        let frame = Pin::new(&mut this.inner).poll_frame(cx);
+        match &frame {
+            Poll::Ready(Some(Ok(f))) => {
+                if let Some(t) = f.trailers_ref()
+                    && let Some(ob) = this.ob.take()
+                {
+                    let st = Status::from_header_map(t).unwrap_or_else(|| Status::ok(""));
+                    end_outbound(&ob, &st);
+                }
+            }
+            Poll::Ready(Some(Err(st))) => {
+                if let Some(ob) = this.ob.take() {
+                    end_outbound(&ob, st);
+                }
+            }
+            Poll::Ready(None) => {
+                if let Some(ob) = this.ob.take() {
+                    ob.end(None);
+                }
+            }
+            Poll::Pending => {}
+        }
+        frame
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.inner.is_end_stream()
+    }
+}
+
+impl Drop for OutboundBody {
+    fn drop(&mut self) {
+        if let Some(ob) = self.ob.take() {
+            ob.end_code(tonic::Code::Cancelled, "context canceled");
         }
     }
 }
@@ -347,22 +498,32 @@ impl HttpBody for DoneBody {
     }
 }
 
-macro_rules! channel_service {
-    ($ty:ident) => {
-        impl tower_service::Service<http::Request<Body>> for $ty {
-            type Response = http::Response<Body>;
-            type Error = BoxError;
-            type Future = BoxFuture<Result<http::Response<Body>, BoxError>>;
+impl tower_service::Service<http::Request<Body>> for StorageChannel {
+    type Response = http::Response<Body>;
+    type Error = BoxError;
+    type Future = BoxFuture<Result<http::Response<Body>, BoxError>>;
 
-            fn poll_ready(&mut self, _cx: &mut TaskContext<'_>) -> Poll<Result<(), Self::Error>> {
-                Poll::Ready(Ok(()))
-            }
+    fn poll_ready(&mut self, _cx: &mut TaskContext<'_>) -> Poll<Result<(), Self::Error>> {
+        Poll::Ready(Ok(()))
+    }
 
-            fn call(&mut self, req: http::Request<Body>) -> Self::Future {
-                Box::pin(self.0.clone().call(req))
-            }
-        }
-    };
+    fn call(&mut self, req: http::Request<Body>) -> Self::Future {
+        Box::pin(self.0.clone().call(req))
+    }
+}
+
+impl tower_service::Service<http::Request<Body>> for CompanionChannel {
+    type Response = http::Response<Body>;
+    type Error = BoxError;
+    type Future = BoxFuture<Result<http::Response<Body>, BoxError>>;
+
+    fn poll_ready(&mut self, _cx: &mut TaskContext<'_>) -> Poll<Result<(), Self::Error>> {
+        Poll::Ready(Ok(()))
+    }
+
+    fn call(&mut self, req: http::Request<Body>) -> Self::Future {
+        Box::pin(self.0.clone().call_companion(req, self.1.clone()))
+    }
 }
 
 /// The channel to the storage tier: every storage service the manifest lists
@@ -373,8 +534,14 @@ pub struct StorageChannel(pub(crate) Arc<Outbound>);
 
 /// The channel to the business companion: the egress clients
 /// (`QuotesApiClient::new(clients.egress("quotes")?)`) and the file stores.
+/// Its calls are recorded under its peer name (the egress client's or the
+/// upload connection's).
 #[derive(Clone)]
-pub struct CompanionChannel(pub(crate) Arc<Outbound>);
+pub struct CompanionChannel(pub(crate) Arc<Outbound>, pub(crate) Option<Arc<str>>);
 
-channel_service!(StorageChannel);
-channel_service!(CompanionChannel);
+impl CompanionChannel {
+    /// This channel (the same connection) with its calls recorded under `peer`.
+    pub(crate) fn with_peer(&self, peer: &str) -> Self {
+        CompanionChannel(self.0.clone(), Some(Arc::from(peer)))
+    }
+}
