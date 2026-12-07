@@ -180,20 +180,20 @@ export class FileStore {
   }
 }
 
-/** body re-chunked to CHUNK_SIZE. */
-async function* chunks(body: Body): AsyncGenerator<Uint8Array> {
+/** body re-chunked to CHUNK_SIZE; `what` prefixes a refusal ("files", "stores"). */
+export async function* chunks(body: Body, what = "files"): AsyncGenerator<Uint8Array> {
   if (body instanceof Uint8Array) {
     for (let i = 0; i < body.length; i += CHUNK_SIZE) yield body.subarray(i, i + CHUNK_SIZE);
     return;
   }
   if (typeof body === "string" || body === null || typeof body !== "object" ||
       !(Symbol.asyncIterator in body || Symbol.iterator in body)) {
-    throw new TypeError(`files: a body is a Uint8Array or an (async) iterable of them, not ${typeof body}`);
+    throw new TypeError(`${what}: a body is a Uint8Array or an (async) iterable of them, not ${typeof body}`);
   }
   let buf = new Uint8Array(CHUNK_SIZE);
   let n = 0;
   for await (const part of body as AsyncIterable<Uint8Array>) {
-    if (!(part instanceof Uint8Array)) throw new TypeError(`files: a body yields Uint8Array, not ${typeof part}`);
+    if (!(part instanceof Uint8Array)) throw new TypeError(`${what}: a body yields Uint8Array, not ${typeof part}`);
     let off = 0;
     while (off < part.length) {
       const take = Math.min(CHUNK_SIZE - n, part.length - off);

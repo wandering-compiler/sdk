@@ -981,6 +981,28 @@ message Upload {
     BUSINESS = 1;
   }
   Writer writer = 8;
+
+  // 0.3: where the field's files go, by namespace instead of `connection`
+  // + `bucket_path` (which 0.3 refuses with the rewrite to paste). Either
+  // `alias` — a store alias of this field's domain (`(w17.domain)
+  // .store_aliases`) on an object store — or `store` + `path` — a store of
+  // `(w17.project).stores` and a path on it, an implicit namespace owned by
+  // this field's domain. Handles stay keys under the STORE root
+  // (`<path>/<sub-bucket>/<object>`), as with `bucket_path`.
+  //
+  //   upload: { alias: "avatars" }
+  //   upload: { store: "media", path: "images/product" }
+  //
+  // On an alias, `writer` is read only when it is not the zero value: a
+  // non-zero writer that differs from the alias's is refused, and a field on
+  // a business alias need not restate it. Refused in a plugin's proto
+  // (`store` + `path`) and in a shared module (`store` + `path`): those
+  // name an alias.
+  string alias = 9;
+  string store = 10;
+  // The path on `store`: `/`-separated, a leading or trailing `/` ignored,
+  // no empty, `.` or `..` segment. Only with `store`.
+  string path = 11;
 }
 
 // Type — semantic subtype refining the proto carrier into a SQL column type

@@ -12,8 +12,8 @@
  *    secrets chain; a bus whose DSN is empty is off and its events are
  *    dropped, as Go leaves the dispatcher nil;
  * 5. the storage clients (one connection, dialled lazily) and, when the
- *    manifest has a `companion` section, the companion's: its egress clients
- *    and file stores (a second connection, also lazy);
+ *    manifest has a `companion` section, the companion's: its egress clients,
+ *    file stores and store aliases (a second connection, also lazy);
  * 6. import `<project-root>/<register.path>/<register.module>` (`w17.ts`, run
  *    by Node's type stripping) and call `registerBusiness(cfg, registry,
  *    clients)` (sync or async); every method a plugin hook is bound to must
@@ -39,6 +39,7 @@ import { type Pool, getDefaultPool } from "./descriptors.js";
 import * as distx from "./distx.js";
 import * as events from "./events.js";
 import { FileStore } from "./files.js";
+import { KvAlias, ObjectAlias } from "./stores.js";
 import { HealthService } from "./health.js";
 import * as i18n from "./i18n.js";
 import { type Manifest, applyEnvLegacy, contract03, emitsOf, invalidatesOf, load, manifestPath } from "./manifest.js";
@@ -86,8 +87,9 @@ const msgOf = (e: unknown) => observability.errorText(e, "message");
  *
  * `clients.egress("quotes")` (the client name, or its service's full name) is
  * an egress client and `clients.store("app-exports")` a connection's
- * `FileStore`: both are served by the business companion, over a second
- * connection of their own (see `CompanionConn`).
+ * `FileStore`; `clients.objectAlias("invoices")` and `clients.kvAlias("rates")`
+ * are store aliases (`companion.stores`). All are served by the business
+ * companion, over a second connection of their own (see `CompanionConn`).
  */
 export class Clients {
   #conn: Conn | undefined;
@@ -95,6 +97,8 @@ export class Clients {
   readonly #byService = new Map<string, ServiceClient>();
   readonly #egress = new Map<string, ServiceClient>();
   readonly #stores = new Map<string, FileStore>();
+  readonly #objectAliases = new Map<string, ObjectAlias>();
+  readonly #kvAliases = new Map<string, KvAlias>();
   #tx: TxCoordinator | undefined;
   #outcome: TxOutcome | undefined;
 
@@ -176,13 +180,44 @@ export class Clients {
       this.#egress.set(e.client, new ServiceClient(conn.withPeer(e.client), full, pool));
     }
     const files = comp.files;
-    if (files === null) return;
-    try {
-      pool.service(files.service);
-    } catch {
-      throw new BootError(`companion: files: service ${JSON.stringify(files.service)} is not in the descriptor set`);
+    if (files !== null) {
+      try {
+        pool.service(files.service);
+      } catch {
+        throw new BootError(`companion: files: service ${JSON.stringify(files.service)} is not in the descriptor set`);
+      }
+      for (const c of files.connections) this.#stores.set(c.name, new FileStore(conn.withPeer(c.name), c, files.placements, pool));
     }
-    for (const c of files.connections) this.#stores.set(c.name, new FileStore(conn.withPeer(c.name), c, files.placements, pool));
+    const stores = comp.stores;
+    if (stores === null) return;
+    try {
+      pool.service(stores.service);
+    } catch {
+      throw new BootError(`companion: stores: service ${JSON.stringify(stores.service)} is not in the descriptor set`);
+    }
+    for (const a of stores.aliases) {
+      if (a.kind === "KV") this.#kvAliases.set(a.key, new KvAlias(conn.withPeer(a.key), a, pool));
+      else this.#objectAliases.set(a.key, new ObjectAlias(conn.withPeer(a.key), a, stores.placements, pool));
+    }
+  }
+
+  /** The object store alias `key` (`companion.stores`); a KV alias or an unknown key is refused. */
+  objectAlias(key: string): ObjectAlias {
+    const a = this.#objectAliases.get(key);
+    if (a === undefined) throw new RangeError(this.#noAlias("object", key, this.#objectAliases, this.#kvAliases.has(key) ? "KV" : ""));
+    return a;
+  }
+
+  /** The KV store alias `key` (`companion.stores`); an object alias or an unknown key is refused. */
+  kvAlias(key: string): KvAlias {
+    const a = this.#kvAliases.get(key);
+    if (a === undefined) throw new RangeError(this.#noAlias("KV", key, this.#kvAliases, this.#objectAliases.has(key) ? "object" : ""));
+    return a;
+  }
+
+  #noAlias(kind: string, key: string, have: ReadonlyMap<string, unknown>, other: string): string {
+    const is = other ? `; ${JSON.stringify(key)} is ${other === "KV" ? "a KV" : "an object"} alias` : "";
+    return `clients: no ${kind} alias ${JSON.stringify(key)}${is} (have: ${[...have.keys()].sort().join(", ")})`;
   }
 
   /** The egress client `name` (`"quotes"`) or the one serving the service `name` (`"clients.quotes.QuotesApi"`). */

@@ -17,7 +17,7 @@ first: ``async def CreateNote(self, ctx, req)``. Pass ``ctx`` on to every call.
 
 import warnings as _warnings
 
-from . import distx, egress, events, files, i18n, paging, principal, sysevents
+from . import distx, egress, events, files, i18n, paging, principal, stores, sysevents
 from .client import ServiceClient
 from .config import Config, ConfigError
 from .context import Context, CtxError, Metadata, background
@@ -34,6 +34,7 @@ from .errors import (
 )
 from .files import FileInfo, FileRefusedError, FileStore
 from .i18n import t
+from .stores import KvAlias, ObjectAlias, ObjectInfo, StoreRefusedError
 from .runtime import App, Clients
 from .secrets import Secret
 from .server import Registry, RegistrationError, Served
@@ -50,13 +51,17 @@ __all__ = [
     "FileInfo",
     "FileRefusedError",
     "FileStore",
+    "KvAlias",
     "Metadata",
+    "ObjectAlias",
+    "ObjectInfo",
     "Outcome",
     "Registry",
     "RegistrationError",
     "Secret",
     "Served",
     "ServiceClient",
+    "StoreRefusedError",
     "UserError",
     "background",
     "distx",
@@ -71,6 +76,7 @@ __all__ = [
     "organization_required",
     "paging",
     "principal",
+    "stores",
     "sysevents",
     "t",
     "user_error",

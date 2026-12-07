@@ -2240,8 +2240,29 @@ type Upload struct {
 	// nothing depends on the background work having finished — a burst of
 	// uploads (a mass import) is spread over the gateway's variant workers
 	// (`<PREFIX>_VARIANT_WORKERS`) rather than refused.
-	Pregenerate   *bool         `protobuf:"varint,7,opt,name=pregenerate,proto3,oneof" json:"pregenerate,omitempty"`
-	Writer        Upload_Writer `protobuf:"varint,8,opt,name=writer,proto3,enum=w17.Upload_Writer" json:"writer,omitempty"`
+	Pregenerate *bool         `protobuf:"varint,7,opt,name=pregenerate,proto3,oneof" json:"pregenerate,omitempty"`
+	Writer      Upload_Writer `protobuf:"varint,8,opt,name=writer,proto3,enum=w17.Upload_Writer" json:"writer,omitempty"`
+	// 0.3: where the field's files go, by namespace instead of `connection`
+	// + `bucket_path` (which 0.3 refuses with the rewrite to paste). Either
+	// `alias` — a store alias of this field's domain (`(w17.domain)
+	// .store_aliases`) on an object store — or `store` + `path` — a store of
+	// `(w17.project).stores` and a path on it, an implicit namespace owned by
+	// this field's domain. Handles stay keys under the STORE root
+	// (`<path>/<sub-bucket>/<object>`), as with `bucket_path`.
+	//
+	//   upload: { alias: "avatars" }
+	//   upload: { store: "media", path: "images/product" }
+	//
+	// On an alias, `writer` is read only when it is not the zero value: a
+	// non-zero writer that differs from the alias's is refused, and a field on
+	// a business alias need not restate it. Refused in a plugin's proto
+	// (`store` + `path`) and in a shared module (`store` + `path`): those
+	// name an alias.
+	Alias string `protobuf:"bytes,9,opt,name=alias,proto3" json:"alias,omitempty"`
+	Store string `protobuf:"bytes,10,opt,name=store,proto3" json:"store,omitempty"`
+	// The path on `store`: `/`-separated, a leading or trailing `/` ignored,
+	// no empty, `.` or `..` segment. Only with `store`.
+	Path          string `protobuf:"bytes,11,opt,name=path,proto3" json:"path,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2330,6 +2351,27 @@ func (x *Upload) GetWriter() Upload_Writer {
 		return x.Writer
 	}
 	return Upload_WRITER_GATEWAY
+}
+
+func (x *Upload) GetAlias() string {
+	if x != nil {
+		return x.Alias
+	}
+	return ""
+}
+
+func (x *Upload) GetStore() string {
+	if x != nil {
+		return x.Store
+	}
+	return ""
+}
+
+func (x *Upload) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
 }
 
 // EnumValueDisplay is the body of `(w17.value_display)`. Pure
@@ -2694,7 +2736,7 @@ const file_w17_field_proto_rawDesc = "" +
 	"\x06_scale\"V\n" +
 	"\x11ValidationMessage\x12'\n" +
 	"\x04type\x18\x01 \x01(\x0e2\x13.w17.ValidationTypeR\x04type\x12\x18\n" +
-	"\amessage\x18\x02 \x01(\tR\amessage\"\xa4\x03\n" +
+	"\amessage\x18\x02 \x01(\tR\amessage\"\xe4\x03\n" +
 	"\x06Upload\x12\x1e\n" +
 	"\n" +
 	"connection\x18\x01 \x01(\tR\n" +
@@ -2706,7 +2748,11 @@ const file_w17_field_proto_rawDesc = "" +
 	"\x0emax_size_bytes\x18\x05 \x01(\x04R\fmaxSizeBytes\x12-\n" +
 	"\bvariants\x18\x06 \x03(\v2\x11.w17.ImageVariantR\bvariants\x12%\n" +
 	"\vpregenerate\x18\a \x01(\bH\x00R\vpregenerate\x88\x01\x01\x12*\n" +
-	"\x06writer\x18\b \x01(\x0e2\x12.w17.Upload.WriterR\x06writer\"P\n" +
+	"\x06writer\x18\b \x01(\x0e2\x12.w17.Upload.WriterR\x06writer\x12\x14\n" +
+	"\x05alias\x18\t \x01(\tR\x05alias\x12\x14\n" +
+	"\x05store\x18\n" +
+	" \x01(\tR\x05store\x12\x12\n" +
+	"\x04path\x18\v \x01(\tR\x04path\"P\n" +
 	"\x06Writer\x12\x12\n" +
 	"\x0eWRITER_GATEWAY\x10\x00\x12\x13\n" +
 	"\x0fWRITER_BUSINESS\x10\x01\x12\v\n" +

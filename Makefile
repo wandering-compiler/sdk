@@ -35,6 +35,7 @@ pb: protoc-image
 	$(PROTOC_GRPC) w17registry/registry.proto
 	$(PROTOC_GRPC) common/distx/distributed_tx.proto
 	$(PROTOC_GRPC) common/files/files.proto
+	$(PROTOC_GRPC) common/stores/stores.proto
 	$(PROTOC) domains/console/secrets/secrets.proto
 	$(PROTOC) domains/console/support/support.proto
 	$(PROTOC_GRPC) \
@@ -93,13 +94,14 @@ test-py:
 		python -m pytest -q -p no:cacheprovider tests
 
 # The w17 messages the Python runtime speaks itself (ErrorDetail, Paging,
-# InvalidateEvent, the transaction coordinator, the companion's W17Files, the
+# InvalidateEvent, the transaction coordinator, the companion's W17Files and
+# W17Stores, the
 # system events' SystemEvents), as
 # one descriptor set.
 py-descriptors: protoc-image
 	$(PROTOC_DESC) --proto_path=proto --descriptor_set_out=py/src/w17_business/sdk_descriptors.binpb \
 		w17/error.proto w17/paging.proto w17/client.proto common/distx/distributed_tx.proto \
-		common/files/files.proto w17/sysevents/sysevents.proto
+		common/files/files.proto common/stores/stores.proto w17/sysevents/sysevents.proto
 
 check-py-descriptors: py-descriptors
 	@if [ -n "$$(git status --porcelain -- py/src/w17_business/sdk_descriptors.binpb)" ]; then \
@@ -145,13 +147,14 @@ test-ts-business:
 	$(NODE_RUN) npm test
 
 # The w17 messages the TypeScript runtime speaks itself (ErrorDetail, Paging,
-# InvalidateEvent, the transaction coordinator, the companion's W17Files, the
+# InvalidateEvent, the transaction coordinator, the companion's W17Files and
+# W17Stores, the
 # system events' SystemEvents), as
 # one descriptor set — the same inputs as py-descriptors.
 ts-descriptors: protoc-image
 	$(PROTOC_DESC) --proto_path=proto --descriptor_set_out=ts/business/src/sdk_descriptors.binpb \
 		w17/error.proto w17/paging.proto w17/client.proto common/distx/distributed_tx.proto \
-		common/files/files.proto w17/sysevents/sysevents.proto
+		common/files/files.proto common/stores/stores.proto w17/sysevents/sysevents.proto
 
 check-ts-descriptors: ts-descriptors
 	@if [ -n "$$(git status --porcelain -- ts/business/src/sdk_descriptors.binpb)" ]; then \
@@ -205,10 +208,10 @@ test-rs-business:
 # The w17 vocabulary the Rust runtime speaks and maps an author's crate onto:
 # every package under w17 (the whole vocabulary, not only the messages the
 # runtime reads, because an author's descriptor set may name any of them),
-# the transaction coordinator and the companion's W17Files.
+# the transaction coordinator and the companion's W17Files and W17Stores.
 rs-descriptors: protoc-image
 	$(PROTOC_DESC) --proto_path=proto --descriptor_set_out=rs/w17-business/src/sdk_descriptors.binpb \
-		$$(cd proto && ls w17/*.proto w17/*/*.proto) common/distx/distributed_tx.proto common/files/files.proto
+		$$(cd proto && ls w17/*.proto w17/*/*.proto) common/distx/distributed_tx.proto common/files/files.proto common/stores/stores.proto
 
 check-rs-descriptors: rs-descriptors
 	@if [ -n "$$(git status --porcelain -- rs/w17-business/src/sdk_descriptors.binpb)" ]; then \

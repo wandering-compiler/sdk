@@ -14,6 +14,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/wandering-compiler/sdk/go/lib/kvfs"
 )
 
 // maxDatabase caps a download: a country database is about 8 MB, so a
@@ -151,6 +153,16 @@ type Updater struct {
 	// CacheDir keeps the last good database across restarts, so a gateway
 	// starts with one before any download; empty = no cache.
 	CacheDir string
+	// Objects, when set, keeps the last good database in a store alias
+	// instead of CacheDir (a GeoIP alias, lib/storage/system): the database
+	// at `<ObjectPath>/<ObjectName>.mmdb`, its identity beside it at
+	// `<ObjectPath>/<ObjectName>.id`. ObjectName is the source's key
+	// (dbip, maxmind, file), so gateways of different sources sharing the
+	// alias do not overwrite each other. A cache in a store survives a new
+	// container, which a directory does not.
+	Objects    kvfs.Driver
+	ObjectPath string
+	ObjectName string
 	// Every is how often the source is asked for a newer database. Default
 	// 24h.
 	Every time.Duration
@@ -170,7 +182,7 @@ const (
 // Run loads the cached database, then fetches until ctx ends. It returns
 // when ctx is done.
 func (u *Updater) Run(ctx context.Context) {
-	u.loadCache()
+	u.loadCache(ctx)
 	every, retry := u.Every, u.Retry
 	if every <= 0 {
 		every = 24 * time.Hour
@@ -208,19 +220,52 @@ func (u *Updater) Once(ctx context.Context) error {
 	}
 	u.have = id
 	u.log().Info("geoip: database loaded", "source", u.Source.Name(), "built", u.DB.BuiltAt().Format("2006-01-02"))
-	u.saveCache(b, id)
+	u.saveCache(ctx, b, id)
 	return nil
 }
 
-func (u *Updater) loadCache() {
+// objectKeys are the store keys of the cached database and its identity.
+func (u *Updater) objectKeys() (db, id string) {
+	base := strings.Trim(u.ObjectPath, "/") + "/" + u.ObjectName
+	return base + ".mmdb", base + ".id"
+}
+
+func (u *Updater) readCache(ctx context.Context) (b, id []byte, err error) {
+	if u.Objects != nil {
+		dbKey, idKey := u.objectKeys()
+		if b, err = readObject(ctx, u.Objects, dbKey); err != nil {
+			return nil, nil, err
+		}
+		id, _ = readObject(ctx, u.Objects, idKey)
+		return b, id, nil
+	}
 	if u.CacheDir == "" {
-		return
+		return nil, nil, errors.New("no cache")
 	}
-	b, err := os.ReadFile(filepath.Join(u.CacheDir, cacheDB))
+	if b, err = os.ReadFile(filepath.Join(u.CacheDir, cacheDB)); err != nil {
+		return nil, nil, err
+	}
+	id, _ = os.ReadFile(filepath.Join(u.CacheDir, cacheID))
+	return b, id, nil
+}
+
+func readObject(ctx context.Context, d kvfs.Driver, key string) ([]byte, error) {
+	rc, err := d.Open(ctx, key)
 	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rc.Close() }()
+	return io.ReadAll(io.LimitReader(rc, maxDatabase+1))
+}
+
+func (u *Updater) loadCache(ctx context.Context) {
+	b, id, err := u.readCache(ctx)
+	if err != nil {
+		if u.Objects != nil && !errors.Is(err, kvfs.ErrNotFound) {
+			u.log().Warn("geoip: cached database not readable from its store; fetching", "error", err)
+		}
 		return
 	}
-	id, _ := os.ReadFile(filepath.Join(u.CacheDir, cacheID))
 	if err := u.DB.Load(b); err != nil {
 		u.log().Warn("geoip: cached database unusable; fetching", "error", err)
 		return
@@ -228,7 +273,23 @@ func (u *Updater) loadCache() {
 	u.have = strings.TrimSpace(string(id))
 }
 
-func (u *Updater) saveCache(b []byte, id string) {
+func (u *Updater) saveCache(ctx context.Context, b []byte, id string) {
+	if u.Objects != nil {
+		// The database first, its identity after: a crash between them
+		// leaves an identity that does not match, and the next start
+		// downloads again — never a database labelled as another.
+		dbKey, idKey := u.objectKeys()
+		for _, o := range []struct {
+			key  string
+			data []byte
+		}{{dbKey, b}, {idKey, []byte(id)}} {
+			if err := putObject(ctx, u.Objects, o.key, o.data); err != nil {
+				u.log().Warn("geoip: cache", "error", err)
+				return
+			}
+		}
+		return
+	}
 	if u.CacheDir == "" {
 		return
 	}
@@ -249,6 +310,24 @@ func (u *Updater) saveCache(b []byte, id string) {
 			return
 		}
 	}
+}
+
+// putObject stores data at key in one atomic publish (kvfs's staging file).
+func putObject(ctx context.Context, d kvfs.Driver, key string, data []byte) error {
+	dir := ""
+	if sp, ok := d.(kvfs.StagingDirProvider); ok {
+		var err error
+		if dir, err = sp.StagingDir(); err != nil {
+			return err
+		}
+	}
+	tmp, _, err := kvfs.StageTempFile(bytes.NewReader(data), dir, 0)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(tmp) }()
+	_, err = d.PutFromTempFile(ctx, key, tmp)
+	return err
 }
 
 func (u *Updater) log() *slog.Logger {

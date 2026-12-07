@@ -162,7 +162,7 @@ func TestDBIPFallsBackAMonthAndSkipsWhatItHas(t *testing.T) {
 	}
 	// A restart starts from the cache, before any download.
 	u2 := &Updater{DB: &DB{}, Source: s, CacheDir: dir}
-	u2.loadCache()
+	u2.loadCache(context.Background())
 	if !u2.DB.Ready() || !strings.HasSuffix(u2.have, "2026-10.mmdb.gz") {
 		t.Errorf("cache not loaded: ready=%v have=%q", u2.DB.Ready(), u2.have)
 	}

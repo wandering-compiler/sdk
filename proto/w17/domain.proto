@@ -28,6 +28,7 @@ syntax = "proto3";
 package w17;
 
 import "google/protobuf/descriptor.proto";
+import "w17/project.proto";
 
 option go_package = "github.com/wandering-compiler/sdk/go/pb/w17;w17pb";
 
@@ -71,6 +72,22 @@ message Domain {
   // permission ids, and a product deploy alone changes what its roles mean.
   // Unset = the domain is its own identity (or has none).
   DomainIdentity identity = 3;
+
+  // This domain's store namespaces (0.3): each a key, a store from
+  // `(w17.project).stores`, a path on it and one writer (see StoreAlias).
+  // The domain owns them: only its own fields and business code may name
+  // them, and another domain naming one is refused — a domain reaches
+  // another's data through that domain's gateway. A `WRITER_SYSTEM` alias
+  // here serves this domain's surfaces in place of the project file's.
+  //
+  //   store_aliases: [
+  //     { key: "avatars",  store: "media", path: "avatars" },
+  //     { key: "invoices", store: "media", path: "billing/invoices",
+  //       writer: WRITER_BUSINESS },
+  //     { key: "rates", store: "cache", path: "billing:rates",
+  //       writer: WRITER_BUSINESS, kv: { default_ttl: "15m" } }
+  //   ]
+  repeated StoreAlias store_aliases = 4;
 }
 
 // DomainIdentity names the domain a product authenticates against.
@@ -198,6 +215,16 @@ message PluginActivation {
   // other takes one. A slot the plugin does not declare is refused, and so
   // is a hook it requires that the activation leaves unbound.
   repeated PluginHook hooks = 8;
+
+  // Store alias → this domain's alias (0.3). Every alias declared in
+  // `plugin.yaml.stores` MUST appear as a key here; every value MUST name
+  // an alias of this domain's `store_aliases` whose kind and writer match
+  // the plugin's declaration. Staging substitutes the mapped name before
+  // IR build. A plugin names only its aliases, never a store and a path.
+  //
+  // Written as key/value entries:
+  // `stores: [ { key: "attachments", value: "billing-attachments" } ]`.
+  map<string, string> stores = 9;
 }
 
 // PluginHook binds one of a plugin's hooks (PluginActivation.hooks) to the

@@ -272,6 +272,27 @@ deadline stores nothing. `files::is_not_found(&status)` is Go's
 the upstream's HTTP status in it. Egress hooks are Go
 functions: a client that needs one stays on a Go tier.
 
+### Store aliases
+
+With a `companion.stores` section (`"stores"` in `requires`), the aliases the
+tier may open are served by the companion over `w17.common.stores.W17Stores`:
+
+```rust
+let invoices = clients.object_alias("invoices")?;
+let handle = invoices.put_field(&ctx, "app.billing.Invoice.pdf", bytes).await?; // by the field's placement
+let report = invoices.put(&ctx, "2026/12/report.pdf", bytes).await?;             // by name, under the alias path
+let data = invoices.read(&ctx, &handle).await?;                                  // or open / stat / delete
+
+let rates = clients.kv_alias("rates")?;
+rates.set(&ctx, "eur", "1.08", Some(Duration::from_secs(60)), false).await?;    // None: the alias default
+let eur: Option<Vec<u8>> = rates.get(&ctx, "eur").await?;
+rates.delete(&ctx, "eur").await?;
+```
+
+A write on an alias this tier only reads, a ttl together with `no_expiry`,
+or an object alias opened as KV (and the reverse) is refused before anything
+is sent. `stores::is_not_found(&status)` is the companion's `NOT_FOUND`.
+
 ## Moving to 0.3
 
 0.3 is the one release where the Rust API breaks before 1.0:
@@ -302,7 +323,7 @@ Deprecated, removed in 0.4: `for_user`, `for_user_dev`, `for_user_with`
 | `principal::{user_id, envelope, scope, label, device_id, data_scope, act_as, forward_to_outgoing}` | the verified caller |
 | `paging::forward` | paging, by hand |
 | `distx::{run, begin, begin_request, TxCoordinator, TxHandle, Error, Isolation, Outcome}`, `BeginRequest::{with_tx_timeout, with_isolation}`, `on_commit` | transactions |
-| `Clients::{storage, distributed_transaction, egress, store}` | the channels |
+| `Clients::{storage, distributed_transaction, egress, store, object_alias, kv_alias}` | the channels |
 | `Registry::{register, self_channel, register_shutdown}` | serving |
 | `user_error`, `UserError`, `organization_required`, `error_detail`, `egress::{error_info, upstream_status}` | errors |
 | `t`, `i18n::{language, register, register_catalog, register_dir, set_default_language, default_language, reset}` | translations |

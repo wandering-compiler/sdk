@@ -112,6 +112,42 @@ jobs:
               for i in $(seq 1 60); do wget -q -O /dev/null http://azurite:10000/devstoreaccount1?comp=list 2>/dev/null; [ $? -ne 4 ] && break; sleep 1; done
               go test -race -count=1 ./lib/kvfs/azblob/... ./lib/kvfs/store/...'
 
+  # Named stores (lib/storage) against real servers: an object store on MinIO
+  # and on Azurite (bucket/container ensure, a prefix in the DSN, handles as
+  # store-root keys), and KV stores on three Redis servers whose eviction
+  # settings are fixed at start (maxmemory 0; 64mb noeviction; 64mb
+  # allkeys-lru) — the boot's eviction check is read, never set, so this
+  # needs servers of its own rather than the go job's shared one.
+  storage-live:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: MinIO, Azurite, Redis
+        run: |
+          docker network create stores
+          docker run -d --name minio --network stores \
+            -e MINIO_ROOT_USER=minioadmin -e MINIO_ROOT_PASSWORD=minioadmin \
+            cgr.dev/chainguard/minio@sha256:2136d593beacf4461187035eca949fe49abd589d5079735025c711ca58fee0c8 server /tmp/data
+          docker run -d --name azurite --network stores \
+            mcr.microsoft.com/azure-storage/azurite@sha256:c26024d62bf4a5b88a40968afd217234c00e1fc9a4790dc6105d1ca7979f6eec \
+            azurite-blob --blobHost 0.0.0.0 --skipApiVersionCheck
+          docker run -d --name redis --network stores redis:8
+          docker run -d --name redis-noevict --network stores redis:8 redis-server --maxmemory 64mb --maxmemory-policy noeviction
+          docker run -d --name redis-lru --network stores redis:8 redis-server --maxmemory 64mb --maxmemory-policy allkeys-lru
+      - name: go test ./lib/storage/...
+        run: |
+          docker run --rm --network stores \
+            -e GOFLAGS=-buildvcs=false -e GODEBUG=http2client=0 -e W17_REQUIRE_LIVE_STORAGE=1 \
+            -e 'W17_STORAGE_LIVE_S3_DSN=s3://minioadmin:minioadmin@{loc}?endpoint=http://minio:9000' \
+            -e 'W17_STORAGE_LIVE_AZBLOB_DSN=azblob://devstoreaccount1/{loc}?key=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==&endpoint=http://azurite:10000/devstoreaccount1' \
+            -e W17_STORAGE_LIVE_REDIS_DSN=redis://redis:6379/0 \
+            -e W17_STORAGE_LIVE_REDIS_NOEVICT_DSN=redis://redis-noevict:6379/0 \
+            -e W17_STORAGE_LIVE_REDIS_LRU_DSN=redis://redis-lru:6379/0 \
+            -v "$PWD/go:/w" -w /w golang:1.27 sh -c '
+              for i in $(seq 1 60); do wget -q -O /dev/null http://minio:9000/minio/health/live && break; sleep 1; done
+              for i in $(seq 1 60); do wget -q -O /dev/null http://azurite:10000/devstoreaccount1?comp=list 2>/dev/null; [ $? -ne 4 ] && break; sleep 1; done
+              go test -race -count=1 ./lib/storage/...'
+
   # The Redis bus, the request stream and lib/redisdsn against a live
   # 3-shard Redis Cluster: what a cluster-mode ElastiCache / MemoryDB is. The
   # cluster announces 127.0.0.1, so the tests share its network namespace.

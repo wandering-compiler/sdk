@@ -134,6 +134,9 @@ sdk/go/
 │   ├── acllock/     ACL enforcement (the permission Lock + allocator).
 │   ├── kvfs/        KV storage runtime (+ memory / local_fs / s3 drivers);
 │   │                kvfsgrpc/ serves the stores as w17.common.files.W17Files.
+│   ├── storage/     named stores and aliases (W17_STORE_<NAME>_DSN): per-tier
+│   │                registries of object / KV handles; system/ is the system
+│   │                features' level, storagegrpc/ serves w17.common.stores.W17Stores.
 │   ├── kvhash/      KV value hashing.
 │   ├── dqlbind/     DQL parameter binding (query params → SQL).
 │   ├── paging/      keyset / cursor pagination helpers.

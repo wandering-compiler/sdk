@@ -60,6 +60,7 @@ use crate::{
     observability, principal,
     secrets::{self, Env},
     server::{Registry, Served, ShutdownHook},
+    stores::{self, KvAlias, ObjectAlias},
     sysevents, tlsconfig, txscope,
 };
 
@@ -125,13 +126,15 @@ fn target(host: &str, port: u16) -> String {
 /// through (`OrderMutationClient::new(clients.storage())`),
 /// [`Clients::distributed_transaction`] the coordinator [`crate::distx`]
 /// drives, [`Clients::egress`] an egress client's channel
-/// (`QuotesApiClient::new(clients.egress("quotes")?)`) and [`Clients::store`]
-/// an upload connection's [`FileStore`].
+/// (`QuotesApiClient::new(clients.egress("quotes")?)`), [`Clients::store`]
+/// an upload connection's [`FileStore`], and [`Clients::object_alias`] /
+/// [`Clients::kv_alias`] a store alias of the manifest's `companion.stores`.
 pub struct Clients {
     storage: StorageChannel,
     tx: Option<TxCoordinator>,
     egress: Vec<(String, String, CompanionChannel)>,
     stores: HashMap<String, FileStore>,
+    aliases: stores::Aliases,
 }
 
 fn channel(addr: &str, env: &Env, what: &str) -> Result<tonic::transport::Channel, BootError> {
@@ -164,6 +167,7 @@ impl Clients {
             .collect();
         // The companion's Put, whether or not the descriptor set carries files.proto.
         streaming.insert(format!("/{}/Put", crate::files::SERVICE));
+        streaming.insert(format!("/{}/Put", stores::SERVICE));
         let (storage, tx) = match &m.storage {
             None => (
                 StorageChannel(Arc::new(Outbound::refusing(format!(
@@ -212,6 +216,7 @@ impl Clients {
             tx,
             egress: Vec::new(),
             stores: HashMap::new(),
+            aliases: stores::Aliases::default(),
         };
         let Some(comp) = &m.companion else {
             return Ok(out);
@@ -261,6 +266,10 @@ impl Clients {
                     FileStore::new(ch.with_peer(&c.name), c.clone(), placements.clone()),
                 );
             }
+        }
+        if let Some(section) = &comp.stores {
+            // Held to W17Stores by the manifest reader; the SDK compiles it.
+            out.aliases = stores::Aliases::new(&ch, section);
         }
         Ok(out)
     }
@@ -318,6 +327,18 @@ impl Clients {
                 have.join(", ")
             ))
         })
+    }
+
+    /// The object alias `key` of the manifest's `companion.stores`; refused
+    /// for an unknown key or a KV alias.
+    pub fn object_alias(&self, key: &str) -> Result<ObjectAlias, BootError> {
+        self.aliases.object(key)
+    }
+
+    /// The KV alias `key` of the manifest's `companion.stores`; refused for
+    /// an unknown key or an object alias.
+    pub fn kv_alias(&self, key: &str) -> Result<KvAlias, BootError> {
+        self.aliases.kv(key)
     }
 }
 
