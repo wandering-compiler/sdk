@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/redis/go-redis/v9"
 )
@@ -54,35 +56,69 @@ func readPolicy(ctx context.Context, c configGetter) (serverPolicy, error) {
 // A server that will not answer CONFIG (a managed Redis hiding it, a server
 // not reachable yet) is logged once with the policy the store needs.
 //
-// On a cluster every master is asked: each holds a share of the keys.
+// On a cluster every master is asked: each holds a share of the keys. Every
+// answer that arrives is judged; a master that does not answer is logged once
+// by address, and the ones that did answer are still checked.
 func checkEviction(ctx context.Context, spec StoreSpec, env string, c redis.UniversalClient, log *slog.Logger) error {
-	var answers []serverPolicy
-	var readErr error
 	if cc, ok := c.(*redis.ClusterClient); ok {
-		ch := make(chan serverPolicy, 64)
-		readErr = cc.ForEachMaster(ctx, func(ctx context.Context, m *redis.Client) error {
-			p, err := readPolicy(ctx, m)
-			if err == nil {
-				ch <- p
-			}
-			return err
-		})
-		close(ch)
-		for p := range ch {
-			answers = append(answers, p)
-		}
-	} else {
-		p, err := readPolicy(ctx, c)
-		readErr = err
-		if err == nil {
-			answers = append(answers, p)
-		}
+		return checkMasters(ctx, spec, env, clusterMasters(cc), log)
 	}
-	if readErr != nil {
-		logOnce(log, "evict-unread:"+spec.Name, func(l *slog.Logger) {
-			l.Warn("storage: the store's Redis did not answer CONFIG GET, so its eviction policy is not checked; make sure it has the one the store needs",
-				"store", spec.Name, "variable", env, "eviction", spec.Eviction.String(), "needs", neededPolicy(spec.Eviction), "error", readErr.Error())
+	p, err := readPolicy(ctx, c)
+	if err != nil {
+		warnUnread(spec, env, err, log)
+		return nil
+	}
+	return judgePolicy(spec, env, p, log)
+}
+
+// eachMaster calls fn for every master of a cluster, concurrently, and
+// returns once every call has (redis.ClusterClient.ForEachMaster).
+type eachMaster func(ctx context.Context, fn func(ctx context.Context, addr string, c configGetter) error) error
+
+func clusterMasters(cc *redis.ClusterClient) eachMaster {
+	return func(ctx context.Context, fn func(context.Context, string, configGetter) error) error {
+		return cc.ForEachMaster(ctx, func(ctx context.Context, m *redis.Client) error {
+			return fn(ctx, m.Options().Addr, m)
 		})
+	}
+}
+
+// readMasters asks every master. The answers and the failures are collected
+// under one mutex — never through a bounded channel, which a cluster with
+// more masters than its buffer would fill while ForEachMaster still waits
+// for every call to return. err is ForEachMaster's own failure (the cluster
+// could not be listed at all).
+func readMasters(ctx context.Context, each eachMaster) (answers []serverPolicy, failed []string, err error) {
+	var mu sync.Mutex
+	err = each(ctx, func(ctx context.Context, addr string, c configGetter) error {
+		p, rerr := readPolicy(ctx, c)
+		mu.Lock()
+		defer mu.Unlock()
+		if rerr != nil {
+			failed = append(failed, addr+": "+rerr.Error())
+			return nil
+		}
+		answers = append(answers, p)
+		return nil
+	})
+	sort.Strings(failed)
+	return answers, failed, err
+}
+
+// checkMasters judges every master's answer. A master that did not answer
+// does not hide one that did: the answers are judged, and the silent masters
+// are logged once.
+func checkMasters(ctx context.Context, spec StoreSpec, env string, each eachMaster, log *slog.Logger) error {
+	answers, failed, err := readMasters(ctx, each)
+	if len(answers) == 0 {
+		switch {
+		case err != nil:
+		case len(failed) > 0:
+			err = errors.New(strings.Join(failed, "; "))
+		default:
+			err = errors.New("the cluster listed no master")
+		}
+		warnUnread(spec, env, err, log)
 		return nil
 	}
 	for _, p := range answers {
@@ -90,7 +126,25 @@ func checkEviction(ctx context.Context, spec StoreSpec, env string, c redis.Univ
 			return err
 		}
 	}
+	if len(failed) > 0 || err != nil {
+		detail := strings.Join(failed, "; ")
+		if err != nil {
+			detail = strings.TrimPrefix(detail+"; "+err.Error(), "; ")
+		}
+		logOnce(log, "evict-partial:"+spec.Name, func(l *slog.Logger) {
+			l.Warn("storage: some masters of the store's Redis cluster did not answer CONFIG GET, so their eviction policy is not checked; the ones that answered were",
+				"store", spec.Name, "variable", env, "eviction", spec.Eviction.String(), "needs", neededPolicy(spec.Eviction),
+				"answered", len(answers), "unanswered", len(failed), "error", detail)
+		})
+	}
 	return nil
+}
+
+func warnUnread(spec StoreSpec, env string, err error, log *slog.Logger) {
+	logOnce(log, "evict-unread:"+spec.Name, func(l *slog.Logger) {
+		l.Warn("storage: the store's Redis did not answer CONFIG GET, so its eviction policy is not checked; make sure it has the one the store needs",
+			"store", spec.Name, "variable", env, "eviction", spec.Eviction.String(), "needs", neededPolicy(spec.Eviction), "error", err.Error())
+	})
 }
 
 // judgePolicy applies the rule to one server's answer.

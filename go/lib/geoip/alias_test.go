@@ -3,6 +3,7 @@ package geoip
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -97,5 +98,68 @@ func TestFromEnvAliasNamesTheCacheBySource(t *testing.T) {
 		if u.ObjectName != want {
 			t.Errorf("source %q caches as %q, want %q", src, u.ObjectName, want)
 		}
+	}
+}
+
+// failPut fails every put of one key, as a crash between the cache's two
+// writes would leave it.
+type failPut struct {
+	kvfs.Driver
+	key string
+}
+
+func (f failPut) PutFromTempFile(ctx context.Context, key, tmp string) (string, error) {
+	if key == f.key {
+		return "", errors.New("disk full")
+	}
+	return f.Driver.PutFromTempFile(ctx, key, tmp)
+}
+
+// A save that stops after the database leaves no identity behind, so the
+// old identity never labels the new database.
+func TestAliasCacheNeverLabelsADatabaseAsAnother(t *testing.T) {
+	ctx := context.Background()
+	store := memory.New()
+	old := &Updater{DB: &DB{}, Objects: store, ObjectPath: "geo", ObjectName: "dbip"}
+	old.saveCache(ctx, []byte("old-db"), "old-id")
+	if b, _ := readObject(ctx, store, "geo/dbip.id"); string(b) != "old-id" {
+		t.Fatalf("setup: id = %q", b)
+	}
+	u := &Updater{DB: &DB{}, Objects: failPut{store, "geo/dbip.mmdb"}, ObjectPath: "geo", ObjectName: "dbip"}
+	u.saveCache(ctx, []byte("new-db"), "new-id")
+	if b, err := readObject(ctx, store, "geo/dbip.id"); err == nil {
+		t.Errorf("the old identity %q survived a failed save of the database", b)
+	}
+	u = &Updater{DB: &DB{}, Objects: failPut{store, "geo/dbip.id"}, ObjectPath: "geo", ObjectName: "dbip"}
+	u.saveCache(ctx, []byte("new-db"), "new-id")
+	if b, err := readObject(ctx, store, "geo/dbip.id"); err == nil {
+		t.Errorf("an identity %q is beside a database it was not saved with", b)
+	}
+}
+
+// The first call for a prefix decides its cache; a later call asking for
+// the other one is logged, once.
+func TestSharedLogsACacheChoiceItIgnores(t *testing.T) {
+	var buf strings.Builder
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	defer slog.SetDefault(prev)
+	t.Setenv("GSHARED_GEOIP_SOURCE", "off")
+	if _, err := SharedAlias("GSHARED", fakeAlias{d: memory.New(), path: "geo"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SharedAlias("GSHARED", fakeAlias{d: memory.New(), path: "geo"}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(buf.String(), "first call decides") {
+		t.Fatalf("the same choice was logged:\n%s", buf.String())
+	}
+	for range 2 {
+		if _, err := Shared("GSHARED"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := strings.Count(buf.String(), "first call decides"); n != 1 {
+		t.Errorf("the ignored choice was logged %d times:\n%s", n, buf.String())
 	}
 }

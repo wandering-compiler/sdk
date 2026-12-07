@@ -131,9 +131,9 @@ jobs:
           docker run -d --name azurite --network stores \
             mcr.microsoft.com/azure-storage/azurite@sha256:c26024d62bf4a5b88a40968afd217234c00e1fc9a4790dc6105d1ca7979f6eec \
             azurite-blob --blobHost 0.0.0.0 --skipApiVersionCheck
-          docker run -d --name redis --network stores redis:8
-          docker run -d --name redis-noevict --network stores redis:8 redis-server --maxmemory 64mb --maxmemory-policy noeviction
-          docker run -d --name redis-lru --network stores redis:8 redis-server --maxmemory 64mb --maxmemory-policy allkeys-lru
+          docker run -d --name redis --network stores redis:8@sha256:56a1737794e36c3ebe8a4544a8ab421af3ab1a6488fb2238aec228c404933fed
+          docker run -d --name redis-noevict --network stores redis:8@sha256:56a1737794e36c3ebe8a4544a8ab421af3ab1a6488fb2238aec228c404933fed redis-server --maxmemory 64mb --maxmemory-policy noeviction
+          docker run -d --name redis-lru --network stores redis:8@sha256:56a1737794e36c3ebe8a4544a8ab421af3ab1a6488fb2238aec228c404933fed redis-server --maxmemory 64mb --maxmemory-policy allkeys-lru
       - name: go test ./lib/storage/...
         run: |
           docker run --rm --network stores \
@@ -148,8 +148,9 @@ jobs:
               for i in $(seq 1 60); do wget -q -O /dev/null http://azurite:10000/devstoreaccount1?comp=list 2>/dev/null; [ $? -ne 4 ] && break; sleep 1; done
               go test -race -count=1 ./lib/storage/...'
 
-  # The Redis bus, the request stream and lib/redisdsn against a live
-  # 3-shard Redis Cluster: what a cluster-mode ElastiCache / MemoryDB is. The
+  # The Redis bus, the request stream, lib/redisdsn and lib/storage's
+  # per-master eviction check against a live 3-shard Redis Cluster: what a
+  # cluster-mode ElastiCache / MemoryDB is. The
   # cluster announces 127.0.0.1, so the tests share its network namespace.
   redis-cluster:
     runs-on: ubuntu-latest
@@ -166,7 +167,7 @@ jobs:
             -e GOFLAGS=-buildvcs=false -e W17_REQUIRE_LIVE_REDIS_CLUSTER=1 \
             -e W17_TEST_REDIS_CLUSTER_DSN='redis://127.0.0.1:7000?cluster=true' \
             -v "$PWD/go:/w" -w /w golang:1.27 \
-            go test -race -count=1 -run Cluster ./lib/eventbus/ ./lib/eventlog/ ./lib/redisdsn/
+            go test -race -count=1 -run Cluster ./lib/eventbus/ ./lib/eventlog/ ./lib/redisdsn/ ./lib/storage/
 
   # The event bus and the request stream on Azure Service Bus, against the
   # official emulator (its entities from lib/eventbus/testdata/servicebus-emulator.json;

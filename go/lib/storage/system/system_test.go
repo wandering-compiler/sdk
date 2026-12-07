@@ -172,3 +172,18 @@ func TestOpenResolvesByFeature(t *testing.T) {
 		t.Error("a nil registry resolved")
 	}
 }
+
+// A nil *Store held in a feature's alias interface is not == nil; it answers
+// an error instead of panicking.
+func TestANilStoreIsAnError(t *testing.T) {
+	var s *system.Store
+	if _, _, err := s.Redis(); err == nil {
+		t.Error("Redis on a nil Store answered no error")
+	}
+	if _, _, err := s.Objects(); err == nil {
+		t.Error("Objects on a nil Store answered no error")
+	}
+	if _, err := dpopstore.NewRedisJTIStoreOnAlias(s, "p:gw:bound:"); err == nil {
+		t.Error("a typed-nil alias was accepted by dpopstore")
+	}
+}

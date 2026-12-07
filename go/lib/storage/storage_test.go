@@ -67,7 +67,7 @@ func TestObjectPath(t *testing.T) {
 			t.Errorf("ObjectPath(%q) = %q, %v; want %q", in, got, err, want)
 		}
 	}
-	for _, bad := range []string{"", "/", "a//b", "a/../b", "./a", "a/.", "..", "a/\x00"} {
+	for _, bad := range []string{"", "/", "a//b", "a/../b", "./a", "a/.", "..", "a/\x00", `a\b`, "a/b\nc", "a/\x7f"} {
 		if got, err := ObjectPath(bad); err == nil {
 			t.Errorf("ObjectPath(%q) = %q; want a refusal", bad, got)
 		}
@@ -310,6 +310,10 @@ func TestObject_KeysOutsideTheAliasAreRefused(t *testing.T) {
 	dir := t.TempDir()
 	r := openObject(t, dir, AliasSpec{Key: "avatars", Path: "avatars", Access: AccessWrite})
 	w, _ := r.ObjectWriter("avatars")
+	rd, err := r.ObjectReader("avatars")
+	if err != nil {
+		t.Fatal(err)
+	}
 	ctx := t.Context()
 	if err := os.WriteFile(filepath.Join(dir, "secret.txt"), []byte("s"), 0o600); err != nil {
 		t.Fatal(err)
@@ -318,6 +322,10 @@ func TestObject_KeysOutsideTheAliasAreRefused(t *testing.T) {
 		"secret.txt", "other/x", "avatars", "avatars/", "avatarsx/y", "/avatars/x",
 		"avatars/../secret.txt", "avatars/./x", "avatars//x", "avatars/x/..", "",
 		"avatars/.w17-staging/w17-upload-1", "avatars/ab/.hidden",
+		// A backslash is a separator to some backends (MinIO, an Azure
+		// front end that canonicalises it); control bytes are never part of
+		// a handle.
+		`avatars/a\..\..\secret.txt`, `avatars\x`, "avatars/x\r\nInjected", "avatars/x\x01", "avatars/x\x1f", "avatars/x\x7f",
 	} {
 		if _, err := w.Get(ctx, key); !errors.Is(err, ErrOutsideAlias) {
 			t.Errorf("Get(%q) = %v; want ErrOutsideAlias", key, err)
@@ -337,6 +345,25 @@ func TestObject_KeysOutsideTheAliasAreRefused(t *testing.T) {
 		if _, err := w.Reader().Open(ctx, key); !errors.Is(err, ErrOutsideAlias) {
 			t.Errorf("Reader().Open(%q) = %v; want ErrOutsideAlias", key, err)
 		}
+		// The seekable opens are the download route's read path.
+		if _, err := w.OpenSeekable(ctx, key); !errors.Is(err, ErrOutsideAlias) {
+			t.Errorf("OpenSeekable(%q) = %v; want ErrOutsideAlias", key, err)
+		}
+		if _, err := kvfs.OpenSeekableSized(ctx, w.Driver(), key, 1); !errors.Is(err, ErrOutsideAlias) {
+			t.Errorf("kvfs.OpenSeekableSized(Driver(), %q) = %v; want ErrOutsideAlias", key, err)
+		}
+		for name, rd := range map[string]kvfs.Reader{"writer": w.Reader(), "reader": rd.Reader()} {
+			if _, err := rd.OpenSeekable(ctx, key); !errors.Is(err, ErrOutsideAlias) {
+				t.Errorf("%s Reader().OpenSeekable(%q) = %v; want ErrOutsideAlias", name, key, err)
+			}
+			so, ok := rd.(kvfs.SizedSeekableOpener)
+			if !ok {
+				t.Fatalf("%s Reader() lost the sized seekable open", name)
+			}
+			if _, err := so.OpenSeekableSized(ctx, key, 1); !errors.Is(err, ErrOutsideAlias) {
+				t.Errorf("%s Reader().OpenSeekableSized(%q) = %v; want ErrOutsideAlias", name, key, err)
+			}
+		}
 	}
 	// A placement outside the alias is refused before anything is stored.
 	if _, err := w.PutPlaced(ctx, kvfs.Placement{BucketPath: "/other"}, strings.NewReader("x")); !errors.Is(err, ErrOutsideAlias) {
@@ -345,7 +372,7 @@ func TestObject_KeysOutsideTheAliasAreRefused(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "secret.txt")); err != nil {
 		t.Errorf("a key outside the alias was deleted: %v", err)
 	}
-	for _, rel := range []string{"", "../x", "a//b", "."} {
+	for _, rel := range []string{"", "../x", "a//b", ".", `a\b`, "a\tb"} {
 		if k, err := w.Key(rel); err == nil {
 			t.Errorf("Key(%q) = %q; want a refusal", rel, k)
 		}
@@ -487,8 +514,10 @@ func TestKV_KeysArePrefixedAndTheTTLRuleHolds(t *testing.T) {
 	if ttl := mr.TTL("billing:flags:x"); ttl != 0 {
 		t.Errorf("NoExpiry left a ttl of %s", ttl)
 	}
-	if err := flags.Set(ctx, "y", []byte("1"), -5*time.Second); err == nil {
-		t.Error("a negative ttl other than NoExpiry was accepted")
+	for _, neg := range []time.Duration{-5 * time.Second, -1, NoExpiry + 1} {
+		if err := flags.Set(ctx, "y", []byte("1"), neg); err == nil {
+			t.Errorf("the negative ttl %d other than NoExpiry was accepted", neg)
+		}
 	}
 	if err := flags.Delete(ctx, "x"); err != nil || mr.Exists("billing:flags:x") {
 		t.Errorf("Delete: %v", err)
@@ -626,3 +655,70 @@ func TestOpen_DevOptionalStore(t *testing.T) {
 }
 
 func kvfsOpenDir(dir string) (kvfs.Driver, error) { return localfs.New(dir), nil }
+
+// A value read from a legacy variable is refused under THAT variable's
+// name — the one the operator set — with the new name beside it.
+func TestOpen_RefusalsNameTheVariableThatWasRead(t *testing.T) {
+	spec := StoreSpec{Name: "lg2", Kind: KindObject, Legacy: []string{"APP_GW_UPLOAD_MEDIA_ROOT"}}
+	aliases := []AliasSpec{{Key: "avatars", Store: "lg2", Path: "avatars", Access: AccessWrite}}
+	for _, v := range []string{"./uploads", "redis://cache:6379", "file://host/x"} {
+		_, err := Open(t.Context(), cfgWith(env{"APP_GW_UPLOAD_MEDIA_ROOT": v}, []StoreSpec{spec}, aliases))
+		if err == nil {
+			t.Fatalf("%q accepted", v)
+		}
+		msg := err.Error()
+		if !strings.Contains(msg, "APP_GW_UPLOAD_MEDIA_ROOT (the old name of W17_STORE_LG2_DSN)") {
+			t.Errorf("%q: the refusal does not name the variable that was read: %v", v, err)
+		}
+	}
+	kv := StoreSpec{Name: "lg-kv", Kind: KindKV, Legacy: []string{"APP_DPOP_REDIS_DSN"}}
+	_, err := Open(t.Context(), cfgWith(env{"APP_DPOP_REDIS_DSN": "s3://bucket"}, []StoreSpec{kv},
+		[]AliasSpec{{Key: "r", Store: "lg-kv", Path: "r", Access: AccessWrite}}))
+	if err == nil || !strings.Contains(err.Error(), "APP_DPOP_REDIS_DSN (the old name of W17_STORE_LG_KV_DSN)") {
+		t.Errorf("a KV legacy refusal = %v", err)
+	}
+	// The store's own variable is named as itself.
+	_, err = Open(t.Context(), cfgWith(env{"W17_STORE_LG2_DSN": "./uploads"}, []StoreSpec{spec}, aliases))
+	if err == nil || !strings.Contains(err.Error(), "W17_STORE_LG2_DSN must") || strings.Contains(err.Error(), "old name") {
+		t.Errorf("the own variable's refusal = %v", err)
+	}
+}
+
+// No driver refusal of a store's value repeats a credential it carries,
+// whichever driver refused and however it quoted the value.
+func TestOpen_DriverRefusalsAreRedacted(t *testing.T) {
+	cases := []struct {
+		spec StoreSpec
+		dsn  string
+	}{
+		{objectStore("cr-file"), "file://AKIA:SUPERSECRET@host/x"},
+		{objectStore("cr-s3"), "s3://AKIA:SUPERSECRET@media?path_style=maybe"},
+		{objectStore("cr-az"), "azblob://acct/media?key=SUPERSECRET&sas=SUPERSECRET"},
+		{StoreSpec{Name: "cr-redis", Kind: KindKV}, "redis://user:SUPERSECRET@cache:6379/notadb"},
+		{StoreSpec{Name: "cr-redis2", Kind: KindKV}, "redis://user:SUPERSECRET@cache:6379/0?bogus=1"},
+	}
+	for _, c := range cases {
+		_, err := Open(t.Context(), cfgWith(env{EnvName(c.spec.Name): c.dsn}, []StoreSpec{c.spec},
+			[]AliasSpec{{Key: "a", Store: c.spec.Name, Path: "a", Access: AccessRead}}))
+		if err == nil {
+			t.Errorf("%s: %q accepted", c.spec.Name, c.dsn)
+			continue
+		}
+		if strings.Contains(err.Error(), "SUPERSECRET") {
+			t.Errorf("%s: the refusal repeats the credential: %v", c.spec.Name, err)
+		}
+		if !strings.Contains(err.Error(), EnvName(c.spec.Name)) {
+			t.Errorf("%s: the refusal does not name the variable: %v", c.spec.Name, err)
+		}
+	}
+	// The rule itself, over a driver error that quotes the value whole and
+	// its password alone; the driver's error stays reachable.
+	inner := errors.New(`parse "redis://u:p%40ss@h:1/0": bad; password p%40ss`)
+	err := storeErr("s", "V", "redis://u:p%40ss@h:1/0", inner)
+	if strings.Contains(err.Error(), "p%40ss") || strings.Contains(err.Error(), "p@ss") {
+		t.Errorf("storeErr kept the password: %v", err)
+	}
+	if !errors.Is(err, inner) || !strings.Contains(err.Error(), `store "s" (V)`) {
+		t.Errorf("storeErr = %v; want the store, the variable and the wrapped error", err)
+	}
+}

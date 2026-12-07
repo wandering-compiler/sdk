@@ -17,7 +17,7 @@
  *
  *     const rates = clients.kvAlias("rates");
  *     const v = await rates.get(ctx, "EUR");                    // undefined when absent
- *     await rates.set(ctx, "EUR", value, { ttlMs: 60_000 });    // or { noExpiry: true }, or the alias default
+ *     await rates.set(ctx, "EUR", value, { ttl: 60 });          // seconds; or { noExpiry: true }, or the alias default
  *     await rates.delete(ctx, "EUR");
  *
  * An object handle is the object's key under the store root — byte for byte
@@ -55,7 +55,9 @@ export function isNotFound(err: unknown): boolean {
 /**
  * A store call the SDK refused before anything was sent: an unknown or
  * ambiguous field, a field placed on another alias, a write to an alias this
- * tier only reads, a TTL together with `noExpiry`. A `FAILED_PRECONDITION`
+ * tier only reads, an object name or handle with a backslash or a control
+ * character, a TTL together with `noExpiry`, an unknown `set` option. A
+ * `FAILED_PRECONDITION`
  * status, as {@link FileRefusedError}.
  */
 export class StoreRefusedError extends StatusError {
@@ -77,6 +79,17 @@ export function resolveField(field: string, placements: readonly StorePlacement[
     throw new StoreRefusedError(`stores: ${JSON.stringify(field)} is not a field this tier writes objects for (have: ${known})`);
   }
   throw new StoreRefusedError(`stores: ${JSON.stringify(field)} is ambiguous (${matches.map((p) => p.field).sort().join(", ")})`);
+}
+
+/**
+ * Refuse an object name or handle the companion would refuse: a backslash, a
+ * byte below 0x20 or DEL (0x7F) in any segment. Checked before anything is sent.
+ */
+function checkKey(op: string, alias: string, what: "name" | "handle", value: string): void {
+  // eslint-disable-next-line no-control-regex
+  if (/[\\\x00-\x1f\x7f]/.test(value)) {
+    throw new StoreRefusedError(`stores: ${op} on ${alias}: ${what} ${JSON.stringify(value)} has a backslash or a control character`);
+  }
 }
 
 function methods(pool: Pool): Map<string, MethodInfo> {
@@ -150,6 +163,7 @@ export class ObjectAlias extends AliasBase {
    */
   async put(ctx: Context, name: string, body: Body): Promise<string> {
     this.requireWritable(`put ${JSON.stringify(name)}`);
+    checkKey("put", this.key, "name", name);
     return this.#send(ctx, { case: "name", value: name }, body);
   }
 
@@ -178,6 +192,7 @@ export class ObjectAlias extends AliasBase {
 
   /** The stored object's bytes, as chunks of at most 64 KiB. */
   async *open(ctx: Context, handle: string): AsyncGenerator<Uint8Array> {
+    checkKey("open", this.key, "handle", handle);
     for await (const msg of this.conn.serverStream(ctx, this.#open, this.#req(this.#open.input, handle))) {
       const c = msg.chunk as Uint8Array;
       if (c.length) yield c;
@@ -186,12 +201,14 @@ export class ObjectAlias extends AliasBase {
 
   /** The whole stored object, in memory. */
   async read(ctx: Context, handle: string): Promise<Uint8Array> {
+    checkKey("read", this.key, "handle", handle);
     const parts: Uint8Array[] = [];
     for await (const c of this.open(ctx, handle)) parts.push(c);
     return Buffer.concat(parts);
   }
 
   async stat(ctx: Context, handle: string): Promise<FileInfo> {
+    checkKey("stat", this.key, "handle", handle);
     const { reply } = await this.conn.unary(ctx, this.#stat, this.#req(this.#stat.input, handle));
     const ts = reply.modTime as AnyMessage | undefined;
     const ms = ts === undefined ? 0 : Number(ts.seconds as bigint) * 1000 + Math.floor((ts.nanos as number) / 1e6);
@@ -201,6 +218,7 @@ export class ObjectAlias extends AliasBase {
   /** Remove a stored object; a missing one is not an error. */
   async delete(ctx: Context, handle: string): Promise<void> {
     this.requireWritable("delete");
+    checkKey("delete", this.key, "handle", handle);
     await this.conn.unary(ctx, this.#delete, this.#req(this.#delete.input, handle));
   }
 
@@ -209,12 +227,34 @@ export class ObjectAlias extends AliasBase {
   }
 }
 
-/** How {@link KvAlias.set} expires the key; neither: the alias's default TTL (TTL_REQUIRED when it has none). */
+/**
+ * How {@link KvAlias.set} expires the key; neither: the alias's default TTL
+ * (TTL_REQUIRED when it has none). No other key is accepted.
+ */
 export interface SetOptions {
-  /** The key's expiry in milliseconds: a positive number. */
-  readonly ttlMs?: number;
-  /** The key never expires. Exclusive with `ttlMs`. */
+  /** The key's expiry in SECONDS: a positive finite number, fractions allowed (1.5 = 1500 ms). */
+  readonly ttl?: number;
+  /** The key never expires. Exclusive with `ttl`. */
   readonly noExpiry?: boolean;
+}
+
+const SET_OPTIONS: ReadonlySet<string> = new Set(["ttl", "noExpiry"]);
+
+/**
+ * `ttl` seconds as a protobuf Duration, exactly: an integer is sent as it is,
+ * a fraction is rounded to the nanosecond (carrying into the seconds), so
+ * nanos never exceeds 999_999_999. Undefined when it rounds to zero.
+ */
+function durationOf(ttl: number): { seconds: bigint; nanos: number } | undefined {
+  let seconds = Math.floor(ttl);
+  // ttl - floor(ttl) is exact in binary floating point.
+  let nanos = Math.round((ttl - seconds) * 1e9);
+  if (nanos >= 1e9) {
+    seconds += 1;
+    nanos = 0;
+  }
+  if (seconds === 0 && nanos === 0) return undefined;
+  return { seconds: BigInt(seconds), nanos };
 }
 
 /** One KV alias, as the companion serves it. Keys are the caller's own: the companion stores `<alias path>:<key>`. */
@@ -243,23 +283,29 @@ export class KvAlias extends AliasBase {
   }
 
   /**
-   * Write the key. `ttlMs` sets its expiry, `noExpiry` keeps it forever;
-   * neither leaves it to the alias's default TTL, and the companion answers
-   * TTL_REQUIRED when the alias has none.
+   * Write the key. `ttl` (in seconds) sets its expiry, `noExpiry` keeps it
+   * forever; neither leaves it to the alias's default TTL, and the companion
+   * answers TTL_REQUIRED when the alias has none. Any other option (the old
+   * `ttlMs` among them) is refused before anything is sent.
    */
   async set(ctx: Context, key: string, value: Uint8Array, opts: SetOptions = {}): Promise<void> {
     this.requireWritable("set");
     if (!(value instanceof Uint8Array)) throw new TypeError(`stores: a value is a Uint8Array, not ${typeof value}`);
-    const { ttlMs, noExpiry = false } = opts;
+    if (typeof opts !== "object" || opts === null) throw new TypeError(`stores: set options are an object, not ${String(opts)}`);
+    for (const k of Object.keys(opts)) {
+      if (SET_OPTIONS.has(k)) continue;
+      if (k === "ttlMs") throw new StoreRefusedError(`stores: set on ${this.key}: ttlMs is now ttl, in seconds`);
+      throw new StoreRefusedError(`stores: set on ${this.key}: unknown option ${JSON.stringify(k)} (want ttl or noExpiry)`);
+    }
+    const { ttl: seconds, noExpiry = false } = opts;
     if (typeof noExpiry !== "boolean") throw new TypeError(`stores: noExpiry is a boolean, not ${typeof noExpiry}`);
     let ttl: { seconds: bigint; nanos: number } | undefined;
-    if (ttlMs !== undefined) {
-      if (typeof ttlMs !== "number" || !Number.isFinite(ttlMs) || ttlMs <= 0) {
-        throw new StoreRefusedError(`stores: set on ${this.key}: ttlMs must be a positive number of milliseconds, not ${String(ttlMs)}`);
+    if (seconds !== undefined) {
+      ttl = typeof seconds === "number" && Number.isFinite(seconds) && seconds > 0 ? durationOf(seconds) : undefined;
+      if (ttl === undefined) {
+        throw new StoreRefusedError(`stores: set on ${this.key}: ttl must be a positive number of seconds, not ${String(seconds)}`);
       }
-      if (noExpiry) throw new StoreRefusedError(`stores: set on ${this.key}: a ttlMs and noExpiry exclude each other`);
-      const seconds = Math.floor(ttlMs / 1000);
-      ttl = { seconds: BigInt(seconds), nanos: Math.min(999_999_999, Math.round((ttlMs - seconds * 1000) * 1e6)) };
+      if (noExpiry) throw new StoreRefusedError(`stores: set on ${this.key}: a ttl and noExpiry exclude each other`);
     }
     await this.conn.unary(ctx, this.#set, create(this.#set.input, { alias: this.key, key, value, noExpiry, ...(ttl && { ttl }) }));
   }

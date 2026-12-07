@@ -188,7 +188,9 @@ class ObjectAlias(_Alias):
         iterable of bytes; it is sent in 64 KiB chunks. Nothing is stored
         unless the body is read to its end: a body that raises (its error is
         re-raised as it is), a cancelled ``ctx`` or one past its deadline
-        leaves no object behind."""
+        leaves no object behind. A name with a backslash or a control
+        character is refused before anything is sent."""
+        _check_segment("put", self.key, "name", name)
         self._require_writable(f"put {name}")
         return await self._send(ctx, self._header(alias=self.key, name=name), body)
 
@@ -215,6 +217,7 @@ class ObjectAlias(_Alias):
 
     async def open(self, ctx: Context, handle: str) -> AsyncIterator[bytes]:
         """The stored object's bytes, as chunks of at most 64 KiB."""
+        _check_segment("open", self.key, "handle", handle)
         req = self._open.request(alias=self.key, handle=handle)
         async for msg in self._conn.server_stream(ctx, self._open, req):
             if msg.chunk:
@@ -222,9 +225,12 @@ class ObjectAlias(_Alias):
 
     async def read(self, ctx: Context, handle: str) -> bytes:
         """The whole stored object, in memory."""
+        _check_segment("read", self.key, "handle", handle)
         return b"".join([c async for c in self.open(ctx, handle)])
 
     async def stat(self, ctx: Context, handle: str) -> ObjectInfo:
+        """The stored object's size and modification time."""
+        _check_segment("stat", self.key, "handle", handle)
         reply, _ = await self._conn.unary(ctx, self._stat, self._stat.request(alias=self.key, handle=handle))
         ts = reply.mod_time
         mod = datetime.fromtimestamp(ts.seconds, tz=UTC).replace(microsecond=ts.nanos // 1000)
@@ -232,6 +238,7 @@ class ObjectAlias(_Alias):
 
     async def delete(self, ctx: Context, handle: str) -> None:
         """Remove a stored object; a missing one is not an error."""
+        _check_segment("delete", self.key, "handle", handle)
         self._require_writable("delete")
         await self._conn.unary(ctx, self._delete, self._delete.request(alias=self.key, handle=handle))
 
@@ -250,13 +257,14 @@ class KvAlias(_Alias):
         reply, _ = await self._conn.unary(ctx, self._get, self._get.request(alias=self.key, key=key))
         return bytes(reply.value) if reply.found else None
 
-    async def set(self, ctx: Context, key: str, value: bytes | bytearray | memoryview, ttl: Ttl | None = None,
+    async def set(self, ctx: Context, key: str, value: bytes | bytearray | memoryview, *, ttl: Ttl | None = None,
                   no_expiry: bool = False) -> None:
-        """Write ``value`` under ``key``. ``ttl`` (seconds, or a
-        ``timedelta``; positive) is when it expires; unset, the alias's
-        default applies, and the companion refuses the write (``TTL_REQUIRED``)
-        when the alias has none — unless ``no_expiry`` keeps the key forever.
-        ``ttl`` and ``no_expiry`` together are refused."""
+        """Write ``value`` under ``key``. Both options are keyword-only:
+        ``ttl`` (seconds, or a ``timedelta``; positive) is when it expires,
+        ``no_expiry=True`` keeps the key forever, and the two together are
+        refused. With neither, the alias's default ttl applies, and the
+        companion refuses the write (``TTL_REQUIRED``) when the alias has
+        none."""
         if not isinstance(value, (bytes, bytearray, memoryview)):
             raise TypeError(f"stores: a KV value is bytes, not {type(value).__name__}")
         if ttl is not None and no_expiry:
@@ -272,6 +280,13 @@ class KvAlias(_Alias):
         """Remove ``key``; a missing one is not an error."""
         self._require_writable(f"delete {key}")
         await self._conn.unary(ctx, self._del, self._del.request(alias=self.key, key=key))
+
+
+def _check_segment(op: str, alias: str, what: str, value: str) -> None:
+    """Refuse, before sending, what the companion refuses in an object key:
+    a backslash, a byte below 0x20 or DEL (0x7F)."""
+    if isinstance(value, str) and any(c == "\\" or ord(c) < 0x20 or ord(c) == 0x7F for c in value):
+        raise _ArgumentRefused(f"stores: {op} on {alias}: {what} {value!r} has a backslash or a control character")
 
 
 def _ttl_nanos(ttl: Ttl, key: str, alias: str) -> int:

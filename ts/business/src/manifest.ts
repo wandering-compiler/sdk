@@ -626,9 +626,14 @@ function companionOf(d: Obj): Companion | null {
   return { addressEnv, defaultAddress, egress, files, stores: storesOf(c) };
 }
 
+/** A store name or alias key the platform keeps for itself: it starts with `w17`, in any case. */
+function reservedStoreName(name: string): boolean {
+  return /^w17/i.test(name);
+}
+
 // `companion.stores`: what bizcompanion.StoreSection.check refuses — a store
-// service other than STORES_SERVICE, the required fields, a name listed
-// twice, a kind other than OBJECT or KV, eviction on an object store, an
+// service other than STORES_SERVICE, the required fields, a store name or
+// alias key starting with w17 (the platform's), a name listed twice, a kind other than OBJECT or KV, eviction on an object store, an
 // alias whose kind is not its store's, a TTL on an object alias, a placement
 // on an alias that is not an object alias this tier writes.
 function storesOf(c: Obj): StoreSection | null {
@@ -646,6 +651,9 @@ function storesOf(c: Obj): StoreSection | null {
     exactKeys(x, STORE_KEYS, `${at}.stores[]`);
     const e = { name: cstr(x, "name", w), kind: cstr(x, "kind", w), eviction: cstr(x, "eviction", w), legacyEnv: cstrs(x, "legacy_env", w) };
     if (e.name === "") throw new ManifestError(`manifest: ${at}.stores[]: name is required`);
+    if (reservedStoreName(e.name)) {
+      throw new ManifestError(`manifest: ${at}.stores: ${e.name} is a reserved name: names starting with w17 are the platform's`);
+    }
     return e;
   });
   const kinds = new Map<string, string>();
@@ -677,6 +685,9 @@ function storesOf(c: Obj): StoreSection | null {
     };
     if (a.key === "" || a.store === "" || a.path === "") {
       throw new ManifestError(`manifest: ${at}.aliases[]: key, store and path are required`);
+    }
+    if (reservedStoreName(a.key)) {
+      throw new ManifestError(`manifest: ${at}.aliases: ${a.key} is a reserved key: keys starting with w17 are the platform's`);
     }
     return a;
   });

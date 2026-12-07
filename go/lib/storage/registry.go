@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"os"
 	"sort"
 	"strings"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
+	"github.com/wandering-compiler/sdk/go/lib/dsnredact"
 	"github.com/wandering-compiler/sdk/go/lib/kvfs"
 	kvfsstore "github.com/wandering-compiler/sdk/go/lib/kvfs/store"
 	"github.com/wandering-compiler/sdk/go/lib/redisdsn"
@@ -99,11 +101,18 @@ type Handle interface {
 }
 
 type openedStore struct {
-	spec   StoreSpec
-	env    string
+	spec StoreSpec
+	// env is the store's own variable (W17_STORE_<NAME>_DSN): what an
+	// unset store asks to set.
+	env string
+	// from names the variable the value was read from, for messages: env,
+	// or a legacy one as "<OLD> (the old name of W17_STORE_…)".
+	from   string
 	unset  bool
 	object kvfs.Driver
-	redis  redis.UniversalClient
+	// local is a local object store's directory ("" otherwise).
+	local string
+	redis redis.UniversalClient
 }
 
 // Open checks cfg, reads each store's variable, opens the stores and builds
@@ -150,7 +159,7 @@ func Open(ctx context.Context, cfg Config) (*Registry, error) {
 			}
 			raw := sysaccess.Raw{Alias: a.Key, Store: a.Store, Env: o.env, Object: o.spec.Kind == KindObject, Path: a.Path, Redis: o.redis}
 			if o.object != nil {
-				raw.Objects = &confinedDriver{confinedReader{d: o.object, path: a.Path, alias: a.Key}}
+				raw.Objects = &confinedDriver{confinedReader{d: o.object, path: a.Path, alias: a.Key, root: o.local}}
 			}
 			r.system[a.Feature] = raw
 			continue
@@ -165,7 +174,7 @@ func newHandle(a AliasSpec, o *openedStore) Handle {
 		return &unconfigured{alias: a.Key, store: a.Store, err: notConfigured(o.spec.Name, o.env)}
 	}
 	if o.spec.Kind == KindObject {
-		rd := ObjectReader{alias: a.Key, store: a.Store, path: a.Path, r: confinedReader{d: o.object, path: a.Path, alias: a.Key}}
+		rd := ObjectReader{alias: a.Key, store: a.Store, path: a.Path, r: confinedReader{d: o.object, path: a.Path, alias: a.Key, root: o.local}}
 		if a.Access == AccessWrite {
 			return &ObjectWriter{ObjectReader: rd, d: confinedDriver{rd.r}}
 		}
@@ -278,9 +287,13 @@ func describe(s StoreSpec) string {
 
 func (r *Registry) openStore(ctx context.Context, cfg Config, spec StoreSpec, aliases []AliasSpec, log *slog.Logger) (*openedStore, error) {
 	o := &openedStore{spec: spec, env: EnvName(spec.Name)}
-	dsn, err := resolveDSN(cfg, spec, o.env, log)
+	dsn, from, err := resolveDSN(cfg, spec, o.env, log)
 	if err != nil {
 		return nil, err
+	}
+	o.from = o.env
+	if from != "" && from != o.env {
+		o.from = from + " (the old name of " + o.env + ")"
 	}
 	if dsn == "" {
 		if cfg.Dev && spec.DevOptional {
@@ -289,7 +302,7 @@ func (r *Registry) openStore(ctx context.Context, cfg Config, spec StoreSpec, al
 		}
 		return nil, notConfigured(spec.Name, o.env)
 	}
-	if err := checkScheme(spec, o.env, dsn); err != nil {
+	if err := checkScheme(spec, o.from, dsn); err != nil {
 		return nil, err
 	}
 	switch spec.Kind {
@@ -306,16 +319,17 @@ func (r *Registry) openStore(ctx context.Context, cfg Config, spec StoreSpec, al
 		}
 		d, err := kvfsstore.Open(ctx, dsn, ensure)
 		if err != nil {
-			return nil, fmt.Errorf("store %q (%s): %w", spec.Name, o.env, err)
+			return nil, storeErr(spec.Name, o.from, dsn, err)
 		}
 		o.object = d
+		o.local = localDir(dsn)
 	case KindKV:
 		c, err := redisdsn.Open(dsn, redisdsn.Options{ContextTimeout: true})
 		if err != nil {
-			return nil, fmt.Errorf("store %q (%s): %w", spec.Name, o.env, err)
+			return nil, storeErr(spec.Name, o.from, dsn, err)
 		}
 		r.closers = append(r.closers, c.Close)
-		if err := checkEviction(ctx, spec, o.env, c, log); err != nil {
+		if err := checkEviction(ctx, spec, o.from, c, log); err != nil {
 			return nil, err
 		}
 		o.redis = c
@@ -323,10 +337,11 @@ func (r *Registry) openStore(ctx context.Context, cfg Config, spec StoreSpec, al
 	return o, nil
 }
 
-// resolveDSN reads the store's variable, then its legacy names.
-func resolveDSN(cfg Config, spec StoreSpec, env string, log *slog.Logger) (string, error) {
+// resolveDSN reads the store's variable, then its legacy names, and
+// returns the value with the variable it came from ("" when none is set).
+func resolveDSN(cfg Config, spec StoreSpec, env string, log *slog.Logger) (string, string, error) {
 	if v, _ := cfg.LookupEnv(env); strings.TrimSpace(v) != "" {
-		return strings.TrimSpace(v), nil
+		return strings.TrimSpace(v), env, nil
 	}
 	var from, val string
 	for _, old := range spec.Legacy {
@@ -340,7 +355,7 @@ func resolveDSN(cfg Config, spec StoreSpec, env string, log *slog.Logger) (strin
 			continue
 		}
 		if v != val {
-			return "", fmt.Errorf("store %q: %s is unset, and its old variables %s and %s name different places — they are one store now: set %s", spec.Name, env, from, old, env)
+			return "", "", fmt.Errorf("store %q: %s is unset, and its old variables %s and %s name different places — they are one store now: set %s", spec.Name, env, from, old, env)
 		}
 	}
 	if from != "" {
@@ -348,17 +363,77 @@ func resolveDSN(cfg Config, spec StoreSpec, env string, log *slog.Logger) (strin
 			l.Warn("storage: store read from an old variable; it is read only through 0.3", "store", spec.Name, "variable", from, "set", env)
 		})
 	}
-	return val, nil
+	return val, from, nil
 }
+
+// localDir is a local object store's directory, from its value.
+func localDir(dsn string) string {
+	switch {
+	case strings.HasPrefix(dsn, "file://"):
+		if u, err := url.Parse(dsn); err == nil {
+			return u.Path
+		}
+	case strings.HasPrefix(dsn, "/"):
+		return dsn
+	}
+	return ""
+}
+
+// storeErr wraps a driver's refusal of a store's value. The value can carry
+// a credential, and a driver error may repeat it (a parse error quotes its
+// input), so the message is redacted here, for every driver, by one rule:
+// dsnredact's, plus the value's own userinfo password wherever it appears.
+// errors.Is and errors.As still see the driver's error.
+func storeErr(store, from, dsn string, err error) error {
+	msg := strings.ReplaceAll(err.Error(), dsn, dsnredact.String(dsn))
+	for _, pw := range passwords(dsn) {
+		msg = strings.ReplaceAll(msg, pw, dsnredact.Mask)
+	}
+	msg = dsnredact.String(msg)
+	return &redactedError{msg: fmt.Sprintf("store %q (%s): %s", store, from, msg), err: err}
+}
+
+// passwords is the userinfo password of dsn as written and as decoded.
+func passwords(dsn string) []string {
+	_, rest, ok := strings.Cut(dsn, "://")
+	if !ok {
+		return nil
+	}
+	if i := strings.IndexAny(rest, "/?#"); i >= 0 {
+		rest = rest[:i]
+	}
+	at := strings.LastIndex(rest, "@")
+	if at < 0 {
+		return nil
+	}
+	_, pw, ok := strings.Cut(rest[:at], ":")
+	if !ok || pw == "" {
+		return nil
+	}
+	out := []string{pw}
+	if dec, err := url.PathUnescape(pw); err == nil && dec != pw && dec != "" {
+		out = append(out, dec)
+	}
+	return out
+}
+
+// redactedError carries a redacted message over the error it wraps.
+type redactedError struct {
+	msg string
+	err error
+}
+
+func (e *redactedError) Error() string { return e.msg }
+func (e *redactedError) Unwrap() error { return e.err }
 
 func notConfigured(name, env string) error {
 	return fmt.Errorf("store `%s` is %w: set %s", name, ErrNotConfigured, env)
 }
 
 // checkScheme refuses a value whose scheme does not fit the declared kind.
-// It names the store, the variable and the scheme — never the value, which
-// can carry a credential.
-func checkScheme(spec StoreSpec, env, dsn string) error {
+// It names the store, the variable the value was read from (from) and the
+// scheme — never the value, which can carry a credential.
+func checkScheme(spec StoreSpec, from, dsn string) error {
 	scheme, _, hasScheme := strings.Cut(dsn, "://")
 	scheme = strings.ToLower(scheme)
 	switch spec.Kind {
@@ -371,18 +446,18 @@ func checkScheme(spec StoreSpec, env, dsn string) error {
 			return nil
 		}
 		if !hasScheme {
-			return fmt.Errorf("store %q is an OBJECT store: %s must be file:///<dir>, an absolute path, s3:// or azblob://", spec.Name, env)
+			return fmt.Errorf("store %q is an OBJECT store: %s must be file:///<dir>, an absolute path, s3:// or azblob://", spec.Name, from)
 		}
-		return fmt.Errorf("store %q is an OBJECT store, but %s has the scheme %q: want file://, an absolute path, s3:// or azblob://", spec.Name, env, scheme)
+		return fmt.Errorf("store %q is an OBJECT store, but %s has the scheme %q: want file://, an absolute path, s3:// or azblob://", spec.Name, from, scheme)
 	case KindKV:
 		switch scheme {
 		case "redis", "rediss":
 			return nil
 		}
 		if !hasScheme {
-			return fmt.Errorf("store %q is a KV store: %s must be redis:// or rediss://", spec.Name, env)
+			return fmt.Errorf("store %q is a KV store: %s must be redis:// or rediss://", spec.Name, from)
 		}
-		return fmt.Errorf("store %q is a KV store, but %s has the scheme %q: want redis:// or rediss://", spec.Name, env, scheme)
+		return fmt.Errorf("store %q is a KV store, but %s has the scheme %q: want redis:// or rediss://", spec.Name, from, scheme)
 	}
 	return nil
 }

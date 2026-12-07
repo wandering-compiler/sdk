@@ -72,6 +72,12 @@ func TestLoadStores(t *testing.T) {
 		"placement on a reader":  {func(s map[string]any) { s["placements"].([]any)[0].(map[string]any)["alias"] = "avatars" }, nil, "not an object alias this tier writes"},
 		"placement on KV":        {func(s map[string]any) { s["placements"].([]any)[0].(map[string]any)["alias"] = "rates" }, nil, "not an object alias this tier writes"},
 		"placement unknown":      {func(s map[string]any) { s["placements"].([]any)[0].(map[string]any)["alias"] = "nope" }, nil, "not in stores.aliases"},
+		"reserved store name": {func(s map[string]any) {
+			s["stores"] = append(s["stores"].([]any), map[string]any{"name": "w17-dpop", "kind": "KV"})
+		}, nil, "stores.stores: w17-dpop is a reserved name: names starting with w17 are the platform's"},
+		"reserved store name, any case": {func(s map[string]any) { s["stores"].([]any)[1].(map[string]any)["name"] = "W17cache" }, nil, "W17cache is a reserved name"},
+		"reserved alias key": {func(s map[string]any) { s["aliases"].([]any)[2].(map[string]any)["key"] = "W17x" }, nil,
+			"stores.aliases: W17x is a reserved key: keys starting with w17 are the platform's"},
 	} {
 		var comp map[string]any
 		if tc.edit == nil {
@@ -152,5 +158,19 @@ func TestRegisterRefusesAnUnconfiguredStore(t *testing.T) {
 	_, err = Register(context.Background(), grpc.NewServer(), cfg, func(string) (string, bool) { return "", false })
 	if err == nil || !strings.Contains(err.Error(), "W17_STORE_") || !strings.Contains(err.Error(), "not configured") {
 		t.Errorf("an unset store = %v", err)
+	}
+}
+
+// The dev switch of a DevOptional store is read through lookup, the secret
+// chain, like every other variable of the section.
+func TestStoresDevIsReadThroughLookup(t *testing.T) {
+	t.Setenv("W17_ENV", "")
+	s := &StoreSection{}
+	if !s.registry(func(k string) (string, bool) { return map[string]string{"W17_ENV": " dev "}[k], k == "W17_ENV" }).Dev {
+		t.Error("W17_ENV=dev from lookup was not read")
+	}
+	t.Setenv("W17_ENV", "dev")
+	if s.registry(func(string) (string, bool) { return "", false }).Dev {
+		t.Error("W17_ENV was read from the process environment, not from lookup")
 	}
 }

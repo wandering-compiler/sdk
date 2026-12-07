@@ -2,16 +2,20 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/wandering-compiler/sdk/go/lib/kvfs"
 )
 
 // confine checks that key lies under path: `<path>/<rest>` with a non-empty
-// rest, no empty, `.` or `..` segment anywhere, no NUL, and no segment of
+// rest, no empty, `.` or `..` segment anywhere, no NUL, backslash or other
+// control byte (checkSegment), and no segment of
 // rest starting with `.` (a local store's in-flight staging files live
 // under such a name; no handle a writer makes has one). Keys are
 // store-root keys, so every handle stored before aliases existed (a 0.2
@@ -41,24 +45,83 @@ type confinedReader struct {
 	d     kvfs.Driver
 	path  string
 	alias string
+	// root is a local store's directory ("" for a bucket): the key must
+	// also RESOLVE under <root>/<path>, so a symbolic link inside one
+	// alias's directory does not reach another alias of the store. The
+	// driver itself only confines to the store root.
+	root string
+}
+
+// check is confine plus, on a local store, the resolved-path check.
+func (c confinedReader) check(key string) error {
+	if err := confine(c.alias, c.path, key); err != nil {
+		return err
+	}
+	if c.root == "" {
+		return nil
+	}
+	realRoot, err := filepath.EvalSymlinks(c.root)
+	if err != nil {
+		// No root yet: nothing under it to follow; the driver reports the
+		// missing path.
+		return nil
+	}
+	aliasDir := filepath.Join(realRoot, filepath.FromSlash(c.path))
+	target, err := resolveExisting(filepath.Join(c.root, filepath.FromSlash(key)))
+	if err != nil || !withinDir(aliasDir, target) {
+		return fmt.Errorf("%w: key %q of alias %s resolves outside the alias's directory (through a symbolic link)", ErrOutsideAlias, key, c.alias)
+	}
+	return nil
+}
+
+// resolveExisting resolves every symbolic link on the existing part of p
+// and re-appends the part that does not exist yet. A dangling link on the
+// way is refused: creating "under" it would create wherever it points.
+func resolveExisting(p string) (string, error) {
+	var tail []string
+	cur := p
+	for {
+		real, err := filepath.EvalSymlinks(cur)
+		if err == nil {
+			return filepath.Join(append([]string{real}, tail...)...), nil
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return "", err
+		}
+		if fi, lerr := os.Lstat(cur); lerr == nil && fi.Mode()&fs.ModeSymlink != 0 {
+			return "", errors.New("a dangling symbolic link")
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return p, nil
+		}
+		tail = append([]string{filepath.Base(cur)}, tail...)
+		cur = parent
+	}
+}
+
+// withinDir reports whether p is dir or lies beneath it.
+func withinDir(dir, p string) bool {
+	rel, err := filepath.Rel(dir, p)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 func (c confinedReader) Open(ctx context.Context, key string) (io.ReadCloser, error) {
-	if err := confine(c.alias, c.path, key); err != nil {
+	if err := c.check(key); err != nil {
 		return nil, err
 	}
 	return c.d.Open(ctx, key)
 }
 
 func (c confinedReader) Stat(ctx context.Context, key string) (kvfs.Info, error) {
-	if err := confine(c.alias, c.path, key); err != nil {
+	if err := c.check(key); err != nil {
 		return kvfs.Info{}, err
 	}
 	return c.d.Stat(ctx, key)
 }
 
 func (c confinedReader) OpenSeekable(ctx context.Context, key string) (io.ReadSeekCloser, error) {
-	if err := confine(c.alias, c.path, key); err != nil {
+	if err := c.check(key); err != nil {
 		return nil, err
 	}
 	return c.d.OpenSeekable(ctx, key)
@@ -66,7 +129,7 @@ func (c confinedReader) OpenSeekable(ctx context.Context, key string) (io.ReadSe
 
 // OpenSeekableSized keeps the driver's HEAD-saving open (kvfs.SizedSeekableOpener).
 func (c confinedReader) OpenSeekableSized(ctx context.Context, key string, size int64) (io.ReadSeekCloser, error) {
-	if err := confine(c.alias, c.path, key); err != nil {
+	if err := c.check(key); err != nil {
 		return nil, err
 	}
 	return kvfs.OpenSeekableSized(ctx, c.d, key, size)
@@ -79,14 +142,14 @@ type confinedDriver struct {
 }
 
 func (c confinedDriver) PutFromTempFile(ctx context.Context, key, tmpPath string) (string, error) {
-	if err := confine(c.alias, c.path, key); err != nil {
+	if err := c.check(key); err != nil {
 		return "", err
 	}
 	return c.d.PutFromTempFile(ctx, key, tmpPath)
 }
 
 func (c confinedDriver) Delete(ctx context.Context, key string) error {
-	if err := confine(c.alias, c.path, key); err != nil {
+	if err := c.check(key); err != nil {
 		return err
 	}
 	return c.d.Delete(ctx, key)
@@ -175,7 +238,7 @@ func (w *ObjectWriter) Driver() kvfs.Driver { return w.d }
 // handle. The body is staged first, so a body that fails to read stores
 // nothing.
 func (w *ObjectWriter) Put(ctx context.Context, key string, body io.Reader) (string, error) {
-	if err := confine(w.alias, w.path, key); err != nil {
+	if err := w.d.check(key); err != nil {
 		return "", err
 	}
 	dir, err := w.d.StagingDir()

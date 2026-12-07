@@ -28,6 +28,10 @@ import (
 	"github.com/wandering-compiler/sdk/go/lib/storage/internal/sysaccess"
 )
 
+// errNilStore answers a nil *Store: held in an interface (a feature's
+// alias parameter) it is not == nil, so the feature's own nil check misses it.
+var errNilStore = errors.New("storage/system: a nil Store (Open failed or was not called)")
+
 // Store is a system feature's alias.
 type Store struct {
 	feature storage.Feature
@@ -60,6 +64,9 @@ func (s *Store) StoreName() string { return s.raw.Store }
 // Redis returns the KV store's client and the alias's key prefix,
 // `<path>:`: the feature appends its own keys to it.
 func (s *Store) Redis() (redis.UniversalClient, string, error) {
+	if s == nil {
+		return nil, "", errNilStore
+	}
 	if s.raw.Object {
 		return nil, "", fmt.Errorf("storage/system: alias %s (%s) is on object store %s, not a KV store", s.raw.Alias, s.feature, s.raw.Store)
 	}
@@ -69,6 +76,9 @@ func (s *Store) Redis() (redis.UniversalClient, string, error) {
 // Objects returns the object store's driver, confined to the alias's path,
 // and the path: the feature's keys are `<path>/<…>`.
 func (s *Store) Objects() (kvfs.Driver, string, error) {
+	if s == nil {
+		return nil, "", errNilStore
+	}
 	if !s.raw.Object {
 		return nil, "", fmt.Errorf("storage/system: alias %s (%s) is on KV store %s, not an object store", s.raw.Alias, s.feature, s.raw.Store)
 	}

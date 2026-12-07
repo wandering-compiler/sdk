@@ -72,4 +72,8 @@ func TestOpen_Refuses(t *testing.T) {
 	if err == nil || strings.Contains(err.Error(), "topsecret") {
 		t.Errorf("an Azure Blob refusal echoed the key: %v", err)
 	}
+	_, err = store.Open(ctx, "file://AKIA:topsecret@host/x", false)
+	if err == nil || strings.Contains(err.Error(), "topsecret") || !strings.Contains(err.Error(), "not a file URL") {
+		t.Errorf("a file URL refusal echoed its userinfo password: %v", err)
+	}
 }

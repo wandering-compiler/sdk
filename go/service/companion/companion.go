@@ -537,6 +537,9 @@ func (s *StoreSection) check() error {
 		if st.Name == "" {
 			return errors.New("stores.stores[]: name is required")
 		}
+		if reservedName(st.Name) {
+			return fmt.Errorf("stores.stores: %s is a reserved name: names starting with w17 are the platform's", st.Name)
+		}
 		if _, dup := kinds[st.Name]; dup {
 			return fmt.Errorf("stores.stores: %s is listed twice", st.Name)
 		}
@@ -563,6 +566,9 @@ func (s *StoreSection) check() error {
 	for _, a := range s.Aliases {
 		if a.Key == "" || a.Store == "" || a.Path == "" {
 			return errors.New("stores.aliases[]: key, store and path are required")
+		}
+		if reservedName(a.Key) {
+			return fmt.Errorf("stores.aliases: %s is a reserved key: keys starting with w17 are the platform's", a.Key)
 		}
 		if _, dup := aliases[a.Key]; dup {
 			return fmt.Errorf("stores.aliases: %s is listed twice", a.Key)
@@ -599,13 +605,31 @@ func (s *StoreSection) check() error {
 	return nil
 }
 
+// reservedName reports a store name or alias key the platform reserves
+// (`w17*`, any case): its system stores and feature aliases. A companion
+// never opens one — the manifest has no way to name a feature, and this
+// keeps a system namespace (the DPoP replay keys) out of a KV handle.
+func reservedName(s string) bool {
+	return len(s) >= 3 && strings.EqualFold(s[:3], "w17")
+}
+
+// isDev is W17_ENV=dev, read through lookup like every other variable of
+// the section (os.LookupEnv when nil).
+func isDev(lookup func(string) (string, bool)) bool {
+	if lookup == nil {
+		lookup = os.LookupEnv
+	}
+	v, _ := lookup("W17_ENV")
+	return strings.TrimSpace(v) == "dev"
+}
+
 // registry is the section as a storage configuration for the business
 // tier.
 func (s *StoreSection) registry(lookup func(string) (string, bool)) storage.Config {
 	cfg := storage.Config{
 		Tier:          "business",
 		ProjectStores: slices.Clone(s.ProjectStores),
-		Dev:           strings.TrimSpace(os.Getenv("W17_ENV")) == "dev",
+		Dev:           isDev(lookup),
 		LookupEnv:     lookup,
 	}
 	for _, st := range s.Stores {

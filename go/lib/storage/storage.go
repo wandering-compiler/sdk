@@ -34,6 +34,7 @@ package storage
 import (
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 )
@@ -122,8 +123,10 @@ func (a Access) String() string {
 }
 
 // NoExpiry is the ttl that says a KV key keeps until it is deleted
-// ([KVWriter.Set]).
-const NoExpiry time.Duration = -1
+// ([KVWriter.Set]). It is the smallest Duration, so no ttl computed by
+// subtraction (a deadline already one nanosecond past) means it by
+// accident: that one is refused as negative.
+const NoExpiry time.Duration = math.MinInt64
 
 var (
 	// ErrNotConfigured: a store the process needs has no variable. Its
@@ -132,8 +135,10 @@ var (
 	// ErrUnknownAlias: an alias this tier's registry does not hold (or not
 	// with the access asked for).
 	ErrUnknownAlias = errors.New("unknown store alias")
-	// ErrOutsideAlias: a key that is not under the handle's alias path, or
-	// that has an empty, `.` or `..` segment.
+	// ErrOutsideAlias: a key that is not under the handle's alias path, that
+	// has an empty, `.` or `..` segment, a backslash or a control byte, or
+	// that a local store resolves (through a symbolic link) outside the
+	// alias's directory.
 	ErrOutsideAlias = errors.New("key outside the alias")
 	// ErrTTLRequired: a KV write without an expiry on an alias without a
 	// default_ttl.
@@ -167,8 +172,9 @@ func envIdent(name string) string {
 }
 
 // ObjectPath normalises an object alias's path: `/`-separated, a leading or
-// trailing `/` ignored, at least one segment, no empty, `.` or `..` segment
-// — "/images/product" and "images/product" are one path.
+// trailing `/` ignored, at least one segment, no empty, `.` or `..` segment,
+// no NUL, backslash or other control byte — "/images/product" and
+// "images/product" are one path.
 func ObjectPath(p string) (string, error) {
 	p = strings.Trim(strings.TrimSpace(p), "/")
 	if p == "" {
@@ -189,8 +195,18 @@ func checkSegment(seg string) error {
 	case ".", "..":
 		return fmt.Errorf("a %q segment", seg)
 	}
-	if strings.ContainsRune(seg, 0) {
-		return errors.New("a NUL byte")
+	for i := 0; i < len(seg); i++ {
+		switch b := seg[i]; {
+		case b == 0:
+			return errors.New("a NUL byte")
+		case b == '\\':
+			// A separator to some backends (MinIO, an Azure front end that
+			// canonicalises it to `/`): `a\..\..\x` would be a dot-segment
+			// walk the `/` split never saw.
+			return errors.New("a backslash")
+		case b < 0x20 || b == 0x7f:
+			return fmt.Errorf("the control byte %#02x", b)
+		}
 	}
 	return nil
 }

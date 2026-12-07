@@ -611,6 +611,11 @@ def _stores(c: dict) -> StoreSection | None:
     return sec
 
 
+def _reserved(name: str) -> bool:
+    """A store name or alias key the platform keeps: prefix ``w17``, any case."""
+    return name[:3].lower() == "w17"
+
+
 def _check_stores(s: StoreSection) -> None:
     """What the Go companion's ``StoreSection.check`` refuses, in its order."""
     def refuse(msg: str) -> ManifestError:
@@ -622,6 +627,8 @@ def _check_stores(s: StoreSection) -> None:
     for st in s.stores:
         if not st.name:
             raise refuse("stores.stores[]: name is required")
+        if _reserved(st.name):
+            raise refuse(f"stores.stores: {st.name} is a reserved name: names starting with w17 are the platform's")
         if st.name in kinds:
             raise refuse(f"stores.stores: {st.name} is listed twice")
         if st.kind not in ("OBJECT", "KV"):
@@ -638,6 +645,8 @@ def _check_stores(s: StoreSection) -> None:
     for a in s.aliases:
         if not a.key or not a.store or not a.path:
             raise refuse("stores.aliases[]: key, store and path are required")
+        if _reserved(a.key):
+            raise refuse(f"stores.aliases: {a.key} is a reserved key: keys starting with w17 are the platform's")
         if a.key in aliases:
             raise refuse(f"stores.aliases: {a.key} is listed twice")
         kind = kinds.get(a.store)

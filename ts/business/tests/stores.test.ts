@@ -111,6 +111,8 @@ describe("manifest companion.stores", () => {
     ["wrong service", (s) => (s.service = "w17.common.files.W17Files"), undefined, /companion\.stores\.service is .*the companion serves w17\.common\.stores\.W17Stores/],
     ["no service", (s) => delete s.service, undefined, /companion\.stores\.service is ""/],
     ["store without name", at("stores", 0, (x) => delete x.name), undefined, /stores\[\]: name is required/],
+    ["reserved store name", at("stores", 0, (x) => (x.name = "w17-dpop")), undefined, /manifest: companion\.stores\.stores: w17-dpop is a reserved name: names starting with w17 are the platform's/],
+    ["reserved store name, folded", at("stores", 1, (x) => (x.name = "W17cache")), undefined, /stores\.stores: W17cache is a reserved name/],
     ["store twice", (s) => s.stores.push({ name: "media", kind: "OBJECT" }), undefined, /stores\.stores: media is listed twice/],
     ["store kind", at("stores", 0, (x) => (x.kind = "BLOB")), undefined, /media has kind "BLOB"; want OBJECT or KV/],
     ["store without kind", at("stores", 0, (x) => delete x.kind), undefined, /media has kind ""; want OBJECT or KV/],
@@ -120,6 +122,8 @@ describe("manifest companion.stores", () => {
     ["alias without key", at("aliases", 0, (x) => delete x.key), undefined, /aliases\[\]: key, store and path are required/],
     ["alias without store", at("aliases", 0, (x) => (x.store = "")), undefined, /aliases\[\]: key, store and path are required/],
     ["alias without path", at("aliases", 1, (x) => delete x.path), undefined, /aliases\[\]: key, store and path are required/],
+    ["reserved alias key", at("aliases", 0, (x) => (x.key = "W17x")), undefined, /manifest: companion\.stores\.aliases: W17x is a reserved key: keys starting with w17 are the platform's/],
+    ["reserved alias key, lower", at("aliases", 3, (x) => (x.key = "w17")), undefined, /stores\.aliases: w17 is a reserved key/],
     ["alias twice", (s) => s.aliases.push({ ...s.aliases[0] }), undefined, /aliases: invoices is listed twice/],
     ["alias on unknown store", at("aliases", 0, (x) => (x.store = "nope")), undefined, /invoices is on store nope, which is not in companion\.stores\.stores/],
     ["alias kind", at("aliases", 0, (x) => (x.kind = "KV")), undefined, /invoices has kind "KV"; its store media is OBJECT/],
@@ -154,6 +158,22 @@ describe("manifest companion.stores", () => {
     if (d.companion.stores?.__replace) d.companion.stores = [];
     expect(() => fromObject(d)).toThrow(ManifestError);
     expect(() => fromObject(d)).toThrow(want);
+  });
+
+  it("refuses a reserved name in Go's order", () => {
+    // Right after "name is required": before the kind of the same store is looked at.
+    const st = manifest(at("stores", 0, (x) => ((x.name = "w17media"), (x.kind = "BLOB"))));
+    expect(() => fromObject(st)).toThrow(/w17media is a reserved name/);
+    // Right after "key, store and path are required": before the store is looked up.
+    const al = manifest(at("aliases", 0, (x) => ((x.key = "w17inv"), (x.store = "nope"))));
+    expect(() => fromObject(al)).toThrow(/w17inv is a reserved key/);
+    // Only a prefix is reserved.
+    const ok = manifest((s) => {
+      s.stores[0].name = "my-w17";
+      for (const a of s.aliases) if (a.store === "media") a.store = "my-w17";
+      s.aliases[1].key = "x-w17";
+    });
+    expect(fromObject(ok).companion!.stores!.aliases[1]!.key).toBe("x-w17");
   });
 
   it("refuses the feature without a companion at all", () => {
@@ -391,7 +411,7 @@ describe("store aliases over the wire", () => {
     expect(await rates.get(ctx, "EUR")).toBeUndefined();
     await rates.set(ctx, "EUR", new Uint8Array([1, 2]));
     expect([...(await rates.get(ctx, "EUR"))!]).toEqual([1, 2]);
-    await rates.set(ctx, "USD", new Uint8Array([3]), { ttlMs: 1500.5 });
+    await rates.set(ctx, "USD", new Uint8Array([3]), { ttl: 1.5 });
     await rates.set(ctx, "CZK", new Uint8Array([4]), { noExpiry: true });
     await rates.delete(ctx, "EUR");
     expect(await rates.get(ctx, "EUR")).toBeUndefined();
@@ -404,7 +424,7 @@ describe("store aliases over the wire", () => {
       ["KvGet", "rates", "EUR"],
       ["KvSet", "rates", "EUR", [1, 2], null, false],
       ["KvGet", "rates", "EUR"],
-      ["KvSet", "rates", "USD", [3], [1n, 500_500_000], false],
+      ["KvSet", "rates", "USD", [3], [1n, 500_000_000], false],
       ["KvSet", "rates", "CZK", [4], null, true],
       ["KvDelete", "rates", "EUR"],
       ["KvGet", "rates", "EUR"],
@@ -418,16 +438,75 @@ describe("store aliases over the wire", () => {
     await expect(fx.set(ctx, "k", new Uint8Array(1))).rejects.toThrow(/set on fx: this tier only reads this alias/);
     await expect(fx.delete(ctx, "k")).rejects.toThrow(stores.StoreRefusedError);
     const rates = clients.kvAlias("rates");
-    await expect(rates.set(ctx, "k", new Uint8Array(1), { ttlMs: 10, noExpiry: true })).rejects.toThrow(/ttlMs and noExpiry exclude each other/);
-    for (const bad of [0, -1, Number.NaN, Infinity, "10" as never]) {
-      await expect(rates.set(ctx, "k", new Uint8Array(1), { ttlMs: bad })).rejects.toThrow(/ttlMs must be a positive number/);
+    await expect(rates.set(ctx, "k", new Uint8Array(1), { ttl: 10, noExpiry: true })).rejects.toThrow(/a ttl and noExpiry exclude each other/);
+    for (const bad of [0, -1, Number.NaN, Infinity, "10" as never, 1e-10, 4e-10]) {
+      const e = await rates.set(ctx, "k", new Uint8Array(1), { ttl: bad }).catch((x: unknown) => x);
+      expect(e).toBeInstanceOf(stores.StoreRefusedError);
+      expect((e as Error).message).toMatch(/set on rates: ttl must be a positive number of seconds/);
     }
+    // ttlMs (the old option) is named; any other key is refused; nothing is sent.
+    const old = await rates.set(ctx, "k", new Uint8Array(1), { ttlMs: 60_000 } as never).catch((x: unknown) => x);
+    expect(old).toBeInstanceOf(stores.StoreRefusedError);
+    expect((old as Error).message).toMatch(/set on rates: ttlMs is now ttl, in seconds/);
+    const unknown = await rates.set(ctx, "k", new Uint8Array(1), { ttl: 5, expire: true } as never).catch((x: unknown) => x);
+    expect(unknown).toBeInstanceOf(stores.StoreRefusedError);
+    expect((unknown as Error).message).toMatch(/set on rates: unknown option "expire" \(want ttl or noExpiry\)/);
     await expect(rates.set(ctx, "k", "v" as never)).rejects.toThrow(TypeError);
     expect(fake.calls).toEqual([]);
     // Reading an alias this tier only reads is a call; the companion's
     // TTL_REQUIRED passes through with its ErrorInfo.
     expect(await fx.get(ctx, "k")).toBeUndefined();
     expect(fake.calls.map(([m]) => m)).toEqual(["KvGet"]);
+  });
+
+  it("a ttl in seconds is sent exactly", async () => {
+    const rates = clients.kvAlias("rates");
+    const ctx = new Context();
+    const cases: [number, [bigint, number]][] = [
+      [1.5, [1n, 500_000_000]],
+      [60, [60n, 0]],
+      [86_400 * 365, [31_536_000n, 0]],
+      [2 ** 53, [2n ** 53n, 0]],
+      [0.001, [0n, 1_000_000]],
+      [0.1, [0n, 100_000_000]],
+      [1e-9, [0n, 1]],
+      [7e-10, [0n, 1]],
+      [0.9999999999, [1n, 0]],
+      [2.9999999999999, [3n, 0]],
+      [1.123456789, [1n, 123_456_789]],
+    ];
+    for (const [ttl] of cases) await rates.set(ctx, "k", new Uint8Array(1), { ttl });
+    const sent = fake.calls.map(([, r]) => [r.ttl.seconds, r.ttl.nanos]);
+    expect(sent).toEqual(cases.map(([, want]) => want));
+    for (const [, nanos] of sent) expect(nanos as number).toBeLessThanOrEqual(999_999_999);
+  });
+
+  it("an object name or handle with a backslash or a control character is refused, sending nothing", async () => {
+    const inv = clients.objectAlias("invoices");
+    const ctx = new Context();
+    fake.objects.set("invoices/ok", new Uint8Array([1]));
+    for (const bad of ["a\\b", "a\r\nb", "\x01", "x\x7f", "a\0b", "\t"]) {
+      const q = JSON.stringify(bad).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const calls: [string, () => Promise<unknown>][] = [
+        ["put", () => inv.put(ctx, bad, new Uint8Array(1))],
+        ["open", () => inv.open(ctx, bad).next()],
+        ["read", () => inv.read(ctx, bad)],
+        ["stat", () => inv.stat(ctx, bad)],
+        ["delete", () => inv.delete(ctx, bad)],
+      ];
+      for (const [op, call] of calls) {
+        const e = await call().catch((x: unknown) => x);
+        expect(e).toBeInstanceOf(stores.StoreRefusedError);
+        const what = op === "put" ? "name" : "handle";
+        expect((e as Error).message).toMatch(new RegExp(`^stores: ${op} on invoices: ${what} ${q} has a backslash or a control character$`));
+        expect(toServiceError(e, "/conformance.v1.Notes/Export", new Context()).code).toBe(Code.FAILED_PRECONDITION);
+      }
+    }
+    await new Promise((r) => setTimeout(r, 50));
+    expect(fake.calls).toEqual([]);
+    expect(fake.putEnds).toEqual([]);
+    // A name with any other character still goes through.
+    expect(await inv.put(ctx, "2026/é ~.pdf", new Uint8Array(1))).toBe("invoices/2026/é ~.pdf");
   });
 
   it("the companion's refusals pass through with their ErrorInfo", async () => {

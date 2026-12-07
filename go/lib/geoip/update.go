@@ -275,10 +275,15 @@ func (u *Updater) loadCache(ctx context.Context) {
 
 func (u *Updater) saveCache(ctx context.Context, b []byte, id string) {
 	if u.Objects != nil {
-		// The database first, its identity after: a crash between them
-		// leaves an identity that does not match, and the next start
+		// The old identity goes first, then the database, then its new
+		// identity: a crash anywhere between leaves a database with no
+		// identity (or the old database with none), and the next start
 		// downloads again — never a database labelled as another.
 		dbKey, idKey := u.objectKeys()
+		if err := u.Objects.Delete(ctx, idKey); err != nil {
+			u.log().Warn("geoip: cache", "error", err)
+			return
+		}
 		for _, o := range []struct {
 			key  string
 			data []byte

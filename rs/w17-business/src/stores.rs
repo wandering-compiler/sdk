@@ -17,7 +17,9 @@
 //! invoices.delete(&ctx, &handle).await?;                                          // writable only
 //!
 //! let rates = clients.kv_alias("rates")?;
-//! rates.set(&ctx, "eur", b"1.08".to_vec(), Some(Duration::from_secs(60)), false).await?;
+//! rates.set(&ctx, "eur", b"1.08".to_vec(), SetOptions::ttl(Duration::from_secs(60))).await?;
+//! rates.set(&ctx, "usd", b"1.17".to_vec(), SetOptions::default()).await?;   // the alias's default_ttl
+//! rates.set(&ctx, "chf", b"0.94".to_vec(), SetOptions::no_expiry()).await?; // kept forever
 //! let eur: Option<Vec<u8>> = rates.get(&ctx, "eur").await?;
 //! rates.delete(&ctx, "eur").await?;
 //! ```
@@ -232,6 +234,21 @@ impl Aliases {
     }
 }
 
+/// Refuses an object name or handle the companion would refuse: one with a
+/// backslash or a control character (a byte below 0x20, or DEL).
+fn plain_key(alias: &StoreAlias, op: &str, what: &str, value: &str) -> Result<(), Error> {
+    if value
+        .chars()
+        .any(|c| c == '\\' || (c as u32) < 0x20 || c as u32 == 0x7f)
+    {
+        return Err(Error::Refused(format!(
+            "stores: {op} on {}: {what} {value:?} has a backslash or a control character",
+            alias.key
+        )));
+    }
+    Ok(())
+}
+
 fn read_only(alias: &StoreAlias, what: &str) -> Result<(), Error> {
     if alias.writable {
         return Ok(());
@@ -298,6 +315,7 @@ impl ObjectAlias {
                 self.alias.key
             )));
         }
+        plain_key(&self.alias, "put", "name", name)?;
         self.send(ctx, Target::Name(name.to_string()), body.into())
             .await
     }
@@ -340,6 +358,16 @@ impl ObjectAlias {
         ctx: &Ctx,
         handle: &str,
     ) -> Result<BoxStream<'static, Result<Bytes, Status>>, Error> {
+        self.open_as(ctx, "open", handle).await
+    }
+
+    async fn open_as(
+        &self,
+        ctx: &Ctx,
+        op: &str,
+        handle: &str,
+    ) -> Result<BoxStream<'static, Result<Bytes, Status>>, Error> {
+        plain_key(&self.alias, op, "handle", handle)?;
         let req = OpenRequest {
             alias: self.alias.key.clone(),
             handle: handle.to_string(),
@@ -363,7 +391,7 @@ impl ObjectAlias {
 
     /// The whole stored object, in memory.
     pub async fn read(&self, ctx: &Ctx, handle: &str) -> Result<Vec<u8>, Error> {
-        let mut s = self.open(ctx, handle).await?;
+        let mut s = self.open_as(ctx, "read", handle).await?;
         let mut out = Vec::new();
         while let Some(c) = s.next().await {
             out.extend_from_slice(&c?);
@@ -373,6 +401,7 @@ impl ObjectAlias {
 
     /// The stored object's size and modification time.
     pub async fn stat(&self, ctx: &Ctx, handle: &str) -> Result<ObjectInfo, Error> {
+        plain_key(&self.alias, "stat", "handle", handle)?;
         let req = StatRequest {
             alias: self.alias.key.clone(),
             handle: handle.to_string(),
@@ -400,12 +429,44 @@ impl ObjectAlias {
     /// Remove a stored object; a missing one is not an error.
     pub async fn delete(&self, ctx: &Ctx, handle: &str) -> Result<(), Error> {
         read_only(&self.alias, "delete")?;
+        plain_key(&self.alias, "delete", "handle", handle)?;
         let req = DeleteRequest {
             alias: self.alias.key.clone(),
             handle: handle.to_string(),
         };
         self.client.clone().delete(ctx.request(req)).await?;
         Ok(())
+    }
+}
+
+/// How [`KvAlias::set`] expires a key. The default is the alias's
+/// `default_ttl` (the companion answers `TTL_REQUIRED` when it has none);
+/// [`SetOptions::ttl`] gives the key its own expiry, which must be
+/// positive; [`SetOptions::no_expiry`] keeps it forever. A ttl together
+/// with `no_expiry` is refused before anything is sent.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SetOptions {
+    /// The key's own expiry, instead of the alias's default.
+    pub ttl: Option<Duration>,
+    /// Keep the key forever.
+    pub no_expiry: bool,
+}
+
+impl SetOptions {
+    /// The key expires after `d` (positive).
+    pub fn ttl(d: Duration) -> Self {
+        SetOptions {
+            ttl: Some(d),
+            no_expiry: false,
+        }
+    }
+
+    /// The key never expires.
+    pub fn no_expiry() -> Self {
+        SetOptions {
+            ttl: None,
+            no_expiry: true,
+        }
     }
 }
 
@@ -427,8 +488,9 @@ impl KvAlias {
         self.alias.writable
     }
 
-    /// The expiry a [`KvAlias::set`] without a ttl gets; `None` when the
-    /// alias has none (such a set needs a ttl or `no_expiry`).
+    /// The expiry a [`KvAlias::set`] with [`SetOptions::default`] gets;
+    /// `None` when the alias has none (such a set needs a ttl or
+    /// `no_expiry`).
     pub fn default_ttl(&self) -> Option<Duration> {
         (self.alias.default_ttl_ms != 0).then(|| Duration::from_millis(self.alias.default_ttl_ms))
     }
@@ -448,18 +510,19 @@ impl KvAlias {
         Ok(r.found.then_some(r.value))
     }
 
-    /// Write `value` at `key`. `ttl` is the key's expiry; without one the
-    /// companion applies the alias's default, and answers `TTL_REQUIRED`
-    /// when it has none — unless `no_expiry` keeps the key forever. A ttl
-    /// together with `no_expiry`, or a zero ttl, is refused.
+    /// Write `value` at `key`, expiring as `opts` says:
+    /// [`SetOptions::default()`] applies the alias's default (the companion
+    /// answers `TTL_REQUIRED` when it has none), [`SetOptions::ttl`] the
+    /// key's own, [`SetOptions::no_expiry`] keeps it forever. A ttl together
+    /// with `no_expiry`, or a zero ttl, is refused before anything is sent.
     pub async fn set(
         &self,
         ctx: &Ctx,
         key: &str,
         value: impl Into<Vec<u8>>,
-        ttl: Option<Duration>,
-        no_expiry: bool,
+        opts: SetOptions,
     ) -> Result<(), Error> {
+        let SetOptions { ttl, no_expiry } = opts;
         read_only(&self.alias, "set")?;
         if ttl.is_some() && no_expiry {
             return Err(Error::Refused(format!(

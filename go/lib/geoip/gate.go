@@ -154,6 +154,10 @@ func fromEnv(prefix string, alias ObjectAlias) (*Gate, *Updater, string, error) 
 var shared struct {
 	mu    sync.Mutex
 	gates map[string]*Gate
+	// onAlias records, per prefix, whether the first call cached on a store
+	// alias; warned, that a later call asking otherwise was logged.
+	onAlias map[string]bool
+	warned  map[string]bool
 }
 
 // Shared is FromEnv once per process and prefix, with its Updater running
@@ -178,6 +182,12 @@ func sharedGate(prefix string, a ObjectAlias) (*Gate, error) {
 	shared.mu.Lock()
 	defer shared.mu.Unlock()
 	if g, ok := shared.gates[prefix]; ok {
+		if shared.onAlias[prefix] != (a != nil) && !shared.warned[prefix] {
+			shared.warned[prefix] = true
+			first, now := cacheKind(shared.onAlias[prefix]), cacheKind(a != nil)
+			slog.Warn("geoip: the gate of this prefix was opened first with another cache; the first call decides, so this call's cache is not used",
+				"prefix", prefix, "cache", first, "asked", now)
+		}
 		return g, nil
 	}
 	g, u, line, err := fromEnv(prefix, a)
@@ -189,8 +199,16 @@ func sharedGate(prefix string, a ObjectAlias) (*Gate, error) {
 		go u.Run(context.Background())
 	}
 	if shared.gates == nil {
-		shared.gates = map[string]*Gate{}
+		shared.gates, shared.onAlias, shared.warned = map[string]*Gate{}, map[string]bool{}, map[string]bool{}
 	}
 	shared.gates[prefix] = g
+	shared.onAlias[prefix] = a != nil
 	return g, nil
+}
+
+func cacheKind(onAlias bool) string {
+	if onAlias {
+		return "the GeoIP store alias"
+	}
+	return "a directory (CACHE_DIR)"
 }

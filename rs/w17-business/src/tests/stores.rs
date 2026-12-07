@@ -31,7 +31,7 @@ use crate::{
             w17_stores_server::{W17Stores, W17StoresServer},
         },
     },
-    stores::{self, Aliases, Body, CHUNK_SIZE, resolve_field},
+    stores::{self, Aliases, Body, CHUNK_SIZE, SetOptions, resolve_field},
 };
 
 // --- the manifest -----------------------------------------------------------
@@ -142,6 +142,22 @@ fn the_stores_section_is_refused_as_go_refuses_it() {
             "name is required",
         ),
         (
+            "store with a reserved name",
+            e(|s| s["stores"][0]["name"] = json!("w17-dpop")),
+            json!(["stores"]),
+            "manifest: companion.stores.stores: w17-dpop is a reserved name: names starting with w17 are the \
+             platform's",
+        ),
+        (
+            "store with a reserved name, any case, before listed twice",
+            e(|s| {
+                s["stores"][0]["name"] = json!("W17");
+                s["stores"][1]["name"] = json!("W17");
+            }),
+            json!(["stores"]),
+            "W17 is a reserved name",
+        ),
+        (
             "store twice",
             e(|s| {
                 s["stores"]
@@ -203,6 +219,22 @@ fn the_stores_section_is_refused_as_go_refuses_it() {
             }),
             json!(["stores"]),
             "key, store and path are required",
+        ),
+        (
+            "alias with a reserved key",
+            e(|s| s["aliases"][0]["key"] = json!("W17x")),
+            json!(["stores"]),
+            "manifest: companion.stores.aliases: W17x is a reserved key: keys starting with w17 are the \
+             platform's",
+        ),
+        (
+            "alias with a reserved key, before its unknown store",
+            e(|s| {
+                s["aliases"][0]["key"] = json!("w17");
+                s["aliases"][0]["store"] = json!("nope");
+            }),
+            json!(["stores"]),
+            "w17 is a reserved key",
         ),
         (
             "alias twice",
@@ -674,6 +706,53 @@ async fn an_object_alias_refuses_before_sending() {
 }
 
 #[tokio::test]
+async fn an_object_alias_refuses_a_backslash_or_a_control_character() {
+    let (a, fake) = aliases().await;
+    let ctx = Ctx::background();
+    let inv = a.object("invoices").unwrap();
+    for bad in ["a\\b", "a\r\nb", "a\x01b", "a\x7fb"] {
+        let want = |op: &str, what: &str| {
+            format!(
+                "stores: {op} on invoices: {what} {bad:?} has a backslash or a control character"
+            )
+        };
+        let put = inv.put(&ctx, bad, b"x".to_vec()).await.unwrap_err();
+        assert!(
+            matches!(&put, stores::Error::Refused(m) if *m == want("put", "name")),
+            "{put}"
+        );
+        let open = inv.open(&ctx, bad).await.err().unwrap();
+        assert!(
+            matches!(&open, stores::Error::Refused(m) if *m == want("open", "handle")),
+            "{open}"
+        );
+        let read = inv.read(&ctx, bad).await.unwrap_err();
+        assert!(
+            matches!(&read, stores::Error::Refused(m) if *m == want("read", "handle")),
+            "{read}"
+        );
+        let stat = inv.stat(&ctx, bad).await.unwrap_err();
+        assert!(
+            matches!(&stat, stores::Error::Refused(m) if *m == want("stat", "handle")),
+            "{stat}"
+        );
+        let delete = inv.delete(&ctx, bad).await.unwrap_err();
+        assert!(
+            matches!(&delete, stores::Error::Refused(m) if *m == want("delete", "handle")),
+            "{delete}"
+        );
+        let st: Status = delete.into();
+        assert_eq!(st.code(), Code::FailedPrecondition);
+    }
+    assert_eq!(fake.calls(), []);
+    // A name with a slash, a dot or a non-ASCII letter is the companion's to judge.
+    inv.put(&ctx, "2026/12/zprava-\u{10d}.pdf", b"x".to_vec())
+        .await
+        .unwrap();
+    assert_eq!(fake.calls().len(), 1);
+}
+
+#[tokio::test]
 async fn a_failed_body_stores_nothing() {
     let (a, fake) = aliases().await;
     let ctx = Ctx::background();
@@ -712,13 +791,31 @@ async fn kv_alias_calls_send_the_alias() {
             &ctx,
             "eur",
             b"1.09".to_vec(),
-            Some(Duration::from_millis(1500)),
-            false,
+            SetOptions::ttl(Duration::from_millis(1500)),
         )
         .await
         .unwrap();
-    rates.set(&ctx, "gbp", "0.85", None, false).await.unwrap();
-    rates.set(&ctx, "chf", "0.94", None, true).await.unwrap();
+    rates
+        .set(&ctx, "gbp", "0.85", SetOptions::default())
+        .await
+        .unwrap();
+    rates
+        .set(&ctx, "chf", "0.94", SetOptions::no_expiry())
+        .await
+        .unwrap();
+    // The fields are public: the same three shapes, spelled out.
+    rates
+        .set(
+            &ctx,
+            "nok",
+            "11.7",
+            SetOptions {
+                ttl: None,
+                no_expiry: true,
+            },
+        )
+        .await
+        .unwrap();
     rates.delete(&ctx, "eur").await.unwrap();
     let get = |key: &str| {
         Call::KvGet(KvGetRequest {
@@ -751,6 +848,7 @@ async fn kv_alias_calls_send_the_alias() {
             ),
             set("gbp", "0.85", None, false),
             set("chf", "0.94", None, true),
+            set("nok", "11.7", None, true),
             Call::KvDelete(KvDeleteRequest {
                 alias: "rates".into(),
                 key: "eur".into()
@@ -768,12 +866,20 @@ async fn a_kv_alias_refuses_before_sending() {
     let ctx = Ctx::background();
     let rates = writable.kv("rates").unwrap();
     let both = rates
-        .set(&ctx, "k", "v", Some(Duration::from_secs(1)), true)
+        .set(
+            &ctx,
+            "k",
+            "v",
+            SetOptions {
+                ttl: Some(Duration::from_secs(1)),
+                no_expiry: true,
+            },
+        )
         .await
         .unwrap_err();
     assert!(both.to_string().contains("exclude each other"), "{both}");
     let zero = rates
-        .set(&ctx, "k", "v", Some(Duration::ZERO), false)
+        .set(&ctx, "k", "v", SetOptions::ttl(Duration::ZERO))
         .await
         .unwrap_err();
     assert!(zero.to_string().contains("must be positive"), "{zero}");
@@ -784,7 +890,7 @@ async fn a_kv_alias_refuses_before_sending() {
     let reader = Aliases::new(&channel, &s).kv("rates").unwrap();
     assert!(!reader.writable());
     for r in [
-        reader.set(&ctx, "k", "v", None, true).await,
+        reader.set(&ctx, "k", "v", SetOptions::no_expiry()).await,
         reader.delete(&ctx, "k").await,
     ] {
         assert!(

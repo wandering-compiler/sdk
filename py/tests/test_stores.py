@@ -116,6 +116,9 @@ _REFUSALS = [
     ("wrong service", _edit(("service",), "w17.common.files.W17Files"), "stores.service is .*the companion serves"),
     ("no service", _edit(("service",), _DEL), "stores.service is ''"),
     ("store without name", _edit(("stores", 0, "name"), ""), "stores.stores\\[\\]: name is required"),
+    ("store reserved", _edit(("stores", 0, "name"), "w17-dpop"),
+     "manifest: companion.stores.stores: w17-dpop is a reserved name: names starting with w17 are the platform's"),
+    ("store reserved upper case", _edit(("stores", 1, "name"), "W17cache"), "W17cache is a reserved name"),
     ("store twice", lambda s: s["stores"].append({"name": "media", "kind": "OBJECT"}), "media is listed twice"),
     ("store kind", _edit(("stores", 0, "kind"), "BLOB"), 'media has kind "BLOB"; want OBJECT or KV'),
     ("store kind lowercase", _edit(("stores", 1, "kind"), "kv"), "want OBJECT or KV"),
@@ -126,6 +129,9 @@ _REFUSALS = [
     ("alias without key", _edit(("aliases", 0, "key"), ""), "key, store and path are required"),
     ("alias without store", _edit(("aliases", 0, "store"), _DEL), "key, store and path are required"),
     ("alias without path", _edit(("aliases", 1, "path"), _DEL), "key, store and path are required"),
+    ("alias reserved", _edit(("aliases", 0, "key"), "W17x"),
+     "manifest: companion.stores.aliases: W17x is a reserved key: keys starting with w17 are the platform's"),
+    ("alias reserved lower case", _edit(("aliases", 2, "key"), "w17rates"), "w17rates is a reserved key"),
     ("alias twice", lambda s: s["aliases"].append(dict(s["aliases"][1])), "avatars is listed twice"),
     ("alias on unknown store", _edit(("aliases", 0, "store"), "nope"), "invoices is on store nope, which is not in"),
     ("alias kind", _edit(("aliases", 0, "kind"), "KV"), 'invoices has kind "KV"; its store media is OBJECT'),
@@ -468,6 +474,10 @@ async def test_kv_client_side_refusals_send_nothing(fake):
         await rates.set(Context(), "k", b"v", ttl="5s")
     with pytest.raises(TypeError):
         await rates.set(Context(), "k", b"v", ttl=True)
+    with pytest.raises(TypeError):
+        await rates.set(Context(), "k", b"v", 5)  # ttl is keyword-only
+    with pytest.raises(TypeError):
+        await rates.set(Context(), "k", b"v", None, True)  # so is no_expiry
     assert len(fake.calls) == n, "refused before any call"
     assert await flags.get(Context(), "k") is None, "a reader alias reads"
 
@@ -526,3 +536,34 @@ async def test_boot_refuses_a_stores_service_missing_from_the_pool():
     d["companion"]["egress"] = d["companion"]["files"] = None
     with pytest.raises(BootError, match="stores: service 'w17.common.stores.W17Stores' is not in the descriptor set"):
         Clients(Pool(descriptor_pool.DescriptorPool()), from_dict(d), {"NOTES_COMPANION_ADDR": "127.0.0.1:1"})
+
+
+_BAD_SEGMENTS = ["a\\b", "a\r\nb", "a\x01b", "a\x7fb"]
+
+
+@pytest.mark.parametrize("bad", _BAD_SEGMENTS, ids=["backslash", "crlf", "x01", "del"])
+async def test_object_names_and_handles_refuse_backslash_and_control(fake, bad):
+    inv = fake.clients.object_alias("invoices")
+    n = len(fake.calls)
+
+    async def drain():
+        return [c async for c in inv.open(Context(), bad)]
+
+    cases = [
+        ("put", "name", lambda: inv.put(Context(), bad, b"x")),
+        ("open", "handle", drain),
+        ("read", "handle", lambda: inv.read(Context(), bad)),
+        ("stat", "handle", lambda: inv.stat(Context(), bad)),
+        ("delete", "handle", lambda: inv.delete(Context(), bad)),
+    ]
+    for op, what, call in cases:
+        msg = f"stores: {op} on invoices: {what} {bad!r} has a backslash or a control character"
+        with pytest.raises(ValueError) as ei:
+            await call()
+        assert str(ei.value) == msg
+        assert isinstance(ei.value, stores.StoreRefusedError)
+        assert _to_status(ei.value, "/x.Y/Z", Context()).status == Status.FAILED_PRECONDITION
+    assert len(fake.calls) == n, "refused before any call"
+    # The neighbours of the refused range still pass: a space, a tilde, non-ASCII.
+    handle = await inv.put(Context(), "a b~\u00e9.pdf", b"x")
+    assert await inv.read(Context(), handle) == b"x"

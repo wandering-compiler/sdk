@@ -460,7 +460,7 @@ func wrongKind(alias, want string) error {
 
 func outside(alias string) error {
 	return fail(codes.InvalidArgument, ReasonOutside,
-		"the handle or name is not one under alias "+alias+" (no empty, . or .. segment)",
+		"the handle or name is not one under alias "+alias+" (no empty, . or .. segment, no backslash or control character)",
 		map[string]string{"alias": alias})
 }
 

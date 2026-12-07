@@ -186,15 +186,17 @@ func TestObjectRefusals(t *testing.T) {
 		hdr    *storespb.PutHeader
 		reason string
 	}{
-		"a reader alias":         {&storespb.PutHeader{Alias: "avatars", Target: &storespb.PutHeader_Name{Name: "x"}}, storagegrpc.ReasonReadOnly},
-		"a reader alias's field": {&storespb.PutHeader{Alias: "avatars", Target: &storespb.PutHeader_Field{Field: "app.billing.Avatar.image"}}, storagegrpc.ReasonReadOnly},
-		"an unknown alias":       {&storespb.PutHeader{Alias: "nope", Target: &storespb.PutHeader_Name{Name: "x"}}, storagegrpc.ReasonUnknownAlias},
-		"a system alias":         {&storespb.PutHeader{Alias: "w17-dpop-replay", Target: &storespb.PutHeader_Name{Name: "x"}}, storagegrpc.ReasonUnknownAlias},
-		"a field of another one": {&storespb.PutHeader{Alias: "invoices", Target: &storespb.PutHeader_Field{Field: "app.billing.Avatar.image"}}, storagegrpc.ReasonUnknownField},
-		"an unknown field":       {&storespb.PutHeader{Alias: "invoices", Target: &storespb.PutHeader_Field{Field: "x.Y.z"}}, storagegrpc.ReasonUnknownField},
-		"a name escaping":        {&storespb.PutHeader{Alias: "invoices", Target: &storespb.PutHeader_Name{Name: "../../avatars/x"}}, storagegrpc.ReasonOutside},
-		"a KV alias":             {&storespb.PutHeader{Alias: "rates", Target: &storespb.PutHeader_Name{Name: "x"}}, storagegrpc.ReasonWrongKind},
-		"no target":              {&storespb.PutHeader{Alias: "invoices"}, storagegrpc.ReasonBadRequest},
+		"a reader alias":          {&storespb.PutHeader{Alias: "avatars", Target: &storespb.PutHeader_Name{Name: "x"}}, storagegrpc.ReasonReadOnly},
+		"a reader alias's field":  {&storespb.PutHeader{Alias: "avatars", Target: &storespb.PutHeader_Field{Field: "app.billing.Avatar.image"}}, storagegrpc.ReasonReadOnly},
+		"an unknown alias":        {&storespb.PutHeader{Alias: "nope", Target: &storespb.PutHeader_Name{Name: "x"}}, storagegrpc.ReasonUnknownAlias},
+		"a system alias":          {&storespb.PutHeader{Alias: "w17-dpop-replay", Target: &storespb.PutHeader_Name{Name: "x"}}, storagegrpc.ReasonUnknownAlias},
+		"a field of another one":  {&storespb.PutHeader{Alias: "invoices", Target: &storespb.PutHeader_Field{Field: "app.billing.Avatar.image"}}, storagegrpc.ReasonUnknownField},
+		"an unknown field":        {&storespb.PutHeader{Alias: "invoices", Target: &storespb.PutHeader_Field{Field: "x.Y.z"}}, storagegrpc.ReasonUnknownField},
+		"a name escaping":         {&storespb.PutHeader{Alias: "invoices", Target: &storespb.PutHeader_Name{Name: "../../avatars/x"}}, storagegrpc.ReasonOutside},
+		"a name with a backslash": {&storespb.PutHeader{Alias: "invoices", Target: &storespb.PutHeader_Name{Name: `a\..\..\x`}}, storagegrpc.ReasonOutside},
+		"a name with a CR LF":     {&storespb.PutHeader{Alias: "invoices", Target: &storespb.PutHeader_Name{Name: "x\r\nInjected"}}, storagegrpc.ReasonOutside},
+		"a KV alias":              {&storespb.PutHeader{Alias: "rates", Target: &storespb.PutHeader_Name{Name: "x"}}, storagegrpc.ReasonWrongKind},
+		"no target":               {&storespb.PutHeader{Alias: "invoices"}, storagegrpc.ReasonBadRequest},
 	}
 	for name, c := range cases {
 		if _, err := f.put(t, c.hdr, []byte("x"), true); reason(err) != c.reason {
@@ -203,6 +205,9 @@ func TestObjectRefusals(t *testing.T) {
 	}
 	if _, err := f.read(t, "invoices", "avatars/x"); reason(err) != storagegrpc.ReasonOutside {
 		t.Errorf("a handle of another alias = %v", err)
+	}
+	if _, err := f.read(t, "invoices", "billing/invoices/a\\b"); reason(err) != storagegrpc.ReasonOutside {
+		t.Errorf("a handle with a backslash = %v", err)
 	}
 	if _, err := f.c.Delete(ctx(t), &storespb.DeleteRequest{Alias: "avatars", Handle: "avatars/x"}); reason(err) != storagegrpc.ReasonReadOnly {
 		t.Errorf("Delete on a reader alias = %v", err)

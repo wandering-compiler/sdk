@@ -828,11 +828,12 @@ fn companion_of(d: &Obj) -> Result<Option<Companion>, ManifestError> {
 }
 
 // `companion.stores`, with the rules of the Go companion's
-// StoreSection.check: the service, the stores (a name once, a kind, an
-// eviction only a KV store may allow, no empty legacy variable), the aliases
-// (key, store and path required, a key once, on a listed store and of its
-// kind, a default TTL on a KV alias only) and the placements (field and
-// alias required, a field once, on an object alias this tier writes).
+// StoreSection.check: the service, the stores (a name not starting with
+// w17, once, a kind, an eviction only a KV store may allow, no empty legacy
+// variable), the aliases (key, store and path required, a key not starting
+// with w17, once, on a listed store and of its kind, a default TTL on a KV
+// alias only) and the placements (field and alias required, a field once,
+// on an object alias this tier writes).
 fn stores_of(s: &Obj) -> Result<StoreSection, ManifestError> {
     exact_keys(s, STORES_KEYS, "companion.stores")?;
     let w = "companion.stores.";
@@ -899,6 +900,12 @@ fn stores_of(s: &Obj) -> Result<StoreSection, ManifestError> {
         if st.name.is_empty() {
             return err("manifest: companion.stores.stores[]: name is required");
         }
+        if reserved(&st.name) {
+            return err(format!(
+                "manifest: companion.stores.stores: {} is a reserved name: names starting with w17 are the platform's",
+                st.name
+            ));
+        }
         if kinds.contains_key(&st.name) {
             return err(format!(
                 "manifest: companion.stores.stores: {} is listed twice",
@@ -942,6 +949,12 @@ fn stores_of(s: &Obj) -> Result<StoreSection, ManifestError> {
     for (mut a, kind) in aliases {
         if a.key.is_empty() || a.store.is_empty() || a.path.is_empty() {
             return err("manifest: companion.stores.aliases[]: key, store and path are required");
+        }
+        if reserved(&a.key) {
+            return err(format!(
+                "manifest: companion.stores.aliases: {} is a reserved key: keys starting with w17 are the platform's",
+                a.key
+            ));
         }
         if out_aliases.iter().any(|b| b.key == a.key) {
             return err(format!(
@@ -1004,6 +1017,12 @@ fn stores_of(s: &Obj) -> Result<StoreSection, ManifestError> {
         aliases: out_aliases,
         placements,
     })
+}
+
+/// True for a store name or alias key the platform keeps for itself: one
+/// starting with `w17`, in any case.
+fn reserved(name: &str) -> bool {
+    name.get(..3).is_some_and(|p| p.eq_ignore_ascii_case("w17"))
 }
 
 /// A list of non-empty strings, or None.

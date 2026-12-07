@@ -284,12 +284,19 @@ let report = invoices.put(&ctx, "2026/12/report.pdf", bytes).await?;            
 let data = invoices.read(&ctx, &handle).await?;                                  // or open / stat / delete
 
 let rates = clients.kv_alias("rates")?;
-rates.set(&ctx, "eur", "1.08", Some(Duration::from_secs(60)), false).await?;    // None: the alias default
+rates.set(&ctx, "eur", "1.08", SetOptions::ttl(Duration::from_secs(60))).await?; // its own expiry
+rates.set(&ctx, "usd", "1.17", SetOptions::default()).await?;                     // the alias's default_ttl
+rates.set(&ctx, "chf", "0.94", SetOptions::no_expiry()).await?;                   // kept forever
 let eur: Option<Vec<u8>> = rates.get(&ctx, "eur").await?;
 rates.delete(&ctx, "eur").await?;
 ```
 
-A write on an alias this tier only reads, a ttl together with `no_expiry`,
+`SetOptions` (`w17_business::stores::SetOptions`) has two fields, `ttl` and
+`no_expiry`; with neither the key gets the alias's `default_ttl`, and the
+companion answers `TTL_REQUIRED` when the alias has none.
+
+A write on an alias this tier only reads, a ttl together with `no_expiry`, a
+zero ttl, an object name or handle with a backslash or a control character,
 or an object alias opened as KV (and the reverse) is refused before anything
 is sent. `stores::is_not_found(&status)` is the companion's `NOT_FOUND`.
 
