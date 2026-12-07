@@ -41,7 +41,7 @@ import (
 // The environment the gate reads.
 const (
 	// EnvPassword turns the gate on; empty leaves the listener open.
-	EnvPassword = "W17_BASIC_AUTH_PASSWORD"
+	EnvPassword = "W17_BASIC_AUTH_PASSWORD" //nolint:gosec // G101: a variable's name, not a credential
 	// EnvUser is the user name; empty means [DefaultUser].
 	EnvUser = "W17_BASIC_AUTH_USER"
 	// EnvOpen lists more open paths, comma-separated. An entry ending in `/`
