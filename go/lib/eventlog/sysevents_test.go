@@ -212,3 +212,69 @@ func TestMatchSubject(t *testing.T) {
 		}
 	}
 }
+
+// sourcedMarketing chooses its calls.
+type sourcedMarketing struct {
+	sysMarketing
+	sources string
+}
+
+func (m *sourcedMarketing) SystemEventSources() string { return m.sources }
+
+// innerEvent is a call an inner node served under chain, signed in as user.
+func innerEvent(origin string, span byte, user string, chain ...string) *subscriber.Event {
+	return &subscriber.Event{
+		Method: "/acme.NotesStorage/InsertNote",
+		Raw: &syseventspb.SystemEvent{
+			Kind: syseventspb.Kind_KIND_UNARY, Origin: origin, Chain: chain,
+			TraceId: bytes.Repeat([]byte{0xab}, 16), SpanId: bytes.Repeat([]byte{span}, 8),
+			Metadata: map[string]string{"x-w17-user": authResponse(user, true)},
+		},
+	}
+}
+
+// A consumer's Sources: the edge calls it names (still of its purpose) and
+// the inner calls a chain names, recorded under the surface the request
+// entered by; a chain that starts at no edge, an anonymous inner call and
+// an origin left out are not read.
+func TestConsumers_SystemEventsSources(t *testing.T) {
+	var cs Consumers
+	m := &sourcedMarketing{sources: "rest+storage"}
+	if err := cs.Marketing("crm", m); err != nil {
+		t.Fatal(err)
+	}
+	regs, err := cs.SystemEvents(SystemEventsOptions{Domain: "notes", Auth: sysAuth})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mk := []syseventspb.Purpose{syseventspb.Purpose_PURPOSE_MARKETING}
+	batch := &subscriber.Batch{Events: []*subscriber.Event{
+		edgeEvent(sysevents.OriginREST, 1, "u-1", mk...),
+		edgeEvent(sysevents.OriginREST, 2, "u-1", syseventspb.Purpose_PURPOSE_AUDIT), // not marketing
+		edgeEvent(sysevents.OriginMCP, 3, "u-1", mk...),                              // not chosen
+		innerEvent(sysevents.OriginStorage, 4, "u-1", "rest", "business"),
+		innerEvent(sysevents.OriginStorage, 5, "u-1", "mcp"),   // another chain
+		innerEvent(sysevents.OriginStorage, 6, ""),             // under nothing: no edge
+		innerEvent(sysevents.OriginStorage, 7, "", "rest"),     // anonymous
+		innerEvent(sysevents.OriginBusiness, 8, "u-1", "rest"), // not chosen
+	}}
+	if err := regs[0].Consumer.Consume(context.Background(), batch); err != nil {
+		t.Fatal(err)
+	}
+	if len(m.got) != 1 || m.got[0].Subject != "w17.requests.notes.rest" || len(m.got[0].Records) != 2 {
+		t.Fatalf("batches %v", m.got)
+	}
+	inner := m.got[0].Records[1].Meta
+	if inner.GetMethod() != "/acme.NotesStorage/InsertNote" || inner.GetApi() != w17pb.RequestApi_REQUEST_API_REST || inner.GetUserId() != "u-1" ||
+		inner.GetRoute() != "" || inner.GetClient() != nil || len(inner.GetPurposes()) != 1 {
+		t.Fatalf("inner record %v", inner)
+	}
+
+	var bad Consumers
+	if err := bad.Marketing("crm", &sourcedMarketing{sources: "rest+"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bad.SystemEvents(SystemEventsOptions{Domain: "notes"}); err == nil {
+		t.Fatal("a list that does not parse was accepted")
+	}
+}

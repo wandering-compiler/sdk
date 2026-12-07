@@ -221,7 +221,7 @@ describe("actAs", () => {
 });
 
 it("gateway-owned keys", () => {
-  for (const k of ["x-w17-anything", "W17-LABEL-x", "w17-tx-id", "w17-conn-id"]) expect(principal.isGatewayOwnedKey(k)).toBe(true);
+  for (const k of ["x-w17-anything", "W17-LABEL-x", "w17-tx-id", "w17-conn-id", "w17-origins", "W17-Origins"]) expect(principal.isGatewayOwnedKey(k)).toBe(true);
   for (const k of ["w17-org", "w17-tx-id-hint", "authorization"]) expect(principal.isGatewayOwnedKey(k)).toBe(false);
 });
 

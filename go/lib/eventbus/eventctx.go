@@ -150,6 +150,9 @@ func lastNonEmpty(vs []string) string {
 var reservedMetadataKeys = map[string]bool{
 	"w17-tx-id":   true,
 	"w17-conn-id": true,
+	// The system events' chain (sysevents.OriginsKey): runtime plumbing,
+	// never an event's metadata.
+	"w17-origins": true,
 }
 
 // credentialHeaders are request headers that carry a credential by

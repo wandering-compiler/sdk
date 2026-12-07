@@ -36,7 +36,7 @@ var gatewayOwnedPrefixes = []string{"x-w17-", LabelKeyPrefix}
 //
 // Literals, for the reason lib/eventbus keeps one: lib/ does not import
 // service/. service/tx pins both against [IsGatewayOwnedKey] in its tests.
-var gatewayOwnedKeys = []string{"w17-tx-id", "w17-conn-id"}
+var gatewayOwnedKeys = []string{"w17-tx-id", "w17-conn-id", "w17-origins"}
 
 // SanitizeGatewayMD returns a copy of ctx's INCOMING metadata with the
 // edge-reserved keys ([IsEdgeReservedKey]) removed, ready for the caller to
@@ -93,7 +93,27 @@ func SanitizeGatewayMD(ctx context.Context) metadata.MD {
 //
 // The two sides get independent copies, and neither is the caller's md, so
 // a later Set through any handle cannot rewrite another.
+//
+// The outgoing side keeps what the runtime itself put there for the call
+// being served ([runtimeOutgoingKeys]): the edge's system event begins
+// before the principal is stamped and names its span in `traceparent` and
+// its chain in `w17-origins`; replacing them with the incoming copy would
+// make the backend's calls the client's children, not the edge's.
 func WithGatewayMD(ctx context.Context, md metadata.MD) context.Context {
+	out := md.Copy()
+	if prev, ok := metadata.FromOutgoingContext(ctx); ok {
+		for _, k := range runtimeOutgoingKeys {
+			if vs := prev.Get(k); len(vs) > 0 {
+				out.Set(k, vs...)
+			}
+		}
+	}
 	ctx = metadata.NewIncomingContext(ctx, md.Copy())
-	return metadata.NewOutgoingContext(ctx, md.Copy())
+	return metadata.NewOutgoingContext(ctx, out)
 }
+
+// runtimeOutgoingKeys are the outgoing keys the system events recorder
+// sets for the call being served (sysevents.TraceparentKey,
+// sysevents.OriginsKey), kept by [WithGatewayMD]. Literals: lib/principal
+// does not import lib/sysevents.
+var runtimeOutgoingKeys = []string{"traceparent", "w17-origins"}

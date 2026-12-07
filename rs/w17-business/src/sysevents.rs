@@ -18,6 +18,16 @@
 //! with backoff while the broker fails; meanwhile the queue fills and the
 //! overload rule (`W17_SYSEVENTS_OVERLOAD`) decides what a call does.
 //!
+//! The trace context is read from the incoming `traceparent` (a new root
+//! without one); the handler's outgoing calls carry `traceparent` naming the
+//! call's span as their parent ([`trace_from_ctx`]). Each call also records
+//! its chain (`SystemEvent.chain`): the origins of the calls it was made
+//! under, the edge first, read from the incoming `w17-origins`
+//! ([`ORIGINS_KEY`]). The handler's outgoing calls carry `w17-origins` with
+//! the recorder's own origin added, so the callee records
+//! `[..., "business"]`; [`chain_from_ctx`] returns it, and an outbound call
+//! ([`start_outbound`]) records it as its chain.
+//!
 //! A call is never answered differently because of telemetry, with one
 //! declared exception: the `slow` overload answers `RESOURCE_EXHAUSTED` when
 //! the queue stays full for 50 ms, decided before the handler runs.
@@ -235,6 +245,59 @@ pub fn new_trace(traceparent: Option<&str>) -> Trace {
 /// `span_id` is the call's span); `None` when the call is not recorded.
 pub fn trace_from_ctx(ctx: &Ctx) -> Option<Trace> {
     ctx.sysevent_trace()
+}
+
+// --- chain (chain.go) ---------------------------------------------------------
+
+/// The metadata a node passes its chain on in: the origins of the calls the
+/// outgoing call is made under, the edge first, comma separated
+/// (`rest,business`). The callee records it as its event's chain and passes
+/// it on with its own origin added. Gateway-owned (an edge strips it from
+/// client input) and never copied into an event's metadata.
+pub const ORIGINS_KEY: &str = "w17-origins";
+
+/// Bounds a chain: a longer incoming one keeps its first `MAX_CHAIN` origins.
+pub const MAX_CHAIN: usize = 16;
+
+/// Whether `o` can be a chain's origin: 1 to 32 of `[a-z0-9_-]`.
+pub(crate) fn valid_origin(o: &str) -> bool {
+    !o.is_empty()
+        && o.len() <= 32
+        && o.bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_' || c == b'-')
+}
+
+/// The chain `md` names: its FIRST `w17-origins` value (one a node set,
+/// never one appended after it), each origin a token; an origin that is not
+/// one ends the chain there.
+pub(crate) fn incoming_chain(md: &crate::Metadata) -> Vec<String> {
+    let mut out = Vec::new();
+    let Some(v) = md.first(ORIGINS_KEY).filter(|v| !v.is_empty()) else {
+        return out;
+    };
+    for o in v.split(',') {
+        if out.len() == MAX_CHAIN || !valid_origin(o) {
+            break;
+        }
+        out.push(o.to_string());
+    }
+    out
+}
+
+/// The chain the calls made by a call of `origin`, itself made under
+/// `chain`, carry: `chain` with `origin` added (bounded by [`MAX_CHAIN`]).
+pub(crate) fn under(chain: &[String], origin: &str) -> Vec<String> {
+    let mut out = chain.to_vec();
+    if valid_origin(origin) && chain.len() < MAX_CHAIN {
+        out.push(origin.to_string());
+    }
+    out
+}
+
+/// The chain the calls made from `ctx` are made under: the served call's
+/// chain with its origin added (empty outside a recorded call).
+pub fn chain_from_ctx(ctx: &Ctx) -> &[String] {
+    ctx.sysevent_chain()
 }
 
 // --- configuration (config.go) ------------------------------------------------
@@ -572,12 +635,14 @@ pub(crate) struct Pending {
     messages_in: u32,
     messages_out: u32,
     origin: Arc<str>,
+    /// The origins the call was made under (`SystemEvent.chain`).
+    chain: Vec<String>,
 }
 
 /// What a writer's inbox carries: a served call, or an event built already
 /// (a metrics snapshot, an outbound call), taken as it is.
 pub(crate) enum Item {
-    Call(Pending),
+    Call(Box<Pending>),
     Built(Box<SystemEvent>),
 }
 
@@ -795,7 +860,7 @@ impl Core {
             self.drop_n(1);
             return;
         }
-        if senders[qi].send(Item::Call(p)).is_err() {
+        if senders[qi].send(Item::Call(Box::new(p))).is_err() {
             drop(gate);
             q.release();
             self.drop_n(1);
@@ -920,6 +985,7 @@ impl Core {
             // are events of their own (Item::Built).
             metrics: None,
             outbound: None,
+            chain: p.chain,
         }
     }
 
@@ -949,7 +1015,7 @@ impl Core {
                 Some(Some(item)) => {
                     self.queues[qi].release();
                     let ev = match item {
-                        Item::Call(p) => self.event(p),
+                        Item::Call(p) => self.event(*p),
                         Item::Built(ev) => *ev,
                     };
                     if batch.is_empty() {
@@ -1189,8 +1255,8 @@ impl Recorder {
     }
 
     /// The start of a served call: its slot under the slow overload (or the
-    /// status that refuses it, before its handler runs) and its trace
-    /// context. `None` once closed.
+    /// status that refuses it, before its handler runs), its trace context
+    /// and its chain. `None` once closed.
     pub(crate) async fn begin(
         &self,
         path: &str,
@@ -1222,6 +1288,7 @@ impl Recorder {
             }
         }
         let trace = new_trace(ctx.incoming().first(TRACEPARENT_KEY));
+        let chain = incoming_chain(ctx.incoming());
         Ok(Some(Call {
             core: self.core.clone(),
             origin: self.origin.clone(),
@@ -1232,6 +1299,7 @@ impl Recorder {
             start,
             began,
             trace,
+            chain,
             ctx: None,
             req: Arc::new(Tap::new(kind == Kind::Unary)),
             req_msg: None,
@@ -1341,6 +1409,8 @@ pub(crate) struct Call {
     start: SystemTime,
     began: Instant,
     trace: Trace,
+    /// The origins the call was made under (its incoming `w17-origins`).
+    chain: Vec<String>,
     ctx: Option<Ctx>,
     req: Arc<Tap>,
     /// The request message, when the middleware read it whole already (an
@@ -1352,8 +1422,18 @@ pub(crate) struct Call {
 }
 
 impl Call {
+    #[cfg(test)]
     pub(crate) fn trace(&self) -> Trace {
         self.trace
+    }
+
+    /// The handler's context: the call's trace on it (its outgoing calls
+    /// carry its span as their parent) and the chain its calls are made
+    /// under — the call's chain with its origin added — on it and as
+    /// `w17-origins` on its outgoing metadata.
+    pub(crate) fn handler_ctx(&self, ctx: &Ctx) -> Ctx {
+        ctx.with_sysevent_trace(self.trace)
+            .with_sysevent_chain(under(&self.chain, &self.origin))
     }
 
     /// The call's context (after the trace was put on it): its incoming
@@ -1417,6 +1497,7 @@ impl Call {
             messages_in,
             messages_out,
             origin: self.origin.clone(),
+            chain: std::mem::take(&mut self.chain),
         };
         self.core.enqueue(self.queue, p, self.slot);
     }
@@ -1490,6 +1571,8 @@ pub struct OutboundOptions {
 pub struct Outbound {
     rec: Recorder,
     trace: Trace,
+    /// What the call is made under ([`chain_from_ctx`]).
+    chain: Vec<String>,
     start: SystemTime,
     began: Instant,
     out: Mutex<OutboundPb>,
@@ -1574,6 +1657,7 @@ impl Outbound {
             },
             origin: self.rec.origin.to_string(),
             outbound: Some(out),
+            chain: self.chain.clone(),
             ..SystemEvent::default()
         };
         self.rec.core.record_outbound(&peer, ev);
@@ -1585,7 +1669,8 @@ impl Outbound {
 /// new root when there is none. The returned context carries it: the calls
 /// made with it send `traceparent` naming the outbound call, so the callee
 /// continues it. [`Outbound::end`] records it into the process's recorder
-/// ([`process`]) as one `KIND_CLIENT` event. Without an open recorder it
+/// ([`process`]) as one `KIND_CLIENT` event, its chain the context's
+/// ([`chain_from_ctx`]). Without an open recorder it
 /// returns the context unchanged and `None`.
 pub fn start_outbound(ctx: &Ctx, peer: &str, o: OutboundOptions) -> (Ctx, Option<Arc<Outbound>>) {
     let Some(rec) = process().filter(|r| !r.is_closed()) else {
@@ -1617,6 +1702,7 @@ pub fn start_outbound(ctx: &Ctx, peer: &str, o: OutboundOptions) -> (Ctx, Option
     let ob = Outbound {
         rec,
         trace: t,
+        chain: chain_from_ctx(ctx).to_vec(),
         start: SystemTime::now(),
         began: Instant::now(),
         out: Mutex::new(OutboundPb {

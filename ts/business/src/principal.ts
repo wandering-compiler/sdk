@@ -57,7 +57,7 @@ const RELAYED_EXACT = new Set([
 
 /** principal.gatewayOwnedPrefixes / gatewayOwnedKeys. */
 const GATEWAY_OWNED_PREFIXES = ["x-w17-", LABEL_KEY_PREFIX];
-const GATEWAY_OWNED_KEYS = new Set(["w17-tx-id", "w17-conn-id"]);
+const GATEWAY_OWNED_KEYS = new Set(["w17-tx-id", "w17-conn-id", "w17-origins"]);
 
 /**
  * No verified caller could be read from the context.
@@ -235,7 +235,8 @@ export function isRelayedKey(key: string): boolean {
 
 /**
  * principal.IsGatewayOwnedKey: `x-w17-*`, `w17-label-*`, and the exact
- * `w17-tx-id` / `w17-conn-id`. Case-insensitive.
+ * `w17-tx-id` / `w17-conn-id` / `w17-origins` (the system events' chain).
+ * Case-insensitive.
  */
 export function isGatewayOwnedKey(key: string): boolean {
   const k = key.trim().toLowerCase();

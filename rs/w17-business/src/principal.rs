@@ -57,7 +57,7 @@ const RELAYED_EXACT: &[&str] = &[
 
 /// principal.gatewayOwnedPrefixes / gatewayOwnedKeys.
 const GATEWAY_OWNED_PREFIXES: &[&str] = &["x-w17-", LABEL_KEY_PREFIX];
-const GATEWAY_OWNED_KEYS: &[&str] = &["w17-tx-id", "w17-conn-id"];
+const GATEWAY_OWNED_KEYS: &[&str] = &["w17-tx-id", "w17-conn-id", "w17-origins"];
 
 /// No verified caller could be read from the context.
 ///
@@ -267,7 +267,8 @@ pub fn is_relayed_key(key: &str) -> bool {
 }
 
 /// principal.IsGatewayOwnedKey: `x-w17-*`, `w17-label-*`, and the exact
-/// `w17-tx-id` / `w17-conn-id`. Case-insensitive.
+/// `w17-tx-id` / `w17-conn-id` / `w17-origins` (the system events' chain).
+/// Case-insensitive.
 pub fn is_gateway_owned_key(key: &str) -> bool {
     let k = key.trim().to_ascii_lowercase();
     GATEWAY_OWNED_PREFIXES.iter().any(|p| k.starts_with(p))

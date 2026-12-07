@@ -14,7 +14,9 @@ const CREDENTIAL_SEGMENTS = new Set([
   "signature", "token",
 ]);
 const GRPC_GATEWAY_PREFIX = "grpcgateway-";
-const TX_KEYS = new Set(["w17-tx-id", "w17-conn-id"]);
+// w17-origins: the system events' chain (sysevents.ORIGINS_KEY), runtime
+// plumbing, never an event's metadata.
+const TX_KEYS = new Set(["w17-tx-id", "w17-conn-id", "w17-origins"]);
 
 /** Whether a metadata key carries a request credential (eventbus.isCredentialKey). */
 export function isCredentialKey(key: string): boolean {
@@ -30,7 +32,7 @@ export function isCredentialKey(key: string): boolean {
   return false;
 }
 
-/** Stripped from an envelope: the transaction keys and credentials. */
+/** Stripped from an envelope: the transaction keys, the system events' chain (`w17-origins`) and credentials. */
 export function reservedMetadataKey(key: string): boolean {
   return TX_KEYS.has(key.toLowerCase()) || isCredentialKey(key);
 }

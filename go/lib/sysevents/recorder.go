@@ -180,6 +180,8 @@ type pending struct {
 	trace     Trace
 	in, out   uint32
 	origin    string
+	// chain is the origins the call was made under (SystemEvent.chain).
+	chain []string
 	// edge is what an HTTP edge saw; nil on a gRPC call.
 	edge *edgeCall
 	// ev is an event built already (a metrics snapshot, an outbound
@@ -268,8 +270,9 @@ func (r *Recorder) UnaryServerInterceptor() grpc.UnaryServerInterceptor {
 		}
 		md, _ := metadata.FromIncomingContext(ctx)
 		t := callTrace(md)
-		resp, err := handler(withTrace(ctx, t), req)
-		p := &pending{typeID: id, kind: syseventspb.Kind_KIND_UNARY, req: req, md: md, start: start, dur: time.Since(start), err: err, trace: t, origin: r.origin}
+		chain := incomingChain(md)
+		resp, err := handler(withChain(withTrace(ctx, t), under(chain, r.origin)), req)
+		p := &pending{typeID: id, kind: syseventspb.Kind_KIND_UNARY, req: req, md: md, start: start, dur: time.Since(start), err: err, trace: t, origin: r.origin, chain: chain}
 		if err == nil {
 			p.resp = resp
 		}
@@ -297,11 +300,12 @@ func (r *Recorder) StreamServerInterceptor() grpc.StreamServerInterceptor {
 		}
 		md, _ := metadata.FromIncomingContext(ctx)
 		t := callTrace(md)
-		ws := &countingStream{ServerStream: ss, ctx: withTrace(ctx, t)}
+		chain := incomingChain(md)
+		ws := &countingStream{ServerStream: ss, ctx: withChain(withTrace(ctx, t), under(chain, r.origin))}
 		err = handler(srv, ws)
 		r.enqueue(q, &pending{
 			typeID: id, kind: syseventspb.Kind_KIND_STREAM, md: md, start: start, dur: time.Since(start), err: err, trace: t,
-			in: ws.in.Load(), out: ws.out.Load(), origin: r.origin,
+			in: ws.in.Load(), out: ws.out.Load(), origin: r.origin, chain: chain,
 		}, slot)
 		return err
 	}

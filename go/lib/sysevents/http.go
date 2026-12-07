@@ -322,7 +322,8 @@ func (r *Recorder) HTTPMiddleware(opts HTTPOptions) func(http.Handler) http.Hand
 			t := newTrace(req.Header.Get(TraceparentKey))
 			c := &Call{}
 			sw := &statusWriter{ResponseWriter: w, call: c}
-			hctx := context.WithValue(withTrace(ctx, t), callKey{}, c)
+			// An edge starts the chain: a client's `w17-origins` is not read.
+			hctx := context.WithValue(withChain(withTrace(ctx, t), under(nil, reqOrigin)), callKey{}, c)
 			// A handler that panics is still recorded: the deferred enqueue
 			// runs while the panic unwinds through here, and the panic goes
 			// on unrecovered to whatever answers it.

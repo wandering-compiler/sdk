@@ -97,7 +97,7 @@ _RELAYED_EXACT = frozenset(
 
 # principal.gatewayOwnedPrefixes / gatewayOwnedKeys.
 _GATEWAY_OWNED_PREFIXES = ("x-w17-", LABEL_KEY_PREFIX)
-_GATEWAY_OWNED_KEYS = ("w17-tx-id", "w17-conn-id")
+_GATEWAY_OWNED_KEYS = ("w17-tx-id", "w17-conn-id", "w17-origins")
 
 
 class NoPrincipalError(Exception):
@@ -276,7 +276,8 @@ def is_relayed_key(key: str) -> bool:
 
 def is_gateway_owned_key(key: str) -> bool:
     """principal.IsGatewayOwnedKey: ``x-w17-*``, ``w17-label-*``, and the exact
-    ``w17-tx-id`` / ``w17-conn-id``. Case-insensitive."""
+    ``w17-tx-id`` / ``w17-conn-id`` / ``w17-origins`` (the system events'
+    chain). Case-insensitive."""
     k = key.strip().lower()
     return k.startswith(_GATEWAY_OWNED_PREFIXES) or k in _GATEWAY_OWNED_KEYS
 
