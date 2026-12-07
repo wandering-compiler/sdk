@@ -642,6 +642,7 @@ message LockEditIntent {
     RemoveBusinessBundleIntent remove_business_bundle = 30;
     SetCodegenVersionIntent set_codegen_version = 31;
     RemovePbStubIntent remove_pb_stub = 32;
+    AddFrontendIntent add_frontend = 33;
   }
 }
 
@@ -1031,6 +1032,79 @@ message RemoveDeployTargetIntent {
   string target = 1;
 }
 
+// AddFrontendIntent is `w17ctl target frontend add`: a web frontend as a
+// target of the project (docs/decisions/a-frontend-is-a-target-on-the-same-origin-as-its-api.md §5).
+// The console, in one edit:
+//   - appends the frontend's generated client to generated_code.clients[]
+//     (output_root <dir>/api, TypeScript, `server: next` for a Next app),
+//     unless a client already lies under dir;
+//   - writes the workload's `frontend:` block into w17/infra.yaml (sent as
+//     EditLockRequest.infra, returned as EditLockResponse.infra, comments
+//     kept);
+//   - renders the app's scaffold (EditLockResponse.frontend): a minimal app
+//     for an empty dir, only the missing pieces for an existing one — never a
+//     path listed in `existing`. The client holds no template.
+message AddFrontendIntent {
+  // name is the workload's name (`web`): lower-case letters, digits and
+  // inner hyphens.
+  string name = 1;
+  // framework is react | vue | vanilla | next.
+  string framework = 2;
+  // serve is static | node; empty = node for next, static otherwise. A Next
+  // app is served by its own server (`serve: node`); static is refused
+  // beside it.
+  string serve = 3;
+  // dir is the app's project-relative directory; empty = name.
+  string dir = 4;
+  // api is the REST surface key the frontend talks to (`app-api`), written
+  // as frontend.api; empty = the one its client implies (resolved at
+  // codegen).
+  string api = 5;
+  // rest_surface scopes the generated client to one (w17.rest_api) surface
+  // by its name; empty = the whole project.
+  string rest_surface = 6;
+  // wire is the client's wire: unspecified | json | pb.
+  string wire = 7;
+  // existing are the project-relative paths that exist: every file under
+  // dir (dependencies, build output and dot-directories aside) and, in each
+  // directory from dir up to the project root, the package managers' files
+  // (package.json, package-lock.json, npm-shrinkwrap.json, pnpm-lock.yaml,
+  // pnpm-workspace.yaml, yarn.lock, .yarnrc.yml, bun.lock, bun.lockb). The
+  // workspace and its package manager are read from them, and none of them
+  // is scaffolded.
+  repeated string existing = 8;
+  // hosts are frontend.hosts (labels, host names, "@"); empty = the
+  // preset's default (an environment's lone frontend takes its domain).
+  repeated string hosts = 9;
+}
+
+// FrontendScaffold is the app AddFrontendIntent scaffolds, for the client to
+// write.
+message FrontendScaffold {
+  // files are written only where nothing exists (each is if_missing): the
+  // client creates them exclusively and never overwrites.
+  repeated GeneratedFile files = 1;
+  // context is the build context written into the frontend block: the
+  // workspace root a lockfile above dir names, else dir.
+  string context = 2;
+  // package_manager is npm | pnpm | yarn, from that lockfile (npm without
+  // one).
+  string package_manager = 3;
+  // gitignore_path is the app's ignore file; gitignore_lines the lines it
+  // must hold (the generated client, the dependencies, the build output).
+  // When the file exists the client appends the lines it lacks.
+  string gitignore_path = 4;
+  repeated string gitignore_lines = 5;
+  // lock_*: when the scaffold wrote the app's package.json, the client runs
+  // lock_command in lock_image, in lock_dir (project-relative, bind-mounted
+  // at /src/<lock_dir>, as the developer), to bring the lockfile in line —
+  // the gateway's image and a node frontend's Dockerfile install from the
+  // lockfile only. Empty = nothing to run.
+  string lock_image = 6;
+  repeated string lock_command = 7;
+  string lock_dir = 8;
+}
+
 // AddClientStubIntent appends a generated_code.clients[] entry (an FE client
 // codegen target). The client sends canonical tokens — framework ∈
 // core|react|react-native|vue, language ∈ typescript|javascript, wire ∈
@@ -1201,6 +1275,8 @@ message EditLockResponse {
   bool infra_written = 3;
   // What the client prints after the edit (a lock block moved into the file).
   repeated string notes = 4;
+  // frontend is the app scaffold of an add_frontend intent.
+  FrontendScaffold frontend = 5;
 }
 
 // PlaceGenerateRequest — the console's placement call for a GenerateProject
