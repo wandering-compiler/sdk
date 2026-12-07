@@ -107,6 +107,11 @@ const (
 	// (SystemEvents.environment, .service_version).
 	EnvEnvironment    = "W17_ENV"
 	EnvServiceVersion = "W17_SERVICE_VERSION"
+	// EnvServiceName, when set, is the process's service name in place of
+	// the one its code passes: a composed binary folds several nodes into
+	// one process, whose one queue ([Open]) would otherwise be named by
+	// whichever node opened it first. Its env names the binary.
+	EnvServiceName = "W17_SERVICE_NAME"
 )
 
 // DefaultMetricsInterval is the metrics interval [ConfigFromEnv] sets when
@@ -222,6 +227,9 @@ func ConfigFromEnv(service string) (Config, bool) {
 }
 
 func configFromEnv(service string, getenv func(string) string) (Config, bool) {
+	if v := strings.TrimSpace(getenv(EnvServiceName)); v != "" {
+		service = v
+	}
 	cfg := Config{Service: service}
 	enabled := true
 	switch v := strings.ToLower(strings.TrimSpace(getenv(EnvEnabled))); v {
