@@ -1033,7 +1033,7 @@ message RemoveDeployTargetIntent {
 }
 
 // AddFrontendIntent is `w17ctl target frontend add`: a web frontend as a
-// target of the project (docs/decisions/a-frontend-is-a-target-on-the-same-origin-as-its-api.md §5).
+// target of the project, served on the same origin as its API.
 // The console, in one edit:
 //   - appends the frontend's generated client to generated_code.clients[]
 //     (output_root <dir>/api, TypeScript, `server: next` for a Next app),
