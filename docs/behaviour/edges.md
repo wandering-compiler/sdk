@@ -25,6 +25,7 @@ assembles this chain; the SDK does not.
 ```
 http.Server
  └─ secheaders.Middleware                     security response headers on every answer (E45)
+  └─ envgate.Middleware                       the environment's basic auth, off unless set (E47)
      ├─ /healthz: HealthHandler                outside the API chain
      ├─ OAuth authorization-server wire        outside the API chain (E43)
      └─ RecoverPanicMiddleware
@@ -100,6 +101,8 @@ tier → storage or other domains; adds the principal relay interceptors).
 | E43 | OAuth 2.1 authorization-server wire | `go/lib/oauthas` — `Mount`, `Config`, `Backend`, `Error`, `CodePath` |
 | E44 | Egress client runtime | `go/lib/egress` — `Register`, `RegisterFromEnv`, `ParseDSN`, `BeforeRequest`, `AfterResponse` |
 | E45 | Security response headers | `go/lib/secheaders` — `Middleware`, `Defaults` |
+| E46 | Static frontend serving | `go/lib/frontendserve` — `New`, `FromEnv`, `Config`, `HostOnlyHSTS` |
+| E47 | Environment basic auth | `go/lib/envgate` — `Middleware`, `FromEnv`, `Config` |
 
 ---
 
@@ -2003,3 +2006,40 @@ the gateway's paths are not wrapped twice.
 - The handler sets no script policy of its own: the app supplies one (`<PREFIX>_FRONTEND_CSP`, or a
   `<meta http-equiv="Content-Security-Policy">` in its `index.html`).
 - A gateway serves one static frontend; two frontends on one gateway are refused by codegen.
+
+---
+
+## E47. Environment basic auth
+
+**Code.** `go/lib/envgate/envgate.go` — `Middleware`, `FromEnv`, `Config`, `Header`, `CookieName`.
+
+**Purpose.** A test or staging environment is closed behind HTTP basic auth before launch, so it is
+not open to the internet. Every listener a generated binary publishes (the REST gateway, the admin,
+the MCP endpoint) wraps it just inside the security headers, so the gate holds on every target,
+an AWS ALB included. infra.yaml's `basic_auth` on an environment sets it; the swarm edge closes the
+environment's static sites and node frontends with the same credentials.
+
+**Configuration.**
+
+| Setting | Default | Effect |
+|---|---|---|
+| `W17_BASIC_AUTH_PASSWORD` | none | the password; empty leaves the listener open |
+| `W17_BASIC_AUTH_USER` | `w17` | the user name |
+| `W17_BASIC_AUTH_OPEN` | none | more open paths, comma-separated: an entry ending in `/` opens what is under it, any other the path and what is under it |
+| `W17_BASIC_AUTH_REALM` | `w17` | the realm the browser's prompt names |
+
+**Guarantees.**
+
+| ID | Guarantee | Test |
+|---|---|---|
+| E47.1 | Without a password every request MUST pass untouched | `TestOff_WithoutAPassword` |
+| E47.2 | A request without the credentials MUST get 401 with `WWW-Authenticate: Basic realm=…`; `Authorization: Basic` with them MUST pass, MUST NOT reach the application, and MUST set an HttpOnly, Secure, SameSite=Lax cookie that passes later requests until the password changes | `TestBrowserSignsInOnceThenTheCookieCarries` |
+| E47.3 | Past the gate by its cookie, another `Authorization` (a bearer token, an account's own Basic) MUST reach the application untouched | `TestBrowserSignsInOnceThenTheCookieCarries`, `TestAnotherBasicIsTheApplications` |
+| E47.4 | `W17-Basic-Auth` with the credentials (base64, with or without `Basic `) MUST pass without a cookie and MUST NOT reach the application | `TestAProgramUsesTheHeader` |
+| E47.5 | `/healthz`, ACME challenges, a CORS preflight and the configured open paths MUST pass without credentials; a path that is not clean (`..`, an escaped slash) MUST NOT open | `TestOpenPaths` |
+
+**Deliberate limits.**
+- One user per environment. The gate keeps the internet out of a server before launch; accounts
+  and roles are the application's.
+- gRPC listeners are not gated: their callers are programs that authenticate themselves.
+
