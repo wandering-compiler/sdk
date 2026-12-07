@@ -109,6 +109,15 @@ func metadataKeyFor(header string) string {
 // r.Header (it is r.Host), so Host read from the map was always empty.
 func headerValue(r *http.Request, header string) string {
 	if strings.EqualFold(header, "host") {
+		// The host the request arrived on as ClientAddrMiddleware resolved
+		// it (a trusted peer's X-Forwarded-Host, else Host; lower-case, no
+		// port), not r.Host: behind a same-origin proxy that calls the
+		// gateway on its internal address, r.Host is that address and a
+		// backend taking the tenant from the host saw the gateway's name.
+		// Only when ClientAddrMiddleware did not run is r.Host used.
+		if h := RequestHostFrom(r.Context()); h != "" {
+			return h
+		}
 		return r.Host
 	}
 	if strings.EqualFold(header, "x-forwarded-for") {
