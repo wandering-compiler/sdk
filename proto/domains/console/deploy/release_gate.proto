@@ -1,0 +1,55 @@
+syntax = "proto3";
+
+// Console — the deploy's compat gate, wire contract (client side).
+//
+// Plain-protobuf mirror of the messages of the console's ReleaseGate service,
+// wire-compatible with the server (same package, message names and field
+// numbers). A deploy sends the compiled schema it is about to put live (Check)
+// and, once live, records it (Record). Until the project's first release into a
+// prod environment nothing is checked; after it, a change BREAKING against what
+// the environment runs is refused (a dev environment may take one on purpose,
+// allow_breaking).
+//
+// The service is w17lock.console.rpc.ReleaseGate (methods Check, Record) on the
+// console's gRPC surface.
+package console.deploy;
+
+option go_package = "github.com/wandering-compiler/sdk/go/pb/consoleapi/deploy;deploypb";
+
+message ReleaseCheckReq {
+  string project_id     = 1;
+  string environment    = 2;
+  // ir_schema: proto.Marshal of the compiled schema being deployed.
+  bytes  ir_schema      = 3;
+  string commit         = 4;
+  bool   allow_breaking = 5;
+}
+
+message ReleaseCheckResp {
+  enum Verdict {
+    VERDICT_UNSPECIFIED = 0;
+    // FREE: the project is not live yet — nothing is checked.
+    FREE = 1;
+    // COMPATIBLE: nothing breaking against the baseline.
+    COMPATIBLE = 2;
+    // ALLOWED_BREAKING: breaking, taken on purpose (allow_breaking, dev).
+    ALLOWED_BREAKING = 3;
+  }
+  Verdict verdict                 = 1;
+  string  baseline_environment    = 2;
+  string  baseline_commit         = 3;
+  bool    prod                    = 4;
+  repeated string findings        = 5;
+}
+
+message ReleaseRecordReq {
+  string project_id  = 1;
+  string environment = 2;
+  bytes  ir_schema   = 3;
+  string commit      = 4;
+}
+
+message ReleaseRecordResp {
+  // live: the record made the project live (its first prod release).
+  bool live = 1;
+}
