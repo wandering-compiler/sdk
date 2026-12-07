@@ -3988,13 +3988,17 @@ type AddFrontendIntent struct {
 	RestSurface string `protobuf:"bytes,6,opt,name=rest_surface,json=restSurface,proto3" json:"rest_surface,omitempty"`
 	// wire is the client's wire: unspecified | json | pb.
 	Wire string `protobuf:"bytes,7,opt,name=wire,proto3" json:"wire,omitempty"`
-	// existing are the project-relative paths that exist: every file under
-	// dir (dependencies, build output and dot-directories aside) and, in each
-	// directory from dir up to the project root, the package managers' files
+	// existing are the project-relative paths that exist among a fixed set
+	// the client probes — never a listing of the app: under dir, the paths the
+	// scaffold may write and those that decide its shape (package.json, the
+	// Vite and Next configs, the entries, Dockerfile, the proxy and /healthz
+	// routes, src/app), `<dir>/api` when it holds anything, and in each
+	// directory from dir up to the project root the package managers' files
 	// (package.json, package-lock.json, npm-shrinkwrap.json, pnpm-lock.yaml,
-	// pnpm-workspace.yaml, yarn.lock, .yarnrc.yml, bun.lock, bun.lockb). The
-	// workspace and its package manager are read from them, and none of them
-	// is scaffolded.
+	// pnpm-workspace.yaml, yarn.lock, .yarnrc.yml, bun.lock, bun.lockb) and
+	// .dockerignore. The workspace and its package manager are read from
+	// them; none of them is scaffolded, and the client creates every file
+	// exclusively, so a path outside the set is never overwritten either.
 	Existing []string `protobuf:"bytes,8,rep,name=existing,proto3" json:"existing,omitempty"`
 	// hosts are frontend.hosts (labels, host names, "@"); empty = the
 	// preset's default (an environment's lone frontend takes its domain).
@@ -4101,7 +4105,11 @@ func (x *AddFrontendIntent) GetHosts() []string {
 type FrontendScaffold struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// files are written only where nothing exists (each is if_missing): the
-	// client creates them exclusively and never overwrites.
+	// client creates them exclusively and never overwrites. Each lies under
+	// dir, but for the workspace's `<context>/.dockerignore`; the client
+	// refuses any other path, a dot-directory, a dot-file other than
+	// .gitignore / .dockerignore / .gitkeep, and a symlink among the parents —
+	// and then writes nothing.
 	Files []*GeneratedFile `protobuf:"bytes,1,rep,name=files,proto3" json:"files,omitempty"`
 	// context is the build context written into the frontend block: the
 	// workspace root a lockfile above dir names, else dir.
@@ -4109,19 +4117,19 @@ type FrontendScaffold struct {
 	// package_manager is npm | pnpm | yarn, from that lockfile (npm without
 	// one).
 	PackageManager string `protobuf:"bytes,3,opt,name=package_manager,json=packageManager,proto3" json:"package_manager,omitempty"`
-	// gitignore_path is the app's ignore file; gitignore_lines the lines it
-	// must hold (the generated client, the dependencies, the build output).
-	// When the file exists the client appends the lines it lacks.
+	// gitignore_path is the app's ignore file, `<dir>/.gitignore` (the client
+	// refuses any other); gitignore_lines the lines it must hold (the
+	// generated client, the dependencies, the build output). When the file
+	// exists the client appends the lines it lacks.
 	GitignorePath  string   `protobuf:"bytes,4,opt,name=gitignore_path,json=gitignorePath,proto3" json:"gitignore_path,omitempty"`
 	GitignoreLines []string `protobuf:"bytes,5,rep,name=gitignore_lines,json=gitignoreLines,proto3" json:"gitignore_lines,omitempty"`
-	// lock_*: when the scaffold wrote the app's package.json, the client runs
-	// lock_command in lock_image, in lock_dir (project-relative, bind-mounted
-	// at /src/<lock_dir>, as the developer), to bring the lockfile in line —
-	// the gateway's image and a node frontend's Dockerfile install from the
-	// lockfile only. Empty = nothing to run.
-	LockImage     string   `protobuf:"bytes,6,opt,name=lock_image,json=lockImage,proto3" json:"lock_image,omitempty"`
-	LockCommand   []string `protobuf:"bytes,7,rep,name=lock_command,json=lockCommand,proto3" json:"lock_command,omitempty"`
-	LockDir       string   `protobuf:"bytes,8,opt,name=lock_dir,json=lockDir,proto3" json:"lock_dir,omitempty"`
+	// lock_dir: when the scaffold wrote the app's package.json, the client
+	// brings package_manager's lockfile in lock_dir in line with it — the
+	// gateway's image and a node frontend's Dockerfile install from the
+	// lockfile only. lock_dir is the build context (the client refuses any
+	// other directory); it alone is bind-mounted, at /src, as the developer.
+	// Empty = nothing to run.
+	LockDir       string `protobuf:"bytes,8,opt,name=lock_dir,json=lockDir,proto3" json:"lock_dir,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4187,20 +4195,6 @@ func (x *FrontendScaffold) GetGitignorePath() string {
 func (x *FrontendScaffold) GetGitignoreLines() []string {
 	if x != nil {
 		return x.GitignoreLines
-	}
-	return nil
-}
-
-func (x *FrontendScaffold) GetLockImage() string {
-	if x != nil {
-		return x.LockImage
-	}
-	return ""
-}
-
-func (x *FrontendScaffold) GetLockCommand() []string {
-	if x != nil {
-		return x.LockCommand
 	}
 	return nil
 }
@@ -14014,17 +14008,15 @@ const file_w17compiler_codegen_proto_rawDesc = "" +
 	"\frest_surface\x18\x06 \x01(\tR\vrestSurface\x12\x12\n" +
 	"\x04wire\x18\a \x01(\tR\x04wire\x12\x1a\n" +
 	"\bexisting\x18\b \x03(\tR\bexisting\x12\x14\n" +
-	"\x05hosts\x18\t \x03(\tR\x05hosts\"\xbc\x02\n" +
+	"\x05hosts\x18\t \x03(\tR\x05hosts\"\xa0\x02\n" +
 	"\x10FrontendScaffold\x128\n" +
 	"\x05files\x18\x01 \x03(\v2\".w17.storage.codegen.GeneratedFileR\x05files\x12\x18\n" +
 	"\acontext\x18\x02 \x01(\tR\acontext\x12'\n" +
 	"\x0fpackage_manager\x18\x03 \x01(\tR\x0epackageManager\x12%\n" +
 	"\x0egitignore_path\x18\x04 \x01(\tR\rgitignorePath\x12'\n" +
-	"\x0fgitignore_lines\x18\x05 \x03(\tR\x0egitignoreLines\x12\x1d\n" +
-	"\n" +
-	"lock_image\x18\x06 \x01(\tR\tlockImage\x12!\n" +
-	"\flock_command\x18\a \x03(\tR\vlockCommand\x12\x19\n" +
-	"\block_dir\x18\b \x01(\tR\alockDir\"\xbf\x01\n" +
+	"\x0fgitignore_lines\x18\x05 \x03(\tR\x0egitignoreLines\x12\x19\n" +
+	"\block_dir\x18\b \x01(\tR\alockDirJ\x04\b\x06\x10\aJ\x04\b\a\x10\bR\n" +
+	"lock_imageR\flock_command\"\xbf\x01\n" +
 	"\x13AddClientStubIntent\x12\x1c\n" +
 	"\tframework\x18\x01 \x01(\tR\tframework\x12\x1a\n" +
 	"\blanguage\x18\x02 \x01(\tR\blanguage\x12\x1f\n" +

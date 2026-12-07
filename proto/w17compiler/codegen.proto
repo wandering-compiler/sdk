@@ -1065,13 +1065,17 @@ message AddFrontendIntent {
   string rest_surface = 6;
   // wire is the client's wire: unspecified | json | pb.
   string wire = 7;
-  // existing are the project-relative paths that exist: every file under
-  // dir (dependencies, build output and dot-directories aside) and, in each
-  // directory from dir up to the project root, the package managers' files
+  // existing are the project-relative paths that exist among a fixed set
+  // the client probes — never a listing of the app: under dir, the paths the
+  // scaffold may write and those that decide its shape (package.json, the
+  // Vite and Next configs, the entries, Dockerfile, the proxy and /healthz
+  // routes, src/app), `<dir>/api` when it holds anything, and in each
+  // directory from dir up to the project root the package managers' files
   // (package.json, package-lock.json, npm-shrinkwrap.json, pnpm-lock.yaml,
-  // pnpm-workspace.yaml, yarn.lock, .yarnrc.yml, bun.lock, bun.lockb). The
-  // workspace and its package manager are read from them, and none of them
-  // is scaffolded.
+  // pnpm-workspace.yaml, yarn.lock, .yarnrc.yml, bun.lock, bun.lockb) and
+  // .dockerignore. The workspace and its package manager are read from
+  // them; none of them is scaffolded, and the client creates every file
+  // exclusively, so a path outside the set is never overwritten either.
   repeated string existing = 8;
   // hosts are frontend.hosts (labels, host names, "@"); empty = the
   // preset's default (an environment's lone frontend takes its domain).
@@ -1082,7 +1086,11 @@ message AddFrontendIntent {
 // write.
 message FrontendScaffold {
   // files are written only where nothing exists (each is if_missing): the
-  // client creates them exclusively and never overwrites.
+  // client creates them exclusively and never overwrites. Each lies under
+  // dir, but for the workspace's `<context>/.dockerignore`; the client
+  // refuses any other path, a dot-directory, a dot-file other than
+  // .gitignore / .dockerignore / .gitkeep, and a symlink among the parents —
+  // and then writes nothing.
   repeated GeneratedFile files = 1;
   // context is the build context written into the frontend block: the
   // workspace root a lockfile above dir names, else dir.
@@ -1090,18 +1098,23 @@ message FrontendScaffold {
   // package_manager is npm | pnpm | yarn, from that lockfile (npm without
   // one).
   string package_manager = 3;
-  // gitignore_path is the app's ignore file; gitignore_lines the lines it
-  // must hold (the generated client, the dependencies, the build output).
-  // When the file exists the client appends the lines it lacks.
+  // gitignore_path is the app's ignore file, `<dir>/.gitignore` (the client
+  // refuses any other); gitignore_lines the lines it must hold (the
+  // generated client, the dependencies, the build output). When the file
+  // exists the client appends the lines it lacks.
   string gitignore_path = 4;
   repeated string gitignore_lines = 5;
-  // lock_*: when the scaffold wrote the app's package.json, the client runs
-  // lock_command in lock_image, in lock_dir (project-relative, bind-mounted
-  // at /src/<lock_dir>, as the developer), to bring the lockfile in line —
-  // the gateway's image and a node frontend's Dockerfile install from the
-  // lockfile only. Empty = nothing to run.
-  string lock_image = 6;
-  repeated string lock_command = 7;
+  // Fields 6 and 7 named the lockfile refresh's image and command; the
+  // client owns both (a digest-pinned Node image and a fixed command per
+  // package manager, scripts disabled), so the console names neither.
+  reserved 6, 7;
+  reserved "lock_image", "lock_command";
+  // lock_dir: when the scaffold wrote the app's package.json, the client
+  // brings package_manager's lockfile in lock_dir in line with it — the
+  // gateway's image and a node frontend's Dockerfile install from the
+  // lockfile only. lock_dir is the build context (the client refuses any
+  // other directory); it alone is bind-mounted, at /src, as the developer.
+  // Empty = nothing to run.
   string lock_dir = 8;
 }
 
