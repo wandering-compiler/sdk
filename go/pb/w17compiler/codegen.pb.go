@@ -2083,19 +2083,24 @@ type LockInfraEnvironment struct {
 	// target: the name of the environment's target in w17/infra.yaml;
 	// target_kind its kind (swarm | aws-ecs | gcp-cloudrun). LockInfra.target
 	// is the kind every environment shares, empty when they differ.
-	Target        string                   `protobuf:"bytes,12,opt,name=target,proto3" json:"target,omitempty"`
-	TargetKind    string                   `protobuf:"bytes,13,opt,name=target_kind,json=targetKind,proto3" json:"target_kind,omitempty"`
-	Name          string                   `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Hosts         map[string]string        `protobuf:"bytes,2,rep,name=hosts,proto3" json:"hosts,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	Edge          string                   `protobuf:"bytes,3,opt,name=edge,proto3" json:"edge,omitempty"`
-	Tls           string                   `protobuf:"bytes,4,opt,name=tls,proto3" json:"tls,omitempty"`
-	AcmeEmail     string                   `protobuf:"bytes,5,opt,name=acme_email,json=acmeEmail,proto3" json:"acme_email,omitempty"`
-	Backups       *LockInfraBackups        `protobuf:"bytes,6,opt,name=backups,proto3" json:"backups,omitempty"`
-	Host          *LockInfraHost           `protobuf:"bytes,7,opt,name=host,proto3" json:"host,omitempty"`
-	Cloud         *LockInfraCloud          `protobuf:"bytes,8,opt,name=cloud,proto3" json:"cloud,omitempty"`
-	Domain        string                   `protobuf:"bytes,9,opt,name=domain,proto3" json:"domain,omitempty"`
-	DeployBranch  string                   `protobuf:"bytes,10,opt,name=deploy_branch,json=deployBranch,proto3" json:"deploy_branch,omitempty"`
-	Plugins       []*LockInfraPluginDeploy `protobuf:"bytes,11,rep,name=plugins,proto3" json:"plugins,omitempty"`
+	Target       string                   `protobuf:"bytes,12,opt,name=target,proto3" json:"target,omitempty"`
+	TargetKind   string                   `protobuf:"bytes,13,opt,name=target_kind,json=targetKind,proto3" json:"target_kind,omitempty"`
+	Name         string                   `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Hosts        map[string]string        `protobuf:"bytes,2,rep,name=hosts,proto3" json:"hosts,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	Edge         string                   `protobuf:"bytes,3,opt,name=edge,proto3" json:"edge,omitempty"`
+	Tls          string                   `protobuf:"bytes,4,opt,name=tls,proto3" json:"tls,omitempty"`
+	AcmeEmail    string                   `protobuf:"bytes,5,opt,name=acme_email,json=acmeEmail,proto3" json:"acme_email,omitempty"`
+	Backups      *LockInfraBackups        `protobuf:"bytes,6,opt,name=backups,proto3" json:"backups,omitempty"`
+	Host         *LockInfraHost           `protobuf:"bytes,7,opt,name=host,proto3" json:"host,omitempty"`
+	Cloud        *LockInfraCloud          `protobuf:"bytes,8,opt,name=cloud,proto3" json:"cloud,omitempty"`
+	Domain       string                   `protobuf:"bytes,9,opt,name=domain,proto3" json:"domain,omitempty"`
+	DeployBranch string                   `protobuf:"bytes,10,opt,name=deploy_branch,json=deployBranch,proto3" json:"deploy_branch,omitempty"`
+	Plugins      []*LockInfraPluginDeploy `protobuf:"bytes,11,rep,name=plugins,proto3" json:"plugins,omitempty"`
+	// stack: swarm only — the name of the environment's docker stacks,
+	// networks, volumes and server directory (/opt/stack/<stack>), when it is
+	// not the environment's own name (infra.yaml environments.<env>.swarm.stack,
+	// honoured on the 0.3 contract). Empty = the environment's name.
+	Stack         string `protobuf:"bytes,14,opt,name=stack,proto3" json:"stack,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2219,6 +2224,13 @@ func (x *LockInfraEnvironment) GetPlugins() []*LockInfraPluginDeploy {
 		return x.Plugins
 	}
 	return nil
+}
+
+func (x *LockInfraEnvironment) GetStack() string {
+	if x != nil {
+		return x.Stack
+	}
+	return ""
 }
 
 type LockInfraPluginDeploy struct {
@@ -13875,7 +13887,7 @@ const file_w17compiler_codegen_proto_rawDesc = "" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\x12\x1a\n" +
 	"\bregistry\x18\x02 \x01(\tR\bregistry\x12\x16\n" +
 	"\x06runner\x18\x03 \x01(\tR\x06runner\x12\x1c\n" +
-	"\tplatforms\x18\x04 \x01(\tR\tplatforms\"\xe5\x04\n" +
+	"\tplatforms\x18\x04 \x01(\tR\tplatforms\"\xfb\x04\n" +
 	"\x14LockInfraEnvironment\x12\x16\n" +
 	"\x06target\x18\f \x01(\tR\x06target\x12\x1f\n" +
 	"\vtarget_kind\x18\r \x01(\tR\n" +
@@ -13892,7 +13904,8 @@ const file_w17compiler_codegen_proto_rawDesc = "" +
 	"\x06domain\x18\t \x01(\tR\x06domain\x12#\n" +
 	"\rdeploy_branch\x18\n" +
 	" \x01(\tR\fdeployBranch\x12D\n" +
-	"\aplugins\x18\v \x03(\v2*.w17.storage.codegen.LockInfraPluginDeployR\aplugins\x1a8\n" +
+	"\aplugins\x18\v \x03(\v2*.w17.storage.codegen.LockInfraPluginDeployR\aplugins\x12\x14\n" +
+	"\x05stack\x18\x0e \x01(\tR\x05stack\x1a8\n" +
 	"\n" +
 	"HostsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +

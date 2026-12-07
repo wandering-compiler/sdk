@@ -724,6 +724,11 @@ message LockInfraEnvironment {
   string domain = 9;
   string deploy_branch = 10;
   repeated LockInfraPluginDeploy plugins = 11;
+  // stack: swarm only — the name of the environment's docker stacks,
+  // networks, volumes and server directory (/opt/stack/<stack>), when it is
+  // not the environment's own name (infra.yaml environments.<env>.swarm.stack,
+  // honoured on the 0.3 contract). Empty = the environment's name.
+  string stack = 14;
 }
 message LockInfraPluginDeploy {
   string activation = 1;
