@@ -3992,13 +3992,17 @@ type AddFrontendIntent struct {
 	// the client probes — never a listing of the app: under dir, the paths the
 	// scaffold may write and those that decide its shape (package.json, the
 	// Vite and Next configs, the entries, Dockerfile, the proxy and /healthz
-	// routes, src/app), `<dir>/api` when it holds anything, and in each
+	// routes, and app, pages, src, src/app and src/pages — where a Next app's
+	// routes go: src/app for a src layout), `<dir>/api` when it holds
+	// anything, and in each
 	// directory from dir up to the project root the package managers' files
 	// (package.json, package-lock.json, npm-shrinkwrap.json, pnpm-lock.yaml,
 	// pnpm-workspace.yaml, yarn.lock, .yarnrc.yml, bun.lock, bun.lockb) and
-	// .dockerignore. The workspace and its package manager are read from
-	// them; none of them is scaffolded, and the client creates every file
-	// exclusively, so a path outside the set is never overwritten either.
+	// .dockerignore — each path once. The workspace and its package manager
+	// are read from them (the client reads them too, and refuses a context
+	// or package_manager other than its own reading); none of them is
+	// scaffolded, and the client creates every file exclusively, so a path
+	// outside the set is never overwritten either.
 	Existing []string `protobuf:"bytes,8,rep,name=existing,proto3" json:"existing,omitempty"`
 	// hosts are frontend.hosts (labels, host names, "@"); empty = the
 	// preset's default (an environment's lone frontend takes its domain).
@@ -4119,16 +4123,19 @@ type FrontendScaffold struct {
 	PackageManager string `protobuf:"bytes,3,opt,name=package_manager,json=packageManager,proto3" json:"package_manager,omitempty"`
 	// gitignore_path is the app's ignore file, `<dir>/.gitignore` (the client
 	// refuses any other); gitignore_lines the lines it must hold (the
-	// generated client, the dependencies, the build output). When the file
-	// exists the client appends the lines it lacks.
+	// generated client, the dependencies, the build output). The client owns
+	// the set — /api/, node_modules/, /dist/, /.next/, next-env.d.ts — and
+	// refuses any other line (a negation above all). When the file exists the
+	// client appends the lines it lacks.
 	GitignorePath  string   `protobuf:"bytes,4,opt,name=gitignore_path,json=gitignorePath,proto3" json:"gitignore_path,omitempty"`
 	GitignoreLines []string `protobuf:"bytes,5,rep,name=gitignore_lines,json=gitignoreLines,proto3" json:"gitignore_lines,omitempty"`
 	// lock_dir: when the scaffold wrote the app's package.json, the client
 	// brings package_manager's lockfile in lock_dir in line with it — the
 	// gateway's image and a node frontend's Dockerfile install from the
 	// lockfile only. lock_dir is the build context (the client refuses any
-	// other directory); it alone is bind-mounted, at /src, as the developer.
-	// Empty = nothing to run.
+	// other directory); it alone is bind-mounted, at /src, as the developer —
+	// or, for Yarn 1, a copy of its manifests, of which only yarn.lock comes
+	// back. Empty = nothing to run.
 	LockDir       string `protobuf:"bytes,8,opt,name=lock_dir,json=lockDir,proto3" json:"lock_dir,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
