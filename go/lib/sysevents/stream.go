@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/wandering-compiler/sdk/go/lib/eventbus"
@@ -73,6 +74,16 @@ func OpenStream(o StreamOptions) (StreamBus, error) {
 	return nil, nil
 }
 
+// processService is the name [SetProcessService] gave the process.
+var processService atomic.Pointer[string]
+
+// SetProcessService names the process: every [Open] after it records under
+// name, whatever service its caller passes. A composed binary folds several
+// nodes into one process, whose one queue would otherwise carry the name of
+// whichever node opened it first; its generated main calls this with the
+// binary's name before any node opens. "" clears it.
+func SetProcessService(name string) { processService.Store(&name) }
+
 // Open starts the Recorder of a generated binary: its Config from the
 // environment ([ConfigFromEnv] of service), every event of origin, written
 // to the stream [OpenStream] opens with o. With system events off
@@ -89,6 +100,9 @@ func OpenStream(o StreamOptions) (StreamBus, error) {
 // drains the queue and closes the broker connection.
 func Open(service, origin string, o StreamOptions) (r *Recorder, closeFn func(context.Context) error, err error) {
 	closeFn = func(context.Context) error { return nil }
+	if name := processService.Load(); name != nil && *name != "" {
+		service = *name
+	}
 	cfg, on := ConfigFromEnv(service)
 	if !on {
 		log.Printf("system events: %s=off — %s records no calls", EnvEnabled, service)
