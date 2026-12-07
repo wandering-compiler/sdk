@@ -29,6 +29,7 @@ import (
 	"github.com/wandering-compiler/sdk/go/core/lifecycle"
 	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
 	"github.com/wandering-compiler/sdk/go/lib/acllock"
+	"github.com/wandering-compiler/sdk/go/lib/envgate"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 	"github.com/wandering-compiler/sdk/go/lib/protojsonx"
 	"github.com/wandering-compiler/sdk/go/lib/ratelimit"
@@ -573,8 +574,10 @@ func (s *Server) ServeStreamableHTTP(ctx context.Context, addr string) error {
 	// Liveness for `<binary> health` and any orchestrator probe. Outside the
 	// MCP endpoint and its auth: answering at all is the signal.
 	mux.Handle(healthz.Path, healthz.Handler())
-	// The security headers every published listener sends (lib/secheaders).
-	httpSrv.Handler = secheaders.Middleware(restgw.BodyReadDeadline(restgw.DefaultBodyReadTimeout)(mux))
+	// The security headers every published listener sends (lib/secheaders),
+	// then the environment's basic auth (lib/envgate; off unless set) — an MCP
+	// client past it sends the W17-Basic-Auth header beside its bearer token.
+	httpSrv.Handler = secheaders.Middleware(envgate.Middleware(restgw.BodyReadDeadline(restgw.DefaultBodyReadTimeout)(mux)))
 
 	s.transport.Store(srv)
 	// Idle sessions end through the transport itself (sessions.go).
