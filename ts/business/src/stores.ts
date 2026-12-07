@@ -33,7 +33,7 @@ import type { Context } from "./context.js";
 import { type AnyMessage, type MethodInfo, type Pool, getDefaultPool } from "./descriptors.js";
 import { Code, StatusError, errorInfo } from "./errors.js";
 import { type Body, type FileInfo, chunks } from "./files.js";
-import { STORES_SERVICE, type StoreAlias, type StorePlacement } from "./manifest.js";
+import { STORES_SERVICE, type StoreAlias, type StorePlacement, segmentFault } from "./manifest.js";
 
 export type { Body, FileInfo };
 
@@ -86,8 +86,7 @@ export function resolveField(field: string, placements: readonly StorePlacement[
  * byte below 0x20 or DEL (0x7F) in any segment. Checked before anything is sent.
  */
 function checkKey(op: string, alias: string, what: "name" | "handle", value: string): void {
-  // eslint-disable-next-line no-control-regex
-  if (/[\\\x00-\x1f\x7f]/.test(value)) {
+  if (segmentFault(value) !== undefined) {
     throw new StoreRefusedError(`stores: ${op} on ${alias}: ${what} ${JSON.stringify(value)} has a backslash or a control character`);
   }
 }
@@ -271,9 +270,14 @@ export class KvAlias extends AliasBase {
     this.#delete = ms.get("KvDelete")!;
   }
 
-  /** The alias's default TTL in milliseconds; 0n = none. */
-  get defaultTtlMs(): bigint {
-    return this.spec.defaultTtlMs;
+  /**
+   * The expiry a {@link set} with neither `ttl` nor `noExpiry` gets, in
+   * SECONDS as `set` takes it (fractions kept: 1500 ms is 1.5); undefined when
+   * the alias has none (such a set needs one of them).
+   */
+  get defaultTtl(): number | undefined {
+    const ms = this.spec.defaultTtlMs;
+    return ms === 0n ? undefined : Number(ms) / 1000;
   }
 
   /** The key's value, or undefined when it is not there (or expired). */
@@ -286,7 +290,9 @@ export class KvAlias extends AliasBase {
    * Write the key. `ttl` (in seconds) sets its expiry, `noExpiry` keeps it
    * forever; neither leaves it to the alias's default TTL, and the companion
    * answers TTL_REQUIRED when the alias has none. Any other option (the old
-   * `ttlMs` among them) is refused before anything is sent.
+   * `ttlMs` among them) is refused before anything is sent. On an alias this
+   * tier only reads, the write is refused before its arguments are looked at;
+   * a value, `ttl` or `noExpiry` of the wrong type is a TypeError.
    */
   async set(ctx: Context, key: string, value: Uint8Array, opts: SetOptions = {}): Promise<void> {
     this.requireWritable("set");
@@ -298,10 +304,15 @@ export class KvAlias extends AliasBase {
       throw new StoreRefusedError(`stores: set on ${this.key}: unknown option ${JSON.stringify(k)} (want ttl or noExpiry)`);
     }
     const { ttl: seconds, noExpiry = false } = opts;
-    if (typeof noExpiry !== "boolean") throw new TypeError(`stores: noExpiry is a boolean, not ${typeof noExpiry}`);
+    if (typeof noExpiry !== "boolean") {
+      throw new TypeError(`stores: noExpiry is a boolean, not ${noExpiry === null ? "null" : typeof noExpiry}`);
+    }
     let ttl: { seconds: bigint; nanos: number } | undefined;
     if (seconds !== undefined) {
-      ttl = typeof seconds === "number" && Number.isFinite(seconds) && seconds > 0 ? durationOf(seconds) : undefined;
+      if (typeof seconds !== "number") {
+        throw new TypeError(`stores: a ttl is a number of seconds, not ${seconds === null ? "null" : typeof seconds}`);
+      }
+      ttl = Number.isFinite(seconds) && seconds > 0 ? durationOf(seconds) : undefined;
       if (ttl === undefined) {
         throw new StoreRefusedError(`stores: set on ${this.key}: ttl must be a positive number of seconds, not ${String(seconds)}`);
       }

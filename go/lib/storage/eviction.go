@@ -65,10 +65,23 @@ func checkEviction(ctx context.Context, spec StoreSpec, env string, c redis.Univ
 	}
 	p, err := readPolicy(ctx, c)
 	if err != nil {
+		if cerr := bootDone(ctx, spec, env); cerr != nil {
+			return cerr
+		}
 		warnUnread(spec, env, err, log)
 		return nil
 	}
 	return judgePolicy(spec, env, p, log)
+}
+
+// bootDone is the boot context's error, when it is done: a server that did
+// not answer a boot that gave up is not a silent server, and its
+// once-per-process warning is kept for a boot that does reach it.
+func bootDone(ctx context.Context, spec StoreSpec, env string) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("store %q (%s): the eviction check was cut short: %w", spec.Name, env, err)
+	}
+	return nil
 }
 
 // eachMaster calls fn for every master of a cluster, concurrently, and
@@ -110,6 +123,9 @@ func readMasters(ctx context.Context, each eachMaster) (answers []serverPolicy, 
 // are logged once.
 func checkMasters(ctx context.Context, spec StoreSpec, env string, each eachMaster, log *slog.Logger) error {
 	answers, failed, err := readMasters(ctx, each)
+	if cerr := bootDone(ctx, spec, env); cerr != nil {
+		return cerr
+	}
 	if len(answers) == 0 {
 		switch {
 		case err != nil:

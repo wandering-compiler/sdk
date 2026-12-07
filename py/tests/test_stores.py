@@ -144,6 +144,37 @@ _REFUSALS = [
     ("placement unknown", _edit(("placements", 0, "alias"), "nope"), "not in stores.aliases"),
     ("placement on a reader", _edit(("placements", 0, "alias"), "avatars"), "not an object alias this tier writes"),
     ("placement on KV", _edit(("placements", 0, "alias"), "rates"), "not an object alias this tier writes"),
+    ("placement outside its alias", _edit(("placements", 0, "bucket_path"), " /billing/other/pdf/ "),
+     "^manifest: companion.stores.placements: notes.billing.Invoice.pdf has bucket_path \"billing/other/pdf\", "
+     "which is not under its alias invoices's path billing/invoices$"),
+    ("placement outside its alias, its path normalised",
+     lambda s: (s["aliases"][0].update(path="/billing/invoices/"), s["placements"][0].update(bucket_path="avatars/pdf")),
+     "^manifest: companion.stores.placements: notes.billing.Invoice.pdf has bucket_path \"avatars/pdf\", "
+     "which is not under its alias invoices's path billing/invoices$"),
+    ("placement on an alias with a malformed path", _edit(("aliases", 0, "path"), "billing/../invoices"),
+     "^manifest: companion.stores.aliases: invoices: object path \"billing/../invoices\": a \"..\" segment$"),
+    ("placement on a sibling prefix", _edit(("placements", 0, "bucket_path"), "billing/invoicesX/pdf"),
+     "has bucket_path \"billing/invoicesX/pdf\", which is not under its alias invoices's path"),
+    ("placement above its alias", _edit(("placements", 0, "bucket_path"), "billing"),
+     "has bucket_path \"billing\", which is not under its alias invoices's path"),
+    ("placement without bucket_path", _edit(("placements", 0, "bucket_path"), _DEL),
+     "^manifest: companion.stores.placements: notes.billing.Invoice.pdf has bucket_path \"\": "),
+    ("placement bucket_path root", _edit(("placements", 0, "bucket_path"), " / "), "has bucket_path \" / \": "),
+    ("placement dot-dot", _edit(("placements", 0, "bucket_path"), "billing/invoices/../x"),
+     "has bucket_path \"billing/invoices/../x\": "),
+    ("placement dot", _edit(("placements", 0, "bucket_path"), "billing/invoices/./x"), "has bucket_path .*: "),
+    ("placement empty segment", _edit(("placements", 0, "bucket_path"), "billing/invoices//x"),
+     "has bucket_path .*: "),
+    ("placement backslash", _edit(("placements", 0, "bucket_path"), "billing/invoices/a\\b"), "has bucket_path .*: "),
+    ("placement control byte", _edit(("placements", 0, "bucket_path"), "billing/invoices/a\x01b"),
+     "has bucket_path .*: "),
+    ("placement NUL", _edit(("placements", 0, "bucket_path"), "billing/invoices/a\x00b"), "has bucket_path .*: "),
+    ("placement DEL", _edit(("placements", 0, "bucket_path"), "billing/invoices/a\x7fb"), "has bucket_path .*: "),
+    # Go's TrimSpace keeps 0x1F (then refused as a control byte) and a BOM.
+    ("placement 0x1f is not space", _edit(("placements", 0, "bucket_path"), "billing/invoices/x\x1f"),
+     "has bucket_path .*: "),
+    ("placement BOM is not space", _edit(("placements", 0, "bucket_path"), "﻿billing/invoices/x"),
+     "which is not under"),
 ]
 
 
@@ -153,6 +184,17 @@ def test_stores_refusals_match_the_go_companion(name, edit, match):
     edit(s)
     with pytest.raises(ManifestError, match=match):
         from_dict(_manifest(s))
+
+
+@pytest.mark.parametrize("bp", ["billing/invoices", "/billing/invoices/", "  /billing/invoices/pdf/  ",
+                                "billing/invoices/2026/pdf"])
+def test_stores_placement_under_its_alias_is_accepted(bp):
+    # Normalised as Go's storage.ObjectPath: whitespace, then a leading or
+    # trailing "/" ignored; the alias's path itself, or under it.
+    s = _section()
+    s["aliases"][0]["path"] = "/billing/invoices/"
+    s["placements"][0]["bucket_path"] = bp
+    assert from_dict(_manifest(s)).companion.stores.placements[0].bucket_path == bp
 
 
 # Every field refuses a value of another JSON type, an integer one anything
@@ -474,6 +516,9 @@ async def test_kv_client_side_refusals_send_nothing(fake):
         await rates.set(Context(), "k", b"v", ttl="5s")
     with pytest.raises(TypeError):
         await rates.set(Context(), "k", b"v", ttl=True)
+    for bad in ("yes", 1, None):  # no_expiry is a bool, nothing else
+        with pytest.raises(TypeError, match="no_expiry is a bool"):
+            await rates.set(Context(), "k", b"v", no_expiry=bad)
     with pytest.raises(TypeError):
         await rates.set(Context(), "k", b"v", 5)  # ttl is keyword-only
     with pytest.raises(TypeError):
@@ -567,3 +612,39 @@ async def test_object_names_and_handles_refuse_backslash_and_control(fake, bad):
     # The neighbours of the refused range still pass: a space, a tilde, non-ASCII.
     handle = await inv.put(Context(), "a b~\u00e9.pdf", b"x")
     assert await inv.read(Context(), handle) == b"x"
+
+
+async def test_a_reader_alias_refuses_a_write_before_its_arguments(fake):
+    # The same bad call on an alias this tier only reads answers the
+    # read-only refusal in every SDK: writability is checked first.
+    av = fake.clients.object_alias("avatars")
+    flags = fake.clients.kv_alias("flags")
+    n = len(fake.calls)
+    cases = [
+        lambda: av.put(Context(), "a\\b", b"x"),
+        lambda: av.delete(Context(), "a\x01b"),
+        lambda: flags.set(Context(), "k", b"v", ttl=0),
+        lambda: flags.set(Context(), "k", b"v", ttl=-1),
+        lambda: flags.set(Context(), "k", b"v", ttl=float("nan")),
+        lambda: flags.set(Context(), "k", b"v", ttl=5, no_expiry=True),
+        lambda: flags.set(Context(), "k", b"v", ttl="5s"),
+        lambda: flags.set(Context(), "k", b"v", no_expiry="yes"),
+        lambda: flags.set(Context(), "k", "text"),
+    ]
+    for call in cases:
+        with pytest.raises(PermissionError, match="this tier only reads this alias") as ei:
+            await call()
+        assert _to_status(ei.value, "/x.Y/Z", Context()).status == Status.FAILED_PRECONDITION
+    assert len(fake.calls) == n, "refused before any call"
+
+
+async def test_kv_default_ttl_is_a_timedelta_or_none(fake):
+    assert fake.clients.kv_alias("rates").default_ttl == timedelta(minutes=15)
+    assert fake.clients.kv_alias("flags").default_ttl is None
+    d = _manifest()
+    d["companion"]["stores"]["aliases"][2]["default_ttl_ms"] = 1500
+    c = Clients(fake.pool, from_dict(d), {"NOTES_COMPANION_ADDR": fake.clients._companion.addr})
+    try:
+        assert c.kv_alias("rates").default_ttl == timedelta(seconds=1.5)
+    finally:
+        c.close()

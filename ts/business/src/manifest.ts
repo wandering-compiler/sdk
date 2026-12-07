@@ -631,11 +631,48 @@ function reservedStoreName(name: string): boolean {
   return /^w17/i.test(name);
 }
 
+/**
+ * What the companion refuses in one segment of an object key (Go's
+ * `storage.checkSegment` past the empty and dot cases): NUL, a backslash,
+ * another byte below 0x20, or DEL (0x7F). Undefined when it has none.
+ */
+export function segmentFault(seg: string): string | undefined {
+  for (const ch of seg) {
+    const c = ch.codePointAt(0)!;
+    if (c === 0) return "a NUL byte";
+    if (ch === "\\") return "a backslash";
+    if (c < 0x20 || c === 0x7f) return `the control byte 0x${c.toString(16).padStart(2, "0")}`;
+  }
+  return undefined;
+}
+
+// What Go's strings.TrimSpace trims (unicode.IsSpace). String.prototype.trim
+// differs: it takes a BOM (U+FEFF) and leaves U+0085.
+const GO_SPACE = "[\\t\\n\\v\\f\\r \\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]*";
+const GO_TRIM = new RegExp(`^${GO_SPACE}|${GO_SPACE}$`, "g");
+
+/**
+ * An object path normalised as Go's `storage.ObjectPath`: surrounding
+ * whitespace, then a leading or trailing `/` ignored; at least one segment,
+ * none empty, `.` or `..`, none with a {@link segmentFault}. Throws an Error
+ * naming what is wrong.
+ */
+export function objectPath(p: string): string {
+  p = p.replace(GO_TRIM, "").replace(/^\/+|\/+$/g, "");
+  if (p === "") throw new Error("an object path needs at least one segment: nothing writes a store's root");
+  for (const seg of p.split("/")) {
+    const fault = seg === "" ? "an empty segment" : seg === "." || seg === ".." ? `a "${seg}" segment` : segmentFault(seg);
+    if (fault !== undefined) throw new Error(`object path ${JSON.stringify(p)}: ${fault}`);
+  }
+  return p;
+}
+
 // `companion.stores`: what bizcompanion.StoreSection.check refuses — a store
 // service other than STORES_SERVICE, the required fields, a store name or
 // alias key starting with w17 (the platform's), a name listed twice, a kind other than OBJECT or KV, eviction on an object store, an
 // alias whose kind is not its store's, a TTL on an object alias, a placement
-// on an alias that is not an object alias this tier writes.
+// on an alias that is not an object alias this tier writes, or whose
+// bucket_path is malformed or not under that alias's path.
 function storesOf(c: Obj): StoreSection | null {
   const s = obj(c, "stores", "companion.");
   if (s === null) return null;
@@ -731,6 +768,23 @@ function storesOf(c: Obj): StoreSection | null {
     if (a.kind !== "OBJECT" || !a.writable) {
       throw new ManifestError(
         `manifest: ${at}.placements: ${p.field} is on alias ${p.alias}, which is not an object alias this tier writes`,
+      );
+    }
+    let bucket: string;
+    try {
+      bucket = objectPath(p.bucketPath);
+    } catch (e) {
+      throw new ManifestError(`manifest: ${at}.placements: ${p.field} has bucket_path ${JSON.stringify(p.bucketPath)}: ${(e as Error).message}`);
+    }
+    let aliasPath: string;
+    try {
+      aliasPath = objectPath(a.path);
+    } catch (e) {
+      throw new ManifestError(`manifest: ${at}.aliases: ${a.key}: ${(e as Error).message}`);
+    }
+    if (bucket !== aliasPath && !bucket.startsWith(aliasPath + "/")) {
+      throw new ManifestError(
+        `manifest: ${at}.placements: ${p.field} has bucket_path ${JSON.stringify(bucket)}, which is not under its alias ${p.alias}'s path ${aliasPath}`,
       );
     }
   }

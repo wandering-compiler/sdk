@@ -24,6 +24,7 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
@@ -70,16 +71,40 @@ type Placement struct {
 	kvfs.Placement
 }
 
+// DefaultMaxPutBytes caps a Put by name when [WithMaxPutBytes] does not
+// set the cap. A field Put is capped by its placement's max_size_bytes.
+const DefaultMaxPutBytes = 64 << 20
+
+// Option tunes a [NewServer].
+type Option func(*server)
+
+// WithMaxPutBytes caps the body of a Put by name at n bytes (n == 0 keeps
+// [DefaultMaxPutBytes]); one byte more is TOO_LARGE, and nothing is stored.
+// The body is staged before it is stored, on the store's own filesystem
+// for a local store, so a name Put is never uncapped.
+func WithMaxPutBytes(n uint64) Option {
+	return func(s *server) {
+		if n > 0 {
+			s.maxPut = n
+		}
+	}
+}
+
 // NewServer serves reg's aliases and placements (keyed by the field's full
 // proto name). The map is not copied; the caller must not change it.
-func NewServer(reg *storage.Registry, placements map[string]Placement) storespb.W17StoresServer {
-	return &server{reg: reg, placements: placements}
+func NewServer(reg *storage.Registry, placements map[string]Placement, opts ...Option) storespb.W17StoresServer {
+	s := &server{reg: reg, placements: placements, maxPut: DefaultMaxPutBytes}
+	for _, o := range opts {
+		o(s)
+	}
+	return s
 }
 
 type server struct {
 	storespb.UnimplementedW17StoresServer
 	reg        *storage.Registry
 	placements map[string]Placement
+	maxPut     uint64
 }
 
 // handle resolves alias to the tier's handle.
@@ -155,8 +180,9 @@ func (s *server) kvWriter(alias string) (*storage.KVWriter, error) {
 }
 
 // Put stores the body that follows the header: by the field's placement
-// (kvfs.Put), or at `<path>/<name>`. Only the end marker completes the
-// body; a stream that closes without it stores nothing.
+// (kvfs.Put, capped by its max_size_bytes), or at `<path>/<name>` (capped
+// by the server's max put bytes). Only the end marker completes the body;
+// a stream that closes without it stores nothing.
 func (s *server) Put(stream storespb.W17Stores_PutServer) error {
 	ctx := stream.Context()
 	first, err := stream.Recv()
@@ -202,11 +228,12 @@ func (s *server) Put(stream storespb.W17Stores_PutServer) error {
 		if err != nil {
 			return outside(alias)
 		}
+		limit = s.maxPut
 		put = func(body io.Reader) (string, error) { return w.Put(ctx, key, body) }
 	default:
 		return badRequest("a Put header names a field or a name")
 	}
-	body := &putBody{stream: stream}
+	body := &putBody{stream: stream, limit: limit}
 	handle, err := put(body)
 	if err == nil {
 		return stream.SendAndClose(&storespb.PutResponse{Handle: handle})
@@ -233,7 +260,10 @@ func (s *server) Put(stream storespb.W17Stores_PutServer) error {
 // putBody is the Put stream's body as an io.Reader (the W17Files protocol):
 // io.EOF only after the end marker whose size matches the chunks.
 type putBody struct {
-	stream  storespb.W17Stores_PutServer
+	stream storespb.W17Stores_PutServer
+	// limit > 0 caps the body: a chunk past it is kvfs.ErrTooLarge, before
+	// it is staged.
+	limit   uint64
 	buf     []byte
 	size    int64
 	ended   bool
@@ -275,6 +305,10 @@ func (b *putBody) Read(p []byte) (int, error) {
 				break
 			}
 			b.size += int64(len(c.Chunk))
+			if b.limit > 0 && uint64(b.size) > b.limit {
+				b.err = kvfs.ErrTooLarge
+				break
+			}
 			b.buf = c.Chunk
 		}
 	}
@@ -409,12 +443,13 @@ func (s *server) KvDelete(ctx context.Context, req *storespb.KvDeleteRequest) (*
 }
 
 // objectError maps an object call's failure: outside the alias, a missing
-// object, else a store error.
+// object (a handle below a stored object, ENOTDIR on a local store, names
+// none either), else a store error — an unreadable directory included.
 func objectError(ctx context.Context, op, alias string, err error) error {
 	switch {
 	case errors.Is(err, storage.ErrOutsideAlias):
 		return outside(alias)
-	case errors.Is(err, kvfs.ErrNotFound):
+	case errors.Is(err, kvfs.ErrNotFound), errors.Is(err, syscall.ENOTDIR):
 		return fail(codes.NotFound, ReasonNotFound, "no stored object has this handle on "+alias,
 			map[string]string{"alias": alias})
 	}

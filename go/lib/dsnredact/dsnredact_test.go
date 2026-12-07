@@ -21,6 +21,13 @@ func TestString_MasksCredentials(t *testing.T) {
 		"nats://app:s3cret@broker:4222":               "nats://app:xxxxx@broker:4222",
 		"nats://broker:4222":                          "nats://broker:4222",
 		"postgres://app@db:5432/main":                 "postgres://app@db:5432/main",
+		"azblob://acct/c?key=s3cret&x=1":              "azblob://acct/c?key=xxxxx&x=1",
+		"azblob://acct/c?sas=sv%3D1%26sig%3Ds3cret":   "azblob://acct/c?sas=xxxxx",
+		"https://a.blob/c?sv=1&sig=s3cret":            "https://a.blob/c?sv=1&sig=xxxxx",
+		"azblob://acct/c?client_secret=s3cret":        "azblob://acct/c?client_secret=xxxxx",
+		"s3://b?access_key=AKIA&secret_key=s3cret":    "s3://b?access_key=xxxxx&secret_key=xxxxx",
+		"AccountName=a;AccountKey=s3cret":             "AccountName=a;AccountKey=xxxxx",
+		"monkey=banana":                               "monkey=banana",
 	}
 	for in, want := range cases {
 		if got := String(in); got != want {
@@ -39,5 +46,18 @@ func TestErr_RedactsAURLError(t *testing.T) {
 	}
 	if got := Err(err).Error(); strings.Contains(got, "s3cret") {
 		t.Fatalf("password survived: %s", got)
+	}
+}
+
+func TestSecretParam(t *testing.T) {
+	for _, n := range []string{"key", "SAS", "sig", "password", "client_secret", "AccountKey", "secret_key", "token"} {
+		if !SecretParam(n) {
+			t.Errorf("SecretParam(%q) = false", n)
+		}
+	}
+	for _, n := range []string{"path_style", "region", "cluster", "monkey", "endpoint"} {
+		if SecretParam(n) {
+			t.Errorf("SecretParam(%q) = true", n)
+		}
 	}
 }

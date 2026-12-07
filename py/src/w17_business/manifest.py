@@ -616,6 +616,40 @@ def _reserved(name: str) -> bool:
     return name[:3].lower() == "w17"
 
 
+# What Go's strings.TrimSpace trims (unicode.IsSpace); str.strip() would also
+# take 0x1C-0x1F, which Go keeps and then refuses as control bytes.
+_GO_SPACE = "\t\n\v\f\r \x85\xa0 " + "".join(map(chr, range(0x2000, 0x200B))) + "    　"
+
+
+def segment_fault(seg: str) -> str | None:
+    """What the companion refuses in one segment of an object key (Go's
+    ``storage.checkSegment`` past the empty and dot cases): NUL, a backslash,
+    another byte below 0x20, or DEL (0x7F). None when it has none."""
+    for c in seg:
+        if c == "\x00":
+            return "a NUL byte"
+        if c == "\\":
+            return "a backslash"
+        if ord(c) < 0x20 or ord(c) == 0x7F:
+            return f"the control byte {ord(c):#04x}"
+    return None
+
+
+def object_path(p: str) -> str:
+    """An object path normalised as Go's ``storage.ObjectPath``: surrounding
+    whitespace, then a leading or trailing ``/`` ignored; at least one
+    segment, none empty, ``.`` or ``..``, none with a ``segment_fault``.
+    A ValueError names what is wrong."""
+    p = p.strip(_GO_SPACE).strip("/")
+    if p == "":
+        raise ValueError("an object path needs at least one segment: nothing writes a store's root")
+    for seg in p.split("/"):
+        fault = "an empty segment" if seg == "" else f'a "{seg}" segment' if seg in (".", "..") else segment_fault(seg)
+        if fault is not None:
+            raise ValueError(f"object path {json.dumps(p)}: {fault}")
+    return p
+
+
 def _check_stores(s: StoreSection) -> None:
     """What the Go companion's ``StoreSection.check`` refuses, in its order."""
     def refuse(msg: str) -> ManifestError:
@@ -670,6 +704,17 @@ def _check_stores(s: StoreSection) -> None:
         if target.kind != "OBJECT" or not target.writable:
             raise refuse(f"stores.placements: {p.field} is on alias {p.alias}, "
                          "which is not an object alias this tier writes")
+        try:
+            bucket = object_path(p.bucket_path)
+        except ValueError as e:
+            raise refuse(f"stores.placements: {p.field} has bucket_path {json.dumps(p.bucket_path)}: {e}") from None
+        try:
+            alias_path = object_path(target.path)
+        except ValueError as e:
+            raise refuse(f"stores.aliases: {target.key}: {e}") from None
+        if bucket != alias_path and not bucket.startswith(alias_path + "/"):
+            raise refuse(f"stores.placements: {p.field} has bucket_path {json.dumps(bucket)}, "
+                         f"which is not under its alias {p.alias}'s path {alias_path}")
 
 
 # Then what bizcompanion.Companion.check refuses: the required fields, a name

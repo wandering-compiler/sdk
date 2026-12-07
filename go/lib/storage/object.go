@@ -68,11 +68,21 @@ func (c confinedReader) check(key string) error {
 	}
 	aliasDir := filepath.Join(realRoot, filepath.FromSlash(c.path))
 	target, err := resolveExisting(filepath.Join(c.root, filepath.FromSlash(key)))
-	if err != nil || !withinDir(aliasDir, target) {
+	if errors.Is(err, errDanglingLink) || err == nil && !withinDir(aliasDir, target) {
 		return fmt.Errorf("%w: key %q of alias %s resolves outside the alias's directory (through a symbolic link)", ErrOutsideAlias, key, c.alias)
+	}
+	if err != nil {
+		// Not an escape: a key below a file (ENOTDIR), a directory the
+		// process may not read (EACCES), a failing disk. Reported as
+		// itself, so the operator is not sent after a link that is not
+		// there.
+		return fmt.Errorf("storage: resolve key %q of alias %s: %w", key, c.alias, err)
 	}
 	return nil
 }
+
+// errDanglingLink is resolveExisting's refusal of a link to nothing.
+var errDanglingLink = errors.New("a dangling symbolic link")
 
 // resolveExisting resolves every symbolic link on the existing part of p
 // and re-appends the part that does not exist yet. A dangling link on the
@@ -89,7 +99,7 @@ func resolveExisting(p string) (string, error) {
 			return "", err
 		}
 		if fi, lerr := os.Lstat(cur); lerr == nil && fi.Mode()&fs.ModeSymlink != 0 {
-			return "", errors.New("a dangling symbolic link")
+			return "", errDanglingLink
 		}
 		parent := filepath.Dir(cur)
 		if parent == cur {

@@ -43,7 +43,7 @@ from .context import Context
 from .descriptors import Pool, default_pool
 from .errors import error_info
 from .files import CHUNK_SIZE, Body, _BodyError, _chunks
-from .manifest import STORES_SERVICE, StoreAlias, StorePlacement
+from .manifest import STORES_SERVICE, StoreAlias, StorePlacement, segment_fault
 
 __all__ = [
     "SERVICE", "DOMAIN", "CHUNK_SIZE", "ObjectInfo", "ObjectAlias", "KvAlias", "StoreRefusedError",
@@ -190,8 +190,8 @@ class ObjectAlias(_Alias):
         re-raised as it is), a cancelled ``ctx`` or one past its deadline
         leaves no object behind. A name with a backslash or a control
         character is refused before anything is sent."""
-        _check_segment("put", self.key, "name", name)
         self._require_writable(f"put {name}")
+        _check_segment("put", self.key, "name", name)
         return await self._send(ctx, self._header(alias=self.key, name=name), body)
 
     async def _send(self, ctx: Context, header: Any, body: Body) -> str:
@@ -238,8 +238,8 @@ class ObjectAlias(_Alias):
 
     async def delete(self, ctx: Context, handle: str) -> None:
         """Remove a stored object; a missing one is not an error."""
-        _check_segment("delete", self.key, "handle", handle)
         self._require_writable("delete")
+        _check_segment("delete", self.key, "handle", handle)
         await self._conn.unary(ctx, self._delete, self._delete.request(alias=self.key, handle=handle))
 
 
@@ -251,6 +251,13 @@ class KvAlias(_Alias):
         super().__init__(conn, alias, pool)
         ms = self._methods
         self._get, self._set, self._del = ms["KvGet"], ms["KvSet"], ms["KvDelete"]
+
+    @property
+    def default_ttl(self) -> timedelta | None:
+        """The expiry a ``set`` with neither ``ttl`` nor ``no_expiry`` gets;
+        None when the alias has none (such a set needs one of them)."""
+        ms = self._alias.default_ttl_ms
+        return timedelta(milliseconds=ms) if ms else None
 
     async def get(self, ctx: Context, key: str) -> bytes | None:
         """The key's value, or None when it is not there (or expired)."""
@@ -264,14 +271,18 @@ class KvAlias(_Alias):
         ``no_expiry=True`` keeps the key forever, and the two together are
         refused. With neither, the alias's default ttl applies, and the
         companion refuses the write (``TTL_REQUIRED``) when the alias has
-        none."""
+        none. On an alias this tier only reads, the write is refused before
+        its arguments are looked at. A value, ttl or ``no_expiry`` of the
+        wrong type is a ``TypeError``."""
+        self._require_writable(f"set {key}")
         if not isinstance(value, (bytes, bytearray, memoryview)):
             raise TypeError(f"stores: a KV value is bytes, not {type(value).__name__}")
+        if not isinstance(no_expiry, bool):
+            raise TypeError(f"stores: no_expiry is a bool, not {type(no_expiry).__name__}")
         if ttl is not None and no_expiry:
             raise _ArgumentRefused(f"stores: set {key} on {self.key}: ttl and no_expiry exclude each other")
         nanos = _ttl_nanos(ttl, key, self.key) if ttl is not None else None
-        self._require_writable(f"set {key}")
-        req = self._set.request(alias=self.key, key=key, value=bytes(value), no_expiry=bool(no_expiry))
+        req = self._set.request(alias=self.key, key=key, value=bytes(value), no_expiry=no_expiry)
         if nanos is not None:
             req.ttl.seconds, req.ttl.nanos = divmod(nanos, 1_000_000_000)
         await self._conn.unary(ctx, self._set, req)
@@ -284,8 +295,9 @@ class KvAlias(_Alias):
 
 def _check_segment(op: str, alias: str, what: str, value: str) -> None:
     """Refuse, before sending, what the companion refuses in an object key:
-    a backslash, a byte below 0x20 or DEL (0x7F)."""
-    if isinstance(value, str) and any(c == "\\" or ord(c) < 0x20 or ord(c) == 0x7F for c in value):
+    a backslash, a byte below 0x20 or DEL (0x7F) — what the manifest refuses
+    in a placement's bucket path too (``segment_fault``)."""
+    if isinstance(value, str) and segment_fault(value) is not None:
         raise _ArgumentRefused(f"stores: {op} on {alias}: {what} {value!r} has a backslash or a control character")
 
 

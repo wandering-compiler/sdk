@@ -46,7 +46,9 @@ use crate::{
     ctx::Ctx,
     errors::error_info,
     files::{self, Failure, PutStream},
-    manifest::{STORES_SERVICE, StoreAlias, StoreKind, StorePlacement, StoreSection},
+    manifest::{
+        STORES_SERVICE, StoreAlias, StoreKind, StorePlacement, StoreSection, segment_fault,
+    },
     pb::{
         google::protobuf::Duration as PbDuration,
         w17::common::{
@@ -235,12 +237,10 @@ impl Aliases {
 }
 
 /// Refuses an object name or handle the companion would refuse: one with a
-/// backslash or a control character (a byte below 0x20, or DEL).
+/// backslash or a control character (a byte below 0x20, or DEL) — what the
+/// manifest refuses in a placement's bucket path too.
 fn plain_key(alias: &StoreAlias, op: &str, what: &str, value: &str) -> Result<(), Error> {
-    if value
-        .chars()
-        .any(|c| c == '\\' || (c as u32) < 0x20 || c as u32 == 0x7f)
-    {
+    if segment_fault(value).is_some() {
         return Err(Error::Refused(format!(
             "stores: {op} on {}: {what} {value:?} has a backslash or a control character",
             alias.key

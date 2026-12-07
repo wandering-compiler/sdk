@@ -134,6 +134,28 @@ describe("manifest companion.stores", () => {
     ["placement unknown", at("placements", 0, (x) => (x.alias = "nope")), undefined, /on alias nope, which is not in companion\.stores\.aliases/],
     ["placement on a reader", at("placements", 0, (x) => (x.alias = "avatars")), undefined, /not an object alias this tier writes/],
     ["placement on KV", at("placements", 0, (x) => (x.alias = "rates")), undefined, /not an object alias this tier writes/],
+    // The bucket path lies under its alias's path, both normalised as Go's storage.ObjectPath.
+    ["placement outside its alias", at("placements", 0, (x) => (x.bucket_path = " /billing/other/pdf/ ")), undefined,
+      /^manifest: companion\.stores\.placements: notes\.billing\.Invoice\.pdf has bucket_path "billing\/other\/pdf", which is not under its alias invoices's path billing\/invoices$/],
+    ["placement outside its alias, its path normalised", (s) => ((s.aliases[0].path = "/billing/invoices/"), (s.placements[0].bucket_path = "avatars/pdf")), undefined,
+      /^manifest: companion\.stores\.placements: notes\.billing\.Invoice\.pdf has bucket_path "avatars\/pdf", which is not under its alias invoices's path billing\/invoices$/],
+    ["placement on an alias with a malformed path", at("aliases", 0, (x) => (x.path = "billing/../invoices")), undefined,
+      /^manifest: companion\.stores\.aliases: invoices: object path "billing\/\.\.\/invoices": a "\.\." segment$/],
+    ["placement on a sibling prefix", at("placements", 0, (x) => (x.bucket_path = "billing/invoicesX/pdf")), undefined,
+      /has bucket_path "billing\/invoicesX\/pdf", which is not under its alias invoices's path/],
+    ["placement above its alias", at("placements", 0, (x) => (x.bucket_path = "billing")), undefined, /has bucket_path "billing", which is not under/],
+    ["placement without bucket_path", at("placements", 0, (x) => delete x.bucket_path), undefined,
+      /^manifest: companion\.stores\.placements: notes\.billing\.Invoice\.pdf has bucket_path "": /],
+    ["placement bucket_path root", at("placements", 0, (x) => (x.bucket_path = " / ")), undefined, /has bucket_path " \/ ": /],
+    ["placement dot-dot", at("placements", 0, (x) => (x.bucket_path = "billing/invoices/../x")), undefined, /has bucket_path "billing\/invoices\/\.\.\/x": /],
+    ["placement dot", at("placements", 0, (x) => (x.bucket_path = "billing/invoices/./x")), undefined, /has bucket_path .*: /],
+    ["placement empty segment", at("placements", 0, (x) => (x.bucket_path = "billing/invoices//x")), undefined, /has bucket_path .*: /],
+    ["placement backslash", at("placements", 0, (x) => (x.bucket_path = "billing/invoices/a\\b")), undefined, /has bucket_path .*: /],
+    ["placement control byte", at("placements", 0, (x) => (x.bucket_path = "billing/invoices/a\x01b")), undefined, /has bucket_path .*: /],
+    ["placement NUL", at("placements", 0, (x) => (x.bucket_path = "billing/invoices/a\0b")), undefined, /has bucket_path .*: /],
+    ["placement DEL", at("placements", 0, (x) => (x.bucket_path = "billing/invoices/a\x7fb")), undefined, /has bucket_path .*: /],
+    ["placement 0x1f is not space", at("placements", 0, (x) => (x.bucket_path = "billing/invoices/x\x1f")), undefined, /has bucket_path .*: /],
+    ["placement BOM is not space", at("placements", 0, (x) => (x.bucket_path = "﻿billing/invoices/x")), undefined, /which is not under/],
     // The value types, as the Go companion decodes them into typed structs.
     ["writable a string", at("aliases", 0, (x) => (x.writable = "true")), undefined, /aliases\[\]\.writable must be true or false/],
     ["ttl negative", at("aliases", 2, (x) => (x.default_ttl_ms = -1)), undefined, /default_ttl_ms must be an integer from 0/],
@@ -175,6 +197,18 @@ describe("manifest companion.stores", () => {
     });
     expect(fromObject(ok).companion!.stores!.aliases[1]!.key).toBe("x-w17");
   });
+
+  it.each(["billing/invoices", "/billing/invoices/", "  /billing/invoices/pdf/  ", " billing/invoices/2026/pdf　"])(
+    "accepts a placement under its alias: %j",
+    (bp) => {
+      // Normalised as Go's storage.ObjectPath: whitespace (Go's), then a leading or trailing "/" ignored.
+      const d = manifest((s) => {
+        s.aliases[0].path = "/billing/invoices/";
+        s.placements[0].bucket_path = bp;
+      });
+      expect(fromObject(d).companion!.stores!.placements[0]!.bucketPath).toBe(bp);
+    },
+  );
 
   it("refuses the feature without a companion at all", () => {
     const d = manifest(undefined, ["stores"]);
@@ -406,7 +440,9 @@ describe("store aliases over the wire", () => {
 
   it("a KV round trip", async () => {
     const rates = clients.kvAlias("rates");
-    expect([rates.key, rates.alias, rates.writable, rates.defaultTtlMs]).toEqual(["rates", "rates", true, 900000n]);
+    expect([rates.key, rates.alias, rates.writable, rates.defaultTtl]).toEqual(["rates", "rates", true, 900]);
+    expect(clients.kvAlias("fx").defaultTtl).toBeUndefined();
+    expect("defaultTtlMs" in rates).toBe(false);
     const ctx = new Context();
     expect(await rates.get(ctx, "EUR")).toBeUndefined();
     await rates.set(ctx, "EUR", new Uint8Array([1, 2]));
@@ -439,10 +475,22 @@ describe("store aliases over the wire", () => {
     await expect(fx.delete(ctx, "k")).rejects.toThrow(stores.StoreRefusedError);
     const rates = clients.kvAlias("rates");
     await expect(rates.set(ctx, "k", new Uint8Array(1), { ttl: 10, noExpiry: true })).rejects.toThrow(/a ttl and noExpiry exclude each other/);
-    for (const bad of [0, -1, Number.NaN, Infinity, "10" as never, 1e-10, 4e-10]) {
+    for (const bad of [0, -1, Number.NaN, Infinity, 1e-10, 4e-10]) {
       const e = await rates.set(ctx, "k", new Uint8Array(1), { ttl: bad }).catch((x: unknown) => x);
       expect(e).toBeInstanceOf(stores.StoreRefusedError);
       expect((e as Error).message).toMatch(/set on rates: ttl must be a positive number of seconds/);
+    }
+    // A ttl or noExpiry of the wrong type is a programming error: a TypeError, not a refusal.
+    for (const bad of ["5", 5n, null, true, { seconds: 5 }]) {
+      const e = await rates.set(ctx, "k", new Uint8Array(1), { ttl: bad as never }).catch((x: unknown) => x);
+      expect(e).toBeInstanceOf(TypeError);
+      expect(e).not.toBeInstanceOf(stores.StoreRefusedError);
+      expect((e as Error).message).toMatch(/stores: a ttl is a number of seconds, not /);
+    }
+    for (const bad of ["yes", 1, null]) {
+      const e = await rates.set(ctx, "k", new Uint8Array(1), { noExpiry: bad as never }).catch((x: unknown) => x);
+      expect(e).toBeInstanceOf(TypeError);
+      expect((e as Error).message).toMatch(/stores: noExpiry is a boolean, not /);
     }
     // ttlMs (the old option) is named; any other key is refused; nothing is sent.
     const old = await rates.set(ctx, "k", new Uint8Array(1), { ttlMs: 60_000 } as never).catch((x: unknown) => x);
@@ -457,6 +505,43 @@ describe("store aliases over the wire", () => {
     // TTL_REQUIRED passes through with its ErrorInfo.
     expect(await fx.get(ctx, "k")).toBeUndefined();
     expect(fake.calls.map(([m]) => m)).toEqual(["KvGet"]);
+  });
+
+  it("a reader alias refuses a write before looking at its arguments", async () => {
+    // The same bad call on an alias this tier only reads answers the
+    // read-only refusal in every SDK: writability is checked first.
+    const ctx = new Context();
+    const avatars = clients.objectAlias("avatars");
+    const fx = clients.kvAlias("fx");
+    const v = new Uint8Array(1);
+    const cases: (() => Promise<unknown>)[] = [
+      () => avatars.put(ctx, "a\\b", v),
+      () => avatars.delete(ctx, "a\x01b"),
+      () => fx.set(ctx, "k", v, { ttl: 0 }),
+      () => fx.set(ctx, "k", v, { ttl: -1 }),
+      () => fx.set(ctx, "k", v, { ttl: Number.NaN }),
+      () => fx.set(ctx, "k", v, { ttl: 5, noExpiry: true }),
+      () => fx.set(ctx, "k", v, { ttl: "5" as never }),
+      () => fx.set(ctx, "k", v, { noExpiry: "yes" as never }),
+      () => fx.set(ctx, "k", v, { ttlMs: 5000 } as never),
+      () => fx.set(ctx, "k", "text" as never),
+    ];
+    for (const call of cases) {
+      const e = await call().catch((x: unknown) => x);
+      expect(e).toBeInstanceOf(stores.StoreRefusedError);
+      expect((e as Error).message).toMatch(/ on (avatars|fx): this tier only reads this alias$/);
+    }
+    expect(fake.calls).toEqual([]);
+  });
+
+  it("the default ttl is in seconds, fractions kept", () => {
+    const d = manifest((s) => (s.aliases[2].default_ttl_ms = 1500));
+    const c = new Clients(pool(), fromObject(d), { NOTES_COMPANION_ADDR: addr });
+    try {
+      expect(c.kvAlias("rates").defaultTtl).toBe(1.5);
+    } finally {
+      c.close();
+    }
   });
 
   it("a ttl in seconds is sent exactly", async () => {

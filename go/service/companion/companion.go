@@ -44,6 +44,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -601,8 +602,43 @@ func (s *StoreSection) check() error {
 		if a.Kind != "OBJECT" || !a.Writable {
 			return fmt.Errorf("stores.placements: %s is on alias %s, which is not an object alias this tier writes", p.Field, p.Alias)
 		}
+		// The placement's objects are written under its bucket path; one
+		// outside the alias would boot and then refuse every put_field.
+		bp, err := storage.ObjectPath(p.BucketPath)
+		if err != nil {
+			return fmt.Errorf("stores.placements: %s has bucket_path %q: %w", p.Field, p.BucketPath, err)
+		}
+		ap, err := storage.ObjectPath(a.Path)
+		if err != nil {
+			return fmt.Errorf("stores.aliases: %s: %w", a.Key, err)
+		}
+		if bp != ap && !strings.HasPrefix(bp, ap+"/") {
+			return fmt.Errorf("stores.placements: %s has bucket_path %q, which is not under its alias %s's path %s", p.Field, bp, p.Alias, ap)
+		}
 	}
 	return nil
+}
+
+// MaxPutBytesEnv caps the body of a W17Stores Put by name (a positive
+// byte count); unset, storagegrpc.DefaultMaxPutBytes. A field Put is capped
+// by its placement's max_size_bytes.
+const MaxPutBytesEnv = "W17_STORES_MAX_PUT_BYTES"
+
+// maxPutBytes reads MaxPutBytesEnv through lookup: 0 when unset or blank.
+func maxPutBytes(lookup func(string) (string, bool)) (uint64, error) {
+	if lookup == nil {
+		lookup = os.LookupEnv
+	}
+	v, _ := lookup(MaxPutBytesEnv)
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return 0, nil
+	}
+	n, err := strconv.ParseUint(v, 10, 64)
+	if err != nil || n == 0 {
+		return 0, fmt.Errorf("%s must be a positive number of bytes, not %q", MaxPutBytesEnv, v)
+	}
+	return n, nil
 }
 
 // reservedName reports a store name or alias key the platform reserves
@@ -730,6 +766,10 @@ func Register(ctx context.Context, reg grpc.ServiceRegistrar, cfg *Config, looku
 	}
 	closer = func(context.Context) error { return nil }
 	if s := c.Stores; s != nil {
+		maxPut, err := maxPutBytes(lookup)
+		if err != nil {
+			return nil, fmt.Errorf("companion: %w", err)
+		}
 		stores, err := storage.Open(ctx, s.registry(lookup))
 		if err != nil {
 			return nil, fmt.Errorf("companion: %w", err)
@@ -743,7 +783,7 @@ func Register(ctx context.Context, reg grpc.ServiceRegistrar, cfg *Config, looku
 				MaxSizeBytes:    p.MaxSizeBytes,
 			}}
 		}
-		storespb.RegisterW17StoresServer(reg, storagegrpc.NewServer(stores, placements))
+		storespb.RegisterW17StoresServer(reg, storagegrpc.NewServer(stores, placements, storagegrpc.WithMaxPutBytes(maxPut)))
 		// The registry's Redis clients are what needs closing.
 		closer = func(context.Context) error { return stores.Close() }
 	}

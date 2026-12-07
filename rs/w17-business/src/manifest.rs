@@ -1009,6 +1009,28 @@ fn stores_of(s: &Obj) -> Result<StoreSection, ManifestError> {
                 p.field, p.alias
             ));
         }
+        let bucket = object_path(&p.bucket_path).map_err(|e| {
+            ManifestError(format!(
+                "manifest: companion.stores.placements: {} has bucket_path {:?}: {e}",
+                p.field, p.bucket_path
+            ))
+        })?;
+        let alias_path = object_path(&a.path).map_err(|e| {
+            ManifestError(format!(
+                "manifest: companion.stores.aliases: {}: {e}",
+                a.key
+            ))
+        })?;
+        let under = bucket
+            .strip_prefix(alias_path)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
+        if !under {
+            return err(format!(
+                "manifest: companion.stores.placements: {} has bucket_path {bucket:?}, which is not under its \
+                 alias {}'s path {alias_path}",
+                p.field, p.alias
+            ));
+        }
     }
     Ok(StoreSection {
         service,
@@ -1023,6 +1045,42 @@ fn stores_of(s: &Obj) -> Result<StoreSection, ManifestError> {
 /// starting with `w17`, in any case.
 fn reserved(name: &str) -> bool {
     name.get(..3).is_some_and(|p| p.eq_ignore_ascii_case("w17"))
+}
+
+/// What the companion refuses in one segment of an object key (Go's
+/// `storage.checkSegment` past the empty and dot cases): NUL, a backslash,
+/// another byte below 0x20, or DEL (0x7F). `None` when it has none.
+pub(crate) fn segment_fault(seg: &str) -> Option<String> {
+    seg.bytes().find_map(|b| match b {
+        0 => Some("a NUL byte".to_string()),
+        b'\\' => Some("a backslash".to_string()),
+        b if b < 0x20 || b == 0x7f => Some(format!("the control byte {b:#04x}")),
+        _ => None,
+    })
+}
+
+/// An object path normalised as Go's `storage.ObjectPath`: surrounding
+/// whitespace (`str::trim` is Unicode White_Space, Go's `unicode.IsSpace`),
+/// then a leading or trailing `/` ignored; at least one segment, none
+/// empty, `.` or `..`, none with a [`segment_fault`].
+pub(crate) fn object_path(p: &str) -> Result<&str, String> {
+    let p = p.trim().trim_matches('/');
+    if p.is_empty() {
+        return Err(
+            "an object path needs at least one segment: nothing writes a store's root".into(),
+        );
+    }
+    for seg in p.split('/') {
+        let fault = match seg {
+            "" => Some("an empty segment".to_string()),
+            "." | ".." => Some(format!("a {seg:?} segment")),
+            _ => segment_fault(seg),
+        };
+        if let Some(f) = fault {
+            return Err(format!("object path {p:?}: {f}"));
+        }
+    }
+    Ok(p)
 }
 
 /// A list of non-empty strings, or None.

@@ -36,7 +36,7 @@ type fixture struct {
 	mr   *miniredis.Miniredis
 }
 
-func newFixture(t *testing.T) *fixture {
+func newFixture(t *testing.T, opts ...storagegrpc.Option) *fixture {
 	t.Helper()
 	root := t.TempDir()
 	mr := miniredis.RunT(t)
@@ -65,7 +65,7 @@ func newFixture(t *testing.T) *fixture {
 	storespb.RegisterW17StoresServer(srv, storagegrpc.NewServer(reg, map[string]storagegrpc.Placement{
 		invoiceField:               {Alias: "invoices", Placement: kvfs.Placement{BucketPath: "/billing/invoices/pdf", ExpectedObjects: 1 << 20, MaxPerBucket: 1000, MaxSizeBytes: 10}},
 		"app.billing.Avatar.image": {Alias: "avatars", Placement: kvfs.Placement{BucketPath: "/avatars"}},
-	}))
+	}, opts...))
 	go func() { _ = srv.Serve(lis) }()
 	t.Cleanup(srv.Stop)
 	cc, err := grpc.NewClient("passthrough:///bufnet",
@@ -290,5 +290,67 @@ func TestStoreErrorsDoNotLeakTheDriverText(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), addr) || strings.Contains(err.Error(), "dial") {
 		t.Errorf("the status carries the driver's text: %v", err)
+	}
+}
+
+// A resolve failure that is not an escape is not OUTSIDE_ALIAS: a handle
+// below a stored object names nothing (NOT_FOUND), an unreadable directory
+// is the store failing (STORE_ERROR, INTERNAL, its text to the sink).
+func TestResolveErrorsAreNotOutside(t *testing.T) {
+	f := newFixture(t)
+	if err := os.MkdirAll(filepath.Join(f.root, "avatars", "locked", "in"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.root, "avatars", "a.png"), []byte("png"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.read(t, "avatars", "avatars/a.png/x"); reason(err) != storagegrpc.ReasonNotFound || status.Code(err) != codes.NotFound {
+		t.Errorf("Open below an object = %v; want NOT_FOUND", err)
+	}
+	if _, err := f.c.Stat(ctx(t), &storespb.StatRequest{Alias: "avatars", Handle: "avatars/a.png/x"}); reason(err) != storagegrpc.ReasonNotFound {
+		t.Errorf("Stat below an object = %v; want NOT_FOUND", err)
+	}
+	if os.Geteuid() == 0 {
+		t.Log("running as root: a mode-000 directory is readable, the EACCES case is skipped")
+		return
+	}
+	locked := filepath.Join(f.root, "avatars", "locked")
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+	if _, err := f.read(t, "avatars", "avatars/locked/in/x"); reason(err) != storagegrpc.ReasonStoreError || status.Code(err) != codes.Internal {
+		t.Errorf("Open below an unreadable directory = %v; want STORE_ERROR", err)
+	}
+}
+
+// A Put by name is capped too (WithMaxPutBytes, DefaultMaxPutBytes when
+// unset): a body past the cap is TOO_LARGE, nothing is stored and no
+// staging file is left behind.
+func TestPutByNameIsCapped(t *testing.T) {
+	f := newFixture(t, storagegrpc.WithMaxPutBytes(4))
+	hdr := &storespb.PutHeader{Alias: "invoices", Target: &storespb.PutHeader_Name{Name: "big.bin"}}
+	_, err := f.put(t, hdr, []byte("12345"), true)
+	if reason(err) != storagegrpc.ReasonTooLarge || status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("a name Put past the cap = %v; want TOO_LARGE", err)
+	}
+	st, _ := status.FromError(err)
+	for _, d := range st.Details() {
+		if info, ok := d.(*errdetails.ErrorInfo); ok && info.Metadata["limit_bytes"] != "4" {
+			t.Errorf("limit_bytes = %q; want 4", info.Metadata["limit_bytes"])
+		}
+	}
+	var left []string
+	_ = filepath.WalkDir(f.root, func(p string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			left = append(left, p)
+		}
+		return nil
+	})
+	if len(left) != 0 {
+		t.Errorf("a refused Put left files: %v", left)
+	}
+	if h, err := f.put(t, hdr, []byte("1234"), true); err != nil || h != "billing/invoices/big.bin" {
+		t.Errorf("a name Put at the cap = %q, %v", h, err)
 	}
 }

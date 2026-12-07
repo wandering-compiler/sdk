@@ -305,6 +305,112 @@ fn the_stores_section_is_refused_as_go_refuses_it() {
             json!(["stores"]),
             "not an object alias this tier writes",
         ),
+        // The bucket path lies under its alias's path, both normalised as
+        // Go's storage.ObjectPath.
+        (
+            "placement outside its alias",
+            e(|s| s["placements"][0]["bucket_path"] = json!(" /billing/other/pdf/ ")),
+            json!(["stores"]),
+            r#"manifest: companion.stores.placements: notes.billing.Invoice.pdf has bucket_path "billing/other/pdf", which is not under its alias invoices's path billing/invoices"#,
+        ),
+        (
+            "placement outside its alias, its path normalised",
+            e(|s| {
+                s["aliases"][0]["path"] = json!("/billing/invoices/");
+                s["placements"][0]["bucket_path"] = json!("avatars/pdf");
+            }),
+            json!(["stores"]),
+            r#"manifest: companion.stores.placements: notes.billing.Invoice.pdf has bucket_path "avatars/pdf", which is not under its alias invoices's path billing/invoices"#,
+        ),
+        (
+            "placement on an alias with a malformed path",
+            e(|s| s["aliases"][0]["path"] = json!("billing/../invoices")),
+            json!(["stores"]),
+            r#"manifest: companion.stores.aliases: invoices: object path "billing/../invoices": a ".." segment"#,
+        ),
+        (
+            "placement on a sibling prefix",
+            e(|s| s["placements"][0]["bucket_path"] = json!("billing/invoicesX/pdf")),
+            json!(["stores"]),
+            r#"has bucket_path "billing/invoicesX/pdf", which is not under its alias invoices's path"#,
+        ),
+        (
+            "placement above its alias",
+            e(|s| s["placements"][0]["bucket_path"] = json!("billing")),
+            json!(["stores"]),
+            r#"has bucket_path "billing", which is not under"#,
+        ),
+        (
+            "placement without bucket_path",
+            e(|s| {
+                s["placements"][0]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("bucket_path");
+            }),
+            json!(["stores"]),
+            r#"manifest: companion.stores.placements: notes.billing.Invoice.pdf has bucket_path "": "#,
+        ),
+        (
+            "placement bucket_path root",
+            e(|s| s["placements"][0]["bucket_path"] = json!(" / ")),
+            json!(["stores"]),
+            r#"has bucket_path " / ": "#,
+        ),
+        (
+            "placement dot-dot",
+            e(|s| s["placements"][0]["bucket_path"] = json!("billing/invoices/../x")),
+            json!(["stores"]),
+            r#"has bucket_path "billing/invoices/../x": "#,
+        ),
+        (
+            "placement dot",
+            e(|s| s["placements"][0]["bucket_path"] = json!("billing/invoices/./x")),
+            json!(["stores"]),
+            r#"has bucket_path "billing/invoices/./x": "#,
+        ),
+        (
+            "placement empty segment",
+            e(|s| s["placements"][0]["bucket_path"] = json!("billing/invoices//x")),
+            json!(["stores"]),
+            r#"has bucket_path "billing/invoices//x": "#,
+        ),
+        (
+            "placement backslash",
+            e(|s| s["placements"][0]["bucket_path"] = json!("billing/invoices/a\\b")),
+            json!(["stores"]),
+            "a backslash",
+        ),
+        (
+            "placement control byte",
+            e(|s| s["placements"][0]["bucket_path"] = json!("billing/invoices/a\x01b")),
+            json!(["stores"]),
+            "the control byte 0x01",
+        ),
+        (
+            "placement NUL",
+            e(|s| s["placements"][0]["bucket_path"] = json!("billing/invoices/a\0b")),
+            json!(["stores"]),
+            "a NUL byte",
+        ),
+        (
+            "placement DEL",
+            e(|s| s["placements"][0]["bucket_path"] = json!("billing/invoices/a\x7fb")),
+            json!(["stores"]),
+            "the control byte 0x7f",
+        ),
+        (
+            "placement 0x1f is not space",
+            e(|s| s["placements"][0]["bucket_path"] = json!("billing/invoices/x\x1f")),
+            json!(["stores"]),
+            "the control byte 0x1f",
+        ),
+        (
+            "placement BOM is not space",
+            e(|s| s["placements"][0]["bucket_path"] = json!("\u{feff}billing/invoices/x")),
+            json!(["stores"]),
+            "which is not under",
+        ),
         // The types Go decodes into.
         (
             "writable not a bool",
@@ -895,6 +1001,88 @@ async fn a_kv_alias_refuses_before_sending() {
     ] {
         assert!(
             matches!(&r, Err(stores::Error::Refused(m)) if m.contains("this tier only reads this alias")),
+            "{r:?}"
+        );
+    }
+    assert_eq!(fake.calls(), []);
+}
+
+#[test]
+fn a_placement_under_its_alias_is_accepted() {
+    // Normalised as Go's storage.ObjectPath: Go's whitespace, then a leading
+    // or trailing "/" ignored; the alias's path itself, or under it.
+    for bp in [
+        "billing/invoices",
+        "/billing/invoices/",
+        "  /billing/invoices/pdf/  ",
+        "\u{a0}billing/invoices/2026/pdf\u{3000}",
+    ] {
+        let mut s = section();
+        s["aliases"][0]["path"] = json!("/billing/invoices/");
+        s["placements"][0]["bucket_path"] = json!(bp);
+        let got =
+            read(&manifest(Some(s), json!(["stores"]))).unwrap_or_else(|e| panic!("{bp:?}: {e}"));
+        assert_eq!(got.placements[0].bucket_path, bp);
+    }
+}
+
+/// A KV alias of `section()` read with `edit` applied, on a channel nothing
+/// listens on (every call here is refused or local).
+fn kv_alias_with(key: &str, edit: impl FnOnce(&mut Value)) -> stores::KvAlias {
+    let mut s = section();
+    edit(&mut s);
+    let s = read(&manifest(Some(s), json!(["stores"]))).unwrap();
+    let ch = tonic::transport::Endpoint::from_static("http://127.0.0.1:9").connect_lazy();
+    let channel = CompanionChannel(Arc::new(Outbound::new(ch, true, HashSet::new())), None);
+    Aliases::new(&channel, &s).kv(key).unwrap()
+}
+
+#[tokio::test]
+async fn the_default_ttl_is_a_duration_or_none() {
+    assert_eq!(
+        kv_alias_with("rates", |_| {}).default_ttl(),
+        Some(Duration::from_secs(900))
+    );
+    let fractional = kv_alias_with("rates", |s| s["aliases"][2]["default_ttl_ms"] = json!(1500));
+    assert_eq!(fractional.default_ttl(), Some(Duration::from_millis(1500)));
+    let zero = kv_alias_with("rates", |s| s["aliases"][2]["default_ttl_ms"] = json!(0));
+    assert_eq!(zero.default_ttl(), None);
+    let absent = kv_alias_with("rates", |s| {
+        s["aliases"][2]
+            .as_object_mut()
+            .unwrap()
+            .remove("default_ttl_ms");
+    });
+    assert_eq!(absent.default_ttl(), None);
+}
+
+#[tokio::test]
+async fn a_reader_alias_refuses_a_write_before_its_arguments() {
+    // The same bad call on an alias this tier only reads answers the
+    // read-only refusal in every SDK: writability is checked first.
+    let (a, fake) = aliases().await;
+    let ctx = Ctx::background();
+    let avatars = a.object("avatars").unwrap();
+    let reader = kv_alias_with("rates", |s| s["aliases"][2]["writable"] = json!(false));
+    let both = SetOptions {
+        ttl: Some(Duration::from_secs(1)),
+        no_expiry: true,
+    };
+    let results = [
+        avatars.put(&ctx, "a\\b", b"x".to_vec()).await.map(drop),
+        avatars.put(&ctx, "", b"x".to_vec()).await.map(drop),
+        avatars.delete(&ctx, "a\x01b").await,
+        reader
+            .set(&ctx, "k", "v", SetOptions::ttl(Duration::ZERO))
+            .await,
+        reader
+            .set(&ctx, "k", "v", SetOptions::ttl(Duration::MAX))
+            .await,
+        reader.set(&ctx, "k", "v", both).await,
+    ];
+    for r in results {
+        assert!(
+            matches!(&r, Err(stores::Error::Refused(m)) if m.ends_with("this tier only reads this alias")),
             "{r:?}"
         );
     }

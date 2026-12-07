@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/url"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -165,6 +166,12 @@ func Open(ctx context.Context, cfg Config) (*Registry, error) {
 			continue
 		}
 		r.aliases[a.Key] = newHandle(a, o)
+	}
+	// A boot that gave up (a driver that does not look at the context)
+	// gets no registry either.
+	if err := ctx.Err(); err != nil {
+		_ = r.Close()
+		return nil, fmt.Errorf("storage: open: %w", err)
 	}
 	return r, nil
 }
@@ -382,38 +389,98 @@ func localDir(dsn string) string {
 // storeErr wraps a driver's refusal of a store's value. The value can carry
 // a credential, and a driver error may repeat it (a parse error quotes its
 // input), so the message is redacted here, for every driver, by one rule:
-// dsnredact's, plus the value's own userinfo password wherever it appears.
-// errors.Is and errors.As still see the driver's error.
+// the value itself wherever it appears, dsnredact's structured rules
+// (userinfo, `name=value` of a secret parameter), and each of the value's
+// own secrets (secrets) wherever it appears on its own. A secret shorter
+// than minLiteralSecret is replaced only as a whole token, never inside a
+// word or a number: replacing every "e" or "6" would garble the message
+// the operator needs. errors.Is and errors.As still see the driver's error.
 func storeErr(store, from, dsn string, err error) error {
 	msg := strings.ReplaceAll(err.Error(), dsn, dsnredact.String(dsn))
-	for _, pw := range passwords(dsn) {
-		msg = strings.ReplaceAll(msg, pw, dsnredact.Mask)
+	for _, s := range secrets(dsn) {
+		if len(s) >= minLiteralSecret {
+			msg = strings.ReplaceAll(msg, s, dsnredact.Mask)
+		} else {
+			msg = replaceToken(msg, s, dsnredact.Mask)
+		}
 	}
 	msg = dsnredact.String(msg)
 	return &redactedError{msg: fmt.Sprintf("store %q (%s): %s", store, from, msg), err: err}
 }
 
-// passwords is the userinfo password of dsn as written and as decoded.
-func passwords(dsn string) []string {
+// minLiteralSecret is the shortest secret storeErr replaces wherever it
+// occurs; a shorter one only as a whole token (replaceToken).
+const minLiteralSecret = 8
+
+// replaceToken replaces every occurrence of s in msg that is a whole token:
+// neither neighbour is a character a credential continues with.
+func replaceToken(msg, s, with string) string {
+	var b strings.Builder
+	for {
+		i := strings.Index(msg, s)
+		if i < 0 {
+			b.WriteString(msg)
+			return b.String()
+		}
+		end := i + len(s)
+		if (i == 0 || !tokenByte(msg[i-1])) && (end == len(msg) || !tokenByte(msg[end])) {
+			b.WriteString(msg[:i])
+			b.WriteString(with)
+		} else {
+			b.WriteString(msg[:end])
+		}
+		msg = msg[end:]
+	}
+}
+
+// tokenByte is a byte a credential token continues with.
+func tokenByte(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.IndexByte("%-._~+", c) >= 0
+}
+
+// secrets are the credentials dsn carries, each as written and as decoded:
+// its userinfo password and the value of every query parameter that names
+// a secret (dsnredact.SecretParam: an Azure `key` or `sas`, a client
+// secret, a password). Longest first, so a secret that contains another is
+// replaced whole.
+func secrets(dsn string) []string {
 	_, rest, ok := strings.Cut(dsn, "://")
 	if !ok {
 		return nil
 	}
+	var out []string
+	keep := func(s string) {
+		if s != "" && !slices.Contains(out, s) {
+			out = append(out, s)
+		}
+	}
+	add := func(raw string) {
+		keep(raw)
+		if dec, err := url.QueryUnescape(raw); err == nil {
+			keep(dec)
+		}
+		if dec, err := url.PathUnescape(raw); err == nil {
+			keep(dec)
+		}
+	}
+	host, query := rest, ""
 	if i := strings.IndexAny(rest, "/?#"); i >= 0 {
-		rest = rest[:i]
+		host = rest[:i]
 	}
-	at := strings.LastIndex(rest, "@")
-	if at < 0 {
-		return nil
+	if _, q, ok := strings.Cut(rest, "?"); ok {
+		query, _, _ = strings.Cut(q, "#")
 	}
-	_, pw, ok := strings.Cut(rest[:at], ":")
-	if !ok || pw == "" {
-		return nil
+	if at := strings.LastIndex(host, "@"); at >= 0 {
+		if _, pw, ok := strings.Cut(host[:at], ":"); ok {
+			add(pw)
+		}
 	}
-	out := []string{pw}
-	if dec, err := url.PathUnescape(pw); err == nil && dec != pw && dec != "" {
-		out = append(out, dec)
+	for _, kv := range strings.Split(query, "&") {
+		if name, val, ok := strings.Cut(kv, "="); ok && dsnredact.SecretParam(name) {
+			add(val)
+		}
 	}
+	slices.SortStableFunc(out, func(a, b string) int { return len(b) - len(a) })
 	return out
 }
 

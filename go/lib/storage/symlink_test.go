@@ -2,9 +2,11 @@ package storage
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/wandering-compiler/sdk/go/lib/kvfs"
@@ -96,5 +98,55 @@ func TestObject_LocalSymlinksDoNotCrossAliases(t *testing.T) {
 	}
 	if b, err := inv.Get(ctx, "invoices/inv.pdf"); err != nil || string(b) != "SECRET-INVOICE" {
 		t.Errorf("the invoices alias's own read = %q, %v", b, err)
+	}
+}
+
+// A resolve failure that is not a link leaving the alias is reported as
+// itself: a key below a file is ENOTDIR, an unreadable directory EACCES —
+// never ErrOutsideAlias, which would send the operator after a symbolic
+// link that does not exist. A dangling link is still outside the alias.
+func TestObject_ResolveErrorsAreNotEscapes(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "avatars", "locked", "in"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "avatars", "f.png"), []byte("PNG"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(dir, "nowhere"), filepath.Join(dir, "avatars", "dangling")); err != nil {
+		t.Fatal(err)
+	}
+	r := openObject(t, dir, AliasSpec{Key: "avatars", Path: "avatars", Access: AccessWrite})
+	w, err := r.ObjectWriter("avatars")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+
+	_, err = w.Get(ctx, "avatars/f.png/x")
+	if errors.Is(err, ErrOutsideAlias) || !errors.Is(err, syscall.ENOTDIR) {
+		t.Errorf("Get below a file = %v; want ENOTDIR, not ErrOutsideAlias", err)
+	}
+	if _, err := w.Put(ctx, "avatars/f.png/x", strings.NewReader("x")); errors.Is(err, ErrOutsideAlias) || !errors.Is(err, syscall.ENOTDIR) {
+		t.Errorf("Put below a file = %v; want ENOTDIR, not ErrOutsideAlias", err)
+	}
+	for _, key := range []string{"avatars/dangling", "avatars/dangling/x"} {
+		if _, err := w.Put(ctx, key, strings.NewReader("x")); !errors.Is(err, ErrOutsideAlias) {
+			t.Errorf("Put(%q) through a dangling link = %v; want ErrOutsideAlias", key, err)
+		}
+	}
+
+	if os.Geteuid() == 0 {
+		t.Log("running as root: a mode-000 directory is readable, the EACCES case is skipped")
+		return
+	}
+	locked := filepath.Join(dir, "avatars", "locked")
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+	_, err = w.Get(ctx, "avatars/locked/in/x")
+	if errors.Is(err, ErrOutsideAlias) || !errors.Is(err, fs.ErrPermission) {
+		t.Errorf("Get below an unreadable directory = %v; want EACCES, not ErrOutsideAlias", err)
 	}
 }

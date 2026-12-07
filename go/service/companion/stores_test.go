@@ -72,6 +72,18 @@ func TestLoadStores(t *testing.T) {
 		"placement on a reader":  {func(s map[string]any) { s["placements"].([]any)[0].(map[string]any)["alias"] = "avatars" }, nil, "not an object alias this tier writes"},
 		"placement on KV":        {func(s map[string]any) { s["placements"].([]any)[0].(map[string]any)["alias"] = "rates" }, nil, "not an object alias this tier writes"},
 		"placement unknown":      {func(s map[string]any) { s["placements"].([]any)[0].(map[string]any)["alias"] = "nope" }, nil, "not in stores.aliases"},
+		"placement outside its alias": {func(s map[string]any) { s["placements"].([]any)[0].(map[string]any)["bucket_path"] = "/avatars/pdf" }, nil,
+			`stores.placements: notes.billing.Invoice.pdf has bucket_path "avatars/pdf", which is not under its alias invoices's path billing/invoices`},
+		"placement beside its alias": {func(s map[string]any) {
+			s["placements"].([]any)[0].(map[string]any)["bucket_path"] = "billing/invoices2"
+		}, nil,
+			"which is not under its alias invoices's path billing/invoices"},
+		"placement path broken": {func(s map[string]any) {
+			s["placements"].([]any)[0].(map[string]any)["bucket_path"] = "billing/invoices/../x"
+		}, nil,
+			`stores.placements: notes.billing.Invoice.pdf has bucket_path "billing/invoices/../x":`},
+		"placement without path": {func(s map[string]any) { delete(s["placements"].([]any)[0].(map[string]any), "bucket_path") }, nil,
+			`stores.placements: notes.billing.Invoice.pdf has bucket_path "":`},
 		"reserved store name": {func(s map[string]any) {
 			s["stores"] = append(s["stores"].([]any), map[string]any{"name": "w17-dpop", "kind": "KV"})
 		}, nil, "stores.stores: w17-dpop is a reserved name: names starting with w17 are the platform's"},
@@ -172,5 +184,60 @@ func TestStoresDevIsReadThroughLookup(t *testing.T) {
 	t.Setenv("W17_ENV", "dev")
 	if s.registry(func(string) (string, bool) { return "", false }).Dev {
 		t.Error("W17_ENV was read from the process environment, not from lookup")
+	}
+}
+
+// A placement whose bucket path IS its alias's path is accepted, as one
+// beneath it is.
+func TestLoadStores_PlacementAtTheAliasPath(t *testing.T) {
+	sec := storesSection()
+	sec["placements"].([]any)[0].(map[string]any)["bucket_path"] = " /billing/invoices/ "
+	if _, err := Load(writeManifestWith(t, 2, withStores(sec), map[string]any{"requires": []any{"stores"}})); err != nil {
+		t.Errorf("a placement at the alias path: %v", err)
+	}
+}
+
+// A Put by name is capped: W17_STORES_MAX_PUT_BYTES (read through lookup)
+// or storagegrpc.DefaultMaxPutBytes; a value that is not a positive byte
+// count refuses the boot naming the variable.
+func TestRegisterCapsPutByName(t *testing.T) {
+	setRoots(t)
+	mr := miniredis.RunT(t)
+	media := t.TempDir()
+	path := writeManifestWith(t, 2, withStores(storesSection()), map[string]any{"requires": []any{"stores"}})
+	env := map[string]string{
+		"W17_STORE_MEDIA_DSN":      media,
+		"W17_STORE_CACHE_DSN":      "redis://" + mr.Addr(),
+		"W17_STORES_MAX_PUT_BYTES": "3",
+	}
+	s := serveCompanion(t, path, env)
+	c := storespb.NewW17StoresClient(s.cc)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	put, err := c.Put(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = put.Send(&storespb.PutRequest{Part: &storespb.PutRequest_Header{Header: &storespb.PutHeader{Alias: "invoices", Target: &storespb.PutHeader_Name{Name: "x.bin"}}}})
+	_ = put.Send(&storespb.PutRequest{Part: &storespb.PutRequest_Chunk{Chunk: []byte("1234")}})
+	_ = put.Send(&storespb.PutRequest{Part: &storespb.PutRequest_End{End: &storespb.PutEnd{Size: 4}}})
+	if _, err := put.CloseAndRecv(); status.Code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "larger than") {
+		t.Errorf("a name Put past W17_STORES_MAX_PUT_BYTES = %v; want TOO_LARGE", err)
+	}
+
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"0", "-1", "64MB", "1e6"} {
+		env["W17_STORES_MAX_PUT_BYTES"] = bad
+		lookup := func(k string) (string, bool) { v, ok := env[k]; return v, ok }
+		closer, err := Register(context.Background(), grpc.NewServer(), cfg, lookup)
+		if closer != nil {
+			_ = closer(context.Background())
+		}
+		if err == nil || !strings.Contains(err.Error(), "W17_STORES_MAX_PUT_BYTES") {
+			t.Errorf("W17_STORES_MAX_PUT_BYTES=%q: %v; want a refusal naming it", bad, err)
+		}
 	}
 }

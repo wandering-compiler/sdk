@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -721,4 +722,111 @@ func TestOpen_DriverRefusalsAreRedacted(t *testing.T) {
 	if !errors.Is(err, inner) || !strings.Contains(err.Error(), `store "s" (V)`) {
 		t.Errorf("storeErr = %v; want the store, the variable and the wrapped error", err)
 	}
+}
+
+// The credentials an object store carries in its query (Azure's key and
+// SAS token, a client secret) are redacted like a userinfo password, raw
+// and decoded, wherever a driver error repeats them.
+func TestStoreErr_RedactsQueryCredentials(t *testing.T) {
+	cases := []struct{ dsn, quote string }{
+		{"azblob://acct/cont?key=SUPERSECRETKEY", "SUPERSECRETKEY"},
+		{"azblob://acct/cont?sas=sv%3D2024%26sig%3DSUPERSECRETSIG", "sv=2024&sig=SUPERSECRETSIG"},
+		{"azblob://acct/cont?sas=sv%3D2024%26sig%3DSUPERSECRETSIG", "sv%3D2024%26sig%3DSUPERSECRETSIG"},
+		{"azblob://acct/cont?client_secret=SUPERSECRETCS&x=1", "SUPERSECRETCS"},
+		{"s3://bucket?access_key=AKIA&secret_key=SUPERSECRETSK", "SUPERSECRETSK"},
+	}
+	for _, c := range cases {
+		inner := fmt.Errorf(`open %q: refused; credential %s rejected`, c.dsn, c.quote)
+		err := storeErr("media", "W17_STORE_MEDIA_DSN", c.dsn, inner)
+		if strings.Contains(err.Error(), "SUPERSECRET") {
+			t.Errorf("%s: the refusal repeats the credential: %v", c.dsn, err)
+		}
+		if !errors.Is(err, inner) {
+			t.Errorf("%s: errors.Is lost the driver's error", c.dsn)
+		}
+	}
+}
+
+// A short secret is not replaced wherever its characters happen to occur:
+// the message stays readable, the structured rules (userinfo, keyword=)
+// still mask the value itself, and the secret on its own is masked as a
+// whole token.
+func TestStoreErr_AShortSecretDoesNotGarbleTheMessage(t *testing.T) {
+	for _, dsn := range []string{"redis://:e@h:6379", "redis://:6@h:6379", "redis://u:rror@h:6379", "azblob://a/c?key=e"} {
+		inner := errors.New("redis DSN: some error here at port 6379; dial " + dsn)
+		got := storeErr("cache", "W17_STORE_CACHE_DSN", dsn, inner).Error()
+		if !strings.Contains(got, "redis DSN: some error here at port 6379; dial ") {
+			t.Errorf("%s: the message was garbled: %s", dsn, got)
+		}
+		if strings.Contains(got, dsn) {
+			t.Errorf("%s: the value was repeated unredacted: %s", dsn, got)
+		}
+	}
+	got := storeErr("cache", "V", "redis://:e@h:6379", errors.New("auth failed: password e (len 1)")).Error()
+	if !strings.HasSuffix(got, "auth failed: password xxxxx (len 1)") {
+		t.Errorf("a short secret on its own was not masked: %s", got)
+	}
+}
+
+// A boot whose context is already done fails with the context's error,
+// and does not spend the once-per-process warning a later boot that does
+// reach the server would need.
+func TestOpen_ADoneContextFailsAndKeepsTheWarning(t *testing.T) {
+	mr := miniredis.RunT(t)
+	cfg := cfgWith(env{"W17_STORE_DONE_CTX_DSN": "redis://" + mr.Addr()}, []StoreSpec{{Name: "done-ctx", Kind: KindKV}},
+		[]AliasSpec{{Key: "a", Store: "done-ctx", Path: "a", Access: AccessWrite}})
+	l, buf := logBuf()
+	cfg.Logger = l
+	done, cancel := context.WithCancel(t.Context())
+	cancel()
+	if r, err := Open(done, cfg); !errors.Is(err, context.Canceled) {
+		if r != nil {
+			_ = r.Close()
+		}
+		t.Fatalf("Open(done ctx) = %v; want context.Canceled", err)
+	}
+	if strings.Contains(buf.String(), "CONFIG GET") {
+		t.Errorf("a cancelled boot logged the unread warning:\n%s", buf.String())
+	}
+	// An object store's driver does not look at the context; Open does.
+	obj := cfgWith(env{"W17_STORE_DONE_OBJ_DSN": t.TempDir()}, []StoreSpec{objectStore("done-obj")},
+		[]AliasSpec{{Key: "a", Store: "done-obj", Path: "a", Access: AccessWrite}})
+	if r, err := Open(done, obj); !errors.Is(err, context.Canceled) || r != nil {
+		t.Errorf("Open(done ctx) of an object store = %v, %v; want nil, context.Canceled", r, err)
+	}
+	r, err := Open(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = r.Close()
+	if !strings.Contains(buf.String(), "done-ctx") || !strings.Contains(buf.String(), "CONFIG GET") {
+		t.Errorf("the later boot did not warn:\n%s", buf.String())
+	}
+}
+
+// A cluster whose masters were asked under a done context does not log
+// them as silent: the check returns the context's error.
+func TestCheckMasters_ADoneContextIsNotSilence(t *testing.T) {
+	done, cancel := context.WithCancel(t.Context())
+	cancel()
+	l, buf := logBuf()
+	each := func(ctx context.Context, fn func(context.Context, string, configGetter) error) error {
+		return fn(ctx, "m1:6379", ctxConfig{})
+	}
+	err := checkMasters(done, StoreSpec{Name: "done-cluster", Kind: KindKV}, "V", each, l)
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("checkMasters(done ctx) = %v; want context.Canceled", err)
+	}
+	if buf.Len() != 0 {
+		t.Errorf("logged under a done context:\n%s", buf.String())
+	}
+}
+
+// ctxConfig answers with its context's error, as a client does.
+type ctxConfig struct{}
+
+func (ctxConfig) ConfigGet(ctx context.Context, p string) *redis.MapStringStringCmd {
+	cmd := redis.NewMapStringStringCmd(ctx, "config", "get", p)
+	cmd.SetErr(ctx.Err())
+	return cmd
 }
