@@ -87,8 +87,10 @@ const (
 	DefaultSlowWait   = 50 * time.Millisecond
 	DefaultBatchBytes = 256 << 10
 	DefaultBatchWait  = time.Second
-	DefaultRetryMin   = 100 * time.Millisecond
-	DefaultRetryMax   = 10 * time.Second
+	// DefaultSyncWait bounds a sync call's wait for its event to be stored.
+	DefaultSyncWait = 2 * time.Second
+	DefaultRetryMin = 100 * time.Millisecond
+	DefaultRetryMax = 10 * time.Second
 )
 
 // The environment [ConfigFromEnv] reads.
@@ -99,7 +101,10 @@ const (
 	EnvStartThrottle = "W17_SYSEVENTS_START_THROTTLE" // entries
 	EnvBatchBytes    = "W17_SYSEVENTS_BATCH_BYTES"    // bytes
 	EnvBatchWait     = "W17_SYSEVENTS_BATCH_WAIT"     // a Go duration (1s, 250ms)
-	EnvQueues        = "W17_SYSEVENTS_QUEUES"         // count
+	// EnvSyncWait bounds how long a sync call (AUDIT_MODE_SYNC) waits for
+	// its event to be stored before it answers (a Go duration; default 2s).
+	EnvSyncWait = "W17_SYSEVENTS_SYNC_WAIT"
+	EnvQueues   = "W17_SYSEVENTS_QUEUES" // count
 	// EnvMetricsInterval is how often the process's metrics snapshot is
 	// recorded (a Go duration; default 15s); 0 or off records none.
 	EnvMetricsInterval = "W17_SYSEVENTS_METRICS_INTERVAL"
@@ -145,6 +150,9 @@ type Config struct {
 	// BatchWait closes a batch this long after its first event.
 	// 0 → DefaultBatchWait.
 	BatchWait time.Duration
+	// SyncWait bounds a sync call's wait ([Call.Finish]): for room in the
+	// queue and for the sink to take its batch. 0 → DefaultSyncWait.
+	SyncWait time.Duration
 	// RetryMin and RetryMax bound the backoff between a failed batch write
 	// and its retry; it doubles from RetryMin up to RetryMax.
 	// 0 → DefaultRetryMin, DefaultRetryMax.
@@ -190,6 +198,9 @@ func (c Config) withDefaults() Config {
 	}
 	if c.BatchWait <= 0 {
 		c.BatchWait = DefaultBatchWait
+	}
+	if c.SyncWait <= 0 {
+		c.SyncWait = DefaultSyncWait
 	}
 	if c.RetryMin <= 0 {
 		c.RetryMin = DefaultRetryMin
@@ -261,6 +272,13 @@ func configFromEnv(service string, getenv func(string) string) (Config, bool) {
 			cfg.BatchWait = d
 		} else {
 			log.Printf("sysevents: %s=%q is not a positive duration; using the default", EnvBatchWait, v)
+		}
+	}
+	if v := strings.TrimSpace(getenv(EnvSyncWait)); v != "" {
+		if d, err := time.ParseDuration(v); err == nil && d > 0 {
+			cfg.SyncWait = d
+		} else {
+			log.Printf("sysevents: %s=%q is not a positive duration; using the default", EnvSyncWait, v)
 		}
 	}
 	return cfg, enabled
