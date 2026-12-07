@@ -109,3 +109,30 @@ func TestWithGatewayMD_SidesDoNotAlias(t *testing.T) {
 		t.Errorf("mutating the incoming side changed the outgoing side: %v", v)
 	}
 }
+
+// The edge's system event begins before the principal is stamped: the
+// `traceparent` naming the edge's span and its `w17-origins` chain survive
+// the stamp, and a client's copies of them do not.
+func TestWithGatewayMD_KeepsTheRuntimeOutgoingKeys(t *testing.T) {
+	const edgeSpan = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
+	ctx := metadata.NewIncomingContext(context.Background(), metadata.MD{
+		"traceparent": {"00-0af7651916cd43dd8448eb211c80319c-1111111111111111-01"},
+		"w17-origins": {"storage"},
+	})
+	ctx = metadata.NewOutgoingContext(ctx, metadata.MD{"traceparent": {edgeSpan}, "w17-origins": {"rpc"}})
+	md := principal.SanitizeGatewayMD(ctx)
+	if v := md.Get("w17-origins"); len(v) != 0 {
+		t.Fatalf("a client's w17-origins survived the sanitize: %v", v)
+	}
+	md.Set("x-w17-user", "verified")
+	out, _ := metadata.FromOutgoingContext(principal.WithGatewayMD(ctx, md))
+	if v := out.Get("traceparent"); len(v) != 1 || v[0] != edgeSpan {
+		t.Errorf("traceparent %v, want the edge's", v)
+	}
+	if v := out.Get("w17-origins"); len(v) != 1 || v[0] != "rpc" {
+		t.Errorf("w17-origins %v, want the edge's", v)
+	}
+	if v := out.Get("x-w17-user"); len(v) != 1 || v[0] != "verified" {
+		t.Errorf("stamp lost: %v", v)
+	}
+}

@@ -57,6 +57,8 @@ fn credential_keys() {
         assert!(!is_credential_key(k), "{k}");
     }
     assert!(reserved_metadata_key("W17-Tx-Id") && reserved_metadata_key("w17-conn-id"));
+    // The system events' chain: runtime plumbing, never an event's metadata.
+    assert!(reserved_metadata_key("w17-origins") && reserved_metadata_key("W17-Origins"));
 }
 
 #[test]

@@ -75,6 +75,9 @@ struct Inner {
     /// The call's system-event trace context (see [`crate::sysevents`]):
     /// its outgoing calls carry its span as their parent.
     sysevent: Option<crate::sysevents::Trace>,
+    /// The system-event chain the call's outgoing calls are made under (see
+    /// [`crate::sysevents::chain_from_ctx`]).
+    sysevent_chain: Option<Arc<[String]>>,
     bidi: bool,
     /// When each cancellation of the chain from the root to this context was
     /// cancelled through the SDK (its own last): `err` keeps the first cause,
@@ -145,6 +148,7 @@ impl Ctx {
             response_headers: None,
             trace: None,
             sysevent: None,
+            sysevent_chain: None,
             bidi: false,
             clocks: Arc::new(vec![CancelClock::default()]),
         }))
@@ -321,6 +325,7 @@ impl Ctx {
             response_headers: sink,
             trace: None,
             sysevent: None,
+            sysevent_chain: None,
             bidi,
             clocks: Arc::new(vec![clock]),
         }))
@@ -360,6 +365,22 @@ impl Ctx {
 
     pub(crate) fn with_sysevent_trace(&self, t: crate::sysevents::Trace) -> Self {
         self.with(|i| i.sysevent = Some(t))
+    }
+
+    pub(crate) fn sysevent_chain(&self) -> &[String] {
+        self.0.sysevent_chain.as_deref().unwrap_or(&[])
+    }
+
+    /// The chain on the context and, when there is one, as `w17-origins` on
+    /// its outgoing metadata (replacing any value there).
+    pub(crate) fn with_sysevent_chain(&self, chain: Vec<String>) -> Self {
+        let key = crate::sysevents::ORIGINS_KEY;
+        self.with(|i| {
+            if !chain.is_empty() {
+                i.outgoing = i.outgoing.with_set(key, [chain.join(",")]);
+            }
+            i.sysevent_chain = Some(Arc::from(chain));
+        })
     }
 
     pub(crate) fn is_bidi(&self) -> bool {

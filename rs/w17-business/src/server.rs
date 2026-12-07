@@ -731,8 +731,9 @@ impl Served {
         };
 
         // The call's system event: admitted (the slow overload may refuse
-        // it here, before its handler runs), its trace on the context —
-        // the handler's own calls carry its span as their parent.
+        // it here, before its handler runs), its trace and chain on the
+        // context — the handler's own calls carry its span as their parent
+        // and its chain with this tier's origin added (`w17-origins`).
         let mut call: Option<Call> = None;
         let mut ctx = ctx;
         if wire && let Some(rec) = &shared.recorder {
@@ -743,7 +744,7 @@ impl Served {
             };
             match rec.begin(&path, kind, &ctx).await {
                 Ok(Some(mut c)) => {
-                    ctx = ctx.with_sysevent_trace(c.trace());
+                    ctx = c.handler_ctx(&ctx);
                     req.extensions_mut().insert(ctx.clone());
                     c.set_ctx(ctx.clone());
                     call = Some(c);

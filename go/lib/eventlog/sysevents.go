@@ -46,6 +46,16 @@ type SystemEventsOptions struct {
 	// marketing_consent when the event carries none, its scopes when the
 	// organization is not stamped. user_id is field 2 by contract.
 	Auth AuthFields
+	// Sources, when set, are the calls the consumer reads instead of the
+	// edge calls of its purpose: an edge call it selects still needs the
+	// purpose (the surface's or the method's), an inner call it selects
+	// (storage, business, … under an edge, by its chain) counts as of the
+	// consumer's purpose — choosing it is the opt-in. Either way the call
+	// must have entered by an edge (its chain's root names a gateway
+	// surface: the record's api and subject), and a marketing record must
+	// be a signed-in user's. [Consumers.SystemEvents] sets it from each
+	// [SourcedConsumer].
+	Sources subscriber.Sources
 }
 
 // MarketingSystemEvents is c as a system-event consumer: the edge events
@@ -101,7 +111,15 @@ func (cs *Consumers) SystemEvents(opts SystemEventsOptions) ([]subscriber.Regist
 		if !(len(r.subjects) == 1 && r.subjects[0] == SubjectPrefix+".>") {
 			subjects = r.subjects
 		}
-		c, err := SystemEventsConsumer(r.purpose, r.consume, opts, subjects...)
+		copts := opts
+		if r.sources != "" {
+			s, err := subscriber.ParseSources(r.sources)
+			if err != nil {
+				return nil, fmt.Errorf("eventlog: consumer %s: %w", r.name, err)
+			}
+			copts.Sources = s
+		}
+		c, err := SystemEventsConsumer(r.purpose, r.consume, copts, subjects...)
 		if err != nil {
 			return nil, fmt.Errorf("eventlog: consumer %s: %w", r.name, err)
 		}
@@ -168,9 +186,21 @@ func apiOf(origin string) w17pb.RequestApi {
 func (c *sysConsumer) record(ev *subscriber.Event) (ConsumedRecord, string, bool) {
 	raw := ev.Raw
 	edge := raw.GetEdge()
-	api := apiOf(raw.GetOrigin())
-	if edge == nil || api == w17pb.RequestApi_REQUEST_API_UNSPECIFIED {
-		return ConsumedRecord{}, "", false
+	var api w17pb.RequestApi
+	if c.opts.Sources.IsZero() {
+		// The default: the edge calls, as the request stream recorded.
+		if api = apiOf(raw.GetOrigin()); edge == nil || api == w17pb.RequestApi_REQUEST_API_UNSPECIFIED {
+			return ConsumedRecord{}, "", false
+		}
+	} else {
+		// The consumer's choice, by origin and chain; the record is of the
+		// surface the request entered by.
+		if !c.opts.Sources.Selects(raw) {
+			return ConsumedRecord{}, "", false
+		}
+		if api = apiOf(subscriber.Root(raw)); api == w17pb.RequestApi_REQUEST_API_UNSPECIFIED {
+			return ConsumedRecord{}, "", false
+		}
 	}
 	subject := Subject(c.opts.Domain, api)
 	if len(c.subjects) > 0 && !matchesAny(c.subjects, subject) {
@@ -186,7 +216,7 @@ func (c *sysConsumer) record(ev *subscriber.Event) (ConsumedRecord, string, bool
 		GrpcCode:         int32(raw.GetCode()),        //nolint:gosec // G115: a gRPC code is small.
 		Start:            timestamppb.New(time.Unix(0, raw.GetStartUnixNano())),
 		DurationMicros:   raw.GetDurationNanos() / 1000,
-		MarketingConsent: edge.MarketingConsent,
+		MarketingConsent: edgeConsent(edge),
 		TraceId:          hex.EncodeToString(raw.GetTraceId()),
 		RequestId:        edge.GetRequestId(),
 		MessagesSent:     int64(raw.GetMessagesOut()),
@@ -196,7 +226,12 @@ func (c *sysConsumer) record(ev *subscriber.Event) (ConsumedRecord, string, bool
 	if cl := edge.GetClient(); cl != nil {
 		meta.Client = &w17pb.RequestClient{Ip: cl.GetIp(), UserAgent: cl.GetUserAgent(), Referrer: cl.GetReferrer(), Utm: utmNames(cl.GetUtm())}
 	}
-	for _, p := range edge.GetPurposes() {
+	purposes := edge.GetPurposes()
+	if edge == nil {
+		// An inner call the consumer's Sources chose: of its purpose.
+		purposes = []syseventspb.Purpose{syseventsPurpose(c.purpose)}
+	}
+	for _, p := range purposes {
 		switch p {
 		case syseventspb.Purpose_PURPOSE_AUDIT:
 			meta.Purposes = append(meta.Purposes, w17pb.RequestPurpose_REQUEST_PURPOSE_AUDIT)
@@ -218,6 +253,25 @@ func (c *sysConsumer) record(ev *subscriber.Event) (ConsumedRecord, string, bool
 		rec.ResponseRaw, _ = proto.Marshal(ev.Response)
 	}
 	return rec, subject, true
+}
+
+// edgeConsent is the consent the edge read (nil: none, or no edge).
+func edgeConsent(e *syseventspb.Edge) *bool {
+	if e == nil {
+		return nil
+	}
+	return e.MarketingConsent
+}
+
+// syseventsPurpose is a request purpose as the system events name it.
+func syseventsPurpose(p w17pb.RequestPurpose) syseventspb.Purpose {
+	switch p {
+	case w17pb.RequestPurpose_REQUEST_PURPOSE_MARKETING:
+		return syseventspb.Purpose_PURPOSE_MARKETING
+	case w17pb.RequestPurpose_REQUEST_PURPOSE_AUDIT:
+		return syseventspb.Purpose_PURPOSE_AUDIT
+	}
+	return syseventspb.Purpose_PURPOSE_UNSPECIFIED
 }
 
 // utmNames are the utm parameters by the names the request stream used:

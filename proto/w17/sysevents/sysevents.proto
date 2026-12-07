@@ -102,6 +102,16 @@ message SystemEvent {
   // outbound — what a KIND_CLIENT event's outbound call was; unset on every
   // other kind.
   Outbound outbound = 18;
+
+  // chain — the origins of the calls this one was made under, the edge
+  // first: [] on an edge (a gateway surface starts every chain), ["rest"]
+  // on a storage call a REST call made directly, ["rest", "business"] on
+  // one made by the business call the REST call reached. Each node passes
+  // its own chain on in the `w17-origins` metadata of the calls it makes;
+  // an edge never reads it from a client. A consumer selects by it
+  // (`rest+storage`: the REST calls and the storage calls they made)
+  // without joining events across batches.
+  repeated string chain = 19;
 }
 
 // MetricsSnapshot is a process's metrics at one instant: every series'

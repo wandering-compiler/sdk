@@ -85,6 +85,7 @@ func (r *Recorder) event(p *pending) *syseventspb.SystemEvent {
 		MessagesOut:   p.out,
 		Origin:        p.origin,
 		Edge:          p.edge.proto(),
+		Chain:         p.chain,
 	}
 	if !p.trace.IsRoot() {
 		ev.ParentSpanId = append([]byte(nil), p.trace.ParentSpanID[:]...)

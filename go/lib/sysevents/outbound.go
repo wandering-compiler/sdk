@@ -66,6 +66,8 @@ type Outbound struct {
 	rec   *Recorder
 	span  otelhook.Span
 	trace Trace
+	// chain is what the call is made under (ChainFromContext).
+	chain []string
 	start time.Time
 	key   string // the attempts attribute
 
@@ -134,6 +136,7 @@ func StartOutbound(ctx context.Context, peer string, o OutboundOptions) (context
 		ctx, ob.span = startSpan(ctx, name, otelhook.SpanClient, kvs...)
 	}
 	if rec != nil {
+		ob.chain = ChainFromContext(ctx)
 		if parent, ok := TraceFromContext(ctx); ok {
 			ob.trace = parent.Child()
 		} else {
@@ -252,6 +255,7 @@ func (o *Outbound) End(err error) {
 		SpanId:        append([]byte(nil), o.trace.SpanID[:]...),
 		Origin:        o.rec.origin,
 		Outbound:      out,
+		Chain:         o.chain,
 	}
 	if !o.trace.IsRoot() {
 		ev.ParentSpanId = append([]byte(nil), o.trace.ParentSpanID[:]...)
