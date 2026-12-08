@@ -31,6 +31,9 @@ var Reserved = map[string]string{
 	"health": "every generated server binary answers `health` itself (probing the listeners it opens, for a container " +
 		"HEALTHCHECK), dispatching on it before any project command is consulted — so a project command of the same " +
 		"name would be shadowed silently rather than refused",
+	"check-clients": "a generated binary that serves egress clients answers `check-clients` itself (it checks each " +
+		"client's configuration, as the deploy does before switching traffic), dispatching on it before any project " +
+		"command is consulted — so a project command of the same name would be shadowed silently rather than refused",
 }
 
 // The reserved words, as constants, so the dispatcher and the tests that check
@@ -40,4 +43,6 @@ const (
 	Fixtures = "fixtures"
 	Schema   = "schema"
 	Health   = "health"
+	// CheckClients is lib/egress.CheckCommand.
+	CheckClients = "check-clients"
 )
