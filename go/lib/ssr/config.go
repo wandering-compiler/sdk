@@ -283,11 +283,19 @@ func (c *Config) ApplyEnv(getenv func(string) string) error {
 		c.Pool.Idle = d
 	}
 	eff := c.WithDefaults()
+	// name is a value as the operator set it: the variable, or the built
+	// config's key when the environment left it.
+	name := func(env, key string, v int) string {
+		if set[env] {
+			return fmt.Sprintf("%s%s=%d", c.Prefix, env, v)
+		}
+		return fmt.Sprintf("%s %d (built in)", key, v)
+	}
 	if (set[EnvPoolMin] || set[EnvPoolMax]) && eff.Pool.Min > eff.Pool.Max {
-		return fmt.Errorf("ssr: %s%s=%d is over %s%s=%d: the warm runtimes are at most the runtimes in all", c.Prefix, EnvPoolMin, eff.Pool.Min, c.Prefix, EnvPoolMax, eff.Pool.Max)
+		return fmt.Errorf("ssr: %s is over %s: the warm runtimes are at most the runtimes in all", name(EnvPoolMin, "pool.min", eff.Pool.Min), name(EnvPoolMax, "pool.max", eff.Pool.Max))
 	}
 	if (set[EnvProcesses] || set[EnvPoolMax]) && eff.Pool.Processes > eff.Pool.Max {
-		return fmt.Errorf("ssr: %s%s=%d is over %s%s=%d: a worker process holds at least one runtime", c.Prefix, EnvProcesses, eff.Pool.Processes, c.Prefix, EnvPoolMax, eff.Pool.Max)
+		return fmt.Errorf("ssr: %s is over %s: a worker process holds at least one runtime", name(EnvProcesses, "processes", eff.Pool.Processes), name(EnvPoolMax, "pool.max", eff.Pool.Max))
 	}
 	return nil
 }

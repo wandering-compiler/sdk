@@ -336,7 +336,7 @@ func (e *Engine) Compile(ctx context.Context, b ssr.Bundle) error {
 // Spawn implements ssr.Engine: a runtime in a process with room, the
 // process started first when none has. ctx bounds the wait (lib/ssr's
 // pool.spawn); a spawn it abandons still finishes in the worker, and its
-// runtime is closed.
+// runtime is closed — its room in the process is taken until then.
 func (e *Engine) Spawn(ctx context.Context) (ssr.Runtime, error) {
 	e.mu.Lock()
 	if e.closed {
@@ -369,15 +369,25 @@ func (e *Engine) Spawn(ctx context.Context) (ssr.Runtime, error) {
 		e.release(p)
 		return nil, p.startErr
 	}
-	if err := p.spawn(ctx, id); err != nil {
-		var se *StartError
-		if errors.As(err, &se) {
-			e.retire(p) // the top level failed in it: recycle it
+	abandoned, err := p.spawn(ctx, id, func(err error) { e.spawnEnded(p, err) })
+	if err != nil {
+		if !abandoned {
+			e.spawnEnded(p, err)
 		}
-		e.release(p)
 		return nil, err
 	}
 	return &slot{p: p, e: e, id: id}, nil
+}
+
+// spawnEnded gives back the room of a runtime that is not handed out: it
+// did not start (a failed top level recycles the process), or ctx
+// abandoned it and the worker has closed it.
+func (e *Engine) spawnEnded(p *process, err error) {
+	var se *StartError
+	if errors.As(err, &se) {
+		e.retire(p)
+	}
+	e.release(p)
 }
 
 // pickLocked is the process a new runtime goes to: a live one with room,
@@ -399,13 +409,14 @@ func (e *Engine) pickLocked() *process {
 		return best
 	}
 	// Every live process is full (runtimes the pool has not handed back
-	// yet): one more process rather than a refusal.
+	// yet, spawns a cold start abandoned that still run in the worker): one
+	// more process rather than a refusal.
 	return nil
 }
 
 func (e *Engine) newProcessLocked() *process {
-	_, perProc := e.layout()
-	p := newProcess(perProc)
+	procs, perProc := e.layout()
+	p := newProcess(perProc, procs)
 	e.procs = append(e.procs, p)
 	return p
 }

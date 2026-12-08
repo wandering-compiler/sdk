@@ -44,7 +44,8 @@ var startProcess = func(cmd *exec.Cmd) error { return cmd.Start() }
 
 // process is one worker process and the requests in progress in it.
 type process struct {
-	cap int // runtimes it may hold
+	cap   int // runtimes it may hold
+	procs int // worker processes the pool's runtimes are divided among
 
 	// Set by start before ready is closed.
 	pid      int
@@ -79,9 +80,9 @@ type process struct {
 	draining bool
 }
 
-func newProcess(cap int) *process {
+func newProcess(cap, procs int) *process {
 	return &process{
-		cap: cap, ready: make(chan struct{}), dead: make(chan struct{}), exited: make(chan struct{}),
+		cap: cap, procs: procs, ready: make(chan struct{}), dead: make(chan struct{}), exited: make(chan struct{}),
 		stderrDone: make(chan struct{}), stderr: &crashBuffer{max: stderrHead}, subs: map[uint64]chan *wire.Msg{},
 	}
 }
@@ -150,7 +151,7 @@ func (p *process) launch(path string, o Options) (err error) {
 	cmd := &exec.Cmd{
 		Path:        path,
 		Args:        append([]string{"w17-ssr-worker"}, o.Args...),
-		Env:         workerEnv(o, p.cap),
+		Env:         workerEnv(o, p.cap, p.procs),
 		Dir:         dir,
 		Stdin:       inR,
 		Stdout:      outW,
@@ -171,11 +172,12 @@ func (p *process) launch(path string, o Options) (err error) {
 }
 
 // workerEnv is a worker's whole environment.
-func workerEnv(o Options, runtimes int) []string {
+func workerEnv(o Options, runtimes, procs int) []string {
 	env := []string{
 		"GOMAXPROCS=" + strconv.Itoa(o.Threads),
 		wire.EnvHeap + "=" + strconv.FormatInt(o.Heap, 10),
 		wire.EnvRuntimes + "=" + strconv.Itoa(runtimes),
+		wire.EnvProcesses + "=" + strconv.Itoa(procs),
 		wire.EnvUID + "=" + strconv.Itoa(o.UID),
 	}
 	if o.AllowCgoWorker {
@@ -359,13 +361,16 @@ func (p *process) startFailed(err error) error {
 }
 
 // spawn starts runtime id in the process and waits for its top level. A
-// spawn ctx abandons is left to finish; its runtime is then closed.
-func (p *process) spawn(ctx context.Context, id int) error {
+// spawn ctx abandons (abandoned) is left to finish in the worker, which
+// holds the runtime until then: its runtime is closed once it started, and
+// ended is called when the worker no longer holds it (the room it took is
+// given back only then).
+func (p *process) spawn(ctx context.Context, id int, ended func(error)) (abandoned bool, err error) {
 	seq, ch := p.subscribe()
 	limit := p.o.SpawnTimeout + startSlack
 	if err := p.send(&wire.Msg{T: wire.TSpawn, Seq: seq, RT: id}, time.Now().Add(limit)); err != nil {
 		p.unsubscribe(seq)
-		return err
+		return false, err
 	}
 	t := time.NewTimer(limit)
 	logs := 0
@@ -395,20 +400,25 @@ func (p *process) spawn(ctx context.Context, id int) error {
 			}
 		}
 	}
-	err := wait(ctx)
+	err = wait(ctx)
 	if ctx.Err() == nil || err == nil {
 		t.Stop()
 		p.unsubscribe(seq)
-		return err
+		return false, err
 	}
 	go func() { // abandoned: let it finish, then close the runtime
 		defer t.Stop()
 		defer p.unsubscribe(seq)
-		if wait(context.WithoutCancel(ctx)) == nil {
+		err := wait(context.WithoutCancel(ctx))
+		if err == nil {
+			// Written before the room is given back, so the worker reads
+			// it before any spawn that takes the room (a write that fails
+			// fails the process: no runtime is left either way).
 			_ = p.send(&wire.Msg{T: wire.TClose, RT: id}, time.Time{})
 		}
+		ended(err)
 	}()
-	return err
+	return true, err
 }
 
 // isBroken reports whether the process failed or was stopped.

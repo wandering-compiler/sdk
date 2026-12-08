@@ -264,6 +264,13 @@ func TestPoolShapeFromTheEnvironment(t *testing.T) {
 			t.Errorf("%v: %v, want a refusal naming %s", e, err, want)
 		}
 	}
+	// Review 3: a conflict with the built config names the variable that
+	// was set, and the built value as such — not as a variable nobody set.
+	c = baked
+	err := c.ApplyEnv(func(k string) string { return map[string]string{"APP_GATEWAY_SSR_POOL_MAX": "2"}[k] })
+	if err == nil || strings.Contains(err.Error(), "_SSR_PROCESSES=") || !strings.Contains(err.Error(), "processes 3 (built in)") {
+		t.Errorf("POOL_MAX=2 under the built processes 3: %v", err)
+	}
 }
 
 func TestConfigDefaultsAndValidation(t *testing.T) {

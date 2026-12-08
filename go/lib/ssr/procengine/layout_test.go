@@ -515,3 +515,81 @@ var __ssr = { render: function(){ __w17_host.log(0, "rendering"); return {html: 
 		t.Fatalf("%d top-level lines logged, want 100", n)
 	}
 }
+
+// Break-proof (review 3): a spawn its cold start abandoned still runs in
+// the worker, which holds the runtime until it is closed; its room is not
+// given to another runtime before that — the worker would refuse the
+// spawn over its runtimes and exit, failing every render in it.
+func TestAbandonedSpawnHoldsItsRoom(t *testing.T) {
+	e := newEngine(procengine.Options{Args: []string{probeArg}})
+	e.SizePool(ssr.PoolShape{Max: 2, Processes: 1})
+	if err := e.Compile(context.Background(), ssr.Bundle{Name: "probe.js", Source: []byte("slow-spawn")}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { e.Close(); waitNoWorkers(t, e) })
+	a := spawnProbe(t, e)
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	_, err := e.Spawn(ctx)
+	cancel()
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("abandoned spawn: %v", err)
+	}
+	c := spawnProbe(t, e)
+	for _, rt := range []ssr.Runtime{a, c} {
+		if res, err := renderPath(rt, "/ok", 5*time.Second, nopHost{}); err != nil {
+			t.Fatalf("worker %d: %v (%+v)", pidOf(t, rt), err, res)
+		}
+	}
+	// The abandoned runtime is closed once it started, and its room comes
+	// back: with a and c closed, no worker is left.
+	_ = a.Close()
+	_ = c.Close()
+	waitWorkers(t, e, 0)
+}
+
+// Break-proof (review 3): the thread caps follow the worker's scheduler
+// threads (WORKER_THREADS goes to 256): a worker of 128 starts — its
+// confinement parks GOMAXPROCS+4 threads — and runs 120 goroutines at once.
+func TestManyWorkerThreads(t *testing.T) {
+	e := newEngine(procengine.Options{Args: []string{probeArg}, Threads: 128})
+	t.Cleanup(func() { e.Close(); waitNoWorkers(t, e) })
+	if err := e.Compile(context.Background(), ssr.Bundle{Name: "probe.js", Source: []byte("probe")}); err != nil {
+		t.Fatalf("a worker of 128 threads: %v", err)
+	}
+	rt := spawnProbe(t, e)
+	if res, err := renderPath(rt, "/busy?n=120", 10*time.Second, nopHost{}); err != nil || res.HTML != "busy 120" {
+		t.Fatalf("%v (%+v)", err, res)
+	}
+	t.Logf("isolation: %s", e.Isolation())
+}
+
+// Break-proof (review 3): the workers share their user's task count; one
+// that grows to its own thread cap leaves its sibling room for new
+// threads (each one's bound counts its siblings at their cap).
+func TestSiblingWorkersKeepTheirThreads(t *testing.T) {
+	linuxOnly(t)
+	e := newEngine(procengine.Options{Args: []string{probeArg}, UID: procengine.DefaultUID})
+	e.SizePool(ssr.PoolShape{Max: 2, Processes: 2})
+	if err := e.Compile(context.Background(), ssr.Bundle{Name: "probe.js", Source: []byte("probe")}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { e.Close(); waitNoWorkers(t, e) })
+	a := spawnProbe(t, e)
+	b := spawnProbe(t, e)
+	if pidOf(t, a) == pidOf(t, b) {
+		t.Fatalf("one process for both runtimes: %d", pidOf(t, a))
+	}
+	if !strings.Contains(e.Isolation(), "RLIMIT_NPROC") {
+		if os.Geteuid() == 0 {
+			t.Skipf("root without CAP_SETUID here: no thread bound (%s)", e.Isolation())
+		}
+		t.Fatalf("no thread bound: %s", e.Isolation())
+	}
+	// b: 70 more threads, within its own cap (64 + 8 + 2*2).
+	if res, err := renderPath(b, "/hold?n=70", 10*time.Second, nopHost{}); err != nil {
+		t.Fatalf("b: %v (%+v)", err, res)
+	}
+	if res, err := renderPath(a, "/hold?n=20", 10*time.Second, nopHost{}); err != nil {
+		t.Fatalf("a, after b grew: %v (%+v)", err, res)
+	}
+}

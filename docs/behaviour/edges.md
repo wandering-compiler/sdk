@@ -2226,7 +2226,7 @@ a request it confines itself:
 | `RLIMIT_AS` | the address space it holds then + 3 × `render.heap` × its runtimes + 256 MiB: the heap cap becomes a wall the kernel holds (not in a race-detector build) | — |
 | `RLIMIT_NOFILE` 16, `RLIMIT_CORE` 0, `RLIMIT_FSIZE` 0 | yes | — |
 | user and capabilities | started as root: groups dropped, gid and uid 65534, the bounding set dropped, `SECBIT_NOROOT` and `SECBIT_NO_SETUID_FIXUP` locked (best effort: without `CAP_SETUID` it stays root, and that is reported); every capability set emptied on every thread | — |
-| threads | `RLIMIT_NPROC` = the tasks its user runs when it confines itself (measured with probe forks, so tasks outside its PID namespace count) + 64 + 8 per runtime, and the Go runtime's thread cap the same: a thread bomb kills the worker, never starves the gateway; a worker still root has no such bound (reported) | — |
+| threads | the Go runtime's thread cap 64 + 8 per runtime + 2 per scheduler thread (`<PREFIX>_SSR_WORKER_THREADS`); `RLIMIT_NPROC` = the tasks its user runs when it confines itself (measured with probe forks, so tasks outside its PID namespace count) + that cap once per worker process (they share the user's count, so each has room for its siblings at their cap): a thread bomb kills the worker, never starves the gateway; a worker still root has no such bound (reported) | — |
 | `PR_SET_NO_NEW_PRIVS` | every thread | — |
 | Landlock | where the kernel has it (5.13+, an enabled LSM, not refused by a container's seccomp profile): every file-system right handled and none allowed, TCP bind/connect from ABI 4, signals and abstract sockets from ABI 6; best effort where the kernel has none (reported); a cgo worker program on a kernel that has it refuses to run | — |
 | seccomp-bpf | an allow-list on every thread (`TSYNC`): `read write readv writev close fstat lseek`, the poller (`epoll_* eventfd2 pipe2`), memory (`mmap munmap mremap madvise mprotect mincore brk`), scheduling and clocks (`futex sched_yield nanosleep clock_* gettimeofday time sched_getaffinity`), signals (`rt_sig* sigaltstack`), the runtime's timers (`setitimer timer_*`), `getpid getppid gettid uname getrlimit getrandom restart_syscall exit exit_group arch_prctl` (amd64), `set_robust_list rseq` (glibc's threads, cgo builds); `clone` only with exactly a thread's flags (the Go runtime's, with `CLONE_SETTLS` on amd64, or glibc's); `kill` and `tgkill` only of itself; `fcntl` only `F_GETFD`, `F_SETFD`, `F_GETFL`, `F_DUPFD_CLOEXEC` and `F_SETFL` without `O_ASYNC` (never `F_SETOWN`, `F_SETOWN_EX`, `F_SETSIG`: the kernel would signal the gateway when it writes to the worker). Everything else — `open`, `openat`, `socket`, `connect`, `bind`, `execve`, `ptrace`, `process_vm_*`, `prlimit64`, `tkill`, `pidfd_*`, `io_uring_*`, `setuid`, `capset`, `prctl`, … — is `EPERM`, `clone3` `ENOSYS`; a call of another architecture or of x32 kills the process | — |
@@ -2378,6 +2378,12 @@ the page cache is a system alias (D19); `Stamps.Subscribe` uses the gateway's su
 - The thread bound is `RLIMIT_NPROC`, which the kernel does not apply to root: a worker that cannot
   leave uid 0 (no `CAP_SETUID`) has none, and says so; the deployment's PID limit (a container's
   `pids_limit`) is the bound then.
+- `RLIMIT_NPROC` counts every task of the worker's user, not the worker's own: the workers of a
+  gateway share one user (65534, or the gateway's when it is not root). Each has room for its
+  siblings at their thread cap, but a compromised worker can start threads past its own cap (it is
+  the Go runtime's, not the kernel's) and leave a sibling none: the sibling dies at its next thread
+  and its renders fail (`503`), the gateway is untouched. Other processes of the same user on the
+  host (another container running as 65534) count too.
 - Landlock needs a kernel with it and a container profile that allows it; without it the seccomp
   filter alone refuses files. The worker program is built `CGO_ENABLED=0`; a cgo one refuses to run
   where the kernel has Landlock. Outside Linux a worker is a plain subprocess with an empty

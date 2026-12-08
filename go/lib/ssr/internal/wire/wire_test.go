@@ -208,3 +208,29 @@ func TestAnnouncedLengthAllocatesNothing(t *testing.T) {
 	_ = pw.CloseWithError(io.ErrUnexpectedEOF)
 	<-done
 }
+
+// Break-proof (review 3): the type a frame's cap was chosen by is the type
+// it decodes as — a second "t" (or "T": JSON names match without case)
+// cannot turn a log-capped frame into a result, nor a result-capped one
+// into a fetch past the fetch cap.
+func TestTypeIsTheOneTheCapWasChosenBy(t *testing.T) {
+	big := strings.Repeat("a", 12<<20) // over the fetch cap, under the result cap
+	for _, body := range []string{
+		`{"t":"result","html":"` + big + `","t":"fetch","method":"GET","url":"/api/x"}`,
+		`{"t":"result","html":"` + big + `","T":"fetch","method":"GET","url":"/api/x"}`,
+		`{"t":"log","message":"x","t":"result","html":"page"}`,
+	} {
+		m, err := NewReader(bytes.NewReader(frame(body)), FromWorker).Read()
+		if !errors.Is(err, ErrRefused) {
+			typ := ""
+			if m != nil {
+				typ = m.T
+			}
+			t.Errorf("a frame that starts as %.12q: read as %q (%v), want ErrRefused", body, typ, err)
+		}
+	}
+	// The worker's reader has no types to hold to.
+	if m, err := NewReader(bytes.NewReader(frame(`{"t":"log","T":"close"}`)), ToWorker).Read(); err != nil || m.T != "close" {
+		t.Fatalf("%v %v", m, err)
+	}
+}

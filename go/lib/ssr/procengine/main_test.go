@@ -209,6 +209,35 @@ func (p *probeRuntime) Render(ctx context.Context, rawURL string, host ssr.Host)
 		}
 		time.Sleep(2 * time.Second)
 		return ssr.Result{HTML: "threads started"}, nil
+	case "/hold": // n more threads, held for a minute: under its own limit
+		n, _ := strconv.Atoi(q.Get("n"))
+		debug.SetMaxThreads(1 << 20)
+		started := make(chan struct{})
+		for i := 0; i < n; i++ {
+			go func() {
+				runtime.LockOSThread()
+				started <- struct{}{}
+				time.Sleep(time.Minute)
+			}()
+		}
+		for i := 0; i < n; i++ {
+			<-started
+		}
+		return ssr.Result{HTML: "holding " + strconv.Itoa(n)}, nil
+	case "/busy": // n goroutines busy at once: the scheduler runs as many
+		// threads as it has Ps for them
+		n, _ := strconv.Atoi(q.Get("n"))
+		var wg sync.WaitGroup
+		for i := 0; i < n; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for end := time.Now().Add(300 * time.Millisecond); time.Now().Before(end); {
+				}
+			}()
+		}
+		wg.Wait()
+		return ssr.Result{HTML: "busy " + strconv.Itoa(n)}, nil
 	case "/slow": // a render that takes its time, to overlap others
 		time.Sleep(300 * time.Millisecond)
 		return ssr.Result{HTML: "slow pid " + strconv.Itoa(os.Getpid())}, nil

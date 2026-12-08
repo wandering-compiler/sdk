@@ -48,6 +48,9 @@ const (
 	EnvHeap = "W17_SSR_WORKER_HEAP"
 	// EnvRuntimes is the most runtimes the process may hold.
 	EnvRuntimes = "W17_SSR_WORKER_RUNTIMES"
+	// EnvProcesses is how many worker processes of the gateway share the
+	// user's task count (the thread bound is sized for all of them).
+	EnvProcesses = "W17_SSR_WORKER_PROCESSES"
 	// EnvUID is the user (and group) id a worker started as root switches
 	// to; "" or "-1" keeps the user it was started as.
 	EnvUID = "W17_SSR_WORKER_UID"
@@ -153,11 +156,13 @@ const (
 	MaxFetchURL = 16 << 10
 )
 
-// MaxThreads is how many threads a worker of n runtimes may start beyond
-// what its user runs when it confines itself (RLIMIT_NPROC), and the Go
-// runtime's own thread cap in it: the scheduler's threads, the ones blocked
-// on the pipes, sysmon, with room to spare.
-func MaxThreads(runtimes int) int { return 64 + 8*runtimes }
+// MaxThreads is the Go runtime's thread cap in a worker of n runtimes and
+// gomaxprocs scheduler threads (GOMAXPROCS): one thread per P running Go
+// code and as many again parked or blocked (the pipes, the confinement's
+// measurement parks GOMAXPROCS+4), sysmon, and room to spare. A worker's
+// thread bound (RLIMIT_NPROC) gives it this many beyond what its user runs
+// when it confines itself, once per worker process sharing the user.
+func MaxThreads(runtimes, gomaxprocs int) int { return 64 + 8*runtimes + 2*gomaxprocs }
 
 // MaxFrameToWorker bounds one frame to a worker: a bundle, or an API answer
 // (the bridge caps those at 16 MiB) in base64.
@@ -258,10 +263,11 @@ const typePrefix = `{"t":"`
 
 // Read reads one frame. A frame over the cap (its type's cap, when the
 // reader has Types) is ErrFrameTooLarge and nothing past its type is read;
-// a type the reader does not accept, or a header over the caps, is
-// ErrRefused; one that is not a JSON message, or names no type, is an
-// error. The frame's buffer grows as its bytes arrive, so a length alone
-// allocates nothing.
+// a type the reader does not accept, a header over the caps, or a frame
+// that decodes as another type than the one it starts with, is ErrRefused;
+// one that is not a JSON message, or names no type, is an error. The
+// frame's buffer grows as its bytes arrive, so a length alone allocates
+// nothing.
 func (r *Reader) Read() (*Msg, error) {
 	var hdr [4]byte
 	if _, err := io.ReadFull(r.r, hdr[:]); err != nil {
@@ -272,6 +278,7 @@ func (r *Reader) Read() (*Msg, error) {
 		return nil, fmt.Errorf("%w: %d bytes, cap %d", ErrFrameTooLarge, n, r.l.Max)
 	}
 	var buf bytes.Buffer
+	var typ string
 	if r.l.Types != nil {
 		// The type, then its cap, before the rest is read.
 		head := min(n, int64(len(typePrefix)+16))
@@ -295,6 +302,7 @@ func (r *Reader) Read() (*Msg, error) {
 			return nil, fmt.Errorf("%w: a %s frame of %d bytes, cap %d", ErrFrameTooLarge, t, n, limit)
 		}
 		n -= head
+		typ = t
 	}
 	if _, err := io.CopyN(&buf, r.r, n); err != nil {
 		return nil, short(err)
@@ -305,6 +313,11 @@ func (r *Reader) Read() (*Msg, error) {
 	}
 	if m.T == "" {
 		return nil, errors.New("ssr/wire: a message without a type")
+	}
+	if r.l.Types != nil && m.T != typ {
+		// A second "t" (or "T": JSON names match without case) after the
+		// one the cap was chosen by.
+		return nil, fmt.Errorf("%w: a %s frame that decodes as %q", ErrRefused, typ, clip(m.T))
 	}
 	return m, nil
 }

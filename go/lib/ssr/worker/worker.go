@@ -45,6 +45,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 	"runtime/debug"
 	"strconv"
 	"sync"
@@ -122,6 +123,10 @@ func Run(o Options) int {
 	if runtimes < 1 {
 		runtimes = 1
 	}
+	procs, _ := strconv.Atoi(os.Getenv(wire.EnvProcesses))
+	if procs < 1 {
+		procs = 1
+	}
 	uid := -1
 	if v := os.Getenv(wire.EnvUID); v != "" {
 		if n, err := strconv.Atoi(v); err == nil {
@@ -136,9 +141,13 @@ func Run(o Options) int {
 	}
 	os.Clearenv()
 	debug.SetMemoryLimit(int64(runtimes)*2*heap + 128<<20)
-	debug.SetMaxThreads(wire.MaxThreads(runtimes))
+	// The runtime's thread cap follows GOMAXPROCS (the gateway's
+	// WORKER_THREADS); the user's task bound has room for every worker
+	// process of the gateway at its cap, since they share the count.
+	maxThreads := wire.MaxThreads(runtimes, runtime.GOMAXPROCS(0))
+	debug.SetMaxThreads(maxThreads)
 	w := &proc{out: out, runtimes: map[int]*rtState{}, renders: map[uint64]*render{}}
-	rep, err := sandbox.Apply(sandbox.Limits{Heap: heap * int64(runtimes), Threads: wire.MaxThreads(runtimes), UID: uid, Parent: parent, AllowCgo: allowCgo})
+	rep, err := sandbox.Apply(sandbox.Limits{Heap: heap * int64(runtimes), Threads: maxThreads * procs, UID: uid, Parent: parent, AllowCgo: allowCgo})
 	switch {
 	case errors.Is(err, sandbox.ErrUnsupported):
 		// A plain subprocess: the report says so, and the gateway logs it.

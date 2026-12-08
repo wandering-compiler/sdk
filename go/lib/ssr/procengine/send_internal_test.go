@@ -20,7 +20,7 @@ func TestSendEndsAtTheRendersDeadline(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = r.Close(); _ = w.Close() }()
-	p := newProcess(1)
+	p := newProcess(1, 1)
 	p.in, p.logf = w, func(string, ...any) {}
 	close(p.ready)
 	big := &wire.Msg{T: wire.TReply, Seq: 1, ID: 1, Body: []byte(strings.Repeat("a", 4<<20))} // past the pipe's buffer
