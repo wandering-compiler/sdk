@@ -18,9 +18,10 @@
 // The route list holds one glob of the frontend's `routes.include` a line;
 // a line starting with `!` is a glob of `routes.exclude`, `#` a comment. A
 // glob's `*` segment is rendered as -sample (default "1"); a `**` segment as
-// nothing and as -sample, so `/**` renders `/` and `/1`. A route an exclude
-// glob matches is not rendered. Each route is rendered at
-// `https://<-host><route>`, as the gateway renders a bot's request.
+// nothing and as -sample, so `/**` renders `/` and `/1` (the output names
+// the sample). A route an exclude glob matches is not rendered. Each route
+// is rendered at `https://<-host><route>`, as the gateway renders a bot's
+// request.
 //
 // The answers file (JSON):
 //

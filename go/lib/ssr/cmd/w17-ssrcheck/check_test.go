@@ -33,6 +33,7 @@ const appBundle = `globalThis.__ssr = { render: async (url) => {
   if (u.pathname === '/throw') throw new Error('boom');
   if (u.pathname === '/old') return { html: '', head: '', status: 307, location: '/' };
   if (u.pathname === '/stateful') { globalThis.n = (globalThis.n || 0) + 1; return { html: '<p>' + globalThis.n + '</p>', head: '' }; }
+  if (u.pathname === '/random') return { html: '<p>' + Math.random() + '</p>', head: '' };
   if (u.pathname === '/extra') await __w17_host.fetch('GET', '/api/v1/extra', {}, null);
   const r = await __w17_host.fetch('GET', '/api/v1/items/' + id, { accept: 'application/json' }, null);
   const d = JSON.parse(r.body);
@@ -266,5 +267,36 @@ func TestFixtureBundlesMatchNode(t *testing.T) {
 				t.Fatalf("exit %d", code)
 			}
 		})
+	}
+}
+
+// A page that differs from Node's and is not the same twice on moejs
+// either fails, saying the page is not deterministic.
+func TestAPageThatIsNotDeterministicFailsSayingSo(t *testing.T) {
+	f := newFixture(t, "/random").page("/random", "<p>0.5</p>", "", 200)
+	code, out := runCheck(t, f.config(t))
+	if code != 1 || !strings.Contains(out, "FAIL  /random  html differs") || !strings.Contains(out, "not the same twice on moejs either (Math.random") {
+		t.Fatalf("exit %d", code)
+	}
+	// A page that only differs from Node's does not say it.
+	f = newFixture(t, "/").page("/", "<h1>Item home </h1>", "<title>Item home</title>", 200)
+	if code, out := runCheck(t, f.config(t)); code != 1 || strings.Contains(out, "not the same twice") {
+		t.Fatalf("exit %d", code)
+	}
+}
+
+// The output names the sample a `*` of the route list rendered as, and
+// says nothing of it when no glob has one.
+func TestTheSampleIsNamed(t *testing.T) {
+	f := newFixture(t, "/items/*").item("/items/w7", "w7")
+	c := f.config(t)
+	c.Sample = "w7"
+	code, out := runCheck(t, c)
+	if code != 0 || !strings.Contains(out, "a route's `*` segment renders as the sample \"w7\" (-sample)") || !strings.Contains(out, "ok    /items/w7") {
+		t.Fatalf("exit %d", code)
+	}
+	f = newFixture(t, "/").item("/", "home")
+	if code, out := runCheck(t, f.config(t)); code != 0 || strings.Contains(out, "sample") {
+		t.Fatalf("exit %d", code)
 	}
 }

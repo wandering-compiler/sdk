@@ -582,3 +582,34 @@ func TestComposeFindsTheMountDivAndPlacesInTheShell(t *testing.T) {
 		t.Fatalf("got  %s\nwant %s", out, want)
 	}
 }
+
+// A page carries one <title>: the render's. The shell's goes wherever it is
+// in the shell's head — before the head marker, after it, or before
+// </head> without markers — on a full page and on a preview's head-only
+// one; a <title> of the body (an SVG's) stays, and a head without a title
+// keeps the shell's.
+func TestComposeKeepsOneTitle(t *testing.T) {
+	for _, shell := range []string{
+		`<html><head><title>S</title><!--w17-ssr-head--></head><body><div id="root"><!--w17-ssr-body--></div><svg><title>icon</title></svg></body></html>`,
+		`<html><head><!--w17-ssr-head--><title>S</title></head><body><div id="root"><!--w17-ssr-body--></div><svg><title>icon</title></svg></body></html>`,
+		`<html><head><meta charset="utf-8"><!--w17-ssr-head-->
+    <title lang="en">S</title>
+  </head><body><div id="root"></div><svg><title>icon</title></svg></body></html>`,
+		`<html><head><title>S</title></head><body><div id="root"></div><svg><title>icon</title></svg></body></html>`,
+	} {
+		for _, body := range []string{"<b>x</b>", ""} {
+			out, err := Compose([]byte(shell), "<title>T</title>", body, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s := string(out)
+			if strings.Count(s, "<title") != 2 || !strings.Contains(s, "<title>T</title>") || !strings.Contains(s, "<svg><title>icon</title></svg>") || strings.Contains(s, ">S<") {
+				t.Errorf("shell %s, body %q:\n%s", shell, body, s)
+			}
+		}
+		out, err := Compose([]byte(shell), `<meta name="description" content="d">`, "<b>x</b>", false)
+		if err != nil || !strings.Contains(string(out), ">S</title>") {
+			t.Errorf("a head without a title dropped the shell's: %s (%v)", out, err)
+		}
+	}
+}

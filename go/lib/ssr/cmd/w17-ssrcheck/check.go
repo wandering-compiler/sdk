@@ -235,6 +235,9 @@ func check(ctx context.Context, c config, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stdout, "w17-ssrcheck: %s (%s), %d routes on moejs (worker: %s) against %s\n",
 		bundle.Name, bundle.ID(), len(paths), orNone(eng.Isolation()), ref.Engine)
+	if s := sampleNote(include, c.Sample); s != "" {
+		fmt.Fprintln(stdout, s)
+	}
 
 	api := &recorded{answers: answers}
 	r := &renderer{eng: eng, api: api, host: c.Host, timeout: c.Timeout}
@@ -346,6 +349,11 @@ func (r *renderer) route(ctx context.Context, c config, path, url string, ref *r
 	got := first.page
 	if d := difference(got, want, ref.Engine); d != "" {
 		v.failure = d
+		// Once more on moejs: a page that is not the same twice there is
+		// no comparison of engines, and the failure says so.
+		if again := r.render(ctx, url); again.err == nil && (again.page != got || len(again.unrecorded) > 0) {
+			v.failure += "\n        " + notDeterministic
+		}
 		if c.Out != "" {
 			if err := writeSides(c.Out, path, got, want); err != nil {
 				v.warnings = append(v.warnings, "writing -out: "+err.Error())
@@ -523,3 +531,8 @@ func enforced(c config) string {
 	}
 	return fmt.Sprintf(" of %s (not enforced)", c.Budget)
 }
+
+// notDeterministic follows a difference when moejs's own second render of
+// the page differs from its first.
+const notDeterministic = "the page is not the same twice on moejs either (Math.random, the time of day, or state kept between renders): " +
+	"no engine renders it as Node did; render that part in the browser, or exclude the route"

@@ -2106,8 +2106,8 @@ ttl>`, the render's
 status (a 404 passes through; a 301, 302, 303, 307 or 308 with its `Location`), and is gzipped
 when the bot accepts it. A preview bot gets the shell with the render's head only
 (`previews: head`, the default) or the whole page (`previews: full`); a crawler always the whole
-page. The head goes at `<!--w17-ssr-head-->` (else before `</head>`, the shell's own `<title>`
-dropped when the head has one), the body at `<!--w17-ssr-body-->` (else into
+page. The head goes at `<!--w17-ssr-head-->` (else before `</head>`); when the head has a `<title>`, the shell's own one is dropped wherever it is in the shell's head (a `<title>` of the body stays)
+and the body at `<!--w17-ssr-body-->` (else into
 `<div id="root">` or `<div id="app">`, the `id` exactly `root` or `app`); both places are found
 in the shell itself, never in the head just inserted. A shell with neither gets the shell, logged
 once.
@@ -2294,7 +2294,7 @@ through `Bridge` and `RenderOnce` — the handler's own checks — against those
 status, `Location`, head and HTML byte for byte. The route list is the frontend's `routes.include`
 globs (`!` before an exclude glob): a `*` segment renders as `-sample` (default `1`), a `**`
 segment as nothing and as the sample (`/**` renders `/` and `/1`), and a route an exclude glob
-matches is not rendered; a route renders at `https://<-host><route>`. After the compared render a
+matches is not rendered (the output names the sample when a glob has a `*` or `**`); a route renders at `https://<-host><route>`. After the compared render a
 route renders `-runs` more times (default 20) on the same runtime: their p50 and p95 are printed,
 and a p95 over `-budget` warns, or fails with `-enforce`.
 
@@ -2303,7 +2303,7 @@ would answer it: a JavaScript error, `render.timeout`, the heap cap, a call the 
 status or `Location` outside the contract), an API call moejs made that Node did not (it has no
 recorded answer), a route one side rendered and the other did not, a bundle that does not load,
 and an enforced budget; it warns on a 401 or 403 answer (bots get the shell for that route) and on
-a page that changes between renders of one runtime. An input error is exit 2: codegen's placeholder
+a page that changes between renders of one runtime. A page that differs and is not the same twice on moejs either (`Math.random`, the time of day, state kept between renders) fails saying so: nothing renders it as Node did, so that part belongs in the browser, or the route in `routes.exclude`. An input error is exit 2: codegen's placeholder
 bundle among them. `-out` writes both sides of a page that differs.
 
 **Shares.** Mounted through `frontendserve` (E46) as its `Pages`; the miss limiter is a
@@ -2375,9 +2375,10 @@ the page cache is a system alias (D19); `Stamps.Subscribe` uses the gateway's su
 | E48.57 | The Landlock ruleset of every ABI (1–6) MUST hold the kernel's rights and scopes and the struct size it reads | `TestLandlockRulesetMatchesTheKernel` |
 | E48.58 | The build check MUST pass a bundle whose every route renders on moejs, in a worker process, as Node rendered it with the same answers — the fixture apps included — and MUST fail on a page whose HTML, head, status or `Location` differs, naming the field and the first differing byte | `TestSamePagesPass`, `TestFixtureBundlesMatchNode`, `TestAPageThatDiffersFails`, `TestAStatusOrRedirectThatDiffersFails`, `TestDifferenceNamesTheFirstField` |
 | E48.59 | The build check MUST fail on a render that fails on either side, an API call without a recorded answer, a route rendered on one side only, and a bundle that does not load; an input error (codegen's placeholder bundle among them) MUST be exit 2 | `TestAFailedRenderFailsOnEitherSide`, `TestACallWithoutARecordedAnswerFails`, `TestRouteMissingFromTheReferenceFails`, `TestInputErrorsAreUsageErrors` |
-| E48.60 | A route's `*` MUST render as the sample, `**` as nothing and as the sample, an excluded route MUST NOT be rendered, and a sample that is not one plain path segment MUST be refused | `TestExpandRoutes`, `TestExpandRoutesRefuses`, `TestReadRoutes` |
-| E48.61 | A route's p95 over the budget MUST warn, and fail only with `-enforce`; a page that changes between renders of one runtime MUST warn | `TestBudgetWarnsUnlessEnforced`, `TestAPageThatChangesBetweenRendersWarns` |
+| E48.60 | A route's `*` MUST render as the sample, `**` as nothing and as the sample, and the output MUST name the sample; an excluded route MUST NOT be rendered, and a sample that is not one plain path segment MUST be refused | `TestExpandRoutes`, `TestExpandRoutesRefuses`, `TestReadRoutes`, `TestTheSampleIsNamed` |
+| E48.61 | A route's p95 over the budget MUST warn, and fail only with `-enforce`; a page that changes between renders of one runtime MUST warn; a page that differs from Node's and is not the same twice on moejs MUST fail saying it is not deterministic | `TestBudgetWarnsUnlessEnforced`, `TestAPageThatChangesBetweenRendersWarns`, `TestAPageThatIsNotDeterministicFailsSayingSo` |
 | E48.62 | Given the worker program as bytes, the build check MUST start it as a gateway does (from a sealed memfd on Linux) | `TestEmbeddedWorkerRuns` |
+| E48.63 | A composed page MUST carry one `<title>`: when the render's head has one, every `<title>` of the shell's head (before or after the head marker) MUST be dropped, and a `<title>` of the body MUST stay | `TestComposeKeepsOneTitle` |
 
 **Deliberate limits.**
 - Bot detection is the User-Agent, not a security boundary: a client faking a crawler gets the

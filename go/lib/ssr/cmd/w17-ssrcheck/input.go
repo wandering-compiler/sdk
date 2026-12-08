@@ -232,3 +232,16 @@ func parseSize(s string) (int64, error) {
 	}
 	return n * mult, nil
 }
+
+// sampleNote says what a `*` and a `**` of the route list rendered as (""
+// when no glob has one): the routes the check renders are not the globs.
+func sampleNote(include []string, sample string) string {
+	for _, g := range include {
+		for _, s := range strings.Split(g, "/") {
+			if s == "*" || s == "**" {
+				return fmt.Sprintf("w17-ssrcheck: a route's `*` segment renders as the sample %q (-sample), a `**` segment as nothing and as %q", sample, sample)
+			}
+		}
+	}
+	return ""
+}

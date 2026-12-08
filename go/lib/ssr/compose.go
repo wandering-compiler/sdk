@@ -49,8 +49,8 @@ type splice struct {
 }
 
 // Compose puts head and body into the shell (index.html). The head goes at
-// HeadMarker, else before </head> (dropping the shell's own <title> when the
-// head has one); the body at BodyMarker, else inside <div id="root"> or
+// HeadMarker, else before </head>; when the head has a <title>, the shell's
+// own <title> is dropped wherever it is in the shell's head; the body at BodyMarker, else inside <div id="root"> or
 // <div id="app">. Both places are found in the shell itself, so nothing the
 // head carries can receive the body. An empty body places none (a preview's
 // head-only page).
@@ -86,19 +86,41 @@ func Compose(shell []byte, head, body string, noindex bool) ([]byte, error) {
 	if len(edits) == 2 && edits[0].end > edits[1].at {
 		return nil, errNoPlace
 	}
-	stripTitle := headAt >= 0 && headTitle.MatchString(head)
+	if headAt >= 0 && headTitle.MatchString(head) {
+		edits = dropShellTitles(shell, headAt, edits)
+	}
 	out := make([]byte, 0, len(shell)+len(head)+len(body))
 	prev := 0
 	for _, e := range edits {
-		seg := shell[prev:e.at]
-		if stripTitle && e.at <= headAt {
-			seg = shellTitle.ReplaceAll(seg, nil)
-		}
-		out = append(out, seg...)
+		out = append(out, shell[prev:e.at]...)
 		out = append(out, e.text...)
 		prev = e.end
 	}
 	return append(out, shell[prev:]...), nil
+}
+
+// dropShellTitles adds to edits (sorted, apart) the removal of every
+// <title> of the shell's head — before the place the head goes or after it,
+// up to </head> — so a page carries the render's title alone. A <title>
+// past </head> (an SVG's in the body) stays, as does one an edit overlaps.
+func dropShellTitles(shell []byte, headAt int, edits []splice) []splice {
+	limit := headAt
+	if loc := headClose.FindIndex(shell[headAt:]); loc != nil {
+		limit = headAt + loc[0]
+	}
+	var out []splice
+	i := 0
+	for _, t := range shellTitle.FindAllIndex(shell[:limit], -1) {
+		for i < len(edits) && edits[i].end <= t[0] {
+			out = append(out, edits[i])
+			i++
+		}
+		if i < len(edits) && edits[i].at < t[1] {
+			continue // an edit inside the title: leave it
+		}
+		out = append(out, splice{t[0], t[1], ""})
+	}
+	return append(out, edits[i:]...)
 }
 
 // CheckShell reports whether a shell has places for both head and body: the
