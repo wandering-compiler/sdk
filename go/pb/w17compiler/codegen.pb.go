@@ -6461,8 +6461,16 @@ type LockView struct {
 	// send it typed in the codegen handshake (PlaceGenerateStart). Empty for a
 	// lock without one.
 	CodegenVersion string `protobuf:"bytes,28,opt,name=codegen_version,json=codegenVersion,proto3" json:"codegen_version,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// engine_version is the exact engine codegen_version resolves to on this
+	// console (`v0.3.0`), the one a placement would bind the run to
+	// (CodegenEnvelope.engine_version). Empty when the console cannot resolve
+	// it, or is a dev console that knows no version. A released engine version
+	// is one build, so the client keys "nothing changed since the last run" on
+	// it: the same inputs and the same engine give the same output, and the
+	// client then calls no worker. Empty means the client always runs.
+	EngineVersion string `protobuf:"bytes,29,opt,name=engine_version,json=engineVersion,proto3" json:"engine_version,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *LockView) Reset() {
@@ -6673,6 +6681,13 @@ func (x *LockView) GetPrunePaths() []string {
 func (x *LockView) GetCodegenVersion() string {
 	if x != nil {
 		return x.CodegenVersion
+	}
+	return ""
+}
+
+func (x *LockView) GetEngineVersion() string {
+	if x != nil {
+		return x.EngineVersion
 	}
 	return ""
 }
@@ -14235,7 +14250,7 @@ const file_w17compiler_codegen_proto_rawDesc = "" +
 	"\x12want_compiler_pins\x18\x02 \x01(\bR\x10wantCompilerPins\x12\x14\n" +
 	"\x05infra\x18\x03 \x01(\fR\x05infra\x120\n" +
 	"\x14want_infra_effective\x18\x04 \x01(\bR\x12wantInfraEffective\x12.\n" +
-	"\x13infra_effective_env\x18\x05 \x01(\tR\x11infraEffectiveEnv\"\xae\t\n" +
+	"\x13infra_effective_env\x18\x05 \x01(\tR\x11infraEffectiveEnv\"\xd5\t\n" +
 	"\bLockView\x12E\n" +
 	"\vconnections\x18\x01 \x03(\v2#.w17.storage.codegen.LockConnectionR\vconnections\x12-\n" +
 	"\x12default_connection\x18\x02 \x01(\tR\x11defaultConnection\x12\x1b\n" +
@@ -14265,7 +14280,8 @@ const file_w17compiler_codegen_proto_rawDesc = "" +
 	"\x0finfra_effective\x18\x1b \x01(\tR\x0einfraEffective\x12\x1f\n" +
 	"\vprune_paths\x18\x18 \x03(\tR\n" +
 	"prunePaths\x12'\n" +
-	"\x0fcodegen_version\x18\x1c \x01(\tR\x0ecodegenVersionJ\x04\b\x12\x10\x13\"=\n" +
+	"\x0fcodegen_version\x18\x1c \x01(\tR\x0ecodegenVersion\x12%\n" +
+	"\x0eengine_version\x18\x1d \x01(\tR\rengineVersionJ\x04\b\x12\x10\x13\"=\n" +
 	"\vLockReplica\x12\x18\n" +
 	"\aservice\x18\x01 \x01(\tR\aservice\x12\x14\n" +
 	"\x05count\x18\x02 \x01(\x05R\x05count\"M\n" +
