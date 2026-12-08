@@ -2233,9 +2233,11 @@ a request it confines itself:
 | outcome of a failure | a mandatory layer that fails: the worker refuses to run, the bundle does not load (bots get the shell; `IsolationError` reported at boot and every `BrokenReportEvery`); a best-effort layer missing: one `WeakIsolationError` through `Options.Report`, and the boot log | a plain subprocess with an empty environment, said once in the boot log |
 
 The gateway logs the first worker's isolation report (`ssr: render workers are separate processes
-…`). CI runs the confinement natively on amd64 and arm64 (GitHub's ubuntu-24.04 runners: kernel 6.8,
-Landlock ABI 4, as root, so the switch to uid 65534 is exercised); the Landlock rights and scopes of
-ABI 5 and 6 and the ruleset's size are pinned to `golang.org/x/sys/unix` by a unit test.
+…`). CI runs the confinement natively on amd64 and arm64 (GitHub's ubuntu-24.04 runners, kernel 7.0:
+Landlock ABI 8, so the ABI 6 ruleset with its signal and abstract-socket scopes is the one applied;
+as root, so the switch to uid 65534 is exercised); a developer's kernel 6.8 runs ABI 4. The tests log
+the report they ran under. The ruleset of every ABI from 1 to 6, and the struct size the kernel
+reads, is pinned to `golang.org/x/sys/unix` by a unit test.
 
 The bundle goes to each process over its stdin and is compiled once per process; a runtime runs its
 top level (`SpawnTimeout`, 10s). A render is a conversation of framed JSON messages (4-byte length,
