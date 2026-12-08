@@ -4018,7 +4018,14 @@ type AddFrontendIntent struct {
 	Existing []string `protobuf:"bytes,8,rep,name=existing,proto3" json:"existing,omitempty"`
 	// hosts are frontend.hosts (labels, host names, "@"); empty = the
 	// preset's default (an environment's lone frontend takes its domain).
-	Hosts         []string `protobuf:"bytes,9,rep,name=hosts,proto3" json:"hosts,omitempty"`
+	Hosts []string `protobuf:"bytes,9,rep,name=hosts,proto3" json:"hosts,omitempty"`
+	// ssr: the frontend's gateway renders its pages for crawlers and
+	// link-preview bots (`frontend.ssr`; a static react or vue frontend only).
+	// The scaffold adds the server entry (src/entry-server), its Vite config
+	// and the `build:ssr` script, and the index.html markers where a rendered
+	// page goes (<!--w17-ssr-head-->, <!--w17-ssr-body-->); in an existing app
+	// only the files it lacks, and notes for the rest.
+	Ssr           bool `protobuf:"varint,10,opt,name=ssr,proto3" json:"ssr,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4114,6 +4121,13 @@ func (x *AddFrontendIntent) GetHosts() []string {
 		return x.Hosts
 	}
 	return nil
+}
+
+func (x *AddFrontendIntent) GetSsr() bool {
+	if x != nil {
+		return x.Ssr
+	}
+	return false
 }
 
 // FrontendScaffold is the app AddFrontendIntent scaffolds, for the client to
@@ -14394,7 +14408,7 @@ const file_w17compiler_codegen_proto_rawDesc = "" +
 	"\x15AddDeployTargetIntent\x12\x16\n" +
 	"\x06target\x18\x01 \x01(\tR\x06target\"2\n" +
 	"\x18RemoveDeployTargetIntent\x12\x16\n" +
-	"\x06target\x18\x01 \x01(\tR\x06target\"\xe8\x01\n" +
+	"\x06target\x18\x01 \x01(\tR\x06target\"\xfa\x01\n" +
 	"\x11AddFrontendIntent\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1c\n" +
 	"\tframework\x18\x02 \x01(\tR\tframework\x12\x14\n" +
@@ -14404,7 +14418,9 @@ const file_w17compiler_codegen_proto_rawDesc = "" +
 	"\frest_surface\x18\x06 \x01(\tR\vrestSurface\x12\x12\n" +
 	"\x04wire\x18\a \x01(\tR\x04wire\x12\x1a\n" +
 	"\bexisting\x18\b \x03(\tR\bexisting\x12\x14\n" +
-	"\x05hosts\x18\t \x03(\tR\x05hosts\"\xa0\x02\n" +
+	"\x05hosts\x18\t \x03(\tR\x05hosts\x12\x10\n" +
+	"\x03ssr\x18\n" +
+	" \x01(\bR\x03ssr\"\xa0\x02\n" +
 	"\x10FrontendScaffold\x128\n" +
 	"\x05files\x18\x01 \x03(\v2\".w17.storage.codegen.GeneratedFileR\x05files\x12\x18\n" +
 	"\acontext\x18\x02 \x01(\tR\acontext\x12'\n" +
