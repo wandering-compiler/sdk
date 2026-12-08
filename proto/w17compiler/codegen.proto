@@ -2271,6 +2271,14 @@ message GenerateProjectRequest {
   // (CodegenIndex, sent as the last GeneratedOp). An engine that does not know
   // the flag sends none, and the client keeps no index.
   bool want_index = 19;
+
+  // prior_index is the index of the run this checkout last finished, minus
+  // the areas whose outputs on disk are no longer what that run left. The
+  // engine regenerates only the areas this request's change touches and
+  // marks the others IndexArea.kept in the index it sends; their files are
+  // not sent, and the client keeps them as they are. An engine that does not
+  // know the field, or cannot use the index, regenerates everything.
+  CodegenIndex prior_index = 20;
 }
 
 // HandlerMsgids is one domain's share of the hand-written sentences.
@@ -2342,6 +2350,10 @@ message CodegenIndex {
   // hand-written Go file as "go:" and its path.
   repeated IndexInput inputs = 5;
   repeated IndexArea areas = 6;
+  // request is the engine's digest of the request beyond its inputs (the
+  // module, the directories, the e2e inputs, the client's version, …); a
+  // partial run needs the same one. Opaque to the client.
+  bytes request = 7;
 }
 
 message IndexPath {
@@ -2368,6 +2380,9 @@ message IndexArea {
   // summary is what other areas may read of this one; its layout is the
   // engine's, opaque to the client.
   bytes summary = 4;
+  // kept says the run did not regenerate the area: its outputs are those of
+  // the prior index, and the client keeps the files it holds.
+  bool kept = 5;
 }
 
 // CatalogMode is an engine's confirmation that it runs in the mode where the

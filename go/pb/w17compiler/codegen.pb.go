@@ -9006,7 +9006,14 @@ type GenerateProjectRequest struct {
 	// want_index asks the engine for the dependency index of this run
 	// (CodegenIndex, sent as the last GeneratedOp). An engine that does not know
 	// the flag sends none, and the client keeps no index.
-	WantIndex     bool `protobuf:"varint,19,opt,name=want_index,json=wantIndex,proto3" json:"want_index,omitempty"`
+	WantIndex bool `protobuf:"varint,19,opt,name=want_index,json=wantIndex,proto3" json:"want_index,omitempty"`
+	// prior_index is the index of the run this checkout last finished, minus
+	// the areas whose outputs on disk are no longer what that run left. The
+	// engine regenerates only the areas this request's change touches and
+	// marks the others IndexArea.kept in the index it sends; their files are
+	// not sent, and the client keeps them as they are. An engine that does not
+	// know the field, or cannot use the index, regenerates everything.
+	PriorIndex    *CodegenIndex `protobuf:"bytes,20,opt,name=prior_index,json=priorIndex,proto3" json:"prior_index,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -9172,6 +9179,13 @@ func (x *GenerateProjectRequest) GetWantIndex() bool {
 		return x.WantIndex
 	}
 	return false
+}
+
+func (x *GenerateProjectRequest) GetPriorIndex() *CodegenIndex {
+	if x != nil {
+		return x.PriorIndex
+	}
+	return nil
 }
 
 // HandlerMsgids is one domain's share of the hand-written sentences.
@@ -9440,8 +9454,12 @@ type CodegenIndex struct {
 	// inputs are the request's inputs by the names it gives them: a proto by
 	// its proto-root-relative path, w17/infra.yaml as "infra.yaml", a
 	// hand-written Go file as "go:" and its path.
-	Inputs        []*IndexInput `protobuf:"bytes,5,rep,name=inputs,proto3" json:"inputs,omitempty"`
-	Areas         []*IndexArea  `protobuf:"bytes,6,rep,name=areas,proto3" json:"areas,omitempty"`
+	Inputs []*IndexInput `protobuf:"bytes,5,rep,name=inputs,proto3" json:"inputs,omitempty"`
+	Areas  []*IndexArea  `protobuf:"bytes,6,rep,name=areas,proto3" json:"areas,omitempty"`
+	// request is the engine's digest of the request beyond its inputs (the
+	// module, the directories, the e2e inputs, the client's version, …); a
+	// partial run needs the same one. Opaque to the client.
+	Request       []byte `protobuf:"bytes,7,opt,name=request,proto3" json:"request,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -9514,6 +9532,13 @@ func (x *CodegenIndex) GetInputs() []*IndexInput {
 func (x *CodegenIndex) GetAreas() []*IndexArea {
 	if x != nil {
 		return x.Areas
+	}
+	return nil
+}
+
+func (x *CodegenIndex) GetRequest() []byte {
+	if x != nil {
+		return x.Request
 	}
 	return nil
 }
@@ -9636,7 +9661,10 @@ type IndexArea struct {
 	Outputs []uint32 `protobuf:"varint,3,rep,packed,name=outputs,proto3" json:"outputs,omitempty"`
 	// summary is what other areas may read of this one; its layout is the
 	// engine's, opaque to the client.
-	Summary       []byte `protobuf:"bytes,4,opt,name=summary,proto3" json:"summary,omitempty"`
+	Summary []byte `protobuf:"bytes,4,opt,name=summary,proto3" json:"summary,omitempty"`
+	// kept says the run did not regenerate the area: its outputs are those of
+	// the prior index, and the client keeps the files it holds.
+	Kept          bool `protobuf:"varint,5,opt,name=kept,proto3" json:"kept,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -9697,6 +9725,13 @@ func (x *IndexArea) GetSummary() []byte {
 		return x.Summary
 	}
 	return nil
+}
+
+func (x *IndexArea) GetKept() bool {
+	if x != nil {
+		return x.Kept
+	}
+	return false
 }
 
 // CatalogMode is an engine's confirmation that it runs in the mode where the
@@ -14754,7 +14789,7 @@ const file_w17compiler_codegen_proto_rawDesc = "" +
 	"\rper_bundle_pb\x18\x05 \x01(\bR\vperBundlePb\x12!\n" +
 	"\fservices_dir\x18\x06 \x01(\tR\vservicesDir\x12\x19\n" +
 	"\bw17_path\x18\a \x01(\tR\aw17Path\x12%\n" +
-	"\x0edeploy_targets\x18\b \x03(\tR\rdeployTargets\"\x84\x06\n" +
+	"\x0edeploy_targets\x18\b \x03(\tR\rdeployTargets\"\xc8\x06\n" +
 	"\x16GenerateProjectRequest\x124\n" +
 	"\x05files\x18\x01 \x03(\v2\x1e.w17.storage.codegen.ProtoFileR\x05files\x12\x12\n" +
 	"\x04lock\x18\x02 \x01(\fR\x04lock\x12\x1b\n" +
@@ -14779,7 +14814,9 @@ const file_w17compiler_codegen_proto_rawDesc = "" +
 	"\x12dockerfiles_listed\x18\x11 \x01(\bR\x11dockerfilesListed\x12(\n" +
 	"\x10client_merges_po\x18\x12 \x01(\bR\x0eclientMergesPo\x12\x1d\n" +
 	"\n" +
-	"want_index\x18\x13 \x01(\bR\twantIndex\"?\n" +
+	"want_index\x18\x13 \x01(\bR\twantIndex\x12B\n" +
+	"\vprior_index\x18\x14 \x01(\v2!.w17.storage.codegen.CodegenIndexR\n" +
+	"priorIndex\"?\n" +
 	"\rHandlerMsgids\x12\x16\n" +
 	"\x06domain\x18\x01 \x01(\tR\x06domain\x12\x16\n" +
 	"\x06msgids\x18\x02 \x03(\tR\x06msgids\"\x8f\x03\n" +
@@ -14791,26 +14828,28 @@ const file_w17compiler_codegen_proto_rawDesc = "" +
 	"\x04sign\x18\x05 \x01(\v2 .w17.storage.codegen.SignRequestH\x00R\x04sign\x12E\n" +
 	"\fcatalog_mode\x18\x06 \x01(\v2 .w17.storage.codegen.CatalogModeH\x00R\vcatalogMode\x129\n" +
 	"\x05index\x18\a \x01(\v2!.w17.storage.codegen.CodegenIndexH\x00R\x05indexB\x04\n" +
-	"\x02op\"\x80\x02\n" +
+	"\x02op\"\x9a\x02\n" +
 	"\fCodegenIndex\x12\x16\n" +
 	"\x06format\x18\x01 \x01(\rR\x06format\x12\x16\n" +
 	"\x06engine\x18\x02 \x01(\tR\x06engine\x12\x1b\n" +
 	"\tlock_hash\x18\x03 \x01(\fR\blockHash\x124\n" +
 	"\x05paths\x18\x04 \x03(\v2\x1e.w17.storage.codegen.IndexPathR\x05paths\x127\n" +
 	"\x06inputs\x18\x05 \x03(\v2\x1f.w17.storage.codegen.IndexInputR\x06inputs\x124\n" +
-	"\x05areas\x18\x06 \x03(\v2\x1e.w17.storage.codegen.IndexAreaR\x05areas\"7\n" +
+	"\x05areas\x18\x06 \x03(\v2\x1e.w17.storage.codegen.IndexAreaR\x05areas\x12\x18\n" +
+	"\arequest\x18\a \x01(\fR\arequest\"7\n" +
 	"\tIndexPath\x12\x16\n" +
 	"\x06parent\x18\x01 \x01(\rR\x06parent\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\"4\n" +
 	"\n" +
 	"IndexInput\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\rR\x04path\x12\x12\n" +
-	"\x04hash\x18\x02 \x01(\fR\x04hash\"g\n" +
+	"\x04hash\x18\x02 \x01(\fR\x04hash\"{\n" +
 	"\tIndexArea\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x16\n" +
 	"\x06inputs\x18\x02 \x03(\rR\x06inputs\x12\x18\n" +
 	"\aoutputs\x18\x03 \x03(\rR\aoutputs\x12\x18\n" +
-	"\asummary\x18\x04 \x01(\fR\asummary\"7\n" +
+	"\asummary\x18\x04 \x01(\fR\asummary\x12\x12\n" +
+	"\x04kept\x18\x05 \x01(\bR\x04kept\"7\n" +
 	"\vCatalogMode\x12(\n" +
 	"\x10client_merges_po\x18\x01 \x01(\bR\x0eclientMergesPo\"\xf2\x01\n" +
 	"\vCatalogBake\x12 \n" +
@@ -15485,127 +15524,128 @@ var file_w17compiler_codegen_proto_depIdxs = []int32{
 	155, // 102: w17.storage.codegen.GenerateProjectRequest.gen_files:type_name -> w17.storage.codegen.ProtoFile
 	161, // 103: w17.storage.codegen.GenerateProjectRequest.existing_po:type_name -> w17.storage.codegen.GeneratedFile
 	155, // 104: w17.storage.codegen.GenerateProjectRequest.e2e_inputs:type_name -> w17.storage.codegen.ProtoFile
-	161, // 105: w17.storage.codegen.GeneratedOp.write:type_name -> w17.storage.codegen.GeneratedFile
-	121, // 106: w17.storage.codegen.GeneratedOp.sdk_requirement:type_name -> w17.storage.codegen.SdkRequirement
-	72,  // 107: w17.storage.codegen.GeneratedOp.sign:type_name -> w17.storage.codegen.SignRequest
-	119, // 108: w17.storage.codegen.GeneratedOp.catalog_mode:type_name -> w17.storage.codegen.CatalogMode
-	115, // 109: w17.storage.codegen.GeneratedOp.index:type_name -> w17.storage.codegen.CodegenIndex
-	116, // 110: w17.storage.codegen.CodegenIndex.paths:type_name -> w17.storage.codegen.IndexPath
-	117, // 111: w17.storage.codegen.CodegenIndex.inputs:type_name -> w17.storage.codegen.IndexInput
-	118, // 112: w17.storage.codegen.CodegenIndex.areas:type_name -> w17.storage.codegen.IndexArea
-	6,   // 113: w17.storage.codegen.CatalogBake.shape:type_name -> w17.storage.codegen.CatalogBake.Shape
-	161, // 114: w17.storage.codegen.GenerateCiResponse.files:type_name -> w17.storage.codegen.GeneratedFile
-	155, // 115: w17.storage.codegen.CompileIRRequest.files:type_name -> w17.storage.codegen.ProtoFile
-	154, // 116: w17.storage.codegen.CompileIRRequest.stub_targets:type_name -> w17.storage.codegen.StubTarget
-	128, // 117: w17.storage.codegen.ClassifyIRResponse.findings:type_name -> w17.storage.codegen.CompatFinding
-	144, // 118: w17.storage.codegen.PlanIRRequest.baselines:type_name -> w17.storage.codegen.PlanBaseline
-	135, // 119: w17.storage.codegen.PlanIRRequest.observed:type_name -> w17.storage.codegen.ObservedStore
-	130, // 120: w17.storage.codegen.PlanIRRequest.targets:type_name -> w17.storage.codegen.PlanTargets
-	133, // 121: w17.storage.codegen.DumpFixturesResponse.queries:type_name -> w17.storage.codegen.DumpFixtureQuery
-	139, // 122: w17.storage.codegen.ObservedStore.tables:type_name -> w17.storage.codegen.ObservedTable
-	136, // 123: w17.storage.codegen.ObservedStore.enum_types:type_name -> w17.storage.codegen.ObservedEnumType
-	143, // 124: w17.storage.codegen.ObservedTable.columns:type_name -> w17.storage.codegen.ObservedColumn
-	137, // 125: w17.storage.codegen.ObservedTable.indexes:type_name -> w17.storage.codegen.ObservedIndex
-	138, // 126: w17.storage.codegen.ObservedTable.foreign_keys:type_name -> w17.storage.codegen.ObservedForeignKey
-	169, // 127: w17.storage.codegen.ObservedTable.check_members:type_name -> w17.storage.codegen.ObservedTable.CheckMembersEntry
-	170, // 128: w17.storage.codegen.ObservedTable.check_defs:type_name -> w17.storage.codegen.ObservedTable.CheckDefsEntry
-	140, // 129: w17.storage.codegen.ObservedTable.unique_constraints:type_name -> w17.storage.codegen.ObservedUniqueConstraints
-	141, // 130: w17.storage.codegen.ObservedUniqueConstraints.items:type_name -> w17.storage.codegen.ObservedUniqueConstraint
-	146, // 131: w17.storage.codegen.PlanIRResponse.lossy:type_name -> w17.storage.codegen.LossyChange
-	131, // 132: w17.storage.codegen.PlanIRResponse.checkpoint:type_name -> w17.storage.codegen.PlanCheckpoint
-	155, // 133: w17.storage.codegen.GenerateRequest.files:type_name -> w17.storage.codegen.ProtoFile
-	154, // 134: w17.storage.codegen.GenerateRequest.stub_targets:type_name -> w17.storage.codegen.StubTarget
-	151, // 135: w17.storage.codegen.GenerateRequest.gateway_targets:type_name -> w17.storage.codegen.GatewayTarget
-	153, // 136: w17.storage.codegen.GenerateRequest.admin_targets:type_name -> w17.storage.codegen.AdminTarget
-	150, // 137: w17.storage.codegen.GenerateRequest.dep_versions:type_name -> w17.storage.codegen.DepVersions
-	149, // 138: w17.storage.codegen.GenerateRequest.replace_directives:type_name -> w17.storage.codegen.ReplaceDirectives
-	171, // 139: w17.storage.codegen.GenerateRequest.replicas:type_name -> w17.storage.codegen.GenerateRequest.ReplicasEntry
-	148, // 140: w17.storage.codegen.GenerateRequest.format_overrides:type_name -> w17.storage.codegen.FormatOverrideEntry
-	161, // 141: w17.storage.codegen.GenerateRequest.existing_po:type_name -> w17.storage.codegen.GeneratedFile
-	113, // 142: w17.storage.codegen.GenerateRequest.handler_msgids:type_name -> w17.storage.codegen.HandlerMsgids
-	152, // 143: w17.storage.codegen.GatewayTarget.absorbed_gateways:type_name -> w17.storage.codegen.AbsorbedGateway
-	107, // 144: w17.storage.codegen.GatewayTarget.absorbed_business_env:type_name -> w17.storage.codegen.BusinessEnv
-	161, // 145: w17.storage.codegen.GenerateResponse.files:type_name -> w17.storage.codegen.GeneratedFile
-	159, // 146: w17.storage.codegen.PluginCatalog.plugins:type_name -> w17.storage.codegen.CataloguePlugin
-	120, // 147: w17.storage.codegen.GeneratedFile.catalog_bake:type_name -> w17.storage.codegen.CatalogBake
-	119, // 148: w17.storage.codegen.GeneratedFile.catalog_mode:type_name -> w17.storage.codegen.CatalogMode
-	2,   // 149: w17.storage.codegen.CodegenError.stage:type_name -> w17.storage.codegen.Stage
-	163, // 150: w17.storage.codegen.CodegenError.diagnostics:type_name -> w17.storage.codegen.Diagnostic
-	25,  // 151: w17.storage.codegen.LockInfraPluginDeploy.ServicesEntry.value:type_name -> w17.storage.codegen.LockInfraAdopterService
-	142, // 152: w17.storage.codegen.ObservedTable.CheckMembersEntry.value:type_name -> w17.storage.codegen.CheckMemberSet
-	147, // 153: w17.storage.codegen.CodegenService.Generate:input_type -> w17.storage.codegen.GenerateRequest
-	124, // 154: w17.storage.codegen.CodegenService.CompileIR:input_type -> w17.storage.codegen.CompileIRRequest
-	122, // 155: w17.storage.codegen.CodegenService.GenerateCi:input_type -> w17.storage.codegen.GenerateCiRequest
-	111, // 156: w17.storage.codegen.CodegenService.GenerateEventbus:input_type -> w17.storage.codegen.GenerateEventbusRequest
-	110, // 157: w17.storage.codegen.CodegenService.GenerateGrpcClients:input_type -> w17.storage.codegen.GenerateGrpcClientsRequest
-	109, // 158: w17.storage.codegen.CodegenService.GenerateMcp:input_type -> w17.storage.codegen.GenerateMcpRequest
-	108, // 159: w17.storage.codegen.CodegenService.GenerateAcl:input_type -> w17.storage.codegen.GenerateAclRequest
-	105, // 160: w17.storage.codegen.CodegenService.GenerateBusiness:input_type -> w17.storage.codegen.GenerateBusinessRequest
-	104, // 161: w17.storage.codegen.CodegenService.GenerateProjectMap:input_type -> w17.storage.codegen.GenerateProjectMapRequest
-	103, // 162: w17.storage.codegen.CodegenService.GenerateE2e:input_type -> w17.storage.codegen.GenerateE2eRequest
-	112, // 163: w17.storage.codegen.CodegenService.GenerateProject:input_type -> w17.storage.codegen.GenerateProjectRequest
-	73,  // 164: w17.storage.codegen.CodegenService.SignAclLock:input_type -> w17.storage.codegen.SignAclLockRequest
-	98,  // 165: w17.storage.codegen.CodegenService.VerifyAcl:input_type -> w17.storage.codegen.VerifyRequest
-	98,  // 166: w17.storage.codegen.CodegenService.VerifyEventbus:input_type -> w17.storage.codegen.VerifyRequest
-	100, // 167: w17.storage.codegen.CodegenService.VerifyTree:input_type -> w17.storage.codegen.VerifyTreeRequest
-	75,  // 168: w17.storage.codegen.CodegenService.GenerateEgressClient:input_type -> w17.storage.codegen.GenerateEgressClientRequest
-	77,  // 169: w17.storage.codegen.CodegenService.VerifyEgressClient:input_type -> w17.storage.codegen.VerifyEgressClientRequest
-	102, // 170: w17.storage.codegen.CodegenService.VerifyLock:input_type -> w17.storage.codegen.VerifyLockRequest
-	126, // 171: w17.storage.codegen.CodegenService.Classify:input_type -> w17.storage.codegen.ClassifyIRRequest
-	129, // 172: w17.storage.codegen.CodegenService.Plan:input_type -> w17.storage.codegen.PlanIRRequest
-	132, // 173: w17.storage.codegen.CodegenService.DumpFixtures:input_type -> w17.storage.codegen.DumpFixturesRequest
-	97,  // 174: w17.storage.codegen.CodegenService.GenerateClient:input_type -> w17.storage.codegen.GenerateClientRequest
-	93,  // 175: w17.storage.codegen.CodegenService.DiscoverPluginSandboxes:input_type -> w17.storage.codegen.DiscoverPluginSandboxesRequest
-	92,  // 176: w17.storage.codegen.CodegenService.GeneratePluginPb:input_type -> w17.storage.codegen.GeneratePluginPbRequest
-	90,  // 177: w17.storage.codegen.CodegenService.MergePo:input_type -> w17.storage.codegen.MergePoRequest
-	89,  // 178: w17.storage.codegen.CodegenService.RenderProjectScaffold:input_type -> w17.storage.codegen.RenderProjectScaffoldRequest
-	63,  // 179: w17.storage.codegen.CodegenService.EditLock:input_type -> w17.storage.codegen.EditLockRequest
-	79,  // 180: w17.storage.codegen.CodegenService.DescribeLock:input_type -> w17.storage.codegen.DescribeLockRequest
-	10,  // 181: w17.storage.codegen.CodegenService.InspectPluginManifest:input_type -> w17.storage.codegen.InspectPluginManifestRequest
-	13,  // 182: w17.storage.codegen.CodegenService.SignPluginRelease:input_type -> w17.storage.codegen.SignPluginReleaseRequest
-	157, // 183: w17.storage.codegen.CodegenService.ListPluginCatalog:input_type -> w17.storage.codegen.ListPluginCatalogRequest
-	160, // 184: w17.storage.codegen.CodegenService.FetchPlugin:input_type -> w17.storage.codegen.FetchPluginRequest
-	7,   // 185: w17.storage.codegen.CodegenService.Guide:input_type -> w17.storage.codegen.GuideRequest
-	8,   // 186: w17.storage.codegen.CodegenService.AdmissionStatus:input_type -> w17.storage.codegen.AdmissionStatusRequest
-	156, // 187: w17.storage.codegen.CodegenService.Generate:output_type -> w17.storage.codegen.GenerateResponse
-	125, // 188: w17.storage.codegen.CodegenService.CompileIR:output_type -> w17.storage.codegen.CompileIRResponse
-	123, // 189: w17.storage.codegen.CodegenService.GenerateCi:output_type -> w17.storage.codegen.GenerateCiResponse
-	161, // 190: w17.storage.codegen.CodegenService.GenerateEventbus:output_type -> w17.storage.codegen.GeneratedFile
-	161, // 191: w17.storage.codegen.CodegenService.GenerateGrpcClients:output_type -> w17.storage.codegen.GeneratedFile
-	161, // 192: w17.storage.codegen.CodegenService.GenerateMcp:output_type -> w17.storage.codegen.GeneratedFile
-	161, // 193: w17.storage.codegen.CodegenService.GenerateAcl:output_type -> w17.storage.codegen.GeneratedFile
-	161, // 194: w17.storage.codegen.CodegenService.GenerateBusiness:output_type -> w17.storage.codegen.GeneratedFile
-	161, // 195: w17.storage.codegen.CodegenService.GenerateProjectMap:output_type -> w17.storage.codegen.GeneratedFile
-	161, // 196: w17.storage.codegen.CodegenService.GenerateE2e:output_type -> w17.storage.codegen.GeneratedFile
-	114, // 197: w17.storage.codegen.CodegenService.GenerateProject:output_type -> w17.storage.codegen.GeneratedOp
-	74,  // 198: w17.storage.codegen.CodegenService.SignAclLock:output_type -> w17.storage.codegen.SignAclLockResponse
-	99,  // 199: w17.storage.codegen.CodegenService.VerifyAcl:output_type -> w17.storage.codegen.VerifyResult
-	99,  // 200: w17.storage.codegen.CodegenService.VerifyEventbus:output_type -> w17.storage.codegen.VerifyResult
-	101, // 201: w17.storage.codegen.CodegenService.VerifyTree:output_type -> w17.storage.codegen.VerifyTreeResult
-	76,  // 202: w17.storage.codegen.CodegenService.GenerateEgressClient:output_type -> w17.storage.codegen.GenerateEgressClientResponse
-	99,  // 203: w17.storage.codegen.CodegenService.VerifyEgressClient:output_type -> w17.storage.codegen.VerifyResult
-	99,  // 204: w17.storage.codegen.CodegenService.VerifyLock:output_type -> w17.storage.codegen.VerifyResult
-	127, // 205: w17.storage.codegen.CodegenService.Classify:output_type -> w17.storage.codegen.ClassifyIRResponse
-	145, // 206: w17.storage.codegen.CodegenService.Plan:output_type -> w17.storage.codegen.PlanIRResponse
-	134, // 207: w17.storage.codegen.CodegenService.DumpFixtures:output_type -> w17.storage.codegen.DumpFixturesResponse
-	161, // 208: w17.storage.codegen.CodegenService.GenerateClient:output_type -> w17.storage.codegen.GeneratedFile
-	94,  // 209: w17.storage.codegen.CodegenService.DiscoverPluginSandboxes:output_type -> w17.storage.codegen.PluginSandboxes
-	161, // 210: w17.storage.codegen.CodegenService.GeneratePluginPb:output_type -> w17.storage.codegen.GeneratedFile
-	91,  // 211: w17.storage.codegen.CodegenService.MergePo:output_type -> w17.storage.codegen.MergePoResponse
-	161, // 212: w17.storage.codegen.CodegenService.RenderProjectScaffold:output_type -> w17.storage.codegen.GeneratedFile
-	64,  // 213: w17.storage.codegen.CodegenService.EditLock:output_type -> w17.storage.codegen.EditLockResponse
-	80,  // 214: w17.storage.codegen.CodegenService.DescribeLock:output_type -> w17.storage.codegen.LockView
-	12,  // 215: w17.storage.codegen.CodegenService.InspectPluginManifest:output_type -> w17.storage.codegen.InspectPluginManifestResponse
-	14,  // 216: w17.storage.codegen.CodegenService.SignPluginRelease:output_type -> w17.storage.codegen.SignPluginReleaseResponse
-	158, // 217: w17.storage.codegen.CodegenService.ListPluginCatalog:output_type -> w17.storage.codegen.PluginCatalog
-	161, // 218: w17.storage.codegen.CodegenService.FetchPlugin:output_type -> w17.storage.codegen.GeneratedFile
-	161, // 219: w17.storage.codegen.CodegenService.Guide:output_type -> w17.storage.codegen.GeneratedFile
-	9,   // 220: w17.storage.codegen.CodegenService.AdmissionStatus:output_type -> w17.storage.codegen.AdmissionStatusResponse
-	187, // [187:221] is the sub-list for method output_type
-	153, // [153:187] is the sub-list for method input_type
-	153, // [153:153] is the sub-list for extension type_name
-	153, // [153:153] is the sub-list for extension extendee
-	0,   // [0:153] is the sub-list for field type_name
+	115, // 105: w17.storage.codegen.GenerateProjectRequest.prior_index:type_name -> w17.storage.codegen.CodegenIndex
+	161, // 106: w17.storage.codegen.GeneratedOp.write:type_name -> w17.storage.codegen.GeneratedFile
+	121, // 107: w17.storage.codegen.GeneratedOp.sdk_requirement:type_name -> w17.storage.codegen.SdkRequirement
+	72,  // 108: w17.storage.codegen.GeneratedOp.sign:type_name -> w17.storage.codegen.SignRequest
+	119, // 109: w17.storage.codegen.GeneratedOp.catalog_mode:type_name -> w17.storage.codegen.CatalogMode
+	115, // 110: w17.storage.codegen.GeneratedOp.index:type_name -> w17.storage.codegen.CodegenIndex
+	116, // 111: w17.storage.codegen.CodegenIndex.paths:type_name -> w17.storage.codegen.IndexPath
+	117, // 112: w17.storage.codegen.CodegenIndex.inputs:type_name -> w17.storage.codegen.IndexInput
+	118, // 113: w17.storage.codegen.CodegenIndex.areas:type_name -> w17.storage.codegen.IndexArea
+	6,   // 114: w17.storage.codegen.CatalogBake.shape:type_name -> w17.storage.codegen.CatalogBake.Shape
+	161, // 115: w17.storage.codegen.GenerateCiResponse.files:type_name -> w17.storage.codegen.GeneratedFile
+	155, // 116: w17.storage.codegen.CompileIRRequest.files:type_name -> w17.storage.codegen.ProtoFile
+	154, // 117: w17.storage.codegen.CompileIRRequest.stub_targets:type_name -> w17.storage.codegen.StubTarget
+	128, // 118: w17.storage.codegen.ClassifyIRResponse.findings:type_name -> w17.storage.codegen.CompatFinding
+	144, // 119: w17.storage.codegen.PlanIRRequest.baselines:type_name -> w17.storage.codegen.PlanBaseline
+	135, // 120: w17.storage.codegen.PlanIRRequest.observed:type_name -> w17.storage.codegen.ObservedStore
+	130, // 121: w17.storage.codegen.PlanIRRequest.targets:type_name -> w17.storage.codegen.PlanTargets
+	133, // 122: w17.storage.codegen.DumpFixturesResponse.queries:type_name -> w17.storage.codegen.DumpFixtureQuery
+	139, // 123: w17.storage.codegen.ObservedStore.tables:type_name -> w17.storage.codegen.ObservedTable
+	136, // 124: w17.storage.codegen.ObservedStore.enum_types:type_name -> w17.storage.codegen.ObservedEnumType
+	143, // 125: w17.storage.codegen.ObservedTable.columns:type_name -> w17.storage.codegen.ObservedColumn
+	137, // 126: w17.storage.codegen.ObservedTable.indexes:type_name -> w17.storage.codegen.ObservedIndex
+	138, // 127: w17.storage.codegen.ObservedTable.foreign_keys:type_name -> w17.storage.codegen.ObservedForeignKey
+	169, // 128: w17.storage.codegen.ObservedTable.check_members:type_name -> w17.storage.codegen.ObservedTable.CheckMembersEntry
+	170, // 129: w17.storage.codegen.ObservedTable.check_defs:type_name -> w17.storage.codegen.ObservedTable.CheckDefsEntry
+	140, // 130: w17.storage.codegen.ObservedTable.unique_constraints:type_name -> w17.storage.codegen.ObservedUniqueConstraints
+	141, // 131: w17.storage.codegen.ObservedUniqueConstraints.items:type_name -> w17.storage.codegen.ObservedUniqueConstraint
+	146, // 132: w17.storage.codegen.PlanIRResponse.lossy:type_name -> w17.storage.codegen.LossyChange
+	131, // 133: w17.storage.codegen.PlanIRResponse.checkpoint:type_name -> w17.storage.codegen.PlanCheckpoint
+	155, // 134: w17.storage.codegen.GenerateRequest.files:type_name -> w17.storage.codegen.ProtoFile
+	154, // 135: w17.storage.codegen.GenerateRequest.stub_targets:type_name -> w17.storage.codegen.StubTarget
+	151, // 136: w17.storage.codegen.GenerateRequest.gateway_targets:type_name -> w17.storage.codegen.GatewayTarget
+	153, // 137: w17.storage.codegen.GenerateRequest.admin_targets:type_name -> w17.storage.codegen.AdminTarget
+	150, // 138: w17.storage.codegen.GenerateRequest.dep_versions:type_name -> w17.storage.codegen.DepVersions
+	149, // 139: w17.storage.codegen.GenerateRequest.replace_directives:type_name -> w17.storage.codegen.ReplaceDirectives
+	171, // 140: w17.storage.codegen.GenerateRequest.replicas:type_name -> w17.storage.codegen.GenerateRequest.ReplicasEntry
+	148, // 141: w17.storage.codegen.GenerateRequest.format_overrides:type_name -> w17.storage.codegen.FormatOverrideEntry
+	161, // 142: w17.storage.codegen.GenerateRequest.existing_po:type_name -> w17.storage.codegen.GeneratedFile
+	113, // 143: w17.storage.codegen.GenerateRequest.handler_msgids:type_name -> w17.storage.codegen.HandlerMsgids
+	152, // 144: w17.storage.codegen.GatewayTarget.absorbed_gateways:type_name -> w17.storage.codegen.AbsorbedGateway
+	107, // 145: w17.storage.codegen.GatewayTarget.absorbed_business_env:type_name -> w17.storage.codegen.BusinessEnv
+	161, // 146: w17.storage.codegen.GenerateResponse.files:type_name -> w17.storage.codegen.GeneratedFile
+	159, // 147: w17.storage.codegen.PluginCatalog.plugins:type_name -> w17.storage.codegen.CataloguePlugin
+	120, // 148: w17.storage.codegen.GeneratedFile.catalog_bake:type_name -> w17.storage.codegen.CatalogBake
+	119, // 149: w17.storage.codegen.GeneratedFile.catalog_mode:type_name -> w17.storage.codegen.CatalogMode
+	2,   // 150: w17.storage.codegen.CodegenError.stage:type_name -> w17.storage.codegen.Stage
+	163, // 151: w17.storage.codegen.CodegenError.diagnostics:type_name -> w17.storage.codegen.Diagnostic
+	25,  // 152: w17.storage.codegen.LockInfraPluginDeploy.ServicesEntry.value:type_name -> w17.storage.codegen.LockInfraAdopterService
+	142, // 153: w17.storage.codegen.ObservedTable.CheckMembersEntry.value:type_name -> w17.storage.codegen.CheckMemberSet
+	147, // 154: w17.storage.codegen.CodegenService.Generate:input_type -> w17.storage.codegen.GenerateRequest
+	124, // 155: w17.storage.codegen.CodegenService.CompileIR:input_type -> w17.storage.codegen.CompileIRRequest
+	122, // 156: w17.storage.codegen.CodegenService.GenerateCi:input_type -> w17.storage.codegen.GenerateCiRequest
+	111, // 157: w17.storage.codegen.CodegenService.GenerateEventbus:input_type -> w17.storage.codegen.GenerateEventbusRequest
+	110, // 158: w17.storage.codegen.CodegenService.GenerateGrpcClients:input_type -> w17.storage.codegen.GenerateGrpcClientsRequest
+	109, // 159: w17.storage.codegen.CodegenService.GenerateMcp:input_type -> w17.storage.codegen.GenerateMcpRequest
+	108, // 160: w17.storage.codegen.CodegenService.GenerateAcl:input_type -> w17.storage.codegen.GenerateAclRequest
+	105, // 161: w17.storage.codegen.CodegenService.GenerateBusiness:input_type -> w17.storage.codegen.GenerateBusinessRequest
+	104, // 162: w17.storage.codegen.CodegenService.GenerateProjectMap:input_type -> w17.storage.codegen.GenerateProjectMapRequest
+	103, // 163: w17.storage.codegen.CodegenService.GenerateE2e:input_type -> w17.storage.codegen.GenerateE2eRequest
+	112, // 164: w17.storage.codegen.CodegenService.GenerateProject:input_type -> w17.storage.codegen.GenerateProjectRequest
+	73,  // 165: w17.storage.codegen.CodegenService.SignAclLock:input_type -> w17.storage.codegen.SignAclLockRequest
+	98,  // 166: w17.storage.codegen.CodegenService.VerifyAcl:input_type -> w17.storage.codegen.VerifyRequest
+	98,  // 167: w17.storage.codegen.CodegenService.VerifyEventbus:input_type -> w17.storage.codegen.VerifyRequest
+	100, // 168: w17.storage.codegen.CodegenService.VerifyTree:input_type -> w17.storage.codegen.VerifyTreeRequest
+	75,  // 169: w17.storage.codegen.CodegenService.GenerateEgressClient:input_type -> w17.storage.codegen.GenerateEgressClientRequest
+	77,  // 170: w17.storage.codegen.CodegenService.VerifyEgressClient:input_type -> w17.storage.codegen.VerifyEgressClientRequest
+	102, // 171: w17.storage.codegen.CodegenService.VerifyLock:input_type -> w17.storage.codegen.VerifyLockRequest
+	126, // 172: w17.storage.codegen.CodegenService.Classify:input_type -> w17.storage.codegen.ClassifyIRRequest
+	129, // 173: w17.storage.codegen.CodegenService.Plan:input_type -> w17.storage.codegen.PlanIRRequest
+	132, // 174: w17.storage.codegen.CodegenService.DumpFixtures:input_type -> w17.storage.codegen.DumpFixturesRequest
+	97,  // 175: w17.storage.codegen.CodegenService.GenerateClient:input_type -> w17.storage.codegen.GenerateClientRequest
+	93,  // 176: w17.storage.codegen.CodegenService.DiscoverPluginSandboxes:input_type -> w17.storage.codegen.DiscoverPluginSandboxesRequest
+	92,  // 177: w17.storage.codegen.CodegenService.GeneratePluginPb:input_type -> w17.storage.codegen.GeneratePluginPbRequest
+	90,  // 178: w17.storage.codegen.CodegenService.MergePo:input_type -> w17.storage.codegen.MergePoRequest
+	89,  // 179: w17.storage.codegen.CodegenService.RenderProjectScaffold:input_type -> w17.storage.codegen.RenderProjectScaffoldRequest
+	63,  // 180: w17.storage.codegen.CodegenService.EditLock:input_type -> w17.storage.codegen.EditLockRequest
+	79,  // 181: w17.storage.codegen.CodegenService.DescribeLock:input_type -> w17.storage.codegen.DescribeLockRequest
+	10,  // 182: w17.storage.codegen.CodegenService.InspectPluginManifest:input_type -> w17.storage.codegen.InspectPluginManifestRequest
+	13,  // 183: w17.storage.codegen.CodegenService.SignPluginRelease:input_type -> w17.storage.codegen.SignPluginReleaseRequest
+	157, // 184: w17.storage.codegen.CodegenService.ListPluginCatalog:input_type -> w17.storage.codegen.ListPluginCatalogRequest
+	160, // 185: w17.storage.codegen.CodegenService.FetchPlugin:input_type -> w17.storage.codegen.FetchPluginRequest
+	7,   // 186: w17.storage.codegen.CodegenService.Guide:input_type -> w17.storage.codegen.GuideRequest
+	8,   // 187: w17.storage.codegen.CodegenService.AdmissionStatus:input_type -> w17.storage.codegen.AdmissionStatusRequest
+	156, // 188: w17.storage.codegen.CodegenService.Generate:output_type -> w17.storage.codegen.GenerateResponse
+	125, // 189: w17.storage.codegen.CodegenService.CompileIR:output_type -> w17.storage.codegen.CompileIRResponse
+	123, // 190: w17.storage.codegen.CodegenService.GenerateCi:output_type -> w17.storage.codegen.GenerateCiResponse
+	161, // 191: w17.storage.codegen.CodegenService.GenerateEventbus:output_type -> w17.storage.codegen.GeneratedFile
+	161, // 192: w17.storage.codegen.CodegenService.GenerateGrpcClients:output_type -> w17.storage.codegen.GeneratedFile
+	161, // 193: w17.storage.codegen.CodegenService.GenerateMcp:output_type -> w17.storage.codegen.GeneratedFile
+	161, // 194: w17.storage.codegen.CodegenService.GenerateAcl:output_type -> w17.storage.codegen.GeneratedFile
+	161, // 195: w17.storage.codegen.CodegenService.GenerateBusiness:output_type -> w17.storage.codegen.GeneratedFile
+	161, // 196: w17.storage.codegen.CodegenService.GenerateProjectMap:output_type -> w17.storage.codegen.GeneratedFile
+	161, // 197: w17.storage.codegen.CodegenService.GenerateE2e:output_type -> w17.storage.codegen.GeneratedFile
+	114, // 198: w17.storage.codegen.CodegenService.GenerateProject:output_type -> w17.storage.codegen.GeneratedOp
+	74,  // 199: w17.storage.codegen.CodegenService.SignAclLock:output_type -> w17.storage.codegen.SignAclLockResponse
+	99,  // 200: w17.storage.codegen.CodegenService.VerifyAcl:output_type -> w17.storage.codegen.VerifyResult
+	99,  // 201: w17.storage.codegen.CodegenService.VerifyEventbus:output_type -> w17.storage.codegen.VerifyResult
+	101, // 202: w17.storage.codegen.CodegenService.VerifyTree:output_type -> w17.storage.codegen.VerifyTreeResult
+	76,  // 203: w17.storage.codegen.CodegenService.GenerateEgressClient:output_type -> w17.storage.codegen.GenerateEgressClientResponse
+	99,  // 204: w17.storage.codegen.CodegenService.VerifyEgressClient:output_type -> w17.storage.codegen.VerifyResult
+	99,  // 205: w17.storage.codegen.CodegenService.VerifyLock:output_type -> w17.storage.codegen.VerifyResult
+	127, // 206: w17.storage.codegen.CodegenService.Classify:output_type -> w17.storage.codegen.ClassifyIRResponse
+	145, // 207: w17.storage.codegen.CodegenService.Plan:output_type -> w17.storage.codegen.PlanIRResponse
+	134, // 208: w17.storage.codegen.CodegenService.DumpFixtures:output_type -> w17.storage.codegen.DumpFixturesResponse
+	161, // 209: w17.storage.codegen.CodegenService.GenerateClient:output_type -> w17.storage.codegen.GeneratedFile
+	94,  // 210: w17.storage.codegen.CodegenService.DiscoverPluginSandboxes:output_type -> w17.storage.codegen.PluginSandboxes
+	161, // 211: w17.storage.codegen.CodegenService.GeneratePluginPb:output_type -> w17.storage.codegen.GeneratedFile
+	91,  // 212: w17.storage.codegen.CodegenService.MergePo:output_type -> w17.storage.codegen.MergePoResponse
+	161, // 213: w17.storage.codegen.CodegenService.RenderProjectScaffold:output_type -> w17.storage.codegen.GeneratedFile
+	64,  // 214: w17.storage.codegen.CodegenService.EditLock:output_type -> w17.storage.codegen.EditLockResponse
+	80,  // 215: w17.storage.codegen.CodegenService.DescribeLock:output_type -> w17.storage.codegen.LockView
+	12,  // 216: w17.storage.codegen.CodegenService.InspectPluginManifest:output_type -> w17.storage.codegen.InspectPluginManifestResponse
+	14,  // 217: w17.storage.codegen.CodegenService.SignPluginRelease:output_type -> w17.storage.codegen.SignPluginReleaseResponse
+	158, // 218: w17.storage.codegen.CodegenService.ListPluginCatalog:output_type -> w17.storage.codegen.PluginCatalog
+	161, // 219: w17.storage.codegen.CodegenService.FetchPlugin:output_type -> w17.storage.codegen.GeneratedFile
+	161, // 220: w17.storage.codegen.CodegenService.Guide:output_type -> w17.storage.codegen.GeneratedFile
+	9,   // 221: w17.storage.codegen.CodegenService.AdmissionStatus:output_type -> w17.storage.codegen.AdmissionStatusResponse
+	188, // [188:222] is the sub-list for method output_type
+	154, // [154:188] is the sub-list for method input_type
+	154, // [154:154] is the sub-list for extension type_name
+	154, // [154:154] is the sub-list for extension extendee
+	0,   // [0:154] is the sub-list for field type_name
 }
 
 func init() { file_w17compiler_codegen_proto_init() }
