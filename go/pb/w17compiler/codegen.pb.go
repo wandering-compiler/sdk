@@ -9454,8 +9454,12 @@ type CodegenIndex struct {
 	// inputs are the request's inputs by the names it gives them: a proto by
 	// its proto-root-relative path, w17/infra.yaml as "infra.yaml", a
 	// hand-written Go file as "go:" and its path.
-	Inputs        []*IndexInput `protobuf:"bytes,5,rep,name=inputs,proto3" json:"inputs,omitempty"`
-	Areas         []*IndexArea  `protobuf:"bytes,6,rep,name=areas,proto3" json:"areas,omitempty"`
+	Inputs []*IndexInput `protobuf:"bytes,5,rep,name=inputs,proto3" json:"inputs,omitempty"`
+	Areas  []*IndexArea  `protobuf:"bytes,6,rep,name=areas,proto3" json:"areas,omitempty"`
+	// request is the engine's digest of the request beyond its inputs (the
+	// module, the directories, the e2e inputs, the client's version, …); a
+	// partial run needs the same one. Opaque to the client.
+	Request       []byte `protobuf:"bytes,7,opt,name=request,proto3" json:"request,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -9528,6 +9532,13 @@ func (x *CodegenIndex) GetInputs() []*IndexInput {
 func (x *CodegenIndex) GetAreas() []*IndexArea {
 	if x != nil {
 		return x.Areas
+	}
+	return nil
+}
+
+func (x *CodegenIndex) GetRequest() []byte {
+	if x != nil {
+		return x.Request
 	}
 	return nil
 }
@@ -14817,14 +14828,15 @@ const file_w17compiler_codegen_proto_rawDesc = "" +
 	"\x04sign\x18\x05 \x01(\v2 .w17.storage.codegen.SignRequestH\x00R\x04sign\x12E\n" +
 	"\fcatalog_mode\x18\x06 \x01(\v2 .w17.storage.codegen.CatalogModeH\x00R\vcatalogMode\x129\n" +
 	"\x05index\x18\a \x01(\v2!.w17.storage.codegen.CodegenIndexH\x00R\x05indexB\x04\n" +
-	"\x02op\"\x80\x02\n" +
+	"\x02op\"\x9a\x02\n" +
 	"\fCodegenIndex\x12\x16\n" +
 	"\x06format\x18\x01 \x01(\rR\x06format\x12\x16\n" +
 	"\x06engine\x18\x02 \x01(\tR\x06engine\x12\x1b\n" +
 	"\tlock_hash\x18\x03 \x01(\fR\blockHash\x124\n" +
 	"\x05paths\x18\x04 \x03(\v2\x1e.w17.storage.codegen.IndexPathR\x05paths\x127\n" +
 	"\x06inputs\x18\x05 \x03(\v2\x1f.w17.storage.codegen.IndexInputR\x06inputs\x124\n" +
-	"\x05areas\x18\x06 \x03(\v2\x1e.w17.storage.codegen.IndexAreaR\x05areas\"7\n" +
+	"\x05areas\x18\x06 \x03(\v2\x1e.w17.storage.codegen.IndexAreaR\x05areas\x12\x18\n" +
+	"\arequest\x18\a \x01(\fR\arequest\"7\n" +
 	"\tIndexPath\x12\x16\n" +
 	"\x06parent\x18\x01 \x01(\rR\x06parent\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\"4\n" +

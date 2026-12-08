@@ -2350,6 +2350,10 @@ message CodegenIndex {
   // hand-written Go file as "go:" and its path.
   repeated IndexInput inputs = 5;
   repeated IndexArea areas = 6;
+  // request is the engine's digest of the request beyond its inputs (the
+  // module, the directories, the e2e inputs, the client's version, …); a
+  // partial run needs the same one. Opaque to the client.
+  bytes request = 7;
 }
 
 message IndexPath {
