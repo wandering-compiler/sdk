@@ -9416,8 +9416,7 @@ func (*GeneratedOp_CatalogMode) isGeneratedOp_Op() {}
 
 func (*GeneratedOp_Index) isGeneratedOp_Op() {}
 
-// CodegenIndex is the dependency index of a run (docs/decisions/
-// codegen-by-fragments-with-a-cache.md §10 in the platform): the areas of the
+// CodegenIndex is the dependency index of a run: the areas of the
 // project's output (a domain, a plugin, infra, …), the inputs each one read
 // and the outputs it wrote. The client keeps it in w17/tmp/codegen-index.pb as
 // it came, adding engine and lock_hash, and compares its inputs with the next
