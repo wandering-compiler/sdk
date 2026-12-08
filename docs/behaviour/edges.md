@@ -104,7 +104,7 @@ tier → storage or other domains; adds the principal relay interceptors).
 | E45 | Security response headers | `go/lib/secheaders` — `Middleware`, `Defaults` |
 | E46 | Static frontend serving | `go/lib/frontendserve` — `New`, `FromEnv`, `Config`, `HostOnlyHSTS` |
 | E47 | Environment basic auth | `go/lib/envgate` — `Middleware`, `FromEnv`, `Config` |
-| E48 | Server-side rendering for bots | `go/lib/ssr` — `New`, `Handler`, `Bridge`, `PageCache`, `Stamps`, `OpenStore`; `go/lib/ssr/procengine` — `New`; `go/lib/ssr/cmd/w17-ssr-worker`; `go/lib/ssr/moejs` — `New`; `ts/ssr`, `ts/ssr-react`, `ts/ssr-vue` |
+| E48 | Server-side rendering for bots | `go/lib/ssr` — `New`, `Handler`, `Bridge`, `RenderOnce`, `PageCache`, `Stamps`, `OpenStore`; `go/lib/ssr/procengine` — `New`; `go/lib/ssr/cmd/w17-ssr-worker`; `go/lib/ssr/cmd/w17-ssrcheck` (the build check); `go/lib/ssr/moejs` — `New`; `ts/ssr`, `ts/ssr-react`, `ts/ssr-vue` |
 
 ---
 
@@ -2060,13 +2060,14 @@ environment's static sites and node frontends with the same credentials.
 `go/lib/ssr/ssrcore` (the engine contract, a leaf package lib/ssr re-exports);
 `go/lib/ssr/procengine` — `New`, `Options`, `SizePool`, `EnvWorker`, `PID`, `ProtocolError`,
 `ExitError`, `StartError`, `WeakIsolationError` (the gateway's engine: confined worker processes);
-`go/lib/ssr/cmd/w17-ssr-worker` (the worker program a gateway embeds) and `go/lib/ssr/worker` —
+`go/lib/ssr/cmd/w17-ssr-worker` (the worker program a gateway embeds),
+`go/lib/ssr/cmd/w17-ssrcheck` (the build check, below; `ssr.RenderOnce`) and `go/lib/ssr/worker` —
 `Main`, `Arg`, `Run`; `go/lib/ssr/internal/sandbox` (the confinement), `go/lib/ssr/internal/wire`
 (the protocol); `go/lib/ssr/moejs` — `New`, `Options` (the engine the worker runs, the only
 importer of `github.com/MoeForge/moejs`); `go/lib/frontendserve` — `Options.Pages`, `Options.Hidden`,
 `WriteCompressed`; `ts/ssr` (`@w17/ssr`: polyfills, `hostFetch`, the render contract, the
 `w17Ssr()` Vite plugin), `ts/ssr-react` (`@w17/ssr-react`) and `ts/ssr-vue` (`@w17/ssr-vue`);
-`ts/ssr-fixtures` (the fixture apps the engine's tests and benchmark render).
+`ts/ssr-fixtures` (the fixture apps the engine's tests, benchmark and build check render).
 
 **Purpose.** A static single-page app serves an empty `index.html`, so crawlers that run no
 JavaScript and every link-preview bot see no content and no `og:` tags. The gateway that serves the
@@ -2282,6 +2283,29 @@ On a large app's heaviest crawlable screen (a 599 KiB bundle, a 63 KB page) the 
 the gateway's own binary: 239 / 445 MiB), renders of 32 / 42 ms p50 / p95, and a cold start of
 ~190 ms. Idle, with `pool.min` 0, a gateway holds no worker: 0 MiB.
 
+**The build check** (`go/lib/ssr/cmd/w17-ssrcheck`). moejs is not Node: a bundle that renders
+under Node can render differently, or not at all, on the engine bots are served from (a missing
+builtin, another `Intl` locale's data, an API the polyfills do not cover). A gateway image runs the
+check after its Node stage built the server bundle: Node renders every route in a `vm` context
+shaped like the engine and writes the API answers it gave and the pages it got; the command then
+renders the same routes on moejs, in a confined worker process started as the gateway starts it
+(the worker program the image embeds, handed over as bytes: a sealed memfd on Linux), each render
+through `Bridge` and `RenderOnce` — the handler's own checks — against those answers, and compares
+status, `Location`, head and HTML byte for byte. The route list is the frontend's `routes.include`
+globs (`!` before an exclude glob): a `*` segment renders as `-sample` (default `1`), a `**`
+segment as nothing and as the sample (`/**` renders `/` and `/1`), and a route an exclude glob
+matches is not rendered; a route renders at `https://<-host><route>`. After the compared render a
+route renders `-runs` more times (default 20) on the same runtime: their p50 and p95 are printed,
+and a p95 over `-budget` warns, or fails with `-enforce`.
+
+It fails (exit 1) on a page that differs, a render that fails on either side (moejs as the gateway
+would answer it: a JavaScript error, `render.timeout`, the heap cap, a call the bridge refuses, a
+status or `Location` outside the contract), an API call moejs made that Node did not (it has no
+recorded answer), a route one side rendered and the other did not, a bundle that does not load,
+and an enforced budget; it warns on a 401 or 403 answer (bots get the shell for that route) and on
+a page that changes between renders of one runtime. An input error is exit 2: codegen's placeholder
+bundle among them. `-out` writes both sides of a page that differs.
+
 **Shares.** Mounted through `frontendserve` (E46) as its `Pages`; the miss limiter is a
 `ratelimit.Limiter` (E26) of its own; the bridge enters the gateway's router (E1–E19) as a
 request from `BridgeAddr`, so the gateway's own per-address limit gives every render one bucket;
@@ -2349,6 +2373,11 @@ the page cache is a system alias (D19); `Stamps.Subscribe` uses the gateway's su
 | E48.55 | Route globs MUST match as their recursive definition does, in time linear in the path's segments times the glob's, a glob of many `**` against a long path included | `TestGlobMatchesItsDefinition`, `TestGlobIsLinearOnAPathologicalPattern` |
 | E48.56 | `<PREFIX>_SSR_POOL_MIN`, `_POOL_MAX`, `_PROCESSES`, `_POOL_IDLE` and `_WORKER_THREADS` MUST win over the baked config, which wins over the defaults; a value out of bounds MUST refuse the boot naming the variable | `TestPoolShapeFromTheEnvironment` |
 | E48.57 | The Landlock ruleset of every ABI (1–6) MUST hold the kernel's rights and scopes and the struct size it reads | `TestLandlockRulesetMatchesTheKernel` |
+| E48.58 | The build check MUST pass a bundle whose every route renders on moejs, in a worker process, as Node rendered it with the same answers — the fixture apps included — and MUST fail on a page whose HTML, head, status or `Location` differs, naming the field and the first differing byte | `TestSamePagesPass`, `TestFixtureBundlesMatchNode`, `TestAPageThatDiffersFails`, `TestAStatusOrRedirectThatDiffersFails`, `TestDifferenceNamesTheFirstField` |
+| E48.59 | The build check MUST fail on a render that fails on either side, an API call without a recorded answer, a route rendered on one side only, and a bundle that does not load; an input error (codegen's placeholder bundle among them) MUST be exit 2 | `TestAFailedRenderFailsOnEitherSide`, `TestACallWithoutARecordedAnswerFails`, `TestRouteMissingFromTheReferenceFails`, `TestInputErrorsAreUsageErrors` |
+| E48.60 | A route's `*` MUST render as the sample, `**` as nothing and as the sample, an excluded route MUST NOT be rendered, and a sample that is not one plain path segment MUST be refused | `TestExpandRoutes`, `TestExpandRoutesRefuses`, `TestReadRoutes` |
+| E48.61 | A route's p95 over the budget MUST warn, and fail only with `-enforce`; a page that changes between renders of one runtime MUST warn | `TestBudgetWarnsUnlessEnforced`, `TestAPageThatChangesBetweenRendersWarns` |
+| E48.62 | Given the worker program as bytes, the build check MUST start it as a gateway does (from a sealed memfd on Linux) | `TestEmbeddedWorkerRuns` |
 
 **Deliberate limits.**
 - Bot detection is the User-Agent, not a security boundary: a client faking a crawler gets the

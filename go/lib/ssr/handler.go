@@ -453,6 +453,16 @@ func (h *Handler) render(page Page) outcome {
 	return outcome{entry: e}
 }
 
+// RenderOnce renders url on rt through bridge and checks the answer as a
+// bot's render is checked: the bridge's first failed call, a status or
+// Location outside the contract and a panic are errors, a missing status is
+// 200 and a Location without a redirect is dropped. The build check
+// (lib/ssr/cmd/w17-ssrcheck) renders through it, so what it accepts is what
+// the gateway serves.
+func RenderOnce(ctx context.Context, rt Runtime, url string, bridge *Bridge) (Result, error) {
+	return runRender(ctx, rt, url, bridge)
+}
+
 // runRender renders and checks the result; a panic anywhere in it (the
 // engine, the result's decoding) is a failed render, so the runtime is
 // discarded and its pool slot released like any other failure's.

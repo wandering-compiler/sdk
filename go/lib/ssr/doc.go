@@ -45,6 +45,11 @@
 // binary that does not turn SSR on links no JavaScript engine, and neither
 // lib/ssr nor lib/ssr/procengine imports one.
 //
+// A gateway image checks its server bundle when it is built
+// (lib/ssr/cmd/w17-ssrcheck): every route rendered on moejs in a worker, as
+// above, through [Bridge] and [RenderOnce], must be the page Node rendered
+// with the same API answers.
+//
 // # Runtime knobs
 //
 // [Config.ApplyEnv] reads, after the gateway's env prefix, the kill switch
