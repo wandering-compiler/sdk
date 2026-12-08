@@ -13,11 +13,14 @@ import (
 
 	checkpb "github.com/wandering-compiler/sdk/go/pb/w17/egresscheck"
 	"github.com/wandering-compiler/sdk/go/service/inprocgrpc"
+	"github.com/wandering-compiler/sdk/go/tooling/migrate/binroots"
 )
 
 // CheckCommand is the word a bundle's binary runs its clients' checks
-// under: `<binary> check-clients [--client NAME]… [--json]`.
-const CheckCommand = "check-clients"
+// under: `<binary> check-clients [--client NAME]… [--json]`. It is one of the
+// binary's reserved words (binroots), so the compiler refuses a project
+// command that would be shadowed by it.
+const CheckCommand = binroots.CheckClients
 
 // The exit codes of [CheckCommand]: every client OK; a client FAILED (its
 // configuration is wrong) or the command could not run; no client failed

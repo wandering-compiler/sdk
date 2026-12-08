@@ -546,7 +546,7 @@ func (x *EgressClient) GetCheck() *EgressCheck {
 
 // EgressCheck — what a client's check does. The check never runs in CI: it
 // runs where the client is configured — a deploy, before traffic moves to
-// the new version, and on demand (`w17ctl clients check --env <env>`).
+// the new version, and on demand (`w17ctl client check --env <env>`).
 type EgressCheck struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// What the check does; UNSPECIFIED = the default for the client's kind.
