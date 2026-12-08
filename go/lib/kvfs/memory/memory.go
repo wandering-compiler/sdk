@@ -20,6 +20,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -142,6 +143,32 @@ func (d *Driver) Delete(_ context.Context, key string) error {
 	d.mu.Lock()
 	delete(d.objects, key)
 	d.mu.Unlock()
+	return nil
+}
+
+// List returns the objects under prefix (kvfs.Lister).
+func (d *Driver) List(_ context.Context, prefix string) ([]kvfs.Entry, error) {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	var out []kvfs.Entry
+	for k, e := range d.objects {
+		if strings.HasPrefix(k, prefix) {
+			out = append(out, kvfs.Entry{Key: k, Info: kvfs.Info{Size: int64(len(e.body)), ModTime: e.modTime}})
+		}
+	}
+	return out, nil
+}
+
+// Touch sets key's modification time to the driver's clock (kvfs.Toucher).
+func (d *Driver) Touch(_ context.Context, key string) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	e, ok := d.objects[key]
+	if !ok {
+		return kvfs.ErrNotFound
+	}
+	e.modTime = d.now()
+	d.objects[key] = e
 	return nil
 }
 

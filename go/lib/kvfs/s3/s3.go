@@ -278,6 +278,67 @@ func (d *Driver) Delete(ctx context.Context, key string) error {
 	return nil
 }
 
+// List returns the objects under prefix (kvfs.Lister), page by page.
+func (d *Driver) List(ctx context.Context, prefix string) ([]kvfs.Entry, error) {
+	full := d.objectKey(prefix)
+	if prefix == "" && d.prefix != "" {
+		full = d.prefix + "/"
+	}
+	strip := ""
+	if d.prefix != "" {
+		strip = d.prefix + "/"
+	}
+	var out []kvfs.Entry
+	p := awss3.NewListObjectsV2Paginator(d.cli, &awss3.ListObjectsV2Input{Bucket: aws.String(d.bucket), Prefix: aws.String(full)})
+	for p.HasMorePages() {
+		page, err := p.NextPage(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("kvfs s3: list %s in bucket %s: %w", prefix, d.bucket, err)
+		}
+		for _, o := range page.Contents {
+			e := kvfs.Entry{Key: strings.TrimPrefix(aws.ToString(o.Key), strip), Info: kvfs.Info{Size: aws.ToInt64(o.Size)}}
+			if o.LastModified != nil {
+				e.Info.ModTime = *o.LastModified
+			}
+			out = append(out, e)
+		}
+	}
+	return out, nil
+}
+
+// Touch copies the object onto itself, which sets its modification time to
+// now (kvfs.Toucher). S3 refuses a copy onto itself that changes nothing, so
+// the copy replaces the metadata — with the object's own, read first, so its
+// content type and user metadata stay.
+func (d *Driver) Touch(ctx context.Context, key string) error {
+	obj := d.objectKey(key)
+	head, err := d.cli.HeadObject(ctx, &awss3.HeadObjectInput{Bucket: aws.String(d.bucket), Key: aws.String(obj)})
+	if err != nil {
+		return d.wrap("stat", key, err)
+	}
+	_, err = d.cli.CopyObject(ctx, &awss3.CopyObjectInput{
+		Bucket:            aws.String(d.bucket),
+		Key:               aws.String(obj),
+		CopySource:        aws.String(url.PathEscape(d.bucket) + "/" + escapeKey(obj)),
+		MetadataDirective: types.MetadataDirectiveReplace,
+		ContentType:       head.ContentType,
+		Metadata:          head.Metadata,
+	})
+	if err != nil {
+		return d.wrap("touch", key, err)
+	}
+	return nil
+}
+
+// escapeKey URL-escapes each segment of an object key for a copy source.
+func escapeKey(k string) string {
+	parts := strings.Split(k, "/")
+	for i, p := range parts {
+		parts[i] = url.PathEscape(p)
+	}
+	return strings.Join(parts, "/")
+}
+
 func (d *Driver) wrap(op, key string, err error) error {
 	if isNotFound(err, op == "stat") {
 		return kvfs.ErrNotFound

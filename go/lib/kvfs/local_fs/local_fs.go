@@ -34,6 +34,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/wandering-compiler/sdk/go/lib/kvfs"
 )
@@ -273,6 +274,81 @@ func (d *Driver) StagingDir() (string, error) {
 	}
 	return dir, nil
 }
+
+// List returns the objects under prefix (kvfs.Lister): every regular file
+// beneath the root whose slash-separated key starts with prefix. The staging
+// area is not part of the key space and is never listed.
+func (d *Driver) List(_ context.Context, prefix string) ([]kvfs.Entry, error) {
+	if d.root == "" {
+		return nil, errors.New("local_fs: driver not initialised (root is empty)")
+	}
+	root, err := filepath.EvalSymlinks(d.root)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("local_fs: list: %w", err)
+	}
+	var out []kvfs.Entry
+	err = filepath.WalkDir(root, func(p string, de os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, rerr := filepath.Rel(root, p)
+		if rerr != nil {
+			return rerr
+		}
+		key := filepath.ToSlash(rel)
+		if de.IsDir() {
+			if key == stagingDirName {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !de.Type().IsRegular() || !strings.HasPrefix(key, prefix) {
+			return nil
+		}
+		fi, err := de.Info()
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return nil // removed while listing
+			}
+			return err
+		}
+		out = append(out, kvfs.Entry{Key: key, Info: kvfs.Info{Size: fi.Size(), ModTime: fi.ModTime()}})
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("local_fs: list %s: %w", prefix, err)
+	}
+	return out, nil
+}
+
+// Touch sets key's modification time to now (kvfs.Toucher).
+func (d *Driver) Touch(_ context.Context, key string) error {
+	if d.root == "" {
+		return errors.New("local_fs: driver not initialised (root is empty)")
+	}
+	final, err := d.containedPath(key)
+	if err != nil {
+		return kvfs.ErrNotFound
+	}
+	fi, err := os.Lstat(final)
+	if errors.Is(err, os.ErrNotExist) || (err == nil && !fi.Mode().IsRegular()) {
+		return kvfs.ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("local_fs: touch %s: %w", key, err)
+	}
+	now := touchNow()
+	if err := os.Chtimes(final, now, now); err != nil {
+		return fmt.Errorf("local_fs: touch %s: %w", key, err)
+	}
+	return nil
+}
+
+// touchNow is Touch's clock (a seam for tests).
+var touchNow = time.Now
 
 // stagingDirName is the bucket-root-relative home for in-flight uploads.
 const stagingDirName = ".w17-staging"
