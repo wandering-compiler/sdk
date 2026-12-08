@@ -2266,6 +2266,11 @@ message GenerateProjectRequest {
   //     names the `.po` files to bake from in GeneratedFile.catalog_bake.
   // The written tree is byte-identical to the one existing_po produces.
   bool client_merges_po = 18;
+
+  // want_index asks the engine for the dependency index of this run
+  // (CodegenIndex, sent as the last GeneratedOp). An engine that does not know
+  // the flag sends none, and the client keeps no index.
+  bool want_index = 19;
 }
 
 // HandlerMsgids is one domain's share of the hand-written sentences.
@@ -2306,7 +2311,64 @@ message GeneratedOp {
     // catalog_mode confirms GenerateProjectRequest.client_merges_po. Sent
     // first, and only when the request set the flag.
     CatalogMode catalog_mode = 6;
+    // index is the run's dependency index, the last op of a run whose request
+    // set want_index.
+    CodegenIndex index = 7;
   }
+}
+
+// CodegenIndex is the dependency index of a run (docs/decisions/
+// codegen-by-fragments-with-a-cache.md §10 in the platform): the areas of the
+// project's output (a domain, a plugin, infra, …), the inputs each one read
+// and the outputs it wrote. The client keeps it in w17/tmp/codegen-index.pb as
+// it came, adding engine and lock_hash, and compares its inputs with the next
+// run's to find the areas a change touches. The rules that build it are the
+// engine's; the client does set arithmetic only. It is an optimization: a
+// missing or foreign one means a full run.
+message CodegenIndex {
+  // format is the index's layout; a client that does not know it ignores the
+  // index.
+  uint32 format = 1;
+  // engine is LockView.engine_version of the run, and lock_hash the first 16
+  // bytes of the lock's SHA-256; the client sets both. Another engine or lock
+  // means a full run.
+  string engine = 2;
+  bytes lock_hash = 3;
+  // paths is a tree of path segments: a path is the chain of a node's names
+  // up to the root, node 0, whose name is empty. Inputs and outputs name
+  // their path by node id.
+  repeated IndexPath paths = 4;
+  // inputs are the request's inputs by the names it gives them: a proto by
+  // its proto-root-relative path, w17/infra.yaml as "infra.yaml", a
+  // hand-written Go file as "go:" and its path.
+  repeated IndexInput inputs = 5;
+  repeated IndexArea areas = 6;
+}
+
+message IndexPath {
+  uint32 parent = 1;
+  string name = 2;
+}
+
+message IndexInput {
+  uint32 path = 1;
+  // hash is the first 16 bytes of the SHA-256 of the input's contents.
+  bytes hash = 2;
+}
+
+message IndexArea {
+  // id names the area: "domain/<d>", "plugin/<source>", "shared", "infra",
+  // "clients", "project".
+  string id = 1;
+  // inputs are ids of CodegenIndex.inputs, ascending, each stored as its
+  // difference from the one before.
+  repeated uint32 inputs = 2;
+  // outputs are path node ids of the files the area wrote, ascending and
+  // stored the same way.
+  repeated uint32 outputs = 3;
+  // summary is what other areas may read of this one; its layout is the
+  // engine's, opaque to the client.
+  bytes summary = 4;
 }
 
 // CatalogMode is an engine's confirmation that it runs in the mode where the
