@@ -59,6 +59,18 @@
 // `<PREFIX>_FRONTEND_CSP` when it is set; with neither the app supplies its
 // own policy (a `<meta http-equiv="Content-Security-Policy">`).
 //
+// # Server-side rendering
+//
+// With Options.Pages (lib/ssr) a page request — GET or HEAD of `/`, of
+// index.html or of a path the SPA fallback answers — is offered to the
+// renderer first, with the shell (the bundle's index.html): a crawler or a
+// preview bot gets the rendered page, and a person, for whom the renderer
+// declines, the shell as without it. Every page response then carries
+// `Vary: User-Agent`, so a cache between keeps the two apart. Options.Hidden
+// names what the bundle carries but never serves (the server bundle's
+// directory). Without Pages and Hidden nothing of this runs: the responses
+// are byte for byte what they were.
+//
 // # Where the files come from
 //
 // The bundle is embedded in the binary at build time. With
@@ -154,6 +166,20 @@ type Options struct {
 	// Wrap, set, wraps what answers the app's paths: the gateway's
 	// observability and panic recovery (the API has its own).
 	Wrap func(http.Handler) http.Handler
+	// Pages, set, renders page requests for the clients it chooses (SSR,
+	// lib/ssr): see "Server-side rendering" above.
+	Pages PageRenderer
+	// Hidden are bundle paths never served, each a file or a directory
+	// relative to the bundle's root (`server` for dist/server/): the server
+	// bundle, which is code for the gateway, not for the browser.
+	Hidden []string
+}
+
+// PageRenderer renders a page request itself, or declines. ServePage gets
+// the shell (index.html) and reports whether it answered; false lets the
+// shell be served as it is.
+type PageRenderer interface {
+	ServePage(w http.ResponseWriter, r *http.Request, shell []byte) bool
 }
 
 // New returns a handler that serves o.Files on o.Hosts and passes every
@@ -179,8 +205,16 @@ func New(next http.Handler, o Options) (http.Handler, error) {
 	if err != nil {
 		return nil, fmt.Errorf("frontendserve: frontend %s: %w", o.Name, err)
 	}
+	var hidden []string
+	for _, p := range o.Hidden {
+		c := strings.Trim(p, "/")
+		if c == "" || !fs.ValidPath(c) {
+			return nil, fmt.Errorf("frontendserve: frontend %s: hidden path %q is not a path inside the bundle", o.Name, p)
+		}
+		hidden = append(hidden, c)
+	}
 	h := &handler{next: next, name: o.Name, files: o.Files, hosts: hosts, wellKnown: o.WellKnown,
-		hsts: o.HSTS, csp: csp, xfo: xfo, hashed: manifestFiles(o.Files)}
+		hsts: o.HSTS, csp: csp, xfo: xfo, hashed: manifestFiles(o.Files), pages: o.Pages, hidden: hidden}
 	h.app = http.HandlerFunc(h.serveApp)
 	if o.Wrap != nil {
 		h.app = o.Wrap(h.app)
@@ -197,9 +231,11 @@ type Config struct {
 	// Embedded is the bundle the binary carries, rooted at Root inside it.
 	Embedded fs.FS
 	Root     string
-	// WellKnown and Wrap are Options'.
+	// WellKnown, Wrap, Pages and Hidden are Options'.
 	WellKnown []string
 	Wrap      func(http.Handler) http.Handler
+	Pages     PageRenderer
+	Hidden    []string
 	// Getenv reads the environment (os.Getenv when nil); Logf writes the
 	// boot log (nothing when nil).
 	Getenv func(string) string
@@ -233,7 +269,7 @@ func FromEnv(next http.Handler, c Config) (http.Handler, error) {
 		logf("frontend %s: %s%s is empty, so the bundle is served on no host — set %s%s to the frontend's hosts, comma-separated (the deploy derives it from w17/infra.yaml); %s%s serves a directory instead of the embedded bundle",
 			name, prefix, HostsVar, prefix, HostsVar, prefix, DirVar)
 	}
-	o := Options{Name: name, Hosts: hosts, WellKnown: c.WellKnown, Wrap: c.Wrap, HSTS: HSTS,
+	o := Options{Name: name, Hosts: hosts, WellKnown: c.WellKnown, Wrap: c.Wrap, HSTS: HSTS, Pages: c.Pages, Hidden: c.Hidden,
 		FrameAncestors: getenv(prefix + FrameAncestorsVar), CSP: getenv(prefix + CSPVar)}
 	switch v := strings.TrimSpace(getenv(prefix + HSTSSubdomainsVar)); v {
 	case "", "false", "0":
@@ -371,6 +407,10 @@ type handler struct {
 	hashed map[string]bool
 	etags  sync.Map // name → strong ETag, for files that never change (embedded)
 	gz     sync.Map // name → gzipped content, for files that never change
+	// pages renders page requests (nil without SSR); hidden are the cleaned
+	// bundle paths never served.
+	pages  PageRenderer
+	hidden []string
 }
 
 type hostMatch struct {
@@ -476,6 +516,9 @@ func (h *handler) serveApp(w http.ResponseWriter, r *http.Request) {
 	// the bundle; fs.FS refuses one anyway.
 	name := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
 	if f, n, ok := h.open(name); ok {
+		if n == "index.html" && h.renderPage(w, r, f) {
+			return
+		}
 		h.serve(w, r, f, n)
 		return
 	}
@@ -488,7 +531,67 @@ func (h *handler) serveApp(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "frontend "+h.name+" has no index.html", http.StatusNotFound)
 		return
 	}
+	if h.renderPage(w, r, f) {
+		return
+	}
 	h.serve(w, r, f, n)
+}
+
+// renderPage offers a page request (f is the shell, index.html, opened for
+// serve) to Pages. It reports whether Pages answered; f is closed then, and
+// left as it was for serve otherwise. Without Pages it does nothing.
+func (h *handler) renderPage(w http.ResponseWriter, r *http.Request, f fs.File) bool {
+	if h.pages == nil {
+		return false
+	}
+	addVary(w.Header(), "User-Agent")
+	shell, err := fs.ReadFile(h.files, "index.html")
+	if err != nil {
+		return false
+	}
+	if !h.pages.ServePage(w, r, shell) {
+		return false
+	}
+	_ = f.Close()
+	return true
+}
+
+// addVary adds a field name to Vary unless it is there.
+func addVary(hd http.Header, name string) {
+	for _, v := range hd.Values("Vary") {
+		for _, f := range strings.Split(v, ",") {
+			if strings.EqualFold(strings.TrimSpace(f), name) {
+				return
+			}
+		}
+	}
+	hd.Add("Vary", name)
+}
+
+// WriteCompressed writes body as a complete response with status: gzipped
+// when it is 1 KiB or more and the request accepts gzip, with
+// `Vary: Accept-Encoding` and its Content-Length, and no body on HEAD. For a
+// page that is not a bundle file (a rendered page).
+func WriteCompressed(w http.ResponseWriter, r *http.Request, status int, contentType string, body []byte) {
+	hd := w.Header()
+	hd.Set("Content-Type", contentType)
+	addVary(hd, "Accept-Encoding")
+	if len(body) >= gzipMin && accepts(r, "gzip") {
+		var buf bytes.Buffer
+		zw, err := gzip.NewWriterLevel(&buf, gzip.DefaultCompression)
+		if err == nil {
+			_, werr := zw.Write(body)
+			if cerr := zw.Close(); werr == nil && cerr == nil {
+				hd.Set("Content-Encoding", "gzip")
+				body = buf.Bytes()
+			}
+		}
+	}
+	hd.Set("Content-Length", strconv.Itoa(len(body)))
+	w.WriteHeader(status)
+	if r.Method != http.MethodHead {
+		_, _ = w.Write(body)
+	}
 }
 
 // open finds the file a cleaned name stands for: the file, or a directory's
@@ -500,6 +603,11 @@ func (h *handler) open(name string) (fs.File, string, bool) {
 	}
 	for i, seg := range strings.Split(name, "/") {
 		if strings.HasPrefix(seg, ".") && (i != 0 || seg != wellKnownDir || name == wellKnownDir) {
+			return nil, "", false
+		}
+	}
+	for _, hp := range h.hidden {
+		if name == hp || strings.HasPrefix(name, hp+"/") {
 			return nil, "", false
 		}
 	}

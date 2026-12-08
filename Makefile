@@ -230,3 +230,35 @@ check-conformance-rs-descriptors: conformance-rs-descriptors
 conformance-rs:
 	docker build -q -t $(RS_CONF_IMAGE) -f rs/w17-business/tests/conformance/service/Dockerfile . >/dev/null
 	GO_IMAGE="$(GO_IMAGE)" GO_DOCKER_FLAGS="$(GO_DOCKER_FLAGS)" sh rs/w17-business/tests/conformance/run.sh $(RS_CONF_IMAGE) $(RS_CONF_PREFIX)
+
+# The server-rendering packages (ts/ssr `@w17/ssr`, ts/ssr-react
+# `@w17/ssr-react`, ts/ssr-vue `@w17/ssr-vue`) and the fixture server bundles
+# the Go engine's tests and benchmark load, all in Docker (node:22) with no
+# published port.
+#
+#   make test-ts-ssr   for each package: npm ci, typecheck, lint and the unit tests (vitest)
+#   make ssr-bundles   build go/lib/ssr/moejs/testdata/bundles/{react,vue}.js from
+#                      ts/ssr-fixtures with the real w17Ssr() plugin, then render them
+#                      under Node in a vm context (npm run check)
+SSR_NODE_IMAGE ?= node:22-alpine
+SSR_NODE_RUN = docker run --rm -u "$$(id -u):$$(id -g)" -e HOME=/tmp -e npm_config_update_notifier=false \
+	-v "$(CURDIR):/src" -w /src/ts/$(1) $(SSR_NODE_IMAGE)
+SSR_PACKAGES = ssr ssr-react ssr-vue
+
+.PHONY: test-ts-ssr ssr-bundles
+test-ts-ssr:
+	@for p in $(SSR_PACKAGES); do \
+		echo "== ts/$$p"; \
+		$(call SSR_NODE_RUN,$$p) npm ci --no-audit --no-fund && \
+		$(call SSR_NODE_RUN,$$p) npx tsc --noEmit -p . && \
+		$(call SSR_NODE_RUN,$$p) npx eslint . && \
+		$(call SSR_NODE_RUN,$$p) npm test || exit 1; \
+	done
+
+ssr-bundles:
+	@for p in $(SSR_PACKAGES) ssr-fixtures; do \
+		$(call SSR_NODE_RUN,$$p) npm ci --no-audit --no-fund || exit 1; \
+	done
+	$(call SSR_NODE_RUN,ssr-fixtures) npx tsc --noEmit -p .
+	$(call SSR_NODE_RUN,ssr-fixtures) npm run build
+	$(call SSR_NODE_RUN,ssr-fixtures) npm run check

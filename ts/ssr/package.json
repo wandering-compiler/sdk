@@ -1,0 +1,53 @@
+{
+  "name": "@w17/ssr",
+  "version": "0.1.0",
+  "license": "MIT",
+  "description": "wandering-compiler server rendering for crawlers, the app's side: the render contract, a fetch over the gateway's in-process host, engine polyfills and the Vite plugin that builds the server bundle. No runtime dependencies.",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    },
+    "./polyfills": {
+      "types": "./src/polyfills.ts",
+      "default": "./src/polyfills.ts"
+    },
+    "./vite": {
+      "types": "./src/vite.ts",
+      "default": "./src/vite.ts"
+    },
+    "./intl": {
+      "types": "./src/intl.ts",
+      "default": "./src/intl.ts"
+    }
+  },
+  "files": [
+    "src"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "vitest run"
+  },
+  "peerDependencies": {
+    "vite": "^6.0.0 || ^7.0.0"
+  },
+  "peerDependenciesMeta": {
+    "vite": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@eslint/js": "9.39.5",
+    "@types/node": "22.20.5",
+    "eslint": "9.39.5",
+    "eslint-config-prettier": "9.1.2",
+    "prettier": "3.9.10",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.72.1",
+    "vite": "6.3.5",
+    "vitest": "4.1.12"
+  }
+}
