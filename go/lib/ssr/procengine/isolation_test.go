@@ -164,6 +164,7 @@ func TestWorkerIsConfined(t *testing.T) {
 		t.Errorf("isolation %q does not say it closed the inherited descriptors", e.Isolation())
 	}
 	iso := e.Isolation()
+	t.Logf("isolation: %s", iso)
 	for _, want := range []string{"rlimits", "no_new_privs", "seccomp"} {
 		if !strings.Contains(iso, want) {
 			t.Errorf("isolation %q lacks %s", iso, want)

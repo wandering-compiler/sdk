@@ -300,6 +300,7 @@ func TestRuntimeRunsConfined(t *testing.T) {
 	if err != nil || !strings.Contains(out, "runtime ok true true 0") {
 		t.Fatalf("%v\n%s", err, out)
 	}
+	t.Logf("kernel Landlock ABI %d, uid %d; %s", LandlockABI(), os.Geteuid(), strings.SplitN(out, "\n", 2)[0])
 	if !strings.Contains(out, "seccomp "+runtime.GOARCH) || !strings.Contains(out, "no_new_privs") || !strings.Contains(out, "rlimits") {
 		t.Fatalf("report: %s", out)
 	}
