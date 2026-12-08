@@ -92,8 +92,15 @@ export interface RenderContext {
   reset(): void;
 }
 
+/**
+ * A path on this host or an http(s) URL. A URL parser strips tabs and
+ * newlines, trims spaces and reads `\` as `/`, so any of them (or another
+ * control character) is refused anywhere before `//` is checked:
+ * `/\t/evil.example` would otherwise become `//evil.example`.
+ */
 function validLocation(loc: string): boolean {
-  if (loc === "" || /[\r\n\0]/.test(loc)) return false;
+  // eslint-disable-next-line no-control-regex
+  if (loc === "" || /[\x00-\x20\x7f\\]/.test(loc)) return false;
   if (loc.startsWith("/")) return !loc.startsWith("//");
   try {
     const u = new URL(loc);

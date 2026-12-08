@@ -130,14 +130,27 @@ func TestNoStoreFallsBackToATemporaryDirectory(t *testing.T) {
 	if len(logs) != 1 || !strings.Contains(logs[0], "SSR_PAGE_CACHE") {
 		t.Fatalf("no warning: %v", logs)
 	}
-	if _, err := os.Stat(filepath.Join(os.TempDir(), "w17-ssr-app_gateway")); err != nil {
-		t.Fatal(err)
+	// Review L5: a fresh directory of its own (unpredictable, 0700), never
+	// one another local user could have planted.
+	dirs, _ := filepath.Glob(filepath.Join(os.TempDir(), "w17-ssr-app_gateway-*"))
+	if len(dirs) != 1 {
+		t.Fatalf("temporary directories: %v", dirs)
+	}
+	if st, err := os.Stat(dirs[0]); err != nil || st.Mode().Perm() != 0o700 {
+		t.Fatalf("%s: %v %v, want 0700", dirs[0], st.Mode(), err)
+	}
+	planted := filepath.Join(os.TempDir(), "w17-ssr-app_gateway")
+	if _, err := os.Stat(planted); err == nil {
+		t.Fatalf("the predictable %s was made", planted)
 	}
 	// An alias whose store is unset under W17_ENV=dev answers
 	// ErrNotConfigured: the same fallback.
 	logs = nil
 	if _, _, err := ssr.OpenStore(notConfigured{}, "APP_GATEWAY", logf); err != nil || len(logs) != 2 {
 		t.Fatalf("an unset dev store: %v %v", err, logs)
+	}
+	if dirs, _ = filepath.Glob(filepath.Join(os.TempDir(), "w17-ssr-app_gateway-*")); len(dirs) != 2 {
+		t.Fatalf("a second fallback reused a directory: %v", dirs)
 	}
 	if _, _, err := ssr.OpenStore(brokenAlias{}, "APP_GATEWAY", logf); err == nil {
 		t.Fatal("an alias that fails otherwise fell back")

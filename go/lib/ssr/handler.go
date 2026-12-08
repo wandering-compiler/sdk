@@ -28,6 +28,19 @@ const (
 	RetryAfterBusy = 30
 )
 
+// BrokenReportEvery is how often a bundle that does not load (it does not
+// compile, or its top level fails in a new runtime) is reported again while
+// bots ask for pages: bots get the shell meanwhile, so nothing else would
+// say so.
+const BrokenReportEvery = 10 * time.Minute
+
+// EngineConfigurer is an [Engine] that takes [Config.Heap] and
+// [Config.Locale]: [New] hands them over before the bundle compiles, so the
+// config's values win over the engine's own options (lib/ssr/moejs is one).
+type EngineConfigurer interface {
+	Configure(heap int64, locale string)
+}
+
 // MissLimiter decides whether a client may start a render.
 // *ratelimit.Limiter is one.
 type MissLimiter interface {
@@ -77,8 +90,13 @@ type Handler struct {
 	disabled bool
 
 	ready    atomic.Bool
-	loadErr  atomic.Value // error
 	shellBad sync.Once
+
+	// broken is the error of a bundle that did not load (nil while it
+	// loads or once it has); reported is when it was last reported.
+	broken     atomic.Pointer[error]
+	reportMu   sync.Mutex
+	reportedAt time.Time
 
 	mu      sync.Mutex
 	flights map[string]*flight
@@ -106,12 +124,17 @@ type outcome struct {
 	entry   *Entry
 	noindex bool // API 401/403: the shell with noindex, not cached
 	retry   int  // > 0: 503 with this Retry-After
+	// noStore: a page whose render chose a 5xx or 429: served, not cached.
+	noStore bool
 }
 
 // New checks cfg, compiles the bundle and warms the pool in the background
-// (until it is loaded a bot gets 503 with Retry-After), and returns the
-// handler. A bundle that is codegen's placeholder disables rendering (bots
-// get the shell) and is logged.
+// (until it is loaded a bot asking for a rendered route gets 503 with
+// Retry-After), and returns the handler. A bundle that is codegen's
+// placeholder disables rendering (bots get the shell) and is logged. A
+// bundle that does not compile, or whose top level fails in a new runtime,
+// does the same once it is known, and is reported at once and every
+// [BrokenReportEvery] while bots keep asking.
 func New(cfg Config, d Deps) (*Handler, error) {
 	cfg = cfg.WithDefaults()
 	if err := cfg.Validate(); err != nil {
@@ -141,6 +164,9 @@ func New(cfg Config, d Deps) (*Handler, error) {
 	if h.limiter == nil && cfg.MissPerMinute > 0 {
 		h.limiter = ratelimit.New(ratelimit.Config{PerMinute: cfg.MissPerMinute, Burst: cfg.MissBurst, TrustedProxies: d.TrustedProxies})
 	}
+	if c, ok := d.Engine.(EngineConfigurer); ok {
+		c.Configure(cfg.Heap, cfg.Locale)
+	}
 	h.pool = newPool(cfg.Pool, d.Engine, d.Now)
 	if cfg.Off {
 		d.Logf("ssr: frontend %s: rendering is OFF (%s%s=off): bots get the shell", cfg.Name, cfg.Prefix, EnvSwitch)
@@ -164,20 +190,42 @@ func (h *Handler) load() {
 	ctx := context.Background()
 	start := h.d.Now()
 	if err := h.d.Engine.Compile(ctx, h.d.Bundle); err != nil {
-		err = fmt.Errorf("ssr: frontend %s: the server bundle %s does not compile: %w", h.cfg.Name, h.d.Bundle.Name, err)
-		h.loadErr.Store(err)
-		h.d.Logf("%v", err)
-		h.d.Report(ctx, err)
+		h.fail(ctx, fmt.Errorf("ssr: frontend %s: the server bundle %s does not compile — bots get the shell until a deploy fixes it: %w", h.cfg.Name, h.d.Bundle.Name, err))
 		return
 	}
 	h.ready.Store(true)
 	if err := h.pool.warm(ctx); err != nil {
-		err = fmt.Errorf("ssr: frontend %s: starting a runtime: %w", h.cfg.Name, err)
-		h.d.Logf("%v", err)
-		h.d.Report(ctx, err)
+		h.fail(ctx, fmt.Errorf("ssr: frontend %s: the server bundle %s does not start in a runtime — bots get the shell until a deploy fixes it: %w", h.cfg.Name, h.d.Bundle.Name, err))
 		return
 	}
 	h.d.Logf("ssr: frontend %s: bundle %s (%s) loaded in %s, %d runtime(s) warm", h.cfg.Name, h.d.Bundle.Name, h.d.Bundle.ID(), h.d.Now().Sub(start).Round(time.Millisecond), h.pool.idleCount())
+}
+
+// fail marks the bundle broken: bots get the shell from now on. It is
+// logged and reported now, and again by reportBroken.
+func (h *Handler) fail(ctx context.Context, err error) {
+	h.reportMu.Lock()
+	h.reportedAt = h.d.Now()
+	h.reportMu.Unlock()
+	h.broken.Store(&err)
+	h.d.Logf("%v", err)
+	h.d.Report(ctx, err)
+}
+
+// reportBroken reports the broken bundle again when BrokenReportEvery has
+// passed since the last report.
+func (h *Handler) reportBroken(ctx context.Context, err error) {
+	now := h.d.Now()
+	h.reportMu.Lock()
+	due := now.Sub(h.reportedAt) >= BrokenReportEvery
+	if due {
+		h.reportedAt = now
+	}
+	h.reportMu.Unlock()
+	if due {
+		h.d.Logf("%v", err)
+		h.d.Report(ctx, err)
+	}
 }
 
 func (h *Handler) reaper() {
@@ -213,6 +261,15 @@ func (h *Handler) Close() {
 // Ready reports whether the bundle is compiled.
 func (h *Handler) Ready() bool { return h.ready.Load() }
 
+// Broken is the error of a bundle that did not load (bots get the shell),
+// nil otherwise.
+func (h *Handler) Broken() error {
+	if e := h.broken.Load(); e != nil {
+		return *e
+	}
+	return nil
+}
+
 // Stats returns the counters.
 func (h *Handler) Stats() *Stats { return &h.stats }
 
@@ -229,10 +286,6 @@ func (h *Handler) ServePage(w http.ResponseWriter, r *http.Request, shell []byte
 	if class == Person {
 		return false
 	}
-	if !h.ready.Load() {
-		h.unavailable(w, r, RetryAfterLoading)
-		return true
-	}
 	page, ok := Canonical(r)
 	if !ok {
 		return false
@@ -246,9 +299,17 @@ func (h *Handler) ServePage(w http.ResponseWriter, r *http.Request, shell []byte
 		return false
 	}
 	ctx := r.Context()
+	if err := h.Broken(); err != nil {
+		h.reportBroken(ctx, err)
+		return false
+	}
+	if !h.ready.Load() {
+		h.unavailable(w, r, RetryAfterLoading)
+		return true
+	}
 	if e, err := h.cache.Get(ctx, page.Key); err == nil && e != nil && h.fresh(ctx, e) {
 		h.stats.Hits.Add(1)
-		h.answer(w, r, shell, class, e)
+		h.answer(w, r, shell, class, e, h.maxAge(e))
 		return true
 	} else if err != nil {
 		h.d.Logf("ssr: frontend %s: reading the page cache: %v", h.cfg.Name, err)
@@ -263,8 +324,10 @@ func (h *Handler) ServePage(w http.ResponseWriter, r *http.Request, shell []byte
 		h.unavailable(w, r, res.retry)
 	case res.noindex:
 		h.shell(w, r, shell)
+	case res.noStore:
+		h.answer(w, r, shell, class, res.entry, "no-store")
 	default:
-		h.answer(w, r, shell, class, res.entry)
+		h.answer(w, r, shell, class, res.entry, h.maxAge(res.entry))
 	}
 	return true
 }
@@ -340,15 +403,9 @@ func (h *Handler) render(page Page) outcome {
 	rctx, cancel := context.WithTimeout(ctx, h.cfg.Timeout)
 	reads := NewReads()
 	bridge := NewBridge(rctx, h.d.Gateway, page.Host, h.d.StreamPaths, reads)
-	res, err := it.rt.Render(rctx, page.URL, bridge)
+	res, err := runRender(rctx, it.rt, page.URL, bridge)
 	cancel()
 	took := h.d.Now().Sub(renderedAt)
-	if err == nil {
-		err = bridge.Failure()
-	}
-	if err == nil {
-		err = checkResult(&res)
-	}
 	h.pool.release(it, err == nil)
 	switch {
 	case errors.Is(err, ErrTimeout):
@@ -364,10 +421,34 @@ func (h *Handler) render(page Page) outcome {
 		return outcome{noindex: true}
 	}
 	e := &Entry{RenderedAt: renderedAt, Status: res.Status, Location: res.Location, HTML: res.HTML, Head: res.Head, Entities: reads.Entities()}
+	if res.Status >= 500 || res.Status == http.StatusTooManyRequests {
+		// The app chose a server error (its error boundary): served as it
+		// is, never cached, so a transient failure is not kept for the TTL.
+		return outcome{entry: e, noStore: true}
+	}
 	if err := h.cache.Put(ctx, page.Key, e); err != nil {
 		h.d.Logf("ssr: frontend %s: storing %s: %v", h.cfg.Name, page.Path, err)
 	}
 	return outcome{entry: e}
+}
+
+// runRender renders and checks the result; a panic anywhere in it (the
+// engine, the result's decoding) is a failed render, so the runtime is
+// discarded and its pool slot released like any other failure's.
+func runRender(ctx context.Context, rt Runtime, url string, bridge *Bridge) (res Result, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			res, err = Result{}, fmt.Errorf("the render panicked: %v", p)
+		}
+	}()
+	res, err = rt.Render(ctx, url, bridge)
+	if err == nil {
+		err = bridge.Failure()
+	}
+	if err == nil {
+		err = checkResult(&res)
+	}
+	return res, err
 }
 
 // checkResult fills a missing status and refuses one outside the contract.
@@ -390,23 +471,42 @@ func checkResult(res *Result) error {
 	return nil
 }
 
+// validLocation accepts a path on this host or an http(s) URL. A URL parser
+// strips tabs and newlines, trims spaces and reads `\` as `/`, so any of
+// them (or another control character) is refused anywhere before `//` is
+// checked: `/\t/evil.example` would otherwise become `//evil.example`.
 func validLocation(l string) bool {
-	if l == "" || len(l) > MaxURL || !headerValue(l) || strings.ContainsAny(l, "\r\n") {
+	if l == "" || len(l) > MaxURL {
 		return false
 	}
+	for i := 0; i < len(l); i++ {
+		if c := l[i]; c <= ' ' || c == 0x7f || c == '\\' {
+			return false
+		}
+	}
 	if strings.HasPrefix(l, "/") {
-		return !strings.HasPrefix(l, "//") && !strings.HasPrefix(l, "/\\")
+		return !strings.HasPrefix(l, "//")
 	}
 	u, err := url.Parse(l)
 	return err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Host != ""
 }
 
-// answer writes a rendered page: a redirect as its status and Location, a
-// preview bot (previews: head) the shell with the render's head, everyone
-// else the shell with head and body.
-func (h *Handler) answer(w http.ResponseWriter, r *http.Request, shell []byte, class Class, e *Entry) {
+// maxAge is the Cache-Control of a cached page: public for what is left of
+// its TTL, so a shared cache never keeps it past the TTL.
+func (h *Handler) maxAge(e *Entry) string {
+	left := e.RenderedAt.Add(h.cfg.TTL).Sub(h.d.Now())
+	if left < 0 {
+		left = 0
+	}
+	return "public, max-age=" + strconv.Itoa(int(left/time.Second))
+}
+
+// answer writes a rendered page with cacheControl: a redirect as its status
+// and Location, a preview bot (previews: head) the shell with the render's
+// head, everyone else the shell with head and body.
+func (h *Handler) answer(w http.ResponseWriter, r *http.Request, shell []byte, class Class, e *Entry, cacheControl string) {
 	hd := w.Header()
-	hd.Set("Cache-Control", "public, max-age="+strconv.Itoa(int(h.cfg.TTL/time.Second)))
+	hd.Set("Cache-Control", cacheControl)
 	if e.Location != "" {
 		hd.Set("Location", e.Location)
 		w.WriteHeader(e.Status)
@@ -416,7 +516,7 @@ func (h *Handler) answer(w http.ResponseWriter, r *http.Request, shell []byte, c
 	if class == Preview && h.cfg.Previews == PreviewsHead {
 		body = ""
 	}
-	page, err := Compose(shell, e.Head, body, e.NoIndex)
+	page, err := Compose(shell, e.Head, body, false)
 	if err != nil {
 		h.shellBad.Do(func() {
 			h.d.Logf("ssr: frontend %s: %v — bots get the shell", h.cfg.Name, err)

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -27,7 +26,6 @@ type Entry struct {
 	Head       string    `json:"head"`
 	// Entities are the types the render's API calls read.
 	Entities []Entity `json:"entities,omitempty"`
-	NoIndex  bool     `json:"noindex,omitempty"`
 }
 
 // entryVersion is the first byte of a stored entry; another one is a miss.
@@ -142,10 +140,15 @@ type ObjectAlias interface {
 
 // OpenStore returns the page cache's store: the SSR_PAGE_CACHE alias, or —
 // with no alias (nil, or one whose store is left unset under W17_ENV=dev) —
-// a directory under the system's temporary directory,
-// `<tmp>/w17-ssr-<prefix in lower case>`, with a warning logged: it serves
-// one replica and is lost on a restart. An alias on a KV store is refused:
-// the page cache is an object alias.
+// a new directory under the system's temporary directory,
+// `<tmp>/w17-ssr-<prefix in lower case>-<random>` (os.MkdirTemp: a name
+// nobody can predict, mode 0700, so another local user cannot plant pages
+// in it), with a warning logged: it serves one replica and a restart starts
+// a new, empty one. Nothing evicts its pages — a stale one is only skipped
+// on read (TTL, stamps) — so it is meant for a laptop or one short-lived
+// replica; the directories of earlier runs are left for the system's
+// temporary-file cleanup. An alias on a KV store is refused: the page cache
+// is an object alias.
 func OpenStore(a ObjectAlias, prefix string, logf func(string, ...any)) (kvfs.Driver, string, error) {
 	if logf == nil {
 		logf = func(string, ...any) {}
@@ -161,7 +164,10 @@ func OpenStore(a ObjectAlias, prefix string, logf func(string, ...any)) (kvfs.Dr
 			return nil, "", fmt.Errorf("ssr: the page cache alias: %w", err)
 		}
 	}
-	dir := filepath.Join(os.TempDir(), "w17-ssr-"+strings.ToLower(prefix))
+	dir, err := os.MkdirTemp("", "w17-ssr-"+strings.ToLower(prefix)+"-*")
+	if err != nil {
+		return nil, "", fmt.Errorf("ssr: the page cache's temporary directory: %w", err)
+	}
 	if err := localfs.EnsureRoot(dir); err != nil {
 		return nil, "", fmt.Errorf("ssr: the page cache's temporary directory: %w", err)
 	}

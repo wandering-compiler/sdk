@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -34,7 +35,12 @@ const (
 var bridgeHeaders = []string{"Accept", "Content-Type", "Accept-Language"}
 
 // DefaultStreamPaths are API paths a render never calls: the events stream.
+// The versioned stream a pre-0.3 gateway serves (`/api/v<N>/w17-events`) is
+// refused whatever the list holds ([versionedStream]).
 var DefaultStreamPaths = []string{"/api/events", "/api/w17-events"}
+
+// versionedStream is the generated gateway's versioned events stream.
+var versionedStream = regexp.MustCompile(`^/api/v[0-9]+/w17-events(?:/|$)`)
 
 // Bridge is the [Host] of one render: it hands the render's API calls to the
 // gateway's own HTTP handler, in memory, through the same middleware a
@@ -45,7 +51,8 @@ var DefaultStreamPaths = []string{"/api/events", "/api/w17-events"}
 // [BridgeAddr], with the frontend's host: no Authorization, DPoP, Cookie,
 // W17-Client or X-Forwarded-*, so the render sees what a signed-out visitor
 // sees. Refused (and failing the render): a URL outside /api/, a stream
-// (DefaultStreamPaths, `Accept: text/event-stream`, a stream ticket), a
+// (DefaultStreamPaths or the versioned `/api/v<N>/w17-events`, escaped or
+// not; `Accept: text/event-stream`; a stream ticket), a
 // method other than GET or HEAD, a body over MaxBridgeBody, more than
 // MaxBridgeCalls calls, a call after the render's context ended.
 type Bridge struct {
@@ -134,10 +141,10 @@ func (b *Bridge) Fetch(ctx context.Context, req HostRequest) (HostResponse, erro
 	if !strings.HasPrefix(p, "/api/") || !cleanPath(p) || !cleanPath(u.Path) {
 		return refuse("outside the API (/api/)")
 	}
-	for _, s := range b.streams {
-		if p == s || strings.HasPrefix(p, s+"/") {
-			return refuse("a stream")
-		}
+	// The API's router matches the DECODED path (`/api/%65vents` is
+	// `/api/events` to it), so the stream check runs on it too.
+	if b.stream(p) || b.stream(u.Path) {
+		return refuse("a stream")
 	}
 	if u.Query().Has("ticket") {
 		return refuse("a stream ticket")
@@ -189,6 +196,16 @@ func (b *Bridge) Fetch(ctx context.Context, req HostRequest) (HostResponse, erro
 		}
 	}
 	return out, nil
+}
+
+// stream reports whether p is an events stream.
+func (b *Bridge) stream(p string) bool {
+	for _, s := range b.streams {
+		if p == s || strings.HasPrefix(p, s+"/") {
+			return true
+		}
+	}
+	return versionedStream.MatchString(p)
 }
 
 // serve runs the handler, turning a panic that escaped it into a failure.

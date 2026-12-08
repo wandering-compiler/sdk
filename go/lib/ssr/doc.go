@@ -9,17 +9,19 @@
 //	bot request → frontendserve (frontend host, page path, GET/HEAD)
 //	  → Handler.ServePage:
 //	    1. kill switch or a person's User-Agent      → the shell, untouched
-//	    2. the bundle is not compiled yet            → 503, Retry-After: 10
-//	    3. an excluded route                         → the shell + noindex
+//	    2. the canonical path (decoded, dots resolved; an encoded / refused → the shell)
+//	       an excluded route                         → the shell + noindex
 //	       a route not included                      → the shell
+//	    3. the bundle did not load (compile, spawn)  → the shell (reported every BrokenReportEvery)
+//	       the bundle is not compiled yet            → 503, Retry-After: 10
 //	    4. the page cache (an object store alias)    → hit: serve it
 //	    5. one render per URL in flight              → join it
 //	       the per-address miss limit                → 503 (only for the render's starter)
 //	       a runtime from the pool, until the deadline → else 503 (PoolBusyError)
 //	       render within render.timeout              → else 503 (RenderTimeoutError)
 //	       API 401/403                               → the shell + noindex, not cached
-//	       API 429/5xx, a JS error, out of memory    → 503, not cached
-//	    6. store the page, serve it
+//	       API 429/5xx, a JS error, out of memory, a panic → 503, not cached
+//	    6. store the page, serve it (a 5xx/429 the render chose: served, not stored)
 //
 // The package is engine-neutral: [Engine] and [Runtime] are what a JavaScript
 // engine provides. The only engine shipped is lib/ssr/moejs, the one
@@ -49,7 +51,8 @@
 // TTL and newer than the stamp of every entity type its render read
 // ([Stamps]); a `w17.invalidate` event moves that type's stamp.
 //
-// Without an alias the cache is a directory under the system's temporary
-// directory, with a warning at boot: fine for one replica and a laptop, lost
-// on a restart.
+// Without an alias the cache is a new directory under the system's
+// temporary directory (os.MkdirTemp), with a warning at boot: fine for one
+// replica and a laptop; a restart starts an empty one, and nothing evicts
+// its pages.
 package ssr

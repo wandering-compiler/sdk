@@ -34,6 +34,11 @@ type fakeEngine struct {
 	// gate, set, blocks Compile until closed.
 	gate       chan struct{}
 	compileErr error
+	// spawnErr, set, fails every Spawn.
+	spawnErr error
+	// heap and locale are what Configure handed over.
+	heap   int64
+	locale string
 
 	spawned, closed, renders atomic.Int64
 }
@@ -45,7 +50,14 @@ func (e *fakeEngine) Compile(ctx context.Context, _ Bundle) error {
 	return e.compileErr
 }
 
+func (e *fakeEngine) Configure(heap int64, locale string) {
+	e.heap, e.locale = heap, locale
+}
+
 func (e *fakeEngine) Spawn(context.Context) (Runtime, error) {
+	if e.spawnErr != nil {
+		return nil, e.spawnErr
+	}
 	e.spawned.Add(1)
 	return &fakeRuntime{e: e}, nil
 }
@@ -189,10 +201,22 @@ func newFixture(t *testing.T, render renderFunc, opts ...option) *fixture {
 	}
 	t.Cleanup(h.Close)
 	f.h = h
-	if f.eng.gate == nil && !h.disabled {
+	if f.eng.gate == nil && f.eng.compileErr == nil && f.eng.spawnErr == nil && !h.disabled {
 		waitReady(t, h)
 	}
 	return f
+}
+
+// waitReports waits until at least n failures were reported.
+func waitReports(t *testing.T, r *reports, n int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for len(r.all()) < n {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d reports, want %d: %v", len(r.all()), n, r.all())
+		}
+		time.Sleep(time.Millisecond)
+	}
 }
 
 func waitReady(t *testing.T, h *Handler) {

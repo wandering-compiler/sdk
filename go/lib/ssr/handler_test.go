@@ -564,3 +564,208 @@ func TestStampRefusesPathNames(t *testing.T) {
 		t.Fatal("an invalidation naming a path was written")
 	}
 }
+
+// Break-proof (review M1): an encoded spelling of an excluded route is the
+// excluded route; an encoded slash is not rendered at all.
+func TestExcludedRouteCannotBeReachedEncoded(t *testing.T) {
+	f := newFixture(t, page(""))
+	for _, target := range []string{"/blog/%2e%2e/account/settings", "/%61ccount/settings", "/Account/settings", "/blog/.%2E/account"} {
+		w, ok := f.get(target, googlebot)
+		if !ok || w.Header().Get("X-Robots-Tag") != "noindex" {
+			t.Errorf("%s: served=%v X-Robots-Tag=%q, want the noindex shell", target, ok, w.Header().Get("X-Robots-Tag"))
+		}
+	}
+	if _, ok := f.get("/account%2Fsettings", googlebot); ok {
+		t.Error("/account%2Fsettings was served by SSR")
+	}
+	if n := f.eng.renders.Load(); n != 0 {
+		t.Fatalf("%d renders of an excluded route", n)
+	}
+	// What is matched is what is rendered and keyed.
+	var urls []string
+	g := newFixture(t, func(_ context.Context, url string, _ Host) (Result, error) {
+		urls = append(urls, url)
+		return Result{HTML: "x"}, nil
+	})
+	g.get("/blog/%2e%2e/shop", googlebot)
+	g.get("/%73hop", googlebot)
+	if len(urls) != 1 || urls[0] != "https://example.com/shop" {
+		t.Fatalf("rendered %v, want one render of https://example.com/shop", urls)
+	}
+}
+
+// Break-proof (review M2): a bundle that does not compile — or whose
+// runtime does not start — gives bots the shell (as the placeholder does),
+// never a 503 for ever; it is reported at boot and again every
+// BrokenReportEvery, not on every request. Routes keep their decision.
+func TestBrokenBundleGivesTheShellAndIsReportedPeriodically(t *testing.T) {
+	for name, opt := range map[string]option{
+		"compile": func(_ *Config, d *Deps) { d.Engine.(*fakeEngine).compileErr = errors.New("SyntaxError") },
+		"spawn":   func(_ *Config, d *Deps) { d.Engine.(*fakeEngine).spawnErr = errors.New("TypeError at top level") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, page(""), opt)
+			waitReports(t, f.reports, 1)
+			for i := 0; i < 5; i++ {
+				if w, ok := f.get("/", googlebot); ok {
+					t.Fatalf("a broken bundle answered %d (Retry-After %q), want the shell", w.Code, w.Header().Get("Retry-After"))
+				}
+			}
+			if w, ok := f.get("/account/x", googlebot); !ok || w.Header().Get("X-Robots-Tag") != "noindex" {
+				t.Error("an excluded route lost its noindex shell")
+			}
+			if n := len(f.reports.all()); n != 1 {
+				t.Fatalf("%d reports after 6 requests, want 1 (boot)", n)
+			}
+			f.clock.advance(BrokenReportEvery)
+			f.get("/", googlebot)
+			f.get("/", googlebot)
+			if n := len(f.reports.all()); n != 2 {
+				t.Fatalf("%d reports after BrokenReportEvery, want 2", n)
+			}
+			if f.eng.renders.Load() != 0 {
+				t.Fatal("a broken bundle rendered")
+			}
+		})
+	}
+}
+
+// While the bundle loads, routes that are excluded or not included get their
+// shell; only a page that would be rendered gets 503.
+func TestLoadingDecidesTheRouteFirst(t *testing.T) {
+	gate := make(chan struct{})
+	f := newFixture(t, page(""), func(c *Config, d *Deps) {
+		c.Include = []string{"/blog/**"}
+		d.Engine.(*fakeEngine).gate = gate
+	})
+	var open sync.Once
+	t.Cleanup(func() { open.Do(func() { close(gate) }) })
+	if w, ok := f.get("/account/x", googlebot); !ok || w.Code != 200 || w.Header().Get("X-Robots-Tag") != "noindex" {
+		t.Errorf("excluded while loading: served=%v code=%d", ok, w.Code)
+	}
+	if _, ok := f.get("/shop", googlebot); ok {
+		t.Error("a route not included got 503 while loading")
+	}
+	if w, ok := f.get("/blog/a", googlebot); !ok || w.Code != 503 {
+		t.Errorf("an included route while loading: served=%v code=%d", ok, w.Code)
+	}
+}
+
+// Break-proof (review L2): a page whose render chose a 5xx (or 429) is
+// served as it is, but neither stored nor publicly cacheable.
+func TestRenderChosen5xxIsNotCached(t *testing.T) {
+	for _, st := range []int{500, 503, 429} {
+		t.Run(fmt.Sprint(st), func(t *testing.T) {
+			f := newFixture(t, func(context.Context, string, Host) (Result, error) {
+				return Result{Status: st, HTML: "oops"}, nil
+			})
+			w, ok := f.get("/x", googlebot)
+			if !ok || w.Code != st {
+				t.Fatalf("served=%v code=%d", ok, w.Code)
+			}
+			if cc := w.Header().Get("Cache-Control"); cc != "no-store" {
+				t.Errorf("Cache-Control %q, want no-store", cc)
+			}
+			if n := f.store.puts.Load(); n != 0 {
+				t.Fatalf("a %d render was stored", st)
+			}
+			f.get("/x", googlebot)
+			if n := f.eng.renders.Load(); n != 2 {
+				t.Fatalf("renders = %d, want 2", n)
+			}
+		})
+	}
+}
+
+// Break-proof (review L4): a panic in a render releases its pool slot,
+// discards the runtime, is reported and answers 503.
+func TestRenderPanicReleasesTheSlot(t *testing.T) {
+	f := newFixture(t, func(_ context.Context, url string, _ Host) (Result, error) {
+		if strings.HasSuffix(url, "/boom") {
+			panic("engine bug")
+		}
+		return Result{HTML: "ok"}, nil
+	}, func(c *Config, _ *Deps) {
+		c.Pool.Max = 2
+		c.Timeout = 200 * time.Millisecond
+	})
+	for i := 0; i < 3; i++ {
+		w, ok := f.get("/boom", googlebot)
+		if !ok || w.Code != 503 || w.Header().Get("Retry-After") != "30" {
+			t.Fatalf("panic %d: served=%v code=%d", i, ok, w.Code)
+		}
+	}
+	if w, _ := f.get("/fine", googlebot); w.Code != 200 {
+		t.Fatalf("after 3 panics on a pool of 2: %d (a slot leaked)", w.Code)
+	}
+	var failed *RenderFailedError
+	if errs := f.reports.all(); len(errs) != 3 || !errors.As(errs[0], &failed) || !strings.Contains(errs[0].Error(), "engine bug") {
+		t.Fatalf("reports: %v", errs)
+	}
+	if n := f.eng.closed.Load(); n != 3 {
+		t.Fatalf("%d runtimes closed, want 3 (each panicked one discarded)", n)
+	}
+}
+
+// Break-proof (review L3): a Location a URL parser would turn into another
+// host is refused — control characters, whitespace and backslashes anywhere.
+func TestRedirectLocationRefusesWhatAParserRewrites(t *testing.T) {
+	for _, l := range []string{"/\t/evil.example", "/\n/evil.example", "/\\evil.example", "\\/evil.example", "/a\\b", "/a\x00", " /x", "/x y", "/\x7f/x", "https://good.example\\@evil.example", "http:\\\\evil.example"} {
+		res := Result{Status: 302, Location: l}
+		if checkResult(&res) == nil {
+			t.Errorf("location %q accepted", l)
+		}
+	}
+	for _, l := range []string{"/new", "/a?b=c%20d#e", "https://example.com/x"} {
+		res := Result{Status: 302, Location: l}
+		if err := checkResult(&res); err != nil {
+			t.Errorf("location %q refused: %v", l, err)
+		}
+	}
+}
+
+// Review N5: a hit's max-age is what is left of the TTL.
+func TestHitMaxAgeIsTheRemainingTTL(t *testing.T) {
+	f := newFixture(t, page(""), func(c *Config, _ *Deps) { c.TTL = 2 * time.Hour })
+	w, _ := f.get("/", googlebot)
+	if cc := w.Header().Get("Cache-Control"); cc != "public, max-age=7200" {
+		t.Fatalf("fresh render: %q", cc)
+	}
+	f.clock.advance(90 * time.Minute)
+	w, _ = f.get("/", googlebot)
+	if cc := w.Header().Get("Cache-Control"); cc != "public, max-age=1800" {
+		t.Fatalf("hit after 90m: %q", cc)
+	}
+}
+
+// Review N7: Config.Heap and Config.Locale reach the engine.
+func TestHeapAndLocaleReachTheEngine(t *testing.T) {
+	f := newFixture(t, page(""), func(c *Config, _ *Deps) {
+		c.Heap = 64 << 20
+		c.Locale = "cs-CZ"
+	})
+	if f.eng.heap != 64<<20 || f.eng.locale != "cs-CZ" {
+		t.Fatalf("engine got heap=%d locale=%q", f.eng.heap, f.eng.locale)
+	}
+}
+
+// Review N3: a replica bumping an older stamp does not overwrite a later
+// one another replica stored.
+func TestStampBumpKeepsTheLaterStoredStamp(t *testing.T) {
+	f := newFixture(t, page(""))
+	e := Entity{Group: "shop", Message: "Widget"}
+	t1 := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	t2 := t1.Add(time.Minute)
+	a := NewStamps(f.store, "ssr-pages", "web", nil)
+	b := NewStamps(f.store, "ssr-pages", "web", nil)
+	if err := a.Bump(context.Background(), e, t2); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Bump(context.Background(), e, t1); err != nil {
+		t.Fatal(err)
+	}
+	c := NewStamps(f.store, "ssr-pages", "web", nil)
+	if got, err := c.Max(context.Background(), []Entity{e}); err != nil || !got.Equal(t2) {
+		t.Fatalf("stored stamp %v (%v), want %v", got, err, t2)
+	}
+}

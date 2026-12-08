@@ -61,7 +61,8 @@ import (
 // Options bound every runtime.
 type Options struct {
 	// Heap is the JavaScript heap a runtime may hold (moejs MemoryLimit);
-	// 0 = ssr.DefaultHeap.
+	// 0 = ssr.DefaultHeap. Under lib/ssr, ssr.New replaces it (and Locale)
+	// with ssr.Config's ([Engine.Configure]).
 	Heap int64
 	// Locale is the default Intl locale ("" = en-US).
 	Locale string
@@ -161,6 +162,20 @@ func New(o Options) *Engine {
 	return &Engine{o: o}
 }
 
+// Configure implements ssr.EngineConfigurer: lib/ssr's Config.Heap and
+// Config.Locale replace Options.Heap and Options.Locale (a zero value keeps
+// the option). Call it before Compile.
+func (e *Engine) Configure(heap int64, locale string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if heap > 0 {
+		e.o.Heap = heap
+	}
+	if locale != "" {
+		e.o.Locale = locale
+	}
+}
+
 // Compile implements ssr.Engine.
 func (e *Engine) Compile(_ context.Context, b ssr.Bundle) error {
 	pre, err := moe.CompileScript("w17-ssr-prelude.js", prelude)
@@ -193,12 +208,12 @@ func (e *Engine) Compile(_ context.Context, b ssr.Bundle) error {
 // Spawn implements ssr.Engine.
 func (e *Engine) Spawn(ctx context.Context) (ssr.Runtime, error) {
 	e.mu.Lock()
-	pre, boot, bundle, mutable := e.pre, e.boot, e.bundle, e.mutable
+	pre, boot, bundle, mutable, heap, locale := e.pre, e.boot, e.bundle, e.mutable, e.o.Heap, e.o.Locale
 	e.mu.Unlock()
 	if bundle == nil {
 		return nil, ssr.ErrBundleNotLoaded
 	}
-	rt := moe.NewRuntime(moe.Options{MemoryLimit: e.o.Heap, Locale: e.o.Locale, TimeZone: e.o.TimeZone, MutableIntrinsics: mutable})
+	rt := moe.NewRuntime(moe.Options{MemoryLimit: heap, Locale: locale, TimeZone: e.o.TimeZone, MutableIntrinsics: mutable})
 	loop, err := eventloop.New(rt, eventloop.Options{})
 	if err != nil {
 		return nil, err
@@ -371,6 +386,17 @@ func (in *instance) Render(ctx context.Context, url string, host ssr.Host) (ssr.
 					return ssr.ErrTimeout
 				}
 				continue
+			}
+			// Only timers to advance: the soft deadline still has to reach
+			// a render that never waits on a host call.
+			select {
+			case <-soft:
+				soft = nil
+				if _, err := in.rt.CallFunction(in.abort, moe.Undefined()); err != nil {
+					return err
+				}
+				continue
+			default:
 			}
 			more, err := in.rt.CallFunction(in.runTimer, moe.Undefined())
 			if err != nil {

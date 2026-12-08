@@ -306,3 +306,44 @@ func TestSpawnBeforeCompileAndABundleThatLoops(t *testing.T) {
 		t.Fatal("a syntax error compiled")
 	}
 }
+
+// Review N6: a render that only advances virtual timers (no host call in
+// flight) still gets its soft-deadline abort.
+func TestSoftDeadlineReachesARenderOnTimers(t *testing.T) {
+	rt := spawn(t, Options{SoftDeadline: 0.3}, clock+`var __ssr = { render: function(){
+	  var s = globalThis.__w17_render_signal, ticks = 0;
+	  return new Promise(function(resolve){
+	    var id = setInterval(function(){
+	      ticks++;
+	      if (s.aborted) { clearInterval(id); resolve({html: 'aborted'}); }
+	    }, 10);
+	  });
+	}};`)
+	res, err := render(t, rt, 600*time.Millisecond, &fakeHost{})
+	if err != nil || res.HTML != "aborted" {
+		t.Fatalf("%+v %v", res, err)
+	}
+}
+
+// Review N7: lib/ssr's Config.Heap reaches the runtimes (ssr.New calls
+// Configure); a heap the config caps stops the allocation.
+func TestConfigureSetsTheHeap(t *testing.T) {
+	src := clock + `var __ssr = { render: function(){ var a = []; for (var i = 0; i < 400; i++) a.push(new Array(100000).fill(i)); return {html: String(a.length)}; } };`
+	e := New(Options{Heap: 2 << 30})
+	var c ssr.EngineConfigurer = e
+	c.Configure(32<<20, "cs-CZ")
+	if err := e.Compile(context.Background(), ssr.Bundle{Name: "test.js", Source: []byte(src)}); err != nil {
+		t.Fatal(err)
+	}
+	rt, err := e.Spawn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rt.Close() }()
+	if _, err := render(t, rt, 20*time.Second, &fakeHost{}); !errors.Is(err, ssr.ErrOutOfMemory) {
+		t.Fatalf("err = %v, want ErrOutOfMemory under the configured heap", err)
+	}
+	if e.o.Locale != "cs-CZ" {
+		t.Fatalf("locale %q", e.o.Locale)
+	}
+}

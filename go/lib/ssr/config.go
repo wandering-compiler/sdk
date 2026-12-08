@@ -60,7 +60,8 @@ type Config struct {
 	// Previews is what a preview bot gets.
 	Previews Previews
 	// Locale is the engine's default locale (a BCP 47 tag), used only by a
-	// URL that names none: the app's router decides from the URL.
+	// URL that names none: the app's router decides from the URL. [New]
+	// hands it and Heap to an engine that is an [EngineConfigurer].
 	Locale string
 	Pool   PoolConfig
 	// Timeout bounds one render (default 2s); a bot also waits at most this

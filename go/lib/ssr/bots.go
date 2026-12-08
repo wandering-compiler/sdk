@@ -37,6 +37,14 @@ type Bot struct {
 // DefaultBots is the maintained list. Detection is not a security boundary:
 // a client faking a crawler's User-Agent gets the same anonymous page a
 // crawler gets.
+//
+// Each entry is a FETCHER's token, never an app's name: an app's in-app
+// browser (Snapchat, Pinterest, Instagram, Facebook, LinkedIn, Viber, …)
+// carries the app's name in a person's User-Agent, and a person must keep
+// getting the app. So Pinterest is `Pinterestbot` (and `Pinterest/0.`, its
+// older crawler), not `Pinterest`; Snapchat's preview is `Snap URL Preview
+// Service`; Bluesky's is its card fetcher `Cardyb`; Viber is not listed (no
+// fetcher token of its own is documented).
 var DefaultBots = []Bot{
 	// Search crawlers.
 	{"Googlebot", Crawler},
@@ -51,7 +59,7 @@ var DefaultBots = []Bot{
 	{"YandexMobileBot", Crawler},
 	{"Baiduspider", Crawler},
 	{"SeznamBot", Crawler},
-	{"Sogou", Crawler},
+	{"Sogou web spider", Crawler},
 	{"Exabot", Crawler},
 	{"PetalBot", Crawler},
 	{"Qwantbot", Crawler},
@@ -68,16 +76,16 @@ var DefaultBots = []Bot{
 	{"Discordbot", Preview},
 	{"WhatsApp", Preview},
 	{"TelegramBot", Preview},
-	{"Pinterest", Preview},
+	{"Pinterestbot", Preview},
+	{"Pinterest/0.", Preview},
 	{"redditbot", Preview},
 	{"Embedly", Preview},
 	{"SkypeUriPreview", Preview},
 	{"vkShare", Preview},
 	{"Iframely", Preview},
 	{"Mastodon", Preview},
-	{"Bluesky", Preview},
-	{"Viber", Preview},
-	{"Snapchat", Preview},
+	{"Cardyb", Preview},
+	{"Snap URL Preview Service", Preview},
 	{"Google-PageRenderer", Preview},
 }
 

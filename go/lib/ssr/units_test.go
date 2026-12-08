@@ -285,8 +285,11 @@ func TestEntitiesOf(t *testing.T) {
 
 func TestReadsInterceptorNotesOnlyInARender(t *testing.T) {
 	svc := testMethods(t)
-	if err := protoregistry.GlobalFiles.RegisterFile(svc.ParentFile()); err != nil {
-		t.Fatal(err)
+	// Registered once per process (-count above 1 runs this again).
+	if _, err := protoregistry.GlobalFiles.FindFileByPath(svc.ParentFile().Path()); err != nil {
+		if err := protoregistry.GlobalFiles.RegisterFile(svc.ParentFile()); err != nil {
+			t.Fatal(err)
+		}
 	}
 	ic := UnaryClientInterceptor()
 	called := 0
@@ -308,5 +311,132 @@ func TestReadsInterceptorNotesOnlyInARender(t *testing.T) {
 	}
 	if err := ic(context.Background(), "/shop.v1.Shop/GetOrder", nil, nil, nil, inv); err != nil || called != 3 {
 		t.Fatal("outside a render the call did not go through")
+	}
+}
+
+// Break-proof (review M1): routes are matched against the path the app's
+// router sees — percent-decoded, dot segments resolved — and that same path
+// is rendered and keyed. An encoded slash, backslash or control character
+// has no unambiguous decoded form: refused (the shell, no render).
+func TestCanonicalDecodesWhatTheRouterSees(t *testing.T) {
+	canon := func(target string) (Page, bool) {
+		r := httptest.NewRequest("GET", "http://example.com"+target, nil)
+		return Canonical(r)
+	}
+	for target, want := range map[string]string{
+		"/blog/%2e%2e/account/settings": "/account/settings",
+		"/blog/%2E%2e/account/settings": "/account/settings",
+		"/blog/.%2e/account/settings":   "/account/settings",
+		"/blog/%2e/x":                   "/blog/x",
+		"/%61ccount/settings":           "/account/settings",
+		"/a%20b/caf%C3%A9":              "/a%20b/caf%C3%A9",
+		"/a%20b/café":                   "/a%20b/caf%C3%A9",
+		"/a%3Fb":                        "/a%3Fb",
+		"/x//y/":                        "/x/y",
+		"/../../x":                      "/x",
+	} {
+		p, ok := canon(target)
+		if !ok {
+			t.Errorf("%s: refused", target)
+			continue
+		}
+		if p.Path != want || p.URL != "https://example.com"+want || p.Canonical != "example.com"+want {
+			t.Errorf("%s: path %q url %q, want %q", target, p.Path, p.URL, want)
+		}
+	}
+	a, _ := canon("/%61ccount/settings")
+	b, _ := canon("/account/settings")
+	if a.Key != b.Key {
+		t.Error("two spellings of one path are two pages")
+	}
+	for _, target := range []string{"/account%2Fsettings", "/account%2fsettings", "/a%5Cb", "/a%00b", "/a%0Ab", "/a%09b", "/a%7Fb"} {
+		if p, ok := canon(target); ok {
+			t.Errorf("%s: accepted as %q", target, p.Path)
+		}
+	}
+	r, _ := NewRoutes([]string{"/**"}, []string{"/account/**", "/caf\u00e9"})
+	for _, target := range []string{"/account/settings", "/blog/%2e%2e/account/settings", "/%61ccount/settings", "/Account/settings", "/ACCOUNT", "/caf%C3%A9"} {
+		p, ok := canon(target)
+		if !ok {
+			t.Fatalf("%s: refused", target)
+		}
+		if render, excl := r.Decide(p.Path); render || !excl {
+			t.Errorf("%s (%s): render=%v excluded=%v, want excluded", target, p.Path, render, excl)
+		}
+	}
+	if render, _ := r.Decide("/a%20b"); !render {
+		t.Error("/a%20b not rendered under /**")
+	}
+	r2, _ := NewRoutes([]string{"/a b/*"}, nil)
+	if render, _ := r2.Decide("/a%20b/x"); !render {
+		t.Error("a glob with a space does not match its escaped path")
+	}
+}
+
+// Break-proof (review M3): an app's in-app browser is a person; only the
+// app's link-preview fetcher is a bot.
+func TestBotsAreFetchersNotInAppBrowsers(t *testing.T) {
+	for ua, want := range map[string]Class{
+		// In-app browsers of real people.
+		"Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Snapchat/12.60.0.40 (like Safari/8617.1.17.10.5, panda)":         Person,
+		"Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/120.0.0.0 Mobile Safari/537.36 Snapchat/12.65.0.36 (SM-S911B; Android 14)":  Person,
+		"Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 [Pinterest/iOS]":                                                 Person,
+		"Mozilla/5.0 (Linux; Android 13; SM-G991B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/119.0.0.0 Mobile Safari/537.36 [Pinterest/Android]":                                    Person,
+		"Mozilla/5.0 (iPhone; CPU iPhone OS 17_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Instagram 311.0.0.32.118 (iPhone15,2; iOS 17_1; en_US)":          Person,
+		"Mozilla/5.0 (iPhone; CPU iPhone OS 17_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 [FBAN/FBIOS;FBAV/443.0.0.32.108;FBBV/553000000;FBDV/iPhone15,2]": Person,
+		"Mozilla/5.0 (iPhone; CPU iPhone OS 17_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 LinkedInApp/9.29.6750":                                           Person,
+		"Mozilla/5.0 (iPhone; CPU iPhone OS 17_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Twitter for iPhone/10.20":                                        Person,
+		"Mozilla/5.0 (Linux; Android 13; SM-A536B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/118.0.0.0 Mobile Safari/537.36 Viber/21.5.0.0":                                         Person,
+		"Mozilla/5.0 (Linux; Android 12; V2111A) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/96.0.4664.104 Mobile Safari/537.36 SogouMSE,SogouMobileBrowser/5.39.4":                   Person,
+		// Their link-preview fetchers and crawlers.
+		"Mozilla/5.0 (compatible; Snap URL Preview Service; bot; snapchat; https://developers.snap.com/robots)": Preview,
+		"Pinterestbot/1.0 (+https://www.pinterest.com/bot.html)":                                                Preview,
+		"Mozilla/5.0 (compatible; Pinterestbot/1.0; +http://www.pinterest.com/bot.html)":                        Preview,
+		"Pinterest/0.2 (+https://www.pinterest.com/bot.html)":                                                   Preview,
+		"facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)":                             Preview,
+		"LinkedInBot/1.0 (compatible; Mozilla/5.0; Apache-HttpClient +http://www.linkedin.com)":                 Preview,
+		"Mozilla/5.0 (compatible; Bluesky Cardyb/1.1; +mailto:support@bsky.app)":                                Preview,
+		"Sogou web spider/4.0(+http://www.sogou.com/docs/help/webmasters.htm#07)":                               Crawler,
+	} {
+		if got := Classify(ua); got != want {
+			t.Errorf("%q: %v, want %v", ua, got, want)
+		}
+	}
+}
+
+// Review N1, N2: the mount div is <div ... id="root"|"app"> exactly (not
+// root-modal, not application), wherever id sits among the attributes; and
+// the places are found in the SHELL, not in the head just inserted.
+func TestComposeFindsTheMountDivAndPlacesInTheShell(t *testing.T) {
+	for shell, want := range map[string]string{
+		`<html><head></head><body><div id="root-modal"></div><div id="root"></div></body></html>`:         `<div id="root-modal"></div><div id="root"><b>x</b></div>`,
+		`<html><head></head><body><div id="application"></div><div id='app'></div></body></html>`:         `<div id="application"></div><div id='app'><b>x</b></div>`,
+		`<html><head></head><body><div id=app-loader></div><div class="x" id="root"></div></body></html>`: `<div id=app-loader></div><div class="x" id="root"><b>x</b></div>`,
+		`<html><head></head><body><div data-id="root"></div><div id=app></div></body></html>`:             `<div data-id="root"></div><div id=app><b>x</b></div>`,
+	} {
+		out, err := Compose([]byte(shell), "", "<b>x</b>", false)
+		if err != nil || !strings.Contains(string(out), want) {
+			t.Errorf("%s:\n got %s (%v)\nwant %s", shell, out, err, want)
+		}
+	}
+	if _, err := Compose([]byte(`<html><head></head><body><div id="root-modal"></div><div id="Root"></div></body></html>`), "", "<b>x</b>", false); err == nil {
+		t.Error("root-modal / Root taken for the mount div")
+	}
+	// A head carrying the body marker (or a mount div) does not receive the
+	// body.
+	out, err := Compose([]byte(testShell), `<meta name="x" content="`+BodyMarker+`">`, "<main>m</main>", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `<meta name="x" content="` + BodyMarker + `"></head><body><div id="root"><main>m</main></div>`; !strings.Contains(string(out), want) {
+		t.Fatalf("body placed in the head:\n%s", out)
+	}
+	plain := `<html><head><title>S</title></head><body><div id="app"></div></body></html>`
+	out, err = Compose([]byte(plain), `<title>T</title><template><div id="app"></div></template>`, "<b>x</b>", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `<html><head><title>T</title><template><div id="app"></div></template></head><body><div id="app"><b>x</b></div></body></html>`; string(out) != want {
+		t.Fatalf("got  %s\nwant %s", out, want)
 	}
 }

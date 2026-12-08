@@ -2,7 +2,6 @@ package ssr
 
 import (
 	"fmt"
-	"path"
 	"strings"
 )
 
@@ -10,6 +9,11 @@ import (
 // Globs are paths whose segments may be `*` (exactly one segment) or `**`
 // (any number of segments, none included): `/blog/**` matches `/blog`,
 // `/blog/a` and `/blog/a/b`; `/p/*` matches `/p/x` only.
+//
+// A glob is matched against the path's DECODED segments ([CanonicalPath]),
+// as the app's router matches them. Exclude matches without regard to
+// case (React Router and Vue Router match case-insensitively by default, so
+// `/Account` renders the `/account` route); include matches exactly.
 type Routes struct {
 	include, exclude [][]string
 }
@@ -39,7 +43,10 @@ func compileGlob(g string) ([]string, error) {
 	if !strings.HasPrefix(g, "/") {
 		return nil, fmt.Errorf("%q does not start with /", g)
 	}
-	segs := splitPath(g)
+	segs, ok := decodedSegments(g)
+	if !ok {
+		return nil, fmt.Errorf("%q is not a path", g)
+	}
 	for _, s := range segs {
 		if strings.Contains(s, "*") && s != "*" && s != "**" {
 			return nil, fmt.Errorf("%q: a segment is `*`, `**` or a literal, not %q", g, s)
@@ -48,46 +55,41 @@ func compileGlob(g string) ([]string, error) {
 	return segs, nil
 }
 
-// splitPath splits a cleaned path into its segments; "/" has none.
-func splitPath(p string) []string {
-	p = strings.Trim(path.Clean("/"+p), "/")
-	if p == "" {
-		return nil
-	}
-	return strings.Split(p, "/")
-}
-
-// Decide reports whether p is rendered, and whether it is excluded (which
-// gets the shell with noindex). An excluded path is never rendered.
+// Decide reports whether p (an escaped path) is rendered, and whether it is
+// excluded (which gets the shell with noindex). An excluded path is never
+// rendered; a path [CanonicalPath] refuses is neither.
 func (r *Routes) Decide(p string) (render, excluded bool) {
-	segs := splitPath(p)
+	segs, ok := decodedSegments(p)
+	if !ok {
+		return false, false
+	}
 	for _, g := range r.exclude {
-		if matchSegs(g, segs) {
+		if matchSegs(g, segs, strings.EqualFold) {
 			return false, true
 		}
 	}
 	for _, g := range r.include {
-		if matchSegs(g, segs) {
+		if matchSegs(g, segs, func(a, b string) bool { return a == b }) {
 			return true, false
 		}
 	}
 	return false, false
 }
 
-func matchSegs(g, p []string) bool {
+func matchSegs(g, p []string, eq func(a, b string) bool) bool {
 	if len(g) == 0 {
 		return len(p) == 0
 	}
 	switch g[0] {
 	case "**":
 		for i := 0; i <= len(p); i++ {
-			if matchSegs(g[1:], p[i:]) {
+			if matchSegs(g[1:], p[i:], eq) {
 				return true
 			}
 		}
 		return false
 	case "*":
-		return len(p) > 0 && matchSegs(g[1:], p[1:])
+		return len(p) > 0 && matchSegs(g[1:], p[1:], eq)
 	}
-	return len(p) > 0 && g[0] == p[0] && matchSegs(g[1:], p[1:])
+	return len(p) > 0 && eq(g[0], p[0]) && matchSegs(g[1:], p[1:], eq)
 }

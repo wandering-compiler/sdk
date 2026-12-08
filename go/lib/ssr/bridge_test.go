@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -67,8 +68,17 @@ func TestBridgeRefuses(t *testing.T) {
 		"delete":          {Method: "DELETE", URL: "/api/v1/x"},
 		"oversized body":  {Method: "GET", URL: "/api/v1/x", Body: big},
 		"events stream":   {Method: "GET", URL: "/api/events"},
-		"sse accept":      {Method: "GET", URL: "/api/v1/x", Header: map[string]string{"Accept": "text/event-stream"}},
-		"stream ticket":   {Method: "GET", URL: "/api/v1/x?ticket=abc"},
+		// Review L1: the stream, spelled with escapes the API's router
+		// decodes, and the versioned stream of a pre-0.3 gateway.
+		"escaped stream":   {Method: "GET", URL: "/api/%65vents"},
+		"escaped stream 2": {Method: "GET", URL: "/api/event%73"},
+		"escaped w17":      {Method: "GET", URL: "/api/w17%2Devents"},
+		"stream subpath":   {Method: "GET", URL: "/api/%65vents/x"},
+		"versioned stream": {Method: "GET", URL: "/api/v1/w17-events"},
+		"versioned v2":     {Method: "GET", URL: "/api/v2/w17-events/sub"},
+		"versioned esc":    {Method: "GET", URL: "/api/v1/w17-%65vents"},
+		"sse accept":       {Method: "GET", URL: "/api/v1/x", Header: map[string]string{"Accept": "text/event-stream"}},
+		"stream ticket":    {Method: "GET", URL: "/api/v1/x?ticket=abc"},
 	}
 	for name, req := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -90,6 +100,26 @@ func TestBridgeRefuses(t *testing.T) {
 	b := NewBridge(context.Background(), api, "example.com", nil, NewReads())
 	if _, err := b.Fetch(context.Background(), HostRequest{Method: "GET", URL: "https://EXAMPLE.com:8443/api/v1/x"}); err != nil {
 		t.Fatalf("own host refused: %v", err)
+	}
+	// A resource that merely ends in "events" is not the stream.
+	for _, u := range []string{"/api/v1/calendar/events", "/api/v1/w17-events-archive", "/api/eventsx"} {
+		b := NewBridge(context.Background(), api, "example.com", nil, NewReads())
+		if _, err := b.Fetch(context.Background(), HostRequest{Method: "GET", URL: u}); err != nil {
+			t.Errorf("%s refused: %v", u, err)
+		}
+	}
+	// The real thing: behind a ServeMux, an escaped spelling never reaches
+	// the events handler.
+	mux := http.NewServeMux()
+	var streamed atomic.Int64
+	mux.HandleFunc("GET /api/events", func(w http.ResponseWriter, _ *http.Request) { streamed.Add(1) })
+	mux.HandleFunc("GET /api/v1/w17-events", func(w http.ResponseWriter, _ *http.Request) { streamed.Add(1) })
+	for _, u := range []string{"/api/%65vents", "/api/event%73", "/api/v1/w17-events", "/api/v1/w17%2devents"} {
+		b := NewBridge(context.Background(), mux, "example.com", nil, NewReads())
+		_, _ = b.Fetch(context.Background(), HostRequest{Method: "GET", URL: u})
+	}
+	if n := streamed.Load(); n != 0 {
+		t.Fatalf("the events handler answered %d bridge calls", n)
 	}
 }
 

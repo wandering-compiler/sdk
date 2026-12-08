@@ -87,17 +87,8 @@ func (s *Stamps) get(ctx context.Context, e Entity) (time.Time, error) {
 	if !valid {
 		return time.Time{}, nil
 	}
-	var stored time.Time
-	rc, err := s.d.Open(ctx, k)
-	switch {
-	case err == nil:
-		var b [8]byte
-		_, rerr := io.ReadFull(rc, b[:])
-		_ = rc.Close()
-		if rerr == nil {
-			stored = time.Unix(0, int64(binary.BigEndian.Uint64(b[:])))
-		}
-	case !errors.Is(err, kvfs.ErrNotFound):
+	stored, err := s.stored(ctx, k)
+	if err != nil {
 		return time.Time{}, fmt.Errorf("ssr: invalidation stamp %s: %w", e, err)
 	}
 	s.mu.Lock()
@@ -111,8 +102,28 @@ func (s *Stamps) get(ctx context.Context, e Entity) (time.Time, error) {
 	return st.t, nil
 }
 
+// stored reads the stamp at k from the store (zero when there is none).
+func (s *Stamps) stored(ctx context.Context, k string) (time.Time, error) {
+	rc, err := s.d.Open(ctx, k)
+	switch {
+	case errors.Is(err, kvfs.ErrNotFound):
+		return time.Time{}, nil
+	case err != nil:
+		return time.Time{}, err
+	}
+	defer func() { _ = rc.Close() }()
+	var b [8]byte
+	if _, err := io.ReadFull(rc, b[:]); err != nil {
+		return time.Time{}, nil
+	}
+	return time.Unix(0, int64(binary.BigEndian.Uint64(b[:]))), nil
+}
+
 // Bump records an invalidation of e at t: in memory at once, then in the
-// store (unless the store already holds a later one).
+// store unless the store already holds a later one (read, then written: two
+// replicas bumping at the same moment may still leave the earlier of the two
+// stored, by the few milliseconds between their receipts; each replica's own
+// mirror holds its own).
 func (s *Stamps) Bump(ctx context.Context, e Entity, t time.Time) error {
 	k, valid := s.key(e)
 	if !valid {
@@ -127,6 +138,9 @@ func (s *Stamps) Bump(ctx context.Context, e Entity, t time.Time) error {
 	st.t = t
 	s.mem[e] = st
 	s.mu.Unlock()
+	if stored, err := s.stored(ctx, k); err == nil && !t.After(stored) {
+		return nil
+	}
 	var b [8]byte
 	binary.BigEndian.PutUint64(b[:], uint64(t.UnixNano()))
 	return putBytes(ctx, s.d, k, b[:])
