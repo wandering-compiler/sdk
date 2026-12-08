@@ -2,7 +2,7 @@
 
 Every pair of features whose combination changes behaviour, the behaviour the combination must have, and the test that proves it. Feature IDs refer to the area files ([server.md](server.md), [edges.md](edges.md), [data.md](data.md), [events-identity.md](events-identity.md), [tooling.md](tooling.md)); a feature without an ID is named descriptively. A pair is listed once, under the pair of areas it spans. **no test** means no test covers the combination; a test followed by a note covers only the part the note names.
 
-169 interactions; 9 have no test (all owned by generated code or the deployment), 16 more are covered only in part.
+171 interactions; 9 have no test (all owned by generated code or the deployment), 16 more are covered only in part.
 
 ## Server × Server
 
@@ -44,6 +44,8 @@ Every pair of features whose combination changes behaviour, the behaviour the co
 | Client dial retry (S18, E30) | Non-idempotent handlers | Only a Trailers-Only `UNAVAILABLE` is retried: a transport failure that reached no handler, or a handler answer marked `ReplaySafe` (nothing ran). An `UNAVAILABLE` a w17 handler returned — possibly after a write — goes out after `w17-answered` response headers and is returned to the caller after one run, in every server language. A non-w17 server's handler `UNAVAILABLE` is still replayed. | `TestDefaultServiceConfig_RetriesOnlyUnavailable`, `TestDial_AHandlersUnavailableIsNotReplayed`, `TestDial_AReplaySafeOrTransportUnavailableIsRetried`, `TestGRPCComponent_AHandlersUnavailableIsNotReplayed` |
 | In-process gRPC bridge (S21) | Egress runtime (E44) | An egress client is served on an in-process connection, which has no retry policy: a call is attempted exactly as E44 decides (idempotent methods or an idempotency key), never replayed by the bridge. | `TestCall_PostWithoutIdempotencyIsSentOnce`, `TestCall_IdempotentPostRetriesWithOneKey` |
 | Bounded HTTP stop and drain (S13) | `w17-events` (E18), MCP GET stream (E27), per-RPC SSE/WS (E14, E15) | `w17-events` and the MCP GET stream end at drain start, so shutdown is fast and clients reconnect to another instance; per-RPC streams end by the HTTP server's force-close. | `TestStopHTTPDrainAwareStreamEndsImmediately`, `TestW17EventsEndsOnDrain`, `w17events_drain_test.go`, `serve_shutdown_test.go`, `TestPerRPCSSEStream_EndsAtTheStopBound`, `TestPerRPCWebSocketStream_EndsWhenTheServerStops` |
+| Error, event and refusal reporting (S20) | Server-side rendering (E48), render workers | A worker that breaks the protocol, exits during a render or misses its deadline is reported through `Deps.Report` like any failed render (`RenderFailedError` wrapping a `ProtocolError` or an `ExitError`, `RenderTimeoutError`); the worker's stderr reaches the log a few lines at a time, its control characters dropped. | `TestBrokenWorkerIsDiscardedAlone` |
+| Component supervisor (S1), ordered teardown (S4) | Server-side rendering (E48), render workers | A worker never outlives its gateway: `Handler.Close` closes the idle ones, a busy one is closed when it comes back, `Engine.Close` the one `Compile` started, and a gateway that dies without a teardown takes its workers with it (parent-death signal); every worker is reaped. | `TestWorkerDiesWithTheGateway`, `TestNoZombiesAfterRecycle` |
 | Server TLS posture | MCP HTTP listener (E27) | MCP follows the same TLS posture and limits as the other surfaces. | no test in the SDK: neither listener terminates TLS here; the posture is the generated main's and the deployment's — covered from the examples side |
 
 ## Server × Data

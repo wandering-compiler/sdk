@@ -326,7 +326,34 @@ jobs:
           docker run --rm -e GOFLAGS=-buildvcs=false -e W17_REQUIRE_SSR_BUNDLES=1 \
             -v "$PWD/go:/w" -w /w golang:1.27 sh -c '
               go test -race -count=1 ./lib/ssr/... &&
-              go test -run "^$" -bench . -benchtime 20x ./lib/ssr/moejs/'
+              go test -run "^$" -bench . -benchtime 20x ./lib/ssr/moejs/ ./lib/ssr/procengine/'
+
+  # The render workers' confinement (go/lib/ssr/internal/sandbox, the
+  # worker, the process engine) natively on amd64 and on arm64 — production
+  # is arm64, and the seccomp filter is per architecture. CGO_ENABLED=0, as
+  # the gateway images are built: Landlock needs syscall.AllThreadsSyscall,
+  # which a cgo binary (the race detector's) has not, and a race build gets
+  # no address-space limit. W17_REQUIRE_SSR_ISOLATION=1 turns every
+  # confinement test that would skip (no Landlock here, a cgo binary, not
+  # Linux) into a failure, so this lane cannot go green by skipping.
+  ssr-isolation:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: make ssr-bundles
+      - name: go test ./lib/ssr/... (CGO_ENABLED=0, isolation required)
+        run: |
+          uname -m && uname -r
+          docker run --rm -e GOFLAGS=-buildvcs=false -e CGO_ENABLED=0 \
+            -e W17_REQUIRE_SSR_ISOLATION=1 -e W17_REQUIRE_SSR_BUNDLES=1 \
+            -v "$PWD/go:/w" -w /w golang:1.27 sh -c '
+              go version &&
+              go test -count=1 -v -run "Sandbox|Seccomp|Landlock|AddressSpace|Runtime|Numbers|Filter|Worker|Zombie|Broken|Unconfined" ./lib/ssr/internal/sandbox/ ./lib/ssr/procengine/ &&
+              go test -count=1 ./lib/ssr/...'
 
   # The Python business SDK (py/): its committed descriptor sets, its unit
   # tests, and the conformance suite (the Go harness against the Python

@@ -6,6 +6,10 @@
 // that imports moejs, so a binary that does not turn SSR on carries no
 // JavaScript engine.
 //
+// A gateway does not run this engine in its own process: lib/ssr/procengine
+// runs it in confined worker processes (lib/ssr/worker), one runtime each.
+// In process it serves tests and benchmarks.
+//
 // The server bundle is compiled once per process ([Engine.Compile]); a
 // spawned runtime runs it in a fresh moejs runtime ([Engine.Spawn]) and is
 // reused for many renders. moejs has no heap snapshot, so a spawn runs the
@@ -19,8 +23,8 @@
 //     included) and the runtime is discarded.
 //   - A runtime's JavaScript heap is capped (Options.Heap): going over it
 //     interrupts the render and discards the runtime. The cap is moejs's
-//     accounting inside the Go heap, not a wall: GOMEMLIMIT and pool.max bound
-//     the process.
+//     accounting inside the Go heap, not a wall; in a worker on Linux the
+//     kernel's RLIMIT_AS, sized from it, is.
 //   - No network, file system, require or import(): the runtime has none
 //     unless the host gives it one. fetch and the event loop's timers are
 //     deleted before the bundle runs; the bundle's polyfills (`@w17/ssr`)

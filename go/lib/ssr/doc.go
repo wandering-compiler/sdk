@@ -24,9 +24,19 @@
 //	    6. store the page, serve it (a 5xx/429 the render chose: served, not stored)
 //
 // The package is engine-neutral: [Engine] and [Runtime] are what a JavaScript
-// engine provides. The only engine shipped is lib/ssr/moejs, the one
-// package that imports github.com/MoeForge/moejs, so a binary that does not
-// turn SSR on links no JavaScript engine.
+// engine provides. A gateway uses lib/ssr/procengine: it runs no JavaScript
+// itself, every runtime of the pool is a worker process (lib/ssr/worker, the
+// gateway's own binary started again with a hidden argument) that confines
+// itself — on Linux seccomp, no_new_privs, Landlock and resource limits —
+// before it reads the bundle, and talks to the gateway over its stdin and
+// stdout. A hole in the JavaScript engine therefore reaches a process with no
+// secret, no file, no network and no other process to signal; what it can do
+// is what its messages can — anonymous reads of the public API within the
+// bridge's caps, and a wrong page for bots until the TTL or an invalidation.
+// lib/ssr/moejs is the engine the worker runs (the one package that imports
+// github.com/MoeForge/moejs); in process it serves tests and benchmarks. A
+// binary that does not turn SSR on links no JavaScript engine, and neither
+// lib/ssr nor lib/ssr/procengine imports one.
 //
 // # The render is anonymous
 //
