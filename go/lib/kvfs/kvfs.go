@@ -119,6 +119,32 @@ type SizedSeekableOpener interface {
 	OpenSeekableSized(ctx context.Context, key string, size int64) (io.ReadSeekCloser, error)
 }
 
+// Entry is one stored object as a [Lister] reports it.
+type Entry struct {
+	Key  string
+	Info Info
+}
+
+// Lister is the OPTIONAL capability of a driver that can list what it holds
+// under a key prefix — for a store that keeps its own bounds (a count, an
+// age) over the keys it wrote. Not for the upload path: a reader that needs
+// a listing to find its object is deriving keys a second time.
+type Lister interface {
+	// List returns every object whose key starts with prefix, with its size
+	// and modification time, in no particular order. An empty result is not
+	// an error.
+	List(ctx context.Context, prefix string) ([]Entry, error)
+}
+
+// Toucher is the OPTIONAL capability of a driver that can mark an object as
+// used: its modification time becomes now, its content stays. A store that
+// ages its objects by last use touches the one it serves.
+type Toucher interface {
+	// Touch sets key's modification time to now. ErrNotFound for a missing
+	// key.
+	Touch(ctx context.Context, key string) error
+}
+
 // OpenSeekableSized opens key for seeking with the size the caller already
 // has, through [SizedSeekableOpener] when d implements it.
 func OpenSeekableSized(ctx context.Context, d Driver, key string, size int64) (io.ReadSeekCloser, error) {
