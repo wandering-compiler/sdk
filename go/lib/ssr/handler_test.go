@@ -163,7 +163,7 @@ func TestFailuresAre503AndReported(t *testing.T) {
 			if errs := f.reports.all(); len(errs) != 1 || !errors.As(errs[0], &rf) {
 				t.Fatalf("reports: %v", errs)
 			}
-			if f.store.puts.Load() != 0 || f.eng.closed.Load() != 1 {
+			if f.store.puts.Load() != 0 || f.eng.closed.Load() != 2 { // the boot check's runtime, and the failed one
 				t.Fatalf("puts=%d closed=%d: a failed render must not be stored, its runtime discarded", f.store.puts.Load(), f.eng.closed.Load())
 			}
 		})
@@ -529,7 +529,7 @@ func TestPlaceholderBundleRendersNothing(t *testing.T) {
 	if _, ok := f.get("/", googlebot); ok {
 		t.Fatal("a placeholder bundle rendered")
 	}
-	if len(logs) == 0 || !strings.Contains(logs[0], "placeholder") {
+	if !strings.Contains(strings.Join(logs, "\n"), "placeholder") {
 		t.Fatalf("not logged: %v", logs)
 	}
 }
@@ -702,8 +702,8 @@ func TestRenderPanicReleasesTheSlot(t *testing.T) {
 	if errs := f.reports.all(); len(errs) != 3 || !errors.As(errs[0], &failed) || !strings.Contains(errs[0].Error(), "engine bug") {
 		t.Fatalf("reports: %v", errs)
 	}
-	if n := f.eng.closed.Load(); n != 3 {
-		t.Fatalf("%d runtimes closed, want 3 (each panicked one discarded)", n)
+	if n := f.eng.closed.Load(); n != 4 {
+		t.Fatalf("%d runtimes closed, want 4 (the boot check's, and each panicked one discarded)", n)
 	}
 }
 
@@ -767,5 +767,81 @@ func TestStampBumpKeepsTheLaterStoredStamp(t *testing.T) {
 	c := NewStamps(f.store, "ssr-pages", "web", nil)
 	if got, err := c.Max(context.Background(), []Entity{e}); err != nil || !got.Equal(t2) {
 		t.Fatalf("stored stamp %v (%v), want %v", got, err, t2)
+	}
+}
+
+// Review 2, N3: a worker that refuses to run unconfined is reported as
+// such — an IsolationError — not as a bundle that does not compile.
+func TestIsolationRefusalIsItsOwnError(t *testing.T) {
+	refusal := fmt.Errorf("the worker said: %w", ErrIsolation)
+	f := newFixture(t, page(""), func(_ *Config, d *Deps) {
+		d.Engine.(*fakeEngine).compileErr = refusal
+	})
+	waitReports(t, f.reports, 1)
+	var ie *IsolationError
+	errs := f.reports.all()
+	if !errors.As(errs[0], &ie) || strings.Contains(errs[0].Error(), "does not compile") || !strings.Contains(errs[0].Error(), "unconfined") {
+		t.Fatalf("reported %v", errs)
+	}
+	if _, ok := f.get("/", googlebot); ok {
+		t.Fatal("rendered without a worker")
+	}
+}
+
+// Owner's rule: no runtime is kept warm by default — the boot runs the
+// bundle's top level once and closes the runtime; the first bot's request
+// starts one (a cold start), and render.timeout starts only after it.
+func TestColdStartIsNotRenderTime(t *testing.T) {
+	f := newFixture(t, page(""), func(c *Config, d *Deps) {
+		c.Timeout = 100 * time.Millisecond
+		d.Engine.(*fakeEngine).spawnDelay = 150 * time.Millisecond
+	})
+	if n, c := f.eng.spawned.Load(), f.eng.closed.Load(); n != 1 || c != 1 {
+		t.Fatalf("after boot: %d spawned, %d closed; want the check's 1 and 1", n, c)
+	}
+	if w, _ := f.get("/x", googlebot); w.Code != 200 {
+		t.Fatalf("a cold start longer than render.timeout failed the render: %d %v", w.Code, f.reports.all())
+	}
+	if f.eng.shape.Max != 4 || f.eng.shape.Processes != 2 || f.eng.shape.Threads != 2 {
+		t.Fatalf("pool shape handed over: %+v", f.eng.shape)
+	}
+}
+
+// Owner's rule: a cold start past pool.spawn is 503 with Retry-After and a
+// ColdStartError.
+func TestColdStartPastItsBudgetIs503(t *testing.T) {
+	f := newFixture(t, page(""), func(c *Config, d *Deps) {
+		c.Pool.Spawn = 50 * time.Millisecond
+		d.Engine.(*fakeEngine).spawnDelay = 300 * time.Millisecond
+	})
+	w, _ := f.get("/x", googlebot)
+	if w.Code != 503 || w.Header().Get("Retry-After") != "30" {
+		t.Fatalf("%d %q", w.Code, w.Header().Get("Retry-After"))
+	}
+	var ce *ColdStartError
+	var pb *PoolBusyError
+	errs := f.reports.all()
+	if len(errs) == 0 || !errors.As(errs[len(errs)-1], &ce) || errors.As(errs[len(errs)-1], &pb) {
+		t.Fatalf("reported %v", errs)
+	}
+}
+
+// A runtime that says it is retired (its worker process is recycled) is
+// closed instead of reused, idle or coming back, and the reaper drops it.
+func TestRetiredRuntimesAreNotReused(t *testing.T) {
+	f := newFixture(t, page(""), func(c *Config, _ *Deps) { c.Pool.Min = 1 })
+	if w, _ := f.get("/a", googlebot); w.Code != 200 {
+		t.Fatal(w.Code)
+	}
+	spawned := f.eng.spawned.Load()
+	f.eng.retire.Store(true)
+	if w, _ := f.get("/b", googlebot); w.Code != 200 {
+		t.Fatal(w.Code)
+	}
+	if f.eng.spawned.Load() != spawned+1 {
+		t.Fatal("a retired idle runtime was reused")
+	}
+	if f.h.pool.idleCount() != 0 {
+		t.Fatal("a retired runtime went back to the pool")
 	}
 }

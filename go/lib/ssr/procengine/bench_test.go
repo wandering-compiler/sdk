@@ -4,11 +4,12 @@ package procengine_test
 
 // The process engine's cost next to the in-process one (lib/ssr/moejs) on
 // the fixture bundles (make ssr-bundles): a warm render's p50/p95, renders
-// per second at 4 and 8 workers, one API call's round trip (a render of 20
-// sequential calls against one of none, per call), a spawn (in process: a
-// runtime with the bundle compiled; process: start, confine, compile, run
-// the top level) and a worker's resident memory after a render. The host
-// answers in memory (no bridge, no gateway).
+// per second and the workers' total PSS at pool 4 and 8 (two processes),
+// one API call's round trip (a render of 20 sequential calls against one of
+// none, per call), a runtime's spawn in a running process (the bundle's top
+// level), and a cold start (a process started, confined, the bundle
+// compiled, then a runtime). The host answers in memory (no bridge, no
+// gateway).
 //
 //	go test -run '^$' -bench . -benchtime 300x ./lib/ssr/procengine/
 
@@ -36,7 +37,7 @@ type benchEngine struct {
 
 var benchEngines = []benchEngine{
 	{"inproc", func() ssr.Engine { return moejs.New(moejs.Options{}) }},
-	{"proc", func() ssr.Engine { return procengine.New(procengine.Options{}) }},
+	{"proc", func() ssr.Engine { return newEngine(procengine.Options{}) }},
 }
 
 func compiled(b *testing.B, be benchEngine, bundle ssr.Bundle) ssr.Engine {
@@ -75,14 +76,15 @@ func percentiles(b *testing.B, d []time.Duration) {
 
 func ms(d time.Duration) float64 { return float64(d) / float64(time.Millisecond) }
 
-// rssMiB is a process's resident set.
-func rssMiB(pid int) float64 {
-	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/status")
+// pssMiB is a process's proportional set: its shared pages (the program's
+// text, shared by the workers) counted once across the processes.
+func pssMiB(pid int) float64 {
+	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/smaps_rollup")
 	if err != nil {
 		return 0
 	}
 	for _, l := range strings.Split(string(b), "\n") {
-		if v, ok := strings.CutPrefix(l, "VmRSS:"); ok {
+		if v, ok := strings.CutPrefix(l, "Pss:"); ok {
 			kb, _ := strconv.Atoi(strings.TrimSuffix(strings.TrimSpace(v), " kB"))
 			return float64(kb) / 1024
 		}
@@ -120,15 +122,13 @@ func BenchmarkEngines(b *testing.B) {
 				b.StopTimer()
 				percentiles(b, d)
 				if pid := procengine.PID(rt); pid > 0 {
-					b.ReportMetric(rssMiB(pid), "MiB-rss/worker")
+					b.ReportMetric(pssMiB(pid), "MiB-pss/worker")
 				}
 			})
 			b.Run(fw+"/"+be.name+"/spawn", func(b *testing.B) {
 				e := compiled(b, be, loadBundle(b, name))
-				if pe, ok := e.(*procengine.Engine); ok { // the spare Compile started
-					rt := spawned(b, pe)
-					_ = rt.Close()
-				}
+				keep := spawned(b, e) // the process stays up while runtimes come and go
+				defer func() { _ = keep.Close() }()
 				d := make([]time.Duration, 0, b.N)
 				b.ResetTimer()
 				for i := 0; i < b.N; i++ {
@@ -140,9 +140,36 @@ func BenchmarkEngines(b *testing.B) {
 				b.StopTimer()
 				percentiles(b, d)
 			})
+			if be.name == "proc" {
+				b.Run(fw+"/proc/coldstart", func(b *testing.B) {
+					e := compiled(b, be, loadBundle(b, name))
+					_ = spawned(b, e).Close() // the process Compile started ends
+					d := make([]time.Duration, 0, b.N)
+					b.ResetTimer()
+					for i := 0; i < b.N; i++ {
+						t := time.Now()
+						rt := spawned(b, e) // a process, then a runtime
+						d = append(d, time.Since(t))
+						_ = rt.Close()
+					}
+					b.StopTimer()
+					percentiles(b, d)
+				})
+			}
 			for _, workers := range []int{4, 8} {
 				b.Run(fmt.Sprintf("%s/%s/throughput-%d", fw, be.name, workers), func(b *testing.B) {
-					e := compiled(b, be, loadBundle(b, name))
+					eng := be.new()
+					if pe, ok := eng.(*procengine.Engine); ok {
+						threads, _ := strconv.Atoi(os.Getenv("W17_SSR_BENCH_THREADS")) // 0: the default, 2
+						pe.SizePool(ssr.PoolShape{Max: workers, Processes: 2, Threads: threads})
+					}
+					if err := eng.Compile(context.Background(), loadBundle(b, name)); err != nil {
+						b.Fatal(err)
+					}
+					e := eng
+					if pe, ok := eng.(*procengine.Engine); ok {
+						b.Cleanup(pe.Close)
+					}
 					rts := make([]ssr.Runtime, workers)
 					for i := range rts {
 						rts[i] = spawned(b, e)
@@ -170,6 +197,14 @@ func BenchmarkEngines(b *testing.B) {
 					wg.Wait()
 					b.StopTimer()
 					b.ReportMetric(float64(b.N)/time.Since(start).Seconds(), "renders/s")
+					if pe, ok := e.(*procengine.Engine); ok {
+						total := 0.0
+						for _, pid := range pe.Workers() {
+							total += pssMiB(pid)
+						}
+						b.ReportMetric(total, "MiB-pss-total")
+						b.ReportMetric(float64(len(pe.Workers())), "processes")
+					}
 					for _, rt := range rts {
 						_ = rt.Close()
 					}

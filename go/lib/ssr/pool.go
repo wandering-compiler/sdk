@@ -2,16 +2,20 @@ package ssr
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"time"
 )
 
 // pool is elastic: at most Max runtimes render at once (the rest wait on the
-// semaphore until their deadline), a runtime is spawned when none is idle,
-// one idle for Idle is closed down to Min, and Min are spawned at start.
-// A runtime is reused until its MaxRenders-th render, and discarded at once
-// after a failed render (an interrupt, the heap cap, a throw).
+// semaphore until their deadline), a runtime is spawned when none is idle
+// (a cold start, bounded by Spawn on its own), one idle for Idle is closed
+// down to Min, and Min are spawned at start (none by default). A runtime is
+// reused until its MaxRenders-th render, discarded at once after a failed
+// render (an interrupt, the heap cap, a throw), and closed instead of reused
+// when it says it is retired (its worker process is being recycled).
 type pool struct {
 	cfg PoolConfig
 	eng Engine
@@ -38,6 +42,15 @@ func newPool(cfg PoolConfig, eng Engine, now func() time.Time) *pool {
 // errPoolClosed is returned by acquire after close.
 var errPoolClosed = context.Canceled
 
+// errColdStart wraps a spawn that did not finish within PoolConfig.Spawn.
+var errColdStart = errors.New("ssr: a cold start ran past pool.spawn")
+
+// retired reports whether a runtime says it must not be used again.
+func retired(rt Runtime) bool {
+	r, ok := rt.(Retirer)
+	return ok && r.Retired()
+}
+
 // acquire returns a runtime, waiting until ctx is done for a slot. A ctx
 // error means every runtime stayed busy.
 func (p *pool) acquire(ctx context.Context) (*pooled, error) {
@@ -52,19 +65,32 @@ func (p *pool) acquire(ctx context.Context) (*pooled, error) {
 		<-p.sem
 		return nil, errPoolClosed
 	}
-	if n := len(p.idle); n > 0 {
+	for n := len(p.idle); n > 0; n = len(p.idle) {
 		it := p.idle[n-1]
 		p.idle = p.idle[:n-1]
+		if retired(it.rt) {
+			p.mu.Unlock()
+			p.recycled.Add(1)
+			_ = it.rt.Close()
+			p.mu.Lock()
+			continue
+		}
 		p.mu.Unlock()
 		return it, nil
 	}
 	p.mu.Unlock()
-	// The bundle's top level is bounded by the engine's own spawn limit,
-	// not by the wait for a slot: a spawn that began just before the
-	// deadline still finishes.
-	rt, err := p.eng.Spawn(context.WithoutCancel(ctx))
+	// A cold start is bounded by pool.spawn on its own, not by the wait for
+	// a slot nor by the render's time: a spawn that began just before the
+	// slot's deadline still finishes, and the render gets its whole
+	// render.timeout after it.
+	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), p.spawnBudget())
+	rt, err := p.eng.Spawn(sctx)
+	cancel()
 	if err != nil {
 		<-p.sem
+		if sctx.Err() != nil {
+			return nil, fmt.Errorf("%w (%s): %w", errColdStart, p.spawnBudget(), err)
+		}
 		return nil, err
 	}
 	p.spawned.Add(1)
@@ -76,7 +102,7 @@ func (p *pool) acquire(ctx context.Context) (*pooled, error) {
 func (p *pool) release(it *pooled, ok bool) {
 	defer func() { <-p.sem }()
 	it.renders++
-	if ok && it.renders < p.cfg.MaxRenders {
+	if ok && it.renders < p.cfg.MaxRenders && !retired(it.rt) {
 		p.mu.Lock()
 		if !p.closed {
 			it.at = p.now()
@@ -129,12 +155,35 @@ func (p *pool) warm(ctx context.Context) error {
 	}
 }
 
-// reap closes the runtimes idle for Idle or longer, keeping Min.
+func (p *pool) spawnBudget() time.Duration {
+	if p.cfg.Spawn > 0 {
+		return p.cfg.Spawn
+	}
+	return DefaultPoolSpawn
+}
+
+// check starts one runtime and closes it: the bundle's top level runs once
+// at boot, so a bundle that does not start is known then even when no
+// runtime is kept warm.
+func (p *pool) check(ctx context.Context) error {
+	rt, err := p.eng.Spawn(ctx)
+	if err != nil {
+		return err
+	}
+	return rt.Close()
+}
+
+// reap closes the retired idle runtimes and those idle for Idle or longer,
+// keeping Min.
 func (p *pool) reap() int {
 	now := p.now()
 	p.mu.Lock()
 	var keep, drop []*pooled
 	for _, it := range p.idle {
+		if retired(it.rt) {
+			drop = append(drop, it)
+			continue
+		}
 		if now.Sub(it.at) >= p.cfg.Idle && len(p.idle)-len(drop) > p.cfg.Min {
 			drop = append(drop, it)
 			continue

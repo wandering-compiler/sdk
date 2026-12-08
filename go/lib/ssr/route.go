@@ -76,20 +76,33 @@ func (r *Routes) Decide(p string) (render, excluded bool) {
 	return false, false
 }
 
+// matchSegs matches a glob's segments against a path's, `**` any number of
+// segments and `*` exactly one, in O(len(g)·len(p)) at worst and without
+// recursion: on a mismatch it backtracks only to the last `**` (an earlier
+// `**` never needs to take more, as with `*` in a wildcard match). A path
+// has at most MaxURL/2 segments, so an operator's glob with many `**` and a
+// bot's path of a thousand segments cost microseconds, before the miss
+// limiter is asked.
 func matchSegs(g, p []string, eq func(a, b string) bool) bool {
-	if len(g) == 0 {
-		return len(p) == 0
-	}
-	switch g[0] {
-	case "**":
-		for i := 0; i <= len(p); i++ {
-			if matchSegs(g[1:], p[i:], eq) {
-				return true
-			}
+	gi, pi := 0, 0
+	star, mark := -1, 0
+	for pi < len(p) {
+		switch {
+		case gi < len(g) && g[gi] == "**":
+			star, mark = gi, pi
+			gi++
+		case gi < len(g) && (g[gi] == "*" || eq(g[gi], p[pi])):
+			gi++
+			pi++
+		case star >= 0:
+			mark++
+			gi, pi = star+1, mark
+		default:
+			return false
 		}
-		return false
-	case "*":
-		return len(p) > 0 && matchSegs(g[1:], p[1:], eq)
 	}
-	return len(p) > 0 && eq(g[0], p[0]) && matchSegs(g[1:], p[1:], eq)
+	for gi < len(g) && g[gi] == "**" {
+		gi++
+	}
+	return gi == len(g)
 }

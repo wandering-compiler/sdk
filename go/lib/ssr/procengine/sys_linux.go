@@ -9,13 +9,11 @@ import (
 	"syscall"
 )
 
-// sysProcAttr: a process group of its own (killed as one), and SIGKILL when
-// the gateway dies.
+// sysProcAttr: a process group of its own (a signal to the gateway's
+// terminal group does not reach it), and SIGKILL when the gateway dies.
 func sysProcAttr() *syscall.SysProcAttr {
 	return &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
 }
-
-func killGroup(pid int) { _ = syscall.Kill(-pid, syscall.SIGKILL) }
 
 // The parent-death signal is sent when the THREAD that forked the worker
 // exits, not the process; a Go thread can exit (a goroutine that ends

@@ -19,10 +19,22 @@
 //     given; anything else fails with EPERM. A syscall of another
 //     architecture (or the x32 ABI) kills the process. See [Allowed].
 //
-// RLIMIT_NPROC is not set: it counts every process and thread of the user
-// (the gateway's included), and the Go runtime must be able to start
-// threads. The seccomp filter refuses a clone without CLONE_THREAD instead,
-// and every fork, vfork, clone3 and exec.
+// Before those, a worker started as root becomes an unprivileged user
+// (Limits.UID, 65534 by default): groups dropped, gid and uid switched,
+// every capability dropped from the bounding, permitted, effective and
+// inheritable sets, and SECBIT_NOROOT and SECBIT_NO_SETUID_FIXUP locked —
+// best effort: where the process may not switch (no CAP_SETUID) the report
+// says so. Threads are bounded with RLIMIT_NPROC, which the kernel checks
+// against every task of the user at each clone: the worker measures the
+// user's tasks (a probe fork past which the limit refuses), and sets the
+// limit to that plus Limits.Threads, so the worker can add at most that
+// many — whatever it does, the gateway's threads are not starved. A worker
+// still running as root has no such bound (root is exempt), and the report
+// says so.
+//
+// A binary built with cgo cannot apply Landlock (nor drop capabilities) on
+// every thread: where the kernel has Landlock such a worker refuses to run,
+// unless Limits.AllowCgo (tests only).
 //
 // Elsewhere [Apply] confines nothing and says so in its report: the worker
 // is still a separate process with an empty environment.
@@ -35,8 +47,22 @@ import (
 
 // Limits are what the confinement is sized from.
 type Limits struct {
-	// Heap is the render's JavaScript heap cap (ssr.Config.Heap).
+	// Heap is the JavaScript heap the process may hold: every runtime's cap
+	// (ssr.Config.Heap times the runtimes it hosts).
 	Heap int64
+	// Threads is how many threads the process may add to what its user
+	// runs when it is confined (0: no bound).
+	Threads int
+	// UID is the user and group a process started as root switches to
+	// (negative or 0: none).
+	UID int
+	// Parent is the process that started this one (its parent-death
+	// signal is armed again after a switch of user, which clears it; 0:
+	// not checked).
+	Parent int
+	// AllowCgo lets a cgo binary run without the layers it cannot apply to
+	// every thread (Landlock, capabilities). Tests only.
+	AllowCgo bool
 }
 
 // Report says what was applied, and what was not and why.

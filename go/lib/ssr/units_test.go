@@ -47,6 +47,82 @@ func TestRoutes(t *testing.T) {
 	}
 }
 
+// The matcher against a reference (the recursive definition) on every
+// combination of short globs and paths.
+func TestGlobMatchesItsDefinition(t *testing.T) {
+	var ref func(g, p []string) bool
+	ref = func(g, p []string) bool {
+		if len(g) == 0 {
+			return len(p) == 0
+		}
+		switch g[0] {
+		case "**":
+			for i := 0; i <= len(p); i++ {
+				if ref(g[1:], p[i:]) {
+					return true
+				}
+			}
+			return false
+		case "*":
+			return len(p) > 0 && ref(g[1:], p[1:])
+		}
+		return len(p) > 0 && g[0] == p[0] && ref(g[1:], p[1:])
+	}
+	atoms := []string{"a", "b", "*", "**"}
+	var globs [][]string
+	var gen func(cur []string, n int)
+	gen = func(cur []string, n int) {
+		globs = append(globs, append([]string(nil), cur...))
+		if n == 0 {
+			return
+		}
+		for _, a := range atoms {
+			gen(append(cur, a), n-1)
+		}
+	}
+	gen(nil, 4)
+	var paths [][]string
+	var genp func(cur []string, n int)
+	genp = func(cur []string, n int) {
+		paths = append(paths, append([]string(nil), cur...))
+		if n == 0 {
+			return
+		}
+		for _, a := range []string{"a", "b"} {
+			genp(append(cur, a), n-1)
+		}
+	}
+	genp(nil, 5)
+	eq := func(a, b string) bool { return a == b }
+	for _, g := range globs {
+		for _, p := range paths {
+			if got, want := matchSegs(g, p, eq), ref(g, p); got != want {
+				t.Fatalf("%v against %v: %v, want %v", g, p, got, want)
+			}
+		}
+	}
+}
+
+// Break-proof (review 2, N5): a glob with many `**` against a long bot path
+// is decided at once (the recursive matcher took polynomial time in the
+// number of `**`).
+func TestGlobIsLinearOnAPathologicalPattern(t *testing.T) {
+	r, err := NewRoutes([]string{"/**/a/**/a/**/a/**/a/**/f"}, []string{"/**/a/**/a/**/a/**/z"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := strings.Repeat("/a", 400)
+	start := time.Now()
+	for i := 0; i < 10; i++ {
+		if render, excl := r.Decide(p); render || excl {
+			t.Fatal("matched")
+		}
+	}
+	if took := time.Since(start); took > 500*time.Millisecond {
+		t.Fatalf("10 decisions took %s", took)
+	}
+}
+
 func TestBots(t *testing.T) {
 	for ua, want := range map[string]Class{
 		googlebot:                               Crawler,
@@ -131,9 +207,68 @@ func TestCompose(t *testing.T) {
 	}
 }
 
+// The owner's runtime knobs: the environment wins over the baked config,
+// which wins over the defaults; a bad value refuses boot naming its
+// variable.
+func TestPoolShapeFromTheEnvironment(t *testing.T) {
+	baked := Config{Name: "web", Prefix: "APP_GATEWAY", Pool: PoolConfig{Min: 1, Max: 6, Processes: 3, Threads: 4, Idle: time.Minute}}
+	env := map[string]string{
+		"APP_GATEWAY_SSR_POOL_MIN": "2", "APP_GATEWAY_SSR_POOL_MAX": "8", "APP_GATEWAY_SSR_PROCESSES": "4",
+		"APP_GATEWAY_SSR_POOL_IDLE": "90s", "APP_GATEWAY_SSR_WORKER_THREADS": "3",
+	}
+	c := baked
+	if err := c.ApplyEnv(func(k string) string { return env[k] }); err != nil {
+		t.Fatal(err)
+	}
+	c = c.WithDefaults()
+	if c.Pool.Min != 2 || c.Pool.Max != 8 || c.Pool.Processes != 4 || c.Pool.Idle != 90*time.Second || c.Pool.Threads != 3 {
+		t.Fatalf("env over baked: %+v", c.Pool)
+	}
+	c = baked
+	if err := c.ApplyEnv(func(string) string { return "" }); err != nil {
+		t.Fatal(err)
+	}
+	if c = c.WithDefaults(); c.Pool.Min != 1 || c.Pool.Max != 6 || c.Pool.Processes != 3 || c.Pool.Threads != 4 || c.Pool.Idle != time.Minute {
+		t.Fatalf("baked without env: %+v", c.Pool)
+	}
+	c = Config{Name: "web", Prefix: "P"}
+	_ = c.ApplyEnv(func(string) string { return "" })
+	if c = c.WithDefaults(); c.Pool.Min != 0 || c.Pool.Max != 4 || c.Pool.Processes != 2 || c.Pool.Threads != 2 || c.Pool.Idle != 5*time.Minute {
+		t.Fatalf("defaults: %+v", c.Pool)
+	}
+	// pool.min back to 0 from the environment, over a baked 1.
+	c = baked
+	if err := c.ApplyEnv(func(k string) string { return map[string]string{"APP_GATEWAY_SSR_POOL_MIN": "0"}[k] }); err != nil || c.Pool.Min != 0 {
+		t.Fatalf("POOL_MIN=0: %v %d", err, c.Pool.Min)
+	}
+	// One process when pool.max is 1.
+	if c := (Config{Name: "web", Pool: PoolConfig{Max: 1}}).WithDefaults(); c.Pool.Processes != 1 || c.Validate() != nil {
+		t.Fatalf("pool.max 1: %+v", c.Pool)
+	}
+	for name, e := range map[string]map[string]string{
+		"_SSR_POOL_MIN":       {"_SSR_POOL_MIN": "-1"},
+		"_SSR_POOL_MAX":       {"_SSR_POOL_MAX": "0"},
+		"_SSR_PROCESSES":      {"_SSR_PROCESSES": "zero"},
+		"_SSR_WORKER_THREADS": {"_SSR_WORKER_THREADS": "1000"},
+		"_SSR_POOL_IDLE":      {"_SSR_POOL_IDLE": "-5m"},
+		"_SSR_POOL_IDLE=":     {"_SSR_POOL_IDLE": "5"},
+		"_SSR_POOL_MAX=":      {"_SSR_POOL_MAX": "100000"},
+		"_SSR_POOL_MIN=":      {"_SSR_POOL_MIN": "7"},  // over the baked max 6
+		"_SSR_PROCESSES=":     {"_SSR_PROCESSES": "7"}, // over the baked max 6
+		"_SSR_POOL_MAX==":     {"_SSR_POOL_MAX": "2"},  // under the baked processes 3
+	} {
+		c := baked
+		err := c.ApplyEnv(func(k string) string { return e[strings.TrimPrefix(k, "APP_GATEWAY")] })
+		want := "APP_GATEWAY" + strings.TrimRight(name, "=")
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%v: %v, want a refusal naming %s", e, err, want)
+		}
+	}
+}
+
 func TestConfigDefaultsAndValidation(t *testing.T) {
 	c := Config{Name: "web"}.WithDefaults()
-	if c.Timeout != 2*time.Second || c.Heap != 128<<20 || c.TTL != 24*time.Hour || c.Pool.Min != 1 || c.Pool.Max != 4 || c.Pool.Idle != 5*time.Minute || c.Pool.MaxRenders != 500 || len(c.Include) != 1 || c.Include[0] != "/**" || c.MissPerMinute != 30 || c.MissBurst != 10 {
+	if c.Timeout != 2*time.Second || c.Heap != 128<<20 || c.TTL != 24*time.Hour || c.Pool.Min != 0 || c.Pool.Max != 4 || c.Pool.Processes != 2 || c.Pool.Threads != 2 || c.Pool.Spawn != 5*time.Second || c.Pool.Idle != 5*time.Minute || c.Pool.MaxRenders != 500 || len(c.Include) != 1 || c.Include[0] != "/**" || c.MissPerMinute != 30 || c.MissBurst != 10 {
 		t.Fatalf("defaults: %+v", c)
 	}
 	if err := c.Validate(); err != nil {

@@ -331,11 +331,16 @@ jobs:
   # The render workers' confinement (go/lib/ssr/internal/sandbox, the
   # worker, the process engine) natively on amd64 and on arm64 — production
   # is arm64, and the seccomp filter is per architecture. CGO_ENABLED=0, as
-  # the gateway images are built: Landlock needs syscall.AllThreadsSyscall,
-  # which a cgo binary (the race detector's) has not, and a race build gets
-  # no address-space limit. W17_REQUIRE_SSR_ISOLATION=1 turns every
+  # the gateway images and the worker program are built: Landlock needs
+  # syscall.AllThreadsSyscall, which a cgo binary (the race detector's) has
+  # not, and a race build gets no address-space limit. The tests start the
+  # workers from a sealed memfd, as a gateway embedding the worker program
+  # does, and build lib/ssr/cmd/w17-ssr-worker for the runner's arch and run
+  # it embedded; the container runs as root, so the switch to uid 65534 and
+  # the thread bound are exercised. W17_REQUIRE_SSR_ISOLATION=1 turns every
   # confinement test that would skip (no Landlock here, a cgo binary, not
-  # Linux) into a failure, so this lane cannot go green by skipping.
+  # Linux, no go tool) into a failure, so this lane cannot go green by
+  # skipping.
   ssr-isolation:
     strategy:
       fail-fast: false
@@ -352,7 +357,7 @@ jobs:
             -e W17_REQUIRE_SSR_ISOLATION=1 -e W17_REQUIRE_SSR_BUNDLES=1 \
             -v "$PWD/go:/w" -w /w golang:1.27 sh -c '
               go version &&
-              go test -count=1 -v -run "Sandbox|Seccomp|Landlock|AddressSpace|Runtime|Numbers|Filter|Worker|Zombie|Broken|Unconfined" ./lib/ssr/internal/sandbox/ ./lib/ssr/procengine/ &&
+              go test -count=1 -v ./lib/ssr/internal/sandbox/ ./lib/ssr/internal/wire/ ./lib/ssr/procengine/ &&
               go test -count=1 ./lib/ssr/...'
 
   # The Python business SDK (py/): its committed descriptor sets, its unit

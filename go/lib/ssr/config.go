@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/wandering-compiler/sdk/go/lib/ssr/ssrcore"
 )
 
 // Previews says what a link-preview bot gets.
@@ -28,10 +30,21 @@ func (p Previews) String() string {
 
 // PoolConfig bounds the runtimes.
 type PoolConfig struct {
-	// Min runtimes are kept warm (default 1); Max render at once (default 4).
+	// Min runtimes are kept warm (default 0: with no bot traffic there is
+	// no runtime, and under lib/ssr/procengine no worker process; the first
+	// bot's request starts one). Max render at once (default 4).
 	Min, Max int
 	// Idle closes a runtime unused this long, down to Min (default 5m).
 	Idle time.Duration
+	// Processes is the most worker processes the runtimes are divided
+	// among (lib/ssr/procengine; default 2, at most Max), Threads each
+	// one's GOMAXPROCS (default 2).
+	Processes, Threads int
+	// Spawn bounds a cold start — a runtime started for a waiting render
+	// (with lib/ssr/procengine, a worker process too) — on its own, before
+	// the render's own render.timeout starts (default 5s). Past it the bot
+	// gets 503 with Retry-After and a ColdStartError is reported.
+	Spawn time.Duration
 	// MaxRenders recycles a runtime after this many renders (default 500), so
 	// whatever the app's module state accumulates is bounded.
 	MaxRenders int
@@ -85,9 +98,12 @@ type Config struct {
 // Defaults of [Config].
 const (
 	DefaultTimeout       = 2 * time.Second
-	DefaultHeap          = 128 << 20
+	DefaultHeap          = ssrcore.DefaultHeap
 	DefaultTTL           = 24 * time.Hour
-	DefaultPoolMin       = 1
+	DefaultPoolMin       = 0
+	DefaultPoolSpawn     = 5 * time.Second
+	DefaultProcesses     = 2
+	DefaultWorkerThreads = 2
 	DefaultPoolMax       = 4
 	DefaultPoolIdle      = 5 * time.Minute
 	DefaultMaxRenders    = 500
@@ -95,7 +111,7 @@ const (
 	DefaultMissBurst     = 10
 	// MinHeap is the smallest heap cap accepted: below it a bundle does not
 	// load.
-	MinHeap = 16 << 20
+	MinHeap = ssrcore.MinHeap
 )
 
 // WithDefaults fills every zero value.
@@ -115,8 +131,14 @@ func (c Config) WithDefaults() Config {
 	if c.Pool.Max == 0 {
 		c.Pool.Max = DefaultPoolMax
 	}
-	if c.Pool.Min == 0 && c.Pool.Max >= DefaultPoolMin {
-		c.Pool.Min = DefaultPoolMin
+	if c.Pool.Spawn == 0 {
+		c.Pool.Spawn = DefaultPoolSpawn
+	}
+	if c.Pool.Processes == 0 {
+		c.Pool.Processes = min(DefaultProcesses, c.Pool.Max)
+	}
+	if c.Pool.Threads == 0 {
+		c.Pool.Threads = DefaultWorkerThreads
 	}
 	if c.Pool.Idle == 0 {
 		c.Pool.Idle = DefaultPoolIdle
@@ -150,7 +172,13 @@ func (c Config) Validate() error {
 		return fmt.Errorf("ssr: frontend %s: pool.max %d: want at least 1", c.Name, c.Pool.Max)
 	case c.Pool.Min < 0 || c.Pool.Min > c.Pool.Max:
 		return fmt.Errorf("ssr: frontend %s: pool.min %d: want 0 to pool.max (%d)", c.Name, c.Pool.Min, c.Pool.Max)
-	case c.Pool.Idle < 0, c.Timeout < 0, c.TTL < 0:
+	case c.Pool.Processes < 1 || c.Pool.Processes > c.Pool.Max:
+		return fmt.Errorf("ssr: frontend %s: %d worker processes: want 1 to pool.max (%d)", c.Name, c.Pool.Processes, c.Pool.Max)
+	case c.Pool.Threads < 1 || c.Pool.Threads > maxThreads:
+		return fmt.Errorf("ssr: frontend %s: %d worker threads: want 1 to %d", c.Name, c.Pool.Threads, maxThreads)
+	case c.Pool.Max > maxPool:
+		return fmt.Errorf("ssr: frontend %s: pool.max %d: want at most %d", c.Name, c.Pool.Max, maxPool)
+	case c.Pool.Idle < 0, c.Pool.Spawn < 0, c.Timeout < 0, c.TTL < 0:
 		return fmt.Errorf("ssr: frontend %s: a negative duration", c.Name)
 	case c.Pool.MaxRenders < 1:
 		return fmt.Errorf("ssr: frontend %s: pool recycling after %d renders: want at least 1", c.Name, c.Pool.MaxRenders)
@@ -163,6 +191,8 @@ func (c Config) Validate() error {
 }
 
 // The variables [Config.ApplyEnv] reads, after the gateway's env prefix.
+// They win over the baked config (infra.yaml through codegen), which wins
+// over the defaults.
 const (
 	// EnvSwitch, `off`, turns SSR off for this process (the kill switch);
 	// `on` or unset leaves it as built.
@@ -170,11 +200,30 @@ const (
 	// EnvMissPerMinute and EnvMissBurst override the miss limit.
 	EnvMissPerMinute = "_SSR_MISS_PER_MINUTE"
 	EnvMissBurst     = "_SSR_MISS_BURST"
+	// EnvPoolMin is the warm runtimes (pool.min, default 0), EnvPoolMax the
+	// renders at once, which is the runtimes in all (pool.max, default 4).
+	EnvPoolMin = "_SSR_POOL_MIN"
+	EnvPoolMax = "_SSR_POOL_MAX"
+	// EnvProcesses is the most worker processes (default 2, 1 to pool.max).
+	EnvProcesses = "_SSR_PROCESSES"
+	// EnvPoolIdle is how long an unused runtime lives (a Go duration,
+	// default 5m); a worker process ends with its last runtime.
+	EnvPoolIdle = "_SSR_POOL_IDLE"
+	// EnvWorkerThreads is a worker process's GOMAXPROCS (default 2).
+	EnvWorkerThreads = "_SSR_WORKER_THREADS"
 )
 
-// ApplyEnv reads the kill switch and the miss limit from the environment
-// (getenv nil = os.Getenv). A value it cannot read is refused, naming the
-// variable.
+// Upper bounds of what the environment (and the config) may set.
+const (
+	maxPool    = 256
+	maxThreads = 256
+	maxIdle    = 7 * 24 * time.Hour
+)
+
+// ApplyEnv reads the kill switch, the miss limit and the pool's shape from
+// the environment (getenv nil = os.Getenv). A value it cannot read, or one
+// out of bounds (pool.min over pool.max, more processes than pool.max), is
+// refused, naming the variable.
 func (c *Config) ApplyEnv(getenv func(string) string) error {
 	if getenv == nil {
 		getenv = os.Getenv
@@ -202,6 +251,43 @@ func (c *Config) ApplyEnv(getenv func(string) string) error {
 			return fmt.Errorf("ssr: %s%s=%q: want a positive integer", c.Prefix, EnvMissBurst, v)
 		}
 		c.MissBurst = n
+	}
+	set := map[string]bool{}
+	for _, iv := range []struct {
+		env    string
+		dst    *int
+		lo, hi int
+		want   string
+	}{
+		{EnvPoolMax, &c.Pool.Max, 1, maxPool, "renders at once"},
+		{EnvPoolMin, &c.Pool.Min, 0, maxPool, "warm runtimes"},
+		{EnvProcesses, &c.Pool.Processes, 1, maxPool, "worker processes"},
+		{EnvWorkerThreads, &c.Pool.Threads, 1, maxThreads, "threads of a worker process"},
+	} {
+		v := strings.TrimSpace(getenv(c.Prefix + iv.env))
+		if v == "" {
+			continue
+		}
+		n, err := strconv.Atoi(v)
+		if err != nil || n < iv.lo || n > iv.hi {
+			return fmt.Errorf("ssr: %s%s=%q: want %d to %d %s", c.Prefix, iv.env, v, iv.lo, iv.hi, iv.want)
+		}
+		*iv.dst = n
+		set[iv.env] = true
+	}
+	if v := strings.TrimSpace(getenv(c.Prefix + EnvPoolIdle)); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil || d <= 0 || d > maxIdle {
+			return fmt.Errorf("ssr: %s%s=%q: want a positive Go duration up to %s (5m, 30s)", c.Prefix, EnvPoolIdle, v, maxIdle)
+		}
+		c.Pool.Idle = d
+	}
+	eff := c.WithDefaults()
+	if (set[EnvPoolMin] || set[EnvPoolMax]) && eff.Pool.Min > eff.Pool.Max {
+		return fmt.Errorf("ssr: %s%s=%d is over %s%s=%d: the warm runtimes are at most the runtimes in all", c.Prefix, EnvPoolMin, eff.Pool.Min, c.Prefix, EnvPoolMax, eff.Pool.Max)
+	}
+	if (set[EnvProcesses] || set[EnvPoolMax]) && eff.Pool.Processes > eff.Pool.Max {
+		return fmt.Errorf("ssr: %s%s=%d is over %s%s=%d: a worker process holds at least one runtime", c.Prefix, EnvProcesses, eff.Pool.Processes, c.Prefix, EnvPoolMax, eff.Pool.Max)
 	}
 	return nil
 }

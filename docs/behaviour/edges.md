@@ -104,7 +104,7 @@ tier → storage or other domains; adds the principal relay interceptors).
 | E45 | Security response headers | `go/lib/secheaders` — `Middleware`, `Defaults` |
 | E46 | Static frontend serving | `go/lib/frontendserve` — `New`, `FromEnv`, `Config`, `HostOnlyHSTS` |
 | E47 | Environment basic auth | `go/lib/envgate` — `Middleware`, `FromEnv`, `Config` |
-| E48 | Server-side rendering for bots | `go/lib/ssr` — `New`, `Handler`, `Bridge`, `PageCache`, `Stamps`, `OpenStore`; `go/lib/ssr/moejs` — `New`; `ts/ssr`, `ts/ssr-react`, `ts/ssr-vue` |
+| E48 | Server-side rendering for bots | `go/lib/ssr` — `New`, `Handler`, `Bridge`, `PageCache`, `Stamps`, `OpenStore`; `go/lib/ssr/procengine` — `New`; `go/lib/ssr/cmd/w17-ssr-worker`; `go/lib/ssr/moejs` — `New`; `ts/ssr`, `ts/ssr-react`, `ts/ssr-vue` |
 
 ---
 
@@ -2056,11 +2056,14 @@ environment's static sites and node frontends with the same credentials.
 
 **Code.** `go/lib/ssr` — `New`, `Handler.ServePage`, `Config`, `Deps`, `Bridge`, `PageCache`,
 `Stamps`, `OpenStore`, `Canonical`, `Routes`, `Bots`, `Compose`, `EntitiesOf`,
-`UnaryClientInterceptor`; `go/lib/ssr/procengine` — `New`, `Options`, `WorkerArg`, `PID`,
-`ProtocolError`, `ExitError`, `StartError` (the gateway's engine: confined worker processes);
-`go/lib/ssr/worker` — `Main`, `Arg`, `Run` (the worker); `go/lib/ssr/internal/sandbox` (the
-confinement), `go/lib/ssr/internal/wire` (the protocol); `go/lib/ssr/moejs` — `New`, `Options`
-(the engine the worker runs, the only importer of `github.com/MoeForge/moejs`); `go/lib/frontendserve` — `Options.Pages`, `Options.Hidden`,
+`UnaryClientInterceptor`, `Config.ApplyEnv`, `ColdStartError`, `IsolationError`;
+`go/lib/ssr/ssrcore` (the engine contract, a leaf package lib/ssr re-exports);
+`go/lib/ssr/procengine` — `New`, `Options`, `SizePool`, `EnvWorker`, `PID`, `ProtocolError`,
+`ExitError`, `StartError`, `WeakIsolationError` (the gateway's engine: confined worker processes);
+`go/lib/ssr/cmd/w17-ssr-worker` (the worker program a gateway embeds) and `go/lib/ssr/worker` —
+`Main`, `Arg`, `Run`; `go/lib/ssr/internal/sandbox` (the confinement), `go/lib/ssr/internal/wire`
+(the protocol); `go/lib/ssr/moejs` — `New`, `Options` (the engine the worker runs, the only
+importer of `github.com/MoeForge/moejs`); `go/lib/frontendserve` — `Options.Pages`, `Options.Hidden`,
 `WriteCompressed`; `ts/ssr` (`@w17/ssr`: polyfills, `hostFetch`, the render contract, the
 `w17Ssr()` Vite plugin), `ts/ssr-react` (`@w17/ssr-react`) and `ts/ssr-vue` (`@w17/ssr-vue`);
 `ts/ssr-fixtures` (the fixture apps the engine's tests and benchmark render).
@@ -2068,8 +2071,8 @@ confinement), `go/lib/ssr/internal/wire` (the protocol); `go/lib/ssr/moejs` — 
 **Purpose.** A static single-page app serves an empty `index.html`, so crawlers that run no
 JavaScript and every link-preview bot see no content and no `og:` tags. The gateway that serves the
 frontend (E46) renders a page for those bots itself, with a JavaScript engine written in Go (no cgo)
-that runs in confined worker processes of the gateway's own binary: no Node at run time, no proxy,
-no network hop. The app's server bundle exports
+that runs in a few confined worker processes of a small program the gateway carries embedded: no
+Node at run time, no proxy, no network hop. The app's server bundle exports
 `render(url) → {html, head, status, location}`; people keep getting the SPA.
 
 **Pipeline.** `frontendserve` offers a page request (GET or HEAD of `/`, `index.html`, or a path
@@ -2087,7 +2090,9 @@ the SPA fallback answers) to `Handler.ServePage` with the shell:
 4. The page cache: a fresh entry is served.
 5. A miss: one render per canonical URL in flight (the others join it); the request that starts a
    render is charged to the per-address miss limit (`503` when over it); a runtime from the pool,
-   waiting until `render.timeout` (`503`, `PoolBusyError` reported); the render within
+   waiting until `render.timeout` (`503`, `PoolBusyError` reported), or, when none is idle, a cold
+   start within `pool.spawn` (5 s, on its own: `render.timeout` starts after it; past it `503`,
+   `ColdStartError` reported); the render within
    `render.timeout` (`503`, `RenderTimeoutError` reported). An API answer of 401 or 403 → the shell
    with noindex, not cached; 429 or 5xx, a JavaScript error, the heap cap, or a call the bridge
    refuses, or a panic in the render → `503`, `RenderFailedError` reported, not cached, the runtime
@@ -2147,13 +2152,26 @@ environment can change only these:
 | `<PREFIX>_SSR` | on | `off` turns rendering off for this process (the kill switch): bots get the shell, `Vary: User-Agent` stays; anything but `on`, `off`, `1`, `0`, `true`, `false` is refused at boot |
 | `<PREFIX>_SSR_MISS_PER_MINUTE` | `30` | the renders one client address may start a minute; `0` is no limit; behind proxies, `<PREFIX>_RATELIMIT_TRUSTED_PROXIES` (E26) decides the address |
 | `<PREFIX>_SSR_MISS_BURST` | `10` | the burst of that limit |
+| `<PREFIX>_SSR_POOL_MIN` | `0` | runtimes kept warm (0 to `pool.max`); 0: no worker process while no bot asks |
+| `<PREFIX>_SSR_POOL_MAX` | `4` | renders at once, which is the runtimes in all (1 to 256) |
+| `<PREFIX>_SSR_PROCESSES` | `2` | the most worker processes the runtimes are divided among (1 to `pool.max`) |
+| `<PREFIX>_SSR_POOL_IDLE` | `5m` | how long an unused runtime lives (a Go duration, positive, at most 168h); a worker process ends with its last runtime |
+| `<PREFIX>_SSR_WORKER_THREADS` | `2` | a worker process's `GOMAXPROCS` (1 to 256) |
 | the `SSR_PAGE_CACHE` alias's store | none | without one (or with its store left unset under `W17_ENV=dev`) pages go to a new `<tmp>/w17-ssr-<prefix>-<random>` (`os.MkdirTemp`, mode 0700), with a warning at boot: one replica's, a new empty one on each start, nothing evicted (a stale page is skipped on read) |
 
-`Config` defaults: routes `/**`, the maintained bot list, `previews: head`, pool 1..4 runtimes
-(idle 5m, recycled after 500 renders), `render.timeout` 2s, `render.heap` 128Mi (at least 16Mi),
-`cache.ttl` 24h. `New` hands `render.heap` and the default locale to an engine that takes them
-(`EngineConfigurer`; `lib/ssr/moejs` does), so they win over the engine's own options. `Validate` refuses a bad glob, `pool.min` over `pool.max`, `pool.max` under 1, a
-heap under 16Mi, a negative duration, a frontend name that is not one path segment.
+The environment wins over the baked config, which wins over the defaults; a value out of its
+bounds (`pool.min` over `pool.max`, more processes than `pool.max`, an unreadable duration) refuses
+the boot, naming the variable. `New` logs the effective pool once (`ssr: frontend <name>: pool …`).
+
+`Config` defaults: routes `/**`, the maintained bot list, `previews: head`, pool 0..4 runtimes
+(idle 5m, recycled after 500 renders, a cold start within 5s) in at most 2 worker processes of 2
+threads each, `render.timeout` 2s, `render.heap` 128Mi (at least 16Mi), `cache.ttl` 24h. `New` hands `render.heap` and the default locale to an engine that takes them
+(`EngineConfigurer`; `lib/ssr/moejs` and `lib/ssr/procengine` do), and the pool's shape to one
+that is a `PoolSizer` (`lib/ssr/procengine`), so they win over the engine's own options. With
+`pool.min` 0 the boot runs the bundle's top level once in a runtime it then closes, so a bundle
+that does not start is known at boot. `Validate` refuses a bad glob, `pool.min` over `pool.max`,
+`pool.max` under 1 or over 256, a process count outside 1..`pool.max`, a heap under 16Mi, a
+negative duration, a frontend name that is not one path segment.
 
 **The engine** (`lib/ssr/moejs`, in a worker): the bundle is compiled once per worker, a runtime runs its top
 level (bounded by `SpawnTimeout`, 10s) and is reused between renders. A runtime has no network,
@@ -2170,60 +2188,97 @@ mutable builtins. Date's zone is UTC.
 in moejs or in its dependency moego (which carries amd64 and arm64 assembly, and both use `unsafe`)
 must not become a hole in the gateway, which holds the environment's secrets, TLS keys, the session
 sealing key and its backend credentials. The engine therefore never runs in the gateway's process.
-`lib/ssr/procengine` (what a gateway passes as `Deps.Engine`; it imports no engine) makes every
-runtime of the pool a worker process: the gateway's own binary started again with the hidden first
-argument `__w17-ssr-worker` (`WorkerArg`), on which the program's `main` calls `worker.Main()`
-before anything else — codegen emits that as the first statement of every generated gateway main
-that renders pages. One worker is one pool slot; it is recycled after `MaxRenders` (500) renders and
-discarded (its process group killed, the process reaped, its directory removed) after any failure.
 
-A worker starts with an empty environment (only `GOMAXPROCS=2` and `W17_SSR_WORKER_HEAP`), a new
-empty temporary directory as its working directory, stdin, stdout and stderr only (it closes any
-other descriptor it inherited, and moves the protocol off fd 1), in a process group of its own, and
-with SIGKILL as its parent-death signal (sent from a thread that never exits, since Linux sends it
-when the forking thread ends). Before it reads the bundle or a request it confines itself:
+*The worker program.* `lib/ssr/cmd/w17-ssr-worker` is a program of its own — `worker.Main`, the
+engine, the sandbox and the protocol; the engine contract is in the leaf package `lib/ssr/ssrcore`,
+so it links nothing of `lib/ssr` and no storage client (S3, Azure, Redis, NATS, gRPC) and runs no
+application code or `init` (~14 MiB stripped). The gateway carries it embedded
+(`procengine.Options.Worker`, built by codegen for the image's OS and architecture, pure Go) and
+starts it from memory: on Linux it is copied once into a sealed memfd (`MFD_CLOEXEC`, then
+`F_SEAL_SEAL|SHRINK|GROW|WRITE`) and executed through `/proc/self/fd/N`, so no file is written and
+no other child inherits it; where memfd or `/proc` is missing, and outside Linux, it is written once
+to a private `0700` temporary directory. `Options.WorkerPath` or `W17_SSR_WORKER` names a program on
+disk instead (development). An embedded program for another architecture is refused before it runs.
+The gateway's own binary is never started as a worker.
+
+*Processes and runtimes.* `lib/ssr/procengine` (what a gateway passes as `Deps.Engine`; it imports
+no engine) divides the pool's runtimes (`pool.max`) among at most `<PREFIX>_SSR_PROCESSES` worker
+processes (default 2): each holds up to ⌈`pool.max` / processes⌉ runtimes, a new runtime goes to the
+started process with room that holds the fewest, and a process starts only when none has room. With
+`pool.min` 0 (the default) nothing runs while no bot asks: the first render's cold start launches a
+process (confinement, the bundle's compile) and a runtime in it (the bundle's top level), and a
+process whose last runtime the pool closes — idle past `pool.idle` — is stopped. A process is
+recycled (it takes no new runtime; its runtimes are closed as they come back, `ssr.Retirer`) after
+2000 renders and after any failed render in it. A process that crashes, breaks the protocol or
+misses a deadline by `Options.Grace` (1 s) is killed: every render in progress in it fails (`503`),
+the other process's renders go on, and the next cold start starts a new one.
+
+A worker process starts with an empty environment (only `GOMAXPROCS` and `W17_SSR_WORKER_*`: its
+heap, its runtimes, its user), a new empty temporary directory as its working directory, stdin,
+stdout and stderr only (it closes every other descriptor it inherited — every one without
+close-on-exec, whatever it is — and moves the protocol off fd 1), in a process group of its own,
+and with SIGKILL as its parent-death signal (sent from a thread that never exits, since Linux sends
+it when the forking thread ends; armed again after a change of user). Before it reads the bundle or
+a request it confines itself:
 
 | Layer | Linux amd64 and arm64 | Elsewhere |
 |---|---|---|
-| `RLIMIT_AS` | the address space it holds then + 3 × `render.heap` + 256 MiB: the heap cap becomes a wall the kernel holds (not in a race-detector build) | — |
+| `RLIMIT_AS` | the address space it holds then + 3 × `render.heap` × its runtimes + 256 MiB: the heap cap becomes a wall the kernel holds (not in a race-detector build) | — |
 | `RLIMIT_NOFILE` 16, `RLIMIT_CORE` 0, `RLIMIT_FSIZE` 0 | yes | — |
+| user and capabilities | started as root: groups dropped, gid and uid 65534, the bounding set dropped, `SECBIT_NOROOT` and `SECBIT_NO_SETUID_FIXUP` locked (best effort: without `CAP_SETUID` it stays root, and that is reported); every capability set emptied on every thread | — |
+| threads | `RLIMIT_NPROC` = the tasks its user runs when it confines itself (measured with probe forks, so tasks outside its PID namespace count) + 64 + 8 per runtime, and the Go runtime's thread cap the same: a thread bomb kills the worker, never starves the gateway; a worker still root has no such bound (reported) | — |
 | `PR_SET_NO_NEW_PRIVS` | every thread | — |
-| Landlock | where the kernel has it (5.13+, an enabled LSM, not refused by a container's seccomp profile) and the binary has no cgo: every file-system right handled and none allowed, TCP bind/connect from ABI 4, signals and abstract sockets from ABI 6; best effort, the isolation report says when it is missing | — |
-| seccomp-bpf | an allow-list on every thread (`TSYNC`): `read write readv writev close fstat lseek fcntl`, the poller (`epoll_* eventfd2 pipe2`), memory (`mmap munmap mremap madvise mprotect mincore brk`), scheduling and clocks (`futex sched_yield nanosleep clock_* gettimeofday time sched_getaffinity`), signals (`rt_sig* sigaltstack`), the runtime's timers (`setitimer timer_*`), `getpid getppid gettid uname getrlimit getrandom restart_syscall exit exit_group arch_prctl` (amd64), `set_robust_list rseq` (glibc's threads, cgo builds); `clone` only with `CLONE_THREAD`; `kill` and `tgkill` only of itself. Everything else — `open`, `openat`, `socket`, `connect`, `bind`, `execve`, `ptrace`, `process_vm_*`, `prlimit64`, `tkill`, `pidfd_*`, `io_uring_*`, … — is `EPERM`, `clone3` `ENOSYS`; a call of another architecture or of x32 kills the process | — |
-| outcome of a failure | a mandatory layer (all but Landlock) that fails: the worker refuses to run, the bundle does not load (bots get the shell, reported at boot and every `BrokenReportEvery`) | a plain subprocess with an empty environment, said once in the boot log |
+| Landlock | where the kernel has it (5.13+, an enabled LSM, not refused by a container's seccomp profile): every file-system right handled and none allowed, TCP bind/connect from ABI 4, signals and abstract sockets from ABI 6; best effort where the kernel has none (reported); a cgo worker program on a kernel that has it refuses to run | — |
+| seccomp-bpf | an allow-list on every thread (`TSYNC`): `read write readv writev close fstat lseek`, the poller (`epoll_* eventfd2 pipe2`), memory (`mmap munmap mremap madvise mprotect mincore brk`), scheduling and clocks (`futex sched_yield nanosleep clock_* gettimeofday time sched_getaffinity`), signals (`rt_sig* sigaltstack`), the runtime's timers (`setitimer timer_*`), `getpid getppid gettid uname getrlimit getrandom restart_syscall exit exit_group arch_prctl` (amd64), `set_robust_list rseq` (glibc's threads, cgo builds); `clone` only with exactly a thread's flags (the Go runtime's, with `CLONE_SETTLS` on amd64, or glibc's); `kill` and `tgkill` only of itself; `fcntl` only `F_GETFD`, `F_SETFD`, `F_GETFL`, `F_DUPFD_CLOEXEC` and `F_SETFL` without `O_ASYNC` (never `F_SETOWN`, `F_SETOWN_EX`, `F_SETSIG`: the kernel would signal the gateway when it writes to the worker). Everything else — `open`, `openat`, `socket`, `connect`, `bind`, `execve`, `ptrace`, `process_vm_*`, `prlimit64`, `tkill`, `pidfd_*`, `io_uring_*`, `setuid`, `capset`, `prctl`, … — is `EPERM`, `clone3` `ENOSYS`; a call of another architecture or of x32 kills the process | — |
+| outcome of a failure | a mandatory layer that fails: the worker refuses to run, the bundle does not load (bots get the shell; `IsolationError` reported at boot and every `BrokenReportEvery`); a best-effort layer missing: one `WeakIsolationError` through `Options.Report`, and the boot log | a plain subprocess with an empty environment, said once in the boot log |
 
-`RLIMIT_NPROC` is not set: it counts every process and thread of the user, the gateway's included,
-and the Go runtime must start threads; the filter refuses a new process instead. The gateway logs
-the first worker's isolation report (`ssr: render workers are separate processes …`).
+The gateway logs the first worker's isolation report (`ssr: render workers are separate processes
+…`). CI runs the confinement natively on amd64 and arm64 (GitHub's ubuntu-24.04 runners: kernel 6.8,
+Landlock ABI 4, as root, so the switch to uid 65534 is exercised); the Landlock rights and scopes of
+ABI 5 and 6 and the ruleset's size are pinned to `golang.org/x/sys/unix` by a unit test.
 
-The bundle goes to the worker over its stdin and is compiled once per worker (`Compile` starts the
-first worker, so a bundle that does not compile is known at once). A render is a conversation of
-framed JSON messages (4-byte length): the gateway sends the URL and the time left; the worker
-renders with that deadline (the soft deadline and the interrupt work as in process) and answers the
-page or an error; a render cancelled otherwise is told so; a worker that has not answered 1 s
-(`Options.Grace`) after the deadline is killed and the render is a timeout. `__w17_host.fetch` is a
-message: the gateway runs the call through the render's `Bridge` (anonymous, `/api` only, its caps)
-on a goroutine, at most 8 at once, and sends the answer back. Everything the worker sends is
-untrusted: a frame over 24 MiB, a message that is not one, out of sequence or of a type it may not
-send, a page over 8 MiB or a head over 1 MiB, a status outside 200–599, a `Location` over 2 KiB, a
-fetch outside the caps (header, body, more than 8 at once, more than 256 a render) is a
-`ProtocolError`; a worker that exits during a render (a panic, the address-space limit) is an
-`ExitError` (matching `ErrOutOfMemory` when the Go runtime ran out of memory). Either way the worker
-is killed and the bot gets `503` as for a failed render.
+The bundle goes to each process over its stdin and is compiled once per process; a runtime runs its
+top level (`SpawnTimeout`, 10s). A render is a conversation of framed JSON messages (4-byte length,
+the type first) carrying the request's sequence number: the gateway sends the URL and the time left;
+the worker renders with that deadline (the soft deadline and the interrupt work as in process) and
+answers the page or an error; a render cancelled otherwise is told so; a process that has not
+answered 1 s after a render's deadline is killed and the render is a timeout. Every write to a worker
+is bounded by the render's deadline plus that second. `__w17_host.fetch` is a message: the gateway
+runs the call through the render's `Bridge` (anonymous, `/api` only, its caps) on a goroutine, at
+most 8 at once, and sends the answer back. The bundle's console output — its top level's too — is
+logged, at most 100 lines a request. Everything the worker sends is untrusted: its type is read
+first and capped (a page's frame 24 MiB, a fetch's 11 MiB, any other 64 KiB), the frame's buffer
+grows only as its bytes arrive, a fetch's header is counted (32 names, 8 KiB) while it is decoded,
+before any map is built; a frame over its cap, a message that is not one, for no request in progress
+or of a type it may not send, a page over 8 MiB or a head over 1 MiB, a status outside 200–599, a
+`Location` over 2 KiB, a fetch outside the caps (body, more than 8 at once, more than 256 a render),
+more than 100 log lines of one request, is a `ProtocolError`; a process that exits with renders in
+progress is an `ExitError` (matching `ErrOutOfMemory` when the Go runtime ran out of memory). Either
+way the process is killed and the bots get `503` as for a failed render.
 
 What a compromised worker can do is what its messages can: anonymous reads of the public API within
 the bridge's caps, and a wrong page for bots until its TTL or an invalidation. It has no secret, no
-file, no network and no process to signal.
+file, no network, no capability, and no process to signal — neither directly nor through the owner
+of its pipes' I/O. **Renders in one worker process can affect each other**: a hole reached through
+one render can read or change another render of the same process. Renders are anonymous and their
+pages public (the bridge carries no credential), so that is a wrong page for bots, never someone's
+data; more processes (`<PREFIX>_SSR_PROCESSES`) narrow it.
 
-| Cost (AMD EPYC-Rome, 16 vCPU, fixture bundles, `go test -bench . ./lib/ssr/procengine/`) | in process | worker |
+| Cost (AMD EPYC-Rome, 16 vCPU, fixture bundles, `go test -bench . ./lib/ssr/procengine/`) | in process | worker processes |
 |---|---|---|
-| React render p50 / p95 | 2.36 / 3.95 ms | 3.04 / 5.82 ms |
-| Vue render p50 / p95 | 6.65 / 10.38 ms | 7.43 / 10.94 ms |
-| React renders/s at 4 / 8 | 1094 / 1646 | 1366 / 1456 |
-| Vue renders/s at 4 / 8 | 451 / 645 | 503 / 790 |
-| one API call's round trip | 7 µs | 141 µs |
-| a runtime's start (React / Vue) | 0.51 / 0.37 ms | 62 / 39 ms (process, confinement, compile, top level) |
-| memory | ~0.5 MiB heap a runtime | ~37 MiB resident a worker |
+| React render p50 / p95 | 2.26 / 3.89 ms | 3.03 / 5.26 ms |
+| Vue render p50 / p95 | 6.21 / 9.83 ms | 7.64 / 12.15 ms |
+| React renders/s at pool 4 / 8 (2 processes of 2 threads; of 4 threads) | 1075 / 1868 | 950 / 954; 1157 / 1405 |
+| Vue renders/s at pool 4 / 8 (2 processes of 2 threads; of 4 threads) | 529 / 1074 | 322 / 332; 456 / 721 |
+| workers' total PSS at pool 4 / 8, React (Vue) | — | 61.5 / 65.8 MiB (60.9 / 61.6) |
+| one API call's round trip | 7 µs | 163 µs |
+| a runtime's start in a running process (React / Vue) | 0.49 / 0.38 ms | 0.77 / 0.64 ms |
+| a cold start: process, confinement, compile, runtime (React / Vue) | — | 67 / 44 ms (p95 81 / 58) |
+
+On a large app's heaviest crawlable screen (a 599 KiB bundle, a 63 KB page) the same layout measured
+71 MiB total PSS at pool 4 and 97 MiB at pool 8 in one process (one worker process per runtime of
+the gateway's own binary: 239 / 445 MiB), renders of 32 / 42 ms p50 / p95, and a cold start of
+~190 ms. Idle, with `pool.min` 0, a gateway holds no worker: 0 MiB.
 
 **Shares.** Mounted through `frontendserve` (E46) as its `Pages`; the miss limiter is a
 `ratelimit.Limiter` (E26) of its own; the bridge enters the gateway's router (E1–E19) as a
@@ -2260,23 +2315,38 @@ the page cache is a system alias (D19); `Stamps.Subscribe` uses the gateway's su
 | E48.23 | When a render returns its timers MUST be dropped and its host calls still running cancelled and waited for | `TestNothingLeftAfterRender` |
 | E48.24 | A runtime MUST have no `fetch`, timers (before the polyfills), `require`, `process`, `XMLHttpRequest` or `WebSocket`, and `import()` MUST reject | `TestSandboxHasNoWayOut` |
 | E48.25 | Host calls MUST run in parallel, at most `MaxInFlight` at once; the render's `AbortSignal` MUST be aborted at the soft deadline, also when the render only advances timers; `render.heap` MUST reach the runtimes | `TestHostCallsRunInParallelUpToTheCap`, `TestSoftDeadlineAbortsTheRenderSignal`, `TestSoftDeadlineReachesARenderOnTimers`, `TestConfigureSetsTheHeap`, `TestHeapAndLocaleReachTheEngine` |
-| E48.26 | The pool MUST keep `pool.min` warm, recycle a runtime after `MaxRenders`, discard one whose render failed, close one idle past `pool.idle` down to `pool.min`, and make a waiter give up at its deadline | `TestPoolRecyclesReapsAndWarms` |
+| E48.26 | The pool MUST keep `pool.min` warm (none by default), recycle a runtime after `MaxRenders`, discard one whose render failed, close one that says it is retired instead of reusing it, close one idle past `pool.idle` down to `pool.min`, and make a waiter give up at its deadline | `TestPoolRecyclesReapsAndWarms`, `TestRetiredRuntimesAreNotReused` |
 | E48.27 | A program that imports `lib/frontendserve` or `lib/ssr` and not `lib/ssr/moejs` MUST NOT link a JavaScript engine | `TestNoJavaScriptEngineLinked` |
 | E48.28 | The adapters MUST render with the data the app's queries fetched (dependent queries included), give every render a fresh context, pass a 404 and a redirect through, stop at the engine's signal and at `maxPasses`, and reject when the app throws | `render.test.tsx › createRender (React)`, `render.test.ts › createRender (Vue)` |
 | E48.29 | The polyfills MUST install only what the engine lacks, run timers on a virtual clock in due order without sleeping, deliver a `MessageChannel` message as a timer task, and drop every timer on `__ssr_clearTimers` | `polyfills.test.ts` |
 | E48.30 | `w17Ssr()` MUST build one classic IIFE script assigning `__ssr`, every dependency inlined and resolved as a worker, the polyfills evaluated before the app, the mutable-intrinsics banner first when asked | `vite.test.ts` |
 | E48.31 | The gateway's engine (`lib/ssr/procengine`) MUST NOT link a JavaScript engine; the JavaScript runs only in worker processes | `TestGatewaySideLinksNoEngine` |
-| E48.32 | A worker MUST start with no variable of the gateway's environment (only `GOMAXPROCS` and its heap) and run with none | `TestWorkerCannotEscape` |
-| E48.33 | Code running in a worker (a compromised engine) MUST NOT open or create a file, read another process's environment, make a socket, connect, exec, or signal, trace or re-limit another process | `TestWorkerCannotEscape`, `TestSeccompRefusesEscapes` |
-| E48.34 | A worker on Linux MUST run under seccomp (`Seccomp: 2`) with `NoNewPrivs: 1`, in a process group of its own, in an empty temporary directory, with `RLIMIT_NOFILE` 16, `RLIMIT_CORE` 0, `RLIMIT_FSIZE` 0 and an address-space limit, holding only its pipes and the Go runtime's poller — no descriptor the gateway left open; the Go runtime MUST run under every layer | `TestWorkerIsConfined`, `TestRuntimeRunsConfined` |
+| E48.32 | A worker MUST start with no variable of the gateway's environment (only `GOMAXPROCS` and `W17_SSR_WORKER_*`) and run with none | `TestWorkerCannotEscape` |
+| E48.33 | Code running in a worker (a compromised engine) MUST NOT open or create a file, read another process's environment, make a socket, connect, exec, or signal, trace or re-limit another process — nor have the kernel signal one on I/O of its pipes | `TestWorkerCannotEscape`, `TestSeccompRefusesEscapes`, `TestWorkerCannotSignalTheGatewayThroughIO` |
+| E48.34 | A worker on Linux MUST run under seccomp (`Seccomp: 2`) with `NoNewPrivs: 1`, in a process group of its own, in an empty temporary directory, with `RLIMIT_NOFILE` 16, `RLIMIT_CORE` 0, `RLIMIT_FSIZE` 0 and an address-space limit, holding no descriptor past stderr without close-on-exec — none the gateway left open, of any kind; the Go runtime MUST run under every layer | `TestWorkerIsConfined`, `TestRuntimeRunsConfined` |
 | E48.35 | Landlock, where the kernel has it, MUST refuse every file on its own; CI MUST fail where it is missing | `TestLandlockRefusesFiles`, `TestRuntimeRunsConfined` (`W17_REQUIRE_SSR_ISOLATION=1`) |
-| E48.36 | The seccomp filter of amd64 and of arm64 MUST let its allow-list through and nothing else (`EPERM`), a clone only of a thread, `clone3` `ENOSYS`, a signal only to itself, and MUST kill on a call of another architecture or of x32; its numbers MUST be the kernel's | `TestFilterDecisions`, `TestNumbersMatchTheKernel` (run natively on both) |
-| E48.37 | An allocation past the address-space limit MUST end that worker alone, as an out-of-memory render, while another keeps rendering | `TestAddressSpaceLimit`, `TestAddressSpaceLimitKillsOnlyThatWorker` |
-| E48.38 | A worker that panics, exits, writes garbage or an oversized frame, loops past its deadline, or sends a page, head, status or fetch outside the caps MUST be killed and discarded alone: the bot gets `503` with `Retry-After: 30` and it is reported (a timeout for the loop, a `ProtocolError` for the protocol); the next render works | `TestBrokenWorkerIsDiscardedAlone`, `TestReaderRefuses` |
+| E48.36 | The seccomp filter of amd64 and of arm64 MUST let its allow-list through and nothing else (`EPERM`), a clone only with exactly a thread's flags, `clone3` `ENOSYS`, a signal only to itself, `fcntl` only the runtime's commands and no `O_ASYNC`, and MUST kill on a call of another architecture or of x32; its numbers MUST be the kernel's | `TestFilterDecisions`, `TestNumbersMatchTheKernel` (run natively on both) |
+| E48.37 | An allocation past the address-space limit MUST end that worker process alone, as an out-of-memory render, while another process keeps rendering | `TestAddressSpaceLimit`, `TestAddressSpaceLimitKillsOnlyThatWorker` |
+| E48.38 | A worker that panics, exits, writes garbage or an oversized frame, loops past its deadline, or sends a page, head, status or fetch outside the caps MUST be killed and its process discarded: the bot gets `503` with `Retry-After: 30` and it is reported (a timeout for the loop, a `ProtocolError` for the protocol); the other process keeps its runtime, and the next render works | `TestBrokenWorkerIsDiscardedAlone`, `TestReaderRefuses` |
 | E48.39 | A worker MUST die with its gateway, even one that never reads its stdin again | `TestWorkerDiesWithTheGateway` |
-| E48.40 | A recycled or discarded worker MUST be reaped: no zombie | `TestNoZombiesAfterRecycle` |
-| E48.41 | A worker that cannot confine itself on Linux MUST refuse to run; the bundle then does not load | `TestUnconfinedWorkerRefusalIsReported` |
+| E48.40 | A recycled, idle or discarded worker process MUST be reaped: no zombie | `TestNoZombiesAfterRecycle` |
+| E48.41 | A worker that cannot confine itself on Linux MUST refuse to run; the bundle then does not load, and the error matches `ssr.ErrIsolation` | `TestUnconfinedWorkerRefusalIsReported` |
 | E48.42 | The engine's contract MUST hold on workers — the render contract, API calls over the pipe in parallel up to `MaxInFlight`, loops interrupted, the heap cap, nothing left after a render, no way out of the sandbox, the soft deadline, failures as `JSError`, reuse, the banner, loading failures, `Configure` — and the fixture apps MUST render through the whole gateway path | `TestRenderContract`, `TestHostCallsRunInParallelUpToTheCap`, `TestEndlessLoopIsInterrupted`, `TestHeapCap`, `TestNothingLeftAfterRender`, `TestSandboxHasNoWayOut`, `TestSoftDeadline`, `TestFailures`, `TestRuntimeIsReused`, `TestMutableIntrinsicsBanner`, `TestLoadingFailures`, `TestConfigureSetsTheHeap`, `TestFixtureBundlesRenderInWorkers`, `TestThroughTheGatewayInWorkers`, `TestHostCallCrossesThePipe` |
+| E48.43 | `pool.max` MUST be divided among at most `processes` worker processes, a process started only when none has room; two renders of one process MUST run at once; with `pool.min` 0 there MUST be no worker process after the boot and after `pool.idle`, and the next bot's request MUST be served after a cold start | `TestRuntimesShareTheirProcesses`, `TestIdleLeavesNoWorker` |
+| E48.44 | A process that crashes MUST fail every render in progress in it and none of another process; a process MUST be recycled after `ProcessRenders` renders and after a failed render (its runtimes retired, new ones in a new process, the process ended with its last runtime) | `TestCrashFailsOnlyThatProcess`, `TestProcessIsRecycled` |
+| E48.45 | A cold start MUST be bounded by `pool.spawn` on its own — `render.timeout` starts after it — and one past it MUST be `503` with `Retry-After: 30` and a `ColdStartError` | `TestColdStartIsNotRenderTime`, `TestColdStartPastItsBudgetIs503`, `TestColdStartHasItsOwnBudget` |
+| E48.46 | The worker program MUST link `lib/ssr/worker`, the engine, `ssrcore`, the sandbox and the protocol and no other SDK package (no `lib/ssr`, no storage client, no gRPC or protobuf); built `CGO_ENABLED=0` and embedded it MUST run from a sealed memfd (from a file only when one is named); a program for another architecture MUST be refused before it runs, and without a program there MUST be no worker (the gateway's binary is never started as one) | `TestWorkerProgramLinksOnlyTheEngine`, `TestEmbeddedWorkerProgramRenders`, `TestWorkerRunsFromMemory`, `TestNoWorkerProgramNoWorker` |
+| E48.47 | A confined process MUST NOT be able to set the owner or the signal of its pipes' I/O or `O_ASYNC`, and its parent MUST get no signal when it writes to it; the runtime's own `fcntl` commands MUST work | `TestSeccompRefusesSigioToTheParent`, `TestWorkerCannotSignalTheGatewayThroughIO`, `TestFilterDecisions` |
+| E48.48 | A worker that starts threads without end (its runtime's cap lifted) MUST die at its task limit while its parent keeps starting threads | `TestSandboxBoundsThreads`, `TestThreadBombKillsTheWorkerNotTheGateway` |
+| E48.49 | A worker MUST hold no capability; one started as root MUST run as uid and gid 65534 with an empty bounding set | `TestSandboxDropsPrivileges`, `TestWorkerDropsPrivileges` |
+| E48.50 | A frame from a worker MUST be refused by its type before the rest is read when the type is not one a worker sends or the length is over that type's cap; its buffer MUST grow only as bytes arrive; a fetch header over 32 names or 8 KiB MUST be refused while it is decoded, the decoding allocating a small multiple of the frame | `TestReaderRefuses`, `TestHeaderBombIsRefusedBeforeTheMap`, `TestAnnouncedLengthAllocatesNothing` |
+| E48.51 | A bundle that logs at its top level MUST load, its lines logged up to 100 a request | `TestTopLevelConsoleOutputLoads` |
+| E48.52 | A write to a worker MUST end by the render's deadline plus `Grace`, the process then failed | `TestSendEndsAtTheRendersDeadline` |
+| E48.53 | A cgo worker program on a kernel with Landlock MUST refuse to run unless allowed (tests); a layer the workers run without MUST be reported once as a `WeakIsolationError` | `TestCgoBinaryRefusesWithoutOptOut`, `TestMissingLayerIsReportedOnce` |
+| E48.54 | A worker's refusal to run unconfined MUST be reported as an `IsolationError`, not as a bundle that does not compile | `TestIsolationRefusalIsItsOwnError` |
+| E48.55 | Route globs MUST match as their recursive definition does, in time linear in the path's segments times the glob's, a glob of many `**` against a long path included | `TestGlobMatchesItsDefinition`, `TestGlobIsLinearOnAPathologicalPattern` |
+| E48.56 | `<PREFIX>_SSR_POOL_MIN`, `_POOL_MAX`, `_PROCESSES`, `_POOL_IDLE` and `_WORKER_THREADS` MUST win over the baked config, which wins over the defaults; a value out of bounds MUST refuse the boot naming the variable | `TestPoolShapeFromTheEnvironment` |
+| E48.57 | The Landlock ruleset of every ABI (1–6) MUST hold the kernel's rights and scopes and the struct size it reads | `TestLandlockRulesetMatchesTheKernel` |
 
 **Deliberate limits.**
 - Bot detection is the User-Agent, not a security boundary: a client faking a crawler gets the
@@ -2293,15 +2363,23 @@ the page cache is a system alias (D19); `Stamps.Subscribe` uses the gateway's su
 - Invalidation is per entity type (events carry no row ids): coarse, never stale beyond the TTL.
 - The page cache is an OBJECT alias; a KV alias (the named-stores decision allows one) is refused
   until it is built.
-- The heap cap is moejs's accounting inside the worker's Go heap; on Linux the worker's
-  `RLIMIT_AS` makes it a wall (a race-detector build has none), elsewhere `pool.max` and discarding a
-  worker after a failure bound it. The gateway's own memory holds no runtime.
-- Each worker costs ~37 MiB resident plus what its renders hold, a start of tens of milliseconds
-  (process, confinement, compile, the bundle's top level), and an API call ~0.15 ms more than in
-  process; `pool.min` keeps workers warm.
-- Landlock needs a kernel with it, a container profile that allows it and a binary without cgo (the
-  gateway images are `CGO_ENABLED=0`); without it the seccomp filter alone refuses files. Outside
-  Linux a worker is a plain subprocess with an empty environment.
+- The heap cap is moejs's accounting inside a worker's Go heap; on Linux the process's `RLIMIT_AS`,
+  sized for its runtimes, makes it a wall for the process (a race-detector build has none), not for
+  one runtime; elsewhere `pool.max` and recycling a process after a failure bound it. The gateway's
+  own memory holds no runtime.
+- Renders in one worker process share it (see above): render-to-render integrity, not
+  confidentiality, and only for anonymous public pages. One crash or out-of-memory fails up to
+  ⌈`pool.max` / processes⌉ renders in flight.
+- A cold start (a process when none has room, ~50–200 ms) is paid by the first bot after an idle
+  period; `pool.min` keeps runtimes (and their process) warm. An edge proxy's read timeout must cover
+  `pool.spawn` + `render.timeout` + 1 s.
+- The thread bound is `RLIMIT_NPROC`, which the kernel does not apply to root: a worker that cannot
+  leave uid 0 (no `CAP_SETUID`) has none, and says so; the deployment's PID limit (a container's
+  `pids_limit`) is the bound then.
+- Landlock needs a kernel with it and a container profile that allows it; without it the seccomp
+  filter alone refuses files. The worker program is built `CGO_ENABLED=0`; a cgo one refuses to run
+  where the kernel has Landlock. Outside Linux a worker is a plain subprocess with an empty
+  environment.
 - A compromised worker can still make anonymous reads of the public API within the bridge's caps and
   give bots a wrong page until its TTL or an invalidation.
 - A render's URL is `https://<canonical host><path>?<query>` whatever the bot's scheme.

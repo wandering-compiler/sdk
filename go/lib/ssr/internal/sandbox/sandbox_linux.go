@@ -33,12 +33,18 @@ func apply(l Limits) (Report, error) {
 	if err := setRlimits(l, &rep); err != nil {
 		return rep, err
 	}
+	if err := dropPrivileges(l, &rep); err != nil {
+		return rep, err
+	}
+	if err := limitThreads(l, &rep); err != nil {
+		return rep, err
+	}
 	all, err := noNewPrivs()
 	if err != nil {
 		return rep, err
 	}
 	rep.Applied = append(rep.Applied, "no_new_privs")
-	if err := landlock(all, &rep); err != nil {
+	if err := landlock(all, l.AllowCgo, &rep); err != nil {
 		return rep, err
 	}
 	if err := installSeccomp(arch); err != nil {
@@ -180,16 +186,20 @@ func landlockRuleset(abi int) (landlockAttr, uintptr) {
 }
 
 // landlock denies every file system access (and what else the ABI handles)
-// on every thread. Best effort: without a Landlock ABI, or in a cgo binary
-// (no AllThreadsSyscall, and one thread alone is no confinement), it is
-// reported missing; a failure once it is under way is an error.
-func landlock(allThreads bool, rep *Report) error {
+// on every thread. Best effort only where the kernel has no Landlock ABI
+// (reported missing); a cgo binary (no AllThreadsSyscall, and one thread
+// alone is no confinement) on a kernel that has one refuses, unless
+// allowCgo; a failure once it is under way is an error.
+func landlock(allThreads, allowCgo bool, rep *Report) error {
 	abi := LandlockABI()
 	if abi <= 0 {
 		rep.Missing = append(rep.Missing, "landlock (the kernel has none, or it is refused here)")
 		return nil
 	}
 	if !allThreads {
+		if !allowCgo {
+			return errors.New("sandbox: a cgo binary cannot apply Landlock to every thread, and the kernel has it: build the render worker with CGO_ENABLED=0")
+		}
 		rep.Missing = append(rep.Missing, "landlock (a cgo binary cannot apply it to every thread: build with CGO_ENABLED=0)")
 		return nil
 	}

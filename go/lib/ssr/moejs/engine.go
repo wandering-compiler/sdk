@@ -7,8 +7,10 @@
 // JavaScript engine.
 //
 // A gateway does not run this engine in its own process: lib/ssr/procengine
-// runs it in confined worker processes (lib/ssr/worker), one runtime each.
-// In process it serves tests and benchmarks.
+// runs it in a few confined worker processes (lib/ssr/worker), several
+// runtimes each. In process it serves tests and benchmarks. It imports
+// lib/ssr/ssrcore, never lib/ssr, so the worker program links nothing of
+// the gateway.
 //
 // The server bundle is compiled once per process ([Engine.Compile]); a
 // spawned runtime runs it in a fresh moejs runtime ([Engine.Spawn]) and is
@@ -59,7 +61,7 @@ import (
 	"github.com/MoeForge/moejs/eventloop"
 	"github.com/MoeForge/moejs/webapi"
 
-	"github.com/wandering-compiler/sdk/go/lib/ssr"
+	ssr "github.com/wandering-compiler/sdk/go/lib/ssr/ssrcore"
 )
 
 // Options bound every runtime.
@@ -83,7 +85,9 @@ type Options struct {
 	// AbortSignal is aborted (0 = 0.8).
 	SoftDeadline float64
 	// Log receives the bundle's console output (level 0 info, 1 warn,
-	// 2 error); nil drops it.
+	// 2 error) that nothing closer takes: a render's goes to its host when
+	// the host is an ssrcore.Logger, the top level's to the Logger the
+	// Spawn context carries (ssrcore.WithLogger); nil drops it.
 	Log func(level int, msg string)
 	// MutableIntrinsics forces moejs's per-runtime mutable builtins (about
 	// 25× the spawn cost). A bundle that needs them says so itself, with the
@@ -228,7 +232,7 @@ func (e *Engine) Spawn(ctx context.Context) (ssr.Runtime, error) {
 		loop.Terminate()
 		return nil, err
 	}
-	in := &instance{e: e, rt: rt, loop: loop, api: api}
+	in := &instance{e: e, rt: rt, loop: loop, api: api, spawnLog: ssr.LoggerFrom(ctx)}
 	if err := rt.SetGlobal("__w17_host", map[string]any{
 		"fetch": moe.NativeFunc(in.hostFetch),
 		"log":   moe.NativeFunc(in.hostLog),
@@ -256,6 +260,7 @@ func (e *Engine) Spawn(ctx context.Context) (ssr.Runtime, error) {
 		return nil
 	})
 	rt.ReleaseCallData()
+	in.spawnLog = nil
 	if err != nil {
 		_ = in.Close()
 		return nil, fmt.Errorf("ssr/moejs: loading the bundle: %w", classify(err))
@@ -275,6 +280,8 @@ type instance struct {
 	// cur is the render in progress (nil between renders); used only on
 	// the runtime's goroutine.
 	cur *renderState
+	// spawnLog takes the top level's console output during Spawn.
+	spawnLog ssr.Logger
 
 	closeOnce sync.Once
 }
@@ -555,11 +562,20 @@ func (in *instance) drain(st *renderState) {
 }
 
 func (in *instance) hostLog(r *moe.Realm, _ moe.Value, args []moe.Value) (moe.Value, error) {
-	if in.e.o.Log != nil {
+	log := in.e.o.Log
+	switch {
+	case in.cur != nil:
+		if l, ok := in.cur.host.(ssr.Logger); ok {
+			log = l.Log
+		}
+	case in.spawnLog != nil:
+		log = in.spawnLog.Log
+	}
+	if log != nil {
 		lvl, _ := r.ToNumber(moe.Arg(args, 0))
 		msg, err := r.ToString(moe.Arg(args, 1))
 		if err == nil {
-			in.e.o.Log(int(lvl), msg.GoString())
+			log(int(lvl), msg.GoString())
 		}
 	}
 	return moe.Undefined(), nil

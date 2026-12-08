@@ -20,12 +20,12 @@ changing it.
 | Area | Features | Guarantees | No test | Covered in part |
 |---|---|---|---|---|
 | [server.md](server.md) | 24 | 198 | 0 | 6 |
-| [edges.md](edges.md) | 47 | 476 | 1 | 5 |
+| [edges.md](edges.md) | 47 | 491 | 1 | 5 |
 | [data.md](data.md) | 20 | 185 | 2 | 4 |
 | [events-identity.md](events-identity.md) | 22 | 204 | 0 | 1 |
 | [tooling.md](tooling.md) | 30 | 217 | 0 | 0 |
 | [business-sdks.md](business-sdks.md) | 11 | 60 | 0 | 10 |
-| **All areas** | **154** | **1340** | **3** | **26** |
+| **All areas** | **154** | **1355** | **3** | **26** |
 | [matrix.md](matrix.md) | — | 171 interactions | 9 | 16 |
 
 A row is "covered in part" when its test is followed by a note that limits it, or when part of

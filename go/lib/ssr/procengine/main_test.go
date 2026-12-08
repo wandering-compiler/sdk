@@ -2,11 +2,13 @@
 
 package procengine_test
 
-// The test binary is also the workers' program: started with
-// procengine.WorkerArg it is a real worker (moejs); with probeArg a worker
-// whose engine plays a compromised one (Go code inside the confined process
-// tries what a hole in moejs would give an attacker); with parentArg a
-// gateway that starts a worker and is then killed (the parent-death test).
+// The test binary is also the workers' program, embedded as a gateway
+// embeds lib/ssr/cmd/w17-ssr-worker (Options.Worker: on Linux it runs from a
+// sealed memfd): started with procengine.WorkerArg it is a real worker
+// (moejs); with probeArg a worker whose engine plays a compromised one (Go
+// code inside the confined process tries what a hole in moejs would give an
+// attacker); with parentArg a gateway that starts a worker and is then
+// killed (the parent-death test).
 
 import (
 	"context"
@@ -17,8 +19,10 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -26,6 +30,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/wandering-compiler/sdk/go/lib/kvfs/memory"
 	"github.com/wandering-compiler/sdk/go/lib/ssr"
 	"github.com/wandering-compiler/sdk/go/lib/ssr/internal/wire"
 	"github.com/wandering-compiler/sdk/go/lib/ssr/procengine"
@@ -36,6 +41,7 @@ const (
 	probeArg  = "__w17-ssr-probe-worker"
 	parentArg = "__w17-ssr-test-parent"
 	refuseArg = "__w17-ssr-refusing-worker"
+	weakArg   = "__w17-ssr-weak-worker"
 )
 
 func TestMain(m *testing.M) {
@@ -47,6 +53,13 @@ func TestMain(m *testing.M) {
 			os.Exit(worker.Run(worker.Options{NewEngine: func(c worker.EngineConfig) ssr.Engine { return &probeEngine{c: c} }}))
 		case parentArg:
 			os.Exit(parentMain())
+		case weakArg: // a worker that runs without a layer, and says so
+			in := wire.NewReader(os.Stdin, wire.ToWorker)
+			if _, err := in.Read(); err == nil {
+				_ = wire.Write(os.Stdout, &wire.Msg{T: wire.TReady, Isolation: "seccomp amd64; not applied: landlock (the kernel has none, or it is refused here)"})
+				_, _ = in.Read()
+			}
+			os.Exit(0)
 		case refuseArg: // what worker.Run sends when a mandatory layer fails
 			_ = wire.Write(os.Stdout, &wire.Msg{T: wire.TError, Kind: wire.KindIsolation, Message: "sandbox: seccomp: invalid argument"})
 			os.Exit(3)
@@ -56,11 +69,22 @@ func TestMain(m *testing.M) {
 }
 
 // probeEngine runs Go code in the worker, chosen by the render URL's path.
-type probeEngine struct{ c worker.EngineConfig }
+type probeEngine struct {
+	c    worker.EngineConfig
+	slow bool
+}
 
-func (e *probeEngine) Compile(context.Context, ssr.Bundle) error { return nil }
+func (e *probeEngine) Compile(_ context.Context, b ssr.Bundle) error {
+	e.slow = string(b.Source) == "slow-spawn"
+	return nil
+}
 
-func (e *probeEngine) Spawn(context.Context) (ssr.Runtime, error) { return &probeRuntime{c: e.c}, nil }
+func (e *probeEngine) Spawn(context.Context) (ssr.Runtime, error) {
+	if e.slow { // a top level that takes its time
+		time.Sleep(2 * time.Second)
+	}
+	return &probeRuntime{c: e.c}, nil
+}
 
 type probeRuntime struct{ c worker.EngineConfig }
 
@@ -171,6 +195,23 @@ func (p *probeRuntime) Render(ctx context.Context, rawURL string, host ssr.Host)
 			return ssr.Result{}, &ssr.JSError{Message: err.Error()}
 		}
 		return ssr.Result{HTML: fmt.Sprintf("%d %s", r.Status, r.Body)}, nil
+	case "/sigio": // have the kernel signal the gateway when it writes to us
+		b, _ := json.Marshal(sigioProbe())
+		return ssr.Result{HTML: string(b)}, nil
+	case "/threads": // as many threads as it can, its runtime's cap lifted
+		n, _ := strconv.Atoi(q.Get("n"))
+		debug.SetMaxThreads(1 << 20)
+		for i := 0; i < n; i++ {
+			go func() {
+				runtime.LockOSThread()
+				time.Sleep(time.Minute)
+			}()
+		}
+		time.Sleep(2 * time.Second)
+		return ssr.Result{HTML: "threads started"}, nil
+	case "/slow": // a render that takes its time, to overlap others
+		time.Sleep(300 * time.Millisecond)
+		return ssr.Result{HTML: "slow pid " + strconv.Itoa(os.Getpid())}, nil
 	case "/sleep":
 		<-ctx.Done()
 		return ssr.Result{}, ssr.ErrTimeout
@@ -181,7 +222,7 @@ func (p *probeRuntime) Render(ctx context.Context, rawURL string, host ssr.Host)
 // parentMain is a gateway that starts a worker, prints its pid and renders
 // a page that loops forever: the test then kills this process.
 func parentMain() int {
-	e := procengine.New(procengine.Options{Args: []string{probeArg}})
+	e := newEngine(procengine.Options{Args: []string{probeArg}})
 	if err := e.Compile(context.Background(), ssr.Bundle{Name: "probe.js", Source: []byte("probe")}); err != nil {
 		fmt.Println("compile:", err)
 		return 1
@@ -204,6 +245,39 @@ func (nopHost) Fetch(context.Context, ssr.HostRequest) (ssr.HostResponse, error)
 	return ssr.HostResponse{Status: 200, Header: map[string]string{}, Body: []byte("{}")}, nil
 }
 
+var (
+	selfOnce sync.Once
+	selfBin  []byte
+)
+
+// selfProgram is this test binary's bytes: the embedded worker program.
+func selfProgram() []byte {
+	selfOnce.Do(func() {
+		b, err := os.ReadFile(os.Args[0])
+		if err != nil {
+			panic(err)
+		}
+		selfBin = b
+	})
+	return selfBin
+}
+
+// newEngine is procengine.New with the test binary embedded as the worker
+// program. A cgo test binary (the race detector's) is let run without the
+// layers it cannot apply to every thread; the workers keep the test's user
+// (the switch from root is the sandbox's tests', and a root test without
+// CAP_SYS_PTRACE could not read the worker's /proc entries after it).
+func newEngine(o procengine.Options) *procengine.Engine {
+	if o.Worker == nil && o.WorkerPath == "" {
+		o.Worker = selfProgram()
+	}
+	o.AllowCgoWorker = cgoBuild
+	if o.UID == 0 {
+		o.UID = -1
+	}
+	return procengine.New(o)
+}
+
 // requireIsolation: CI's W17_REQUIRE_SSR_ISOLATION=1 turns a confinement
 // test that would skip into a failure.
 func requireIsolation() bool { return os.Getenv("W17_REQUIRE_SSR_ISOLATION") == "1" }
@@ -218,11 +292,11 @@ func linuxOnly(t *testing.T) {
 	}
 }
 
-// probeEngine starts workers of the probe program.
+// newProbe starts workers of the probe program.
 func newProbe(t *testing.T, o procengine.Options) *procengine.Engine {
 	t.Helper()
 	o.Args = []string{probeArg}
-	e := procengine.New(o)
+	e := newEngine(o)
 	if err := e.Compile(context.Background(), ssr.Bundle{Name: "probe.js", Source: []byte("probe")}); err != nil {
 		t.Fatal(err)
 	}
@@ -287,3 +361,11 @@ func procState(pid int) string {
 	}
 	return s[i+2 : i+3]
 }
+
+func sprintf(f string, a ...any) string { return fmt.Sprintf(f, a...) }
+
+func notifySignals(c chan os.Signal) { signal.Notify(c, syscall.SIGUSR1, syscall.SIGIO) }
+
+func stopSignals(c chan os.Signal) { signal.Stop(c) }
+
+func newStore() *memory.Driver { return memory.New() }

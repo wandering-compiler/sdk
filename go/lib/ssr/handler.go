@@ -34,13 +34,6 @@ const (
 // say so.
 const BrokenReportEvery = 10 * time.Minute
 
-// EngineConfigurer is an [Engine] that takes [Config.Heap] and
-// [Config.Locale]: [New] hands them over before the bundle compiles, so the
-// config's values win over the engine's own options (lib/ssr/moejs is one).
-type EngineConfigurer interface {
-	Configure(heap int64, locale string)
-}
-
 // MissLimiter decides whether a client may start a render.
 // *ratelimit.Limiter is one.
 type MissLimiter interface {
@@ -79,6 +72,8 @@ type Deps struct {
 
 // Handler renders pages for bots: a frontendserve.PageRenderer.
 type Handler struct {
+	// loaded is closed when load ends (nil when nothing loads).
+	loaded   chan struct{}
 	cfg      Config
 	d        Deps
 	routes   *Routes
@@ -167,7 +162,12 @@ func New(cfg Config, d Deps) (*Handler, error) {
 	if c, ok := d.Engine.(EngineConfigurer); ok {
 		c.Configure(cfg.Heap, cfg.Locale)
 	}
+	if s, ok := d.Engine.(PoolSizer); ok {
+		s.SizePool(PoolShape{Min: cfg.Pool.Min, Max: cfg.Pool.Max, Processes: cfg.Pool.Processes, Threads: cfg.Pool.Threads})
+	}
 	h.pool = newPool(cfg.Pool, d.Engine, d.Now)
+	d.Logf("ssr: frontend %s: pool %d warm, %d at once in at most %d worker process(es) of %d thread(s), idle %s, cold start %s, render %s, heap %d MiB",
+		cfg.Name, cfg.Pool.Min, cfg.Pool.Max, cfg.Pool.Processes, cfg.Pool.Threads, cfg.Pool.Idle, cfg.Pool.Spawn, cfg.Timeout, cfg.Heap>>20)
 	if cfg.Off {
 		d.Logf("ssr: frontend %s: rendering is OFF (%s%s=off): bots get the shell", cfg.Name, cfg.Prefix, EnvSwitch)
 		h.disabled = true
@@ -178,6 +178,7 @@ func New(cfg Config, d Deps) (*Handler, error) {
 		h.disabled = true
 		return h, nil
 	}
+	h.loaded = make(chan struct{})
 	h.done.Add(2)
 	go h.load()
 	go h.reaper()
@@ -187,14 +188,27 @@ func New(cfg Config, d Deps) (*Handler, error) {
 // load compiles the bundle and warms the pool.
 func (h *Handler) load() {
 	defer h.done.Done()
+	defer close(h.loaded)
 	ctx := context.Background()
 	start := h.d.Now()
 	if err := h.d.Engine.Compile(ctx, h.d.Bundle); err != nil {
+		if errors.Is(err, ErrIsolation) {
+			h.fail(ctx, &IsolationError{Frontend: h.cfg.Name, Err: err})
+			return
+		}
 		h.fail(ctx, fmt.Errorf("ssr: frontend %s: the server bundle %s does not compile — bots get the shell until a deploy fixes it: %w", h.cfg.Name, h.d.Bundle.Name, err))
 		return
 	}
 	h.ready.Store(true)
-	if err := h.pool.warm(ctx); err != nil {
+	warm := h.pool.warm
+	if h.cfg.Pool.Min == 0 {
+		warm = h.pool.check // nothing is kept warm: the top level runs once, now
+	}
+	if err := warm(ctx); err != nil {
+		if errors.Is(err, ErrIsolation) {
+			h.fail(ctx, &IsolationError{Frontend: h.cfg.Name, Err: err})
+			return
+		}
 		h.fail(ctx, fmt.Errorf("ssr: frontend %s: the server bundle %s does not start in a runtime — bots get the shell until a deploy fixes it: %w", h.cfg.Name, h.d.Bundle.Name, err))
 		return
 	}
@@ -242,6 +256,11 @@ func (h *Handler) reaper() {
 			return
 		case <-t.C:
 			h.pool.reap()
+			if h.ready.Load() && h.Broken() == nil && h.cfg.Pool.Min > 0 {
+				// Keep pool.min warm after a recycled worker took its
+				// runtimes away.
+				_ = h.pool.warm(context.Background())
+			}
 		}
 	}
 }
@@ -391,7 +410,9 @@ func (h *Handler) render(page Page) outcome {
 	cancel()
 	if err != nil {
 		h.stats.Busy.Add(1)
-		if errors.Is(err, context.DeadlineExceeded) {
+		if errors.Is(err, errColdStart) {
+			h.d.Report(ctx, &ColdStartError{Route: page.Path, Limit: h.cfg.Pool.Spawn, Err: err})
+		} else if errors.Is(err, context.DeadlineExceeded) {
 			h.d.Report(ctx, &PoolBusyError{Route: page.Path, Waited: h.d.Now().Sub(start)})
 		} else {
 			h.d.Report(ctx, &RenderFailedError{Route: page.Path, Err: err})

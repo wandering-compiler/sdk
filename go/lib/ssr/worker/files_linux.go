@@ -3,21 +3,26 @@
 package worker
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"strconv"
-	"strings"
 
 	"golang.org/x/sys/unix"
 )
 
-// closeInherited closes every descriptor above stderr that is not the Go
-// runtime's own — its poller (an epoll and an eventfd: anonymous inodes) and
-// the cgroup CPU limit it keeps open — so a descriptor the gateway's own
-// parent left without close-on-exec does not reach the worker.
-func closeInherited() int {
+// closeInherited closes every descriptor above stderr that was inherited
+// across the exec: those are exactly the ones without close-on-exec (one
+// with it would not have survived the exec), whatever they are — a file, a
+// socket, an eventfd, a pidfd, a cgroup or fanotify descriptor. The Go
+// runtime opens its own (its poller's epoll and eventfd, its cgroup CPU
+// limit files) with close-on-exec, so they are kept by the same rule. An
+// unreadable /proc/self/fd is an error: the worker cannot know what it
+// holds.
+func closeInherited() (int, error) {
 	ents, err := os.ReadDir("/proc/self/fd")
 	if err != nil {
-		return 0
+		return 0, fmt.Errorf("listing the inherited descriptors: %w", err)
 	}
 	n := 0
 	for _, e := range ents {
@@ -25,13 +30,20 @@ func closeInherited() int {
 		if err != nil || fd <= 2 {
 			continue
 		}
-		target, err := os.Readlink("/proc/self/fd/" + e.Name())
-		if err != nil || strings.HasPrefix(target, "anon_inode:") || strings.HasPrefix(target, "/sys/fs/cgroup/") {
+		flags, err := unix.FcntlInt(uintptr(fd), unix.F_GETFD, 0)
+		if errors.Is(err, unix.EBADF) {
+			continue // the directory's own descriptor, closed already
+		}
+		if err != nil {
+			return n, fmt.Errorf("descriptor %d: %w", fd, err)
+		}
+		if flags&unix.FD_CLOEXEC != 0 {
 			continue
 		}
-		if unix.Close(fd) == nil {
-			n++
+		if err := unix.Close(fd); err != nil {
+			return n, fmt.Errorf("closing descriptor %d: %w", fd, err)
 		}
+		n++
 	}
-	return n
+	return n, nil
 }

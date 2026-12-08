@@ -13,7 +13,10 @@ import (
 // stderr, and moves the protocol's output to a descriptor of its own: fd 1
 // becomes a copy of stderr, so a stray write to stdout cannot forge a frame.
 func prepareFiles() (out *os.File, closed int, err error) {
-	closed = closeInherited()
+	closed, err = closeInherited()
+	if err != nil {
+		return nil, closed, err
+	}
 	fd, err := unix.FcntlInt(1, unix.F_DUPFD_CLOEXEC, 3)
 	if err != nil {
 		return nil, closed, fmt.Errorf("moving the protocol off stdout: %w", err)

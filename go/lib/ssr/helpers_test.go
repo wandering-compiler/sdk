@@ -36,9 +36,15 @@ type fakeEngine struct {
 	compileErr error
 	// spawnErr, set, fails every Spawn.
 	spawnErr error
-	// heap and locale are what Configure handed over.
+	// heap and locale are what Configure handed over, shape SizePool.
 	heap   int64
 	locale string
+	shape  PoolShape
+	// spawnDelay, set, makes every Spawn take that long (or until its
+	// context ends).
+	spawnDelay time.Duration
+	// retire, set, makes every runtime say it is retired.
+	retire atomic.Bool
 
 	spawned, closed, renders atomic.Int64
 }
@@ -54,9 +60,18 @@ func (e *fakeEngine) Configure(heap int64, locale string) {
 	e.heap, e.locale = heap, locale
 }
 
-func (e *fakeEngine) Spawn(context.Context) (Runtime, error) {
+func (e *fakeEngine) SizePool(s PoolShape) { e.shape = s }
+
+func (e *fakeEngine) Spawn(ctx context.Context) (Runtime, error) {
 	if e.spawnErr != nil {
 		return nil, e.spawnErr
+	}
+	if e.spawnDelay > 0 {
+		select {
+		case <-time.After(e.spawnDelay):
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 	}
 	e.spawned.Add(1)
 	return &fakeRuntime{e: e}, nil
@@ -71,6 +86,8 @@ func (r *fakeRuntime) Render(ctx context.Context, url string, host Host) (Result
 	r.e.renders.Add(1)
 	return r.e.render(ctx, url, host)
 }
+
+func (r *fakeRuntime) Retired() bool { return r.e.retire.Load() }
 
 func (r *fakeRuntime) Close() error {
 	if r.closed.CompareAndSwap(false, true) {
@@ -227,6 +244,12 @@ func waitReady(t *testing.T, h *Handler) {
 			t.Fatal("the bundle never became ready")
 		}
 		time.Sleep(time.Millisecond)
+	}
+	// And its boot check (or warming) is over.
+	select {
+	case <-h.loaded:
+	case <-time.After(time.Until(deadline)):
+		t.Fatal("the bundle never finished loading")
 	}
 }
 

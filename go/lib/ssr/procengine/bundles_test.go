@@ -93,7 +93,7 @@ func TestFixtureBundlesRenderInWorkers(t *testing.T) {
 	for _, name := range []string{"react.js", "vue.js"} {
 		t.Run(name, func(t *testing.T) {
 			b := loadBundle(t, name)
-			e := procengine.New(procengine.Options{})
+			e := newEngine(procengine.Options{})
 			if err := e.Compile(context.Background(), b); err != nil {
 				t.Fatal(err)
 			}
@@ -162,7 +162,7 @@ func TestThroughTheGatewayInWorkers(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			b := loadBundle(t, name)
 			api := &fixtureAPI{}
-			eng := procengine.New(procengine.Options{})
+			eng := newEngine(procengine.Options{})
 			defer eng.Close()
 			h, err := ssr.New(ssr.Config{Name: "web", Prefix: "APP_GATEWAY"}, ssr.Deps{
 				Engine: eng, Bundle: b, Store: memory.New(), StorePath: "ssr", Gateway: api,

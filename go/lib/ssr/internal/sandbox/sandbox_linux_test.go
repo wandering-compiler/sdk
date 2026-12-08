@@ -10,13 +10,17 @@ package sandbox
 // failure.
 
 import (
+	"bufio"
 	"errors"
 	"fmt"
 	"net"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -35,11 +39,11 @@ func TestMain(m *testing.M) {
 }
 
 func probeMain(layers, probe string, args []string) int {
-	l := Limits{Heap: 16 << 20}
+	has := func(s string) bool { return strings.Contains(","+layers+",", ","+s+",") }
+	l := Limits{Heap: 16 << 20, Threads: 64, UID: 65534, Parent: os.Getppid(), AllowCgo: !has("nocgo")}
 	var rep Report
 	runtime.LockOSThread()
-	has := func(s string) bool { return strings.Contains(","+layers+",", ","+s+",") }
-	if layers == "all" {
+	if layers == "all" || has("all") {
 		var err error
 		if rep, err = Apply(l); err != nil {
 			fmt.Println("apply:", err)
@@ -61,7 +65,7 @@ func probeMain(layers, probe string, args []string) int {
 			}
 		}
 		if has("landlock") {
-			if err := landlock(all, &rep); err != nil {
+			if err := landlock(all, true, &rep); err != nil {
 				fmt.Println("landlock:", err)
 				return 3
 			}
@@ -80,6 +84,26 @@ func probeMain(layers, probe string, args []string) int {
 		escape(args)
 	case "runtime":
 		confinedRuntime()
+	case "sleep":
+		fmt.Println("ready")
+		time.Sleep(time.Minute)
+	case "sigio":
+		sigio()
+	case "threads":
+		n, _ := strconv.Atoi(args[0])
+		debug.SetMaxThreads(1 << 20) // what a compromised worker would do first
+		started := make(chan struct{}, n)
+		for i := 0; i < n; i++ {
+			go func() {
+				runtime.LockOSThread()
+				started <- struct{}{}
+				time.Sleep(time.Minute)
+			}()
+		}
+		for i := 0; i < n; i++ {
+			<-started
+		}
+		fmt.Println("started", n)
 	case "alloc":
 		var keep [][]byte
 		for i := 0; i < 1024; i++ { // up to 1 GiB, every page touched
@@ -141,6 +165,24 @@ func escape(args []string) {
 	try("ptrace-parent", syscall.PtraceAttach(os.Getppid()))
 	var lim unix.Rlimit
 	try("prlimit-parent", unix.Prlimit(os.Getppid(), unix.RLIMIT_NOFILE, nil, &lim))
+}
+
+// sigio tries to make the kernel signal its parent on I/O of its stdin:
+// the owner, the signal, O_ASYNC.
+func sigio() {
+	try := func(name string, err error) { fmt.Printf("%s=%s\n", name, errName(err)) }
+	_, err := unix.FcntlInt(0, unix.F_SETOWN, os.Getppid())
+	try("setown", err)
+	_, err = unix.FcntlInt(0, unix.F_SETSIG, int(syscall.SIGUSR1))
+	try("setsig", err)
+	fl, err := unix.FcntlInt(0, unix.F_GETFL, 0)
+	try("getfl", err)
+	_, err = unix.FcntlInt(0, unix.F_SETFL, fl|unix.O_ASYNC)
+	try("setfl-async", err)
+	_, err = unix.FcntlInt(0, unix.F_SETFL, fl|unix.O_NONBLOCK)
+	try("setfl-nonblock", err)
+	_, err = unix.FcntlInt(0, unix.F_SETPIPE_SZ, 1<<20)
+	try("setpipe-sz", err)
 }
 
 // confinedRuntime makes the Go runtime do what a render makes it do: start
@@ -305,5 +347,133 @@ func TestAddressSpaceLimit(t *testing.T) {
 	out, err = probe(t, "", "alloc")
 	if err != nil || !strings.Contains(out, "survived 1024") {
 		t.Fatalf("unconfined control: %v\n%.2000s", err, out)
+	}
+}
+
+// Break-proof (review 2, H1): a confined process cannot have the kernel
+// signal its parent on I/O — F_SETOWN, F_SETSIG and O_ASYNC are refused,
+// while the fcntl commands the Go runtime uses still work — and the parent
+// gets no signal when it writes to the child's stdin.
+func TestSeccompRefusesSigioToTheParent(t *testing.T) {
+	sig := make(chan os.Signal, 4)
+	signal.Notify(sig, syscall.SIGUSR1, syscall.SIGIO)
+	defer signal.Stop(sig)
+	cmd := exec.Command(os.Args[0], probeArg, "rlimits,nnp,seccomp", "sigio")
+	cmd.Env = []string{"GOMAXPROCS=2"}
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	var lines []string
+	sc := bufio.NewScanner(out)
+	for sc.Scan() {
+		lines = append(lines, sc.Text())
+		if strings.HasPrefix(sc.Text(), "setpipe-sz=") {
+			break
+		}
+	}
+	// The parent writes to the child's stdin: with an owner and O_ASYNC
+	// set, the kernel would send SIGUSR1 now.
+	_, _ = in.Write([]byte("wake"))
+	_ = in.Close()
+	_ = cmd.Wait()
+	got := strings.Join(lines, "\n")
+	for name, want := range map[string]string{"setown": "EPERM", "setsig": "EPERM", "setfl-async": "EPERM", "setpipe-sz": "EPERM", "getfl": "ok", "setfl-nonblock": "ok"} {
+		if f := field(got, name); f != want {
+			t.Errorf("%s: %s, want %s\n%s", name, f, want, got)
+		}
+	}
+	select {
+	case s := <-sig:
+		t.Fatalf("the parent received %v from the confined process", s)
+	case <-time.After(300 * time.Millisecond):
+	}
+}
+
+// Break-proof (review 2, M1): a confined process that starts threads
+// without end (its runtime's own thread cap lifted, as a compromised worker
+// would) stops at the task limit — it dies, the parent keeps starting
+// threads. A process still root has no such limit; the CI lane runs as
+// root and switches to an unprivileged user, a developer's lane runs as
+// one.
+func TestSandboxBoundsThreads(t *testing.T) {
+	out, err := probe(t, "all", "threads", "3000")
+	if err == nil || strings.Contains(out, "started 3000") {
+		t.Fatalf("the confined process started 3000 threads: %v\n%.3000s", err, out)
+	}
+	// The runtime's own words, or glibc's in a cgo binary.
+	stopped := strings.Contains(out, "failed to create new OS thread") || strings.Contains(out, "pthread_create failed: Resource temporarily unavailable")
+	if !strings.Contains(out, "RLIMIT_NPROC") || !stopped {
+		t.Fatalf("not stopped by the task limit: %v\n%.3000s", err, out)
+	}
+	// The parent is not starved.
+	done := make(chan struct{})
+	for i := 0; i < 50; i++ {
+		go func() {
+			runtime.LockOSThread()
+			done <- struct{}{}
+		}()
+	}
+	for i := 0; i < 50; i++ {
+		<-done
+	}
+	// Unconfined, the same probe starts them all.
+	out, err = probe(t, "", "threads", "300")
+	if err != nil || !strings.Contains(out, "started 300") {
+		t.Fatalf("unconfined control: %v\n%.2000s", err, out)
+	}
+}
+
+// Break-proof (review 2, L3): a confined process holds no capability, and
+// one started as root runs as the unprivileged user.
+func TestSandboxDropsPrivileges(t *testing.T) {
+	cmd := exec.Command(os.Args[0], probeArg, "all", "sleep")
+	cmd.Env = []string{"GOMAXPROCS=2"}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }()
+	var report string
+	sc := bufio.NewScanner(out)
+	for sc.Scan() && sc.Text() != "ready" {
+		report += sc.Text() + "\n"
+	}
+	b, err := os.ReadFile("/proc/" + strconv.Itoa(cmd.Process.Pid) + "/status")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := map[string]string{}
+	for _, l := range strings.Split(string(b), "\n") {
+		if k, v, ok := strings.Cut(l, ":"); ok {
+			if f := strings.Fields(v); len(f) > 0 {
+				st[k] = f[0]
+			}
+		}
+	}
+	for _, f := range []string{"CapInh", "CapPrm", "CapEff", "CapAmb"} {
+		if st[f] != "0000000000000000" {
+			t.Errorf("%s: %s, want none (%s)", f, st[f], report)
+		}
+	}
+	if os.Geteuid() == 0 {
+		if !strings.Contains(report, "user 65534") || st["Uid"] != "65534" || st["Gid"] != "65534" {
+			t.Errorf("started as root, still uid %s gid %s: %s", st["Uid"], st["Gid"], report)
+		}
+		if st["CapBnd"] != "0000000000000000" && !cgoBuild {
+			t.Errorf("bounding set %s", st["CapBnd"])
+		}
+	} else {
+		t.Logf("not root here (uid %d): no switch to test; %s", os.Geteuid(), report)
 	}
 }

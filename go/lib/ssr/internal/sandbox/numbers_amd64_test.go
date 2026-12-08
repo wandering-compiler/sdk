@@ -21,7 +21,6 @@ var kernelNumbers = map[string]uintptr{
 	"eventfd2":          unix.SYS_EVENTFD2,
 	"exit":              unix.SYS_EXIT,
 	"exit_group":        unix.SYS_EXIT_GROUP,
-	"fcntl":             unix.SYS_FCNTL,
 	"fstat":             unix.SYS_FSTAT,
 	"futex":             unix.SYS_FUTEX,
 	"getpid":            unix.SYS_GETPID,
@@ -58,4 +57,4 @@ var kernelNumbers = map[string]uintptr{
 	"writev":            unix.SYS_WRITEV,
 }
 
-var kernelSpecial = [4]uintptr{unix.SYS_CLONE, unix.SYS_KILL, unix.SYS_TGKILL, unix.SYS_CLONE3}
+var kernelSpecial = [5]uintptr{unix.SYS_CLONE, unix.SYS_KILL, unix.SYS_TGKILL, unix.SYS_FCNTL, unix.SYS_CLONE3}

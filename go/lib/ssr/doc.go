@@ -18,25 +18,44 @@
 //	    5. one render per URL in flight              → join it
 //	       the per-address miss limit                → 503 (only for the render's starter)
 //	       a runtime from the pool, until the deadline → else 503 (PoolBusyError)
+//	       none idle: a cold start within pool.spawn  → else 503 (ColdStartError)
 //	       render within render.timeout              → else 503 (RenderTimeoutError)
 //	       API 401/403                               → the shell + noindex, not cached
 //	       API 429/5xx, a JS error, out of memory, a panic → 503, not cached
 //	    6. store the page, serve it (a 5xx/429 the render chose: served, not stored)
 //
 // The package is engine-neutral: [Engine] and [Runtime] are what a JavaScript
-// engine provides. A gateway uses lib/ssr/procengine: it runs no JavaScript
-// itself, every runtime of the pool is a worker process (lib/ssr/worker, the
-// gateway's own binary started again with a hidden argument) that confines
-// itself — on Linux seccomp, no_new_privs, Landlock and resource limits —
-// before it reads the bundle, and talks to the gateway over its stdin and
-// stdout. A hole in the JavaScript engine therefore reaches a process with no
-// secret, no file, no network and no other process to signal; what it can do
-// is what its messages can — anonymous reads of the public API within the
-// bridge's caps, and a wrong page for bots until the TTL or an invalidation.
-// lib/ssr/moejs is the engine the worker runs (the one package that imports
+// engine provides (lib/ssr/ssrcore holds them, so the engine's side links
+// nothing of this package). A gateway uses lib/ssr/procengine: it runs no
+// JavaScript itself; the pool's runtimes live in a few worker processes
+// (default 2, several runtimes each) of a small program the gateway carries
+// embedded (lib/ssr/cmd/w17-ssr-worker: the engine, the sandbox and the
+// protocol, no application code), started from memory. A worker confines
+// itself — on Linux seccomp, no_new_privs, Landlock, resource limits, a
+// thread bound, and an unprivileged user without capabilities — before it
+// reads the bundle, and talks to the gateway over its stdin and stdout. A
+// hole in the JavaScript engine therefore reaches a process with no
+// secret, no file, no network and no other process to signal; what it can
+// do is what its messages can — anonymous reads of the public API within
+// the bridge's caps, and a wrong page for bots until the TTL or an
+// invalidation, for any render of the same worker process (renders are
+// anonymous and public, so never someone's data). lib/ssr/moejs is the
+// engine the worker runs (the one package that imports
 // github.com/MoeForge/moejs); in process it serves tests and benchmarks. A
 // binary that does not turn SSR on links no JavaScript engine, and neither
 // lib/ssr nor lib/ssr/procengine imports one.
+//
+// # Runtime knobs
+//
+// [Config.ApplyEnv] reads, after the gateway's env prefix, the kill switch
+// `<P>_SSR`, the miss limit `<P>_SSR_MISS_PER_MINUTE` and `_MISS_BURST`,
+// and the pool's shape: `<P>_SSR_POOL_MIN` (warm runtimes, default 0: no
+// worker process while no bot asks), `<P>_SSR_POOL_MAX` (renders at once,
+// default 4), `<P>_SSR_PROCESSES` (worker processes, default 2),
+// `<P>_SSR_POOL_IDLE` (default 5m) and `<P>_SSR_WORKER_THREADS` (a worker's
+// GOMAXPROCS, default 2). The environment wins over the baked config, which
+// wins over the defaults; a value out of bounds refuses the boot, naming
+// the variable. [New] logs the effective pool once.
 //
 // # The render is anonymous
 //

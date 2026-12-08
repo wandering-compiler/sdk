@@ -20,6 +20,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/wandering-compiler/sdk/go/lib/kvfs/memory"
 	"github.com/wandering-compiler/sdk/go/lib/ssr"
 	"github.com/wandering-compiler/sdk/go/lib/ssr/procengine"
@@ -54,7 +56,7 @@ func TestWorkerCannotEscape(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, kv := range strings.Split(strings.TrimRight(string(env), "\x00"), "\x00") {
-		if !strings.HasPrefix(kv, "GOMAXPROCS=") && !strings.HasPrefix(kv, "W17_SSR_WORKER_HEAP=") {
+		if !strings.HasPrefix(kv, "GOMAXPROCS=") && !strings.HasPrefix(kv, "W17_SSR_WORKER_") {
 			t.Errorf("the worker was started with %q", kv)
 		}
 	}
@@ -98,6 +100,9 @@ func TestWorkerIsConfined(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = syscall.Close(fd) }()
+	// An anonymous-inode descriptor left open too (review 2, L2: kept by its
+	// target's name before).
+	defer leakAnonFD(t)()
 	e := newProbe(t, procengine.Options{Heap: 64 << 20})
 	rt := spawnProbe(t, e)
 	pid := procengine.PID(rt)
@@ -128,15 +133,35 @@ func TestWorkerIsConfined(t *testing.T) {
 	} else if strings.Contains(string(limits), "Max address space         unlimited") {
 		t.Errorf("no address-space limit:\n%s", limits)
 	}
+	// Every descriptor past stderr is one the worker (its Go runtime) made
+	// itself, with close-on-exec: whatever was inherited is closed, by
+	// number, whatever it is.
 	fds, err := os.ReadDir("/proc/" + strconv.Itoa(pid) + "/fd")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, f := range fds {
+		n, _ := strconv.Atoi(f.Name())
 		target, _ := os.Readlink("/proc/" + strconv.Itoa(pid) + "/fd/" + f.Name())
-		if !strings.HasPrefix(target, "pipe:") && !strings.HasPrefix(target, "anon_inode:") && !strings.HasPrefix(target, "/sys/fs/cgroup/") {
-			t.Errorf("fd %s → %s", f.Name(), target)
+		if strings.Contains(target, "gateway-secret.key") {
+			t.Errorf("fd %d → %s: the gateway's leak reached the worker", n, target)
 		}
+		if n <= 2 {
+			continue
+		}
+		info, _ := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/fdinfo/" + f.Name())
+		var flags uint64
+		for _, l := range strings.Split(string(info), "\n") {
+			if v, ok := strings.CutPrefix(l, "flags:"); ok {
+				flags, _ = strconv.ParseUint(strings.TrimSpace(v), 8, 64)
+			}
+		}
+		if flags&unix.O_CLOEXEC == 0 {
+			t.Errorf("fd %d → %s has no close-on-exec: inherited, not closed", n, target)
+		}
+	}
+	if !strings.Contains(e.Isolation(), "closed ") {
+		t.Errorf("isolation %q does not say it closed the inherited descriptors", e.Isolation())
 	}
 	iso := e.Isolation()
 	for _, want := range []string{"rlimits", "no_new_privs", "seccomp"} {
@@ -153,14 +178,15 @@ func TestWorkerIsConfined(t *testing.T) {
 	}
 }
 
-// Break-proof: RLIMIT_AS is a wall: a runaway allocation in the worker ends
-// that worker (an out-of-memory render), and another worker keeps rendering.
+// Break-proof: RLIMIT_AS is a wall: a runaway allocation in a worker ends
+// that worker process (an out-of-memory render), and another process keeps
+// rendering.
 func TestAddressSpaceLimitKillsOnlyThatWorker(t *testing.T) {
 	linuxOnly(t)
 	if raceBuild {
 		t.Skip("a race-detector build gets no RLIMIT_AS (the CGO_ENABLED=0 lane runs this)")
 	}
-	e := newProbe(t, procengine.Options{Heap: 16 << 20})
+	e := newProbe(t, procengine.Options{Heap: 16 << 20, Processes: 2, MaxRuntimes: 2})
 	a, b := spawnProbe(t, e), spawnProbe(t, e)
 	_, err := renderPath(a, "/alloc", 30*time.Second, nopHost{})
 	var xe *procengine.ExitError
@@ -445,10 +471,10 @@ func TestStrayStdoutStaysOffTheProtocol(t *testing.T) {
 // Compile fails with the worker's reason (lib/ssr then gives bots the shell
 // and reports it).
 func TestUnconfinedWorkerRefusalIsReported(t *testing.T) {
-	e := procengine.New(procengine.Options{Args: []string{refuseArg}})
+	e := newEngine(procengine.Options{Args: []string{refuseArg}})
 	err := e.Compile(context.Background(), ssr.Bundle{Name: "x.js", Source: []byte("x")})
 	var se *procengine.StartError
-	if !errors.As(err, &se) || se.Kind != "isolation" || !strings.Contains(err.Error(), "refused to run unconfined: sandbox: seccomp: invalid argument") {
+	if !errors.As(err, &se) || se.Kind != "isolation" || !errors.Is(err, ssr.ErrIsolation) || !strings.Contains(err.Error(), "refused to run unconfined: sandbox: seccomp: invalid argument") {
 		t.Fatalf("err = %v", err)
 	}
 	if w := e.Workers(); len(w) != 0 {

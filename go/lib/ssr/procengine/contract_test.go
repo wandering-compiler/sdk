@@ -39,7 +39,7 @@ const clock = `(function(){
 
 func newReal(t testing.TB, o procengine.Options, src string) *procengine.Engine {
 	t.Helper()
-	e := procengine.New(o)
+	e := newEngine(o)
 	if err := e.Compile(context.Background(), ssr.Bundle{Name: "test.js", Source: []byte(src)}); err != nil {
 		t.Fatal(err)
 	}
@@ -300,7 +300,7 @@ func TestMutableIntrinsicsBanner(t *testing.T) {
 
 // Spawn before Compile, a top level that loops, a syntax error.
 func TestLoadingFailures(t *testing.T) {
-	if _, err := procengine.New(procengine.Options{}).Spawn(context.Background()); !errors.Is(err, ssr.ErrBundleNotLoaded) {
+	if _, err := newEngine(procengine.Options{}).Spawn(context.Background()); !errors.Is(err, ssr.ErrBundleNotLoaded) {
 		t.Fatalf("spawn before compile: %v", err)
 	}
 	e := newReal(t, procengine.Options{SpawnTimeout: 100 * time.Millisecond}, `while(true){}`)
@@ -308,7 +308,7 @@ func TestLoadingFailures(t *testing.T) {
 		t.Fatalf("a looping top level: %v", err)
 	}
 	waitNoWorkers(t, e)
-	bad := procengine.New(procengine.Options{})
+	bad := newEngine(procengine.Options{})
 	err := bad.Compile(context.Background(), ssr.Bundle{Source: []byte(`var = ;`)})
 	var se *procengine.StartError
 	if !errors.As(err, &se) || se.Kind != "compile" {
@@ -320,7 +320,7 @@ func TestLoadingFailures(t *testing.T) {
 // lib/ssr's Config.Heap reaches the workers (ssr.New calls Configure).
 func TestConfigureSetsTheHeap(t *testing.T) {
 	src := clock + `var __ssr = { render: function(){ var a = []; for (var i = 0; i < 400; i++) a.push(new Array(100000).fill(i)); return {html: String(a.length)}; } };`
-	e := procengine.New(procengine.Options{Heap: 2 << 30})
+	e := newEngine(procengine.Options{Heap: 2 << 30})
 	var c ssr.EngineConfigurer = e
 	c.Configure(32<<20, "cs-CZ")
 	if err := e.Compile(context.Background(), ssr.Bundle{Name: "test.js", Source: []byte(src)}); err != nil {
