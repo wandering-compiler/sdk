@@ -1,0 +1,55 @@
+// Package ssr renders a static frontend's pages for crawlers and link-preview
+// bots inside the gateway that serves the frontend, with an embedded
+// JavaScript engine: no Node at run time, no proxy, no network hop.
+//
+// People keep getting the single-page app. A request whose User-Agent is a
+// known bot ([Classify]) on an included route ([Routes]) gets the page the
+// app's server bundle renders for that URL:
+//
+//	bot request → frontendserve (frontend host, page path, GET/HEAD)
+//	  → Handler.ServePage:
+//	    1. kill switch or a person's User-Agent      → the shell, untouched
+//	    2. the bundle is not compiled yet            → 503, Retry-After: 10
+//	    3. an excluded route                         → the shell + noindex
+//	       a route not included                      → the shell
+//	    4. the page cache (an object store alias)    → hit: serve it
+//	    5. one render per URL in flight              → join it
+//	       the per-address miss limit                → 503 (only for the render's starter)
+//	       a runtime from the pool, until the deadline → else 503 (PoolBusyError)
+//	       render within render.timeout              → else 503 (RenderTimeoutError)
+//	       API 401/403                               → the shell + noindex, not cached
+//	       API 429/5xx, a JS error, out of memory    → 503, not cached
+//	    6. store the page, serve it
+//
+// The package is engine-neutral: [Engine] and [Runtime] are what a JavaScript
+// engine provides. The only engine shipped is lib/ssr/moejs, the one
+// package that imports github.com/MoeForge/moejs, so a binary that does not
+// turn SSR on links no JavaScript engine.
+//
+// # The render is anonymous
+//
+// A render's API calls go through [Bridge] to the gateway's own HTTP handler,
+// in memory, through the same middleware a browser's request passes. They
+// carry no Authorization, DPoP, Cookie or W17-Client, from a fixed address
+// ([BridgeAddr]); nothing from the bot's request reaches the render but its
+// path and query. A cached page therefore never holds anyone's data.
+//
+// # The page cache
+//
+// Pages live only in a store (no in-memory tier): the system alias of
+// feature SSR_PAGE_CACHE, an OBJECT alias resolved through lib/storage/system
+// ([OpenStore]). Keys are
+//
+//	<alias path>/<frontend>/<bundle12>/p/<sha[0:2]>/<sha>    a page
+//	<alias path>/<frontend>/inv/<group>/<Message>            an invalidation stamp
+//
+// where bundle12 is the first 12 hex digits of the server bundle's SHA-256
+// (a deploy misses the previous bundle's pages) and sha the SHA-256 of the
+// canonical URL ([Canonical]). A page is fresh while it is younger than the
+// TTL and newer than the stamp of every entity type its render read
+// ([Stamps]); a `w17.invalidate` event moves that type's stamp.
+//
+// Without an alias the cache is a directory under the system's temporary
+// directory, with a warning at boot: fine for one replica and a laptop, lost
+// on a restart.
+package ssr

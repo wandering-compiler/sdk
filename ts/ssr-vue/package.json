@@ -1,0 +1,40 @@
+{
+  "name": "@w17/ssr-vue",
+  "version": "0.1.0",
+  "license": "MIT",
+  "description": "wandering-compiler server rendering for crawlers, Vue adapter: builds the server bundle's render(url) from the app and the generated client's renderWithData.",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "files": [
+    "src"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@w17/ssr": "file:../ssr"
+  },
+  "peerDependencies": {
+    "vue": "^3.5.0"
+  },
+  "devDependencies": {
+    "@eslint/js": "9.39.5",
+    "@types/node": "22.20.5",
+    "eslint": "9.39.5",
+    "eslint-config-prettier": "9.1.2",
+    "prettier": "3.9.10",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.72.1",
+    "vite": "6.3.5",
+    "vitest": "4.1.12",
+    "vue": "3.5.13"
+  }
+}

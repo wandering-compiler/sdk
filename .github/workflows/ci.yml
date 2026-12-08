@@ -146,7 +146,7 @@ jobs:
             -v "$PWD/go:/w" -w /w golang:1.27 sh -c '
               for i in $(seq 1 60); do wget -q -O /dev/null http://minio:9000/minio/health/live && break; sleep 1; done
               for i in $(seq 1 60); do wget -q -O /dev/null http://azurite:10000/devstoreaccount1?comp=list 2>/dev/null; [ $? -ne 4 ] && break; sleep 1; done
-              go test -race -count=1 ./lib/storage/...'
+              go test -race -count=1 ./lib/storage/... ./lib/ssr/'
 
   # The Redis bus, the request stream, lib/redisdsn and lib/storage's
   # per-master eviction check against a live 3-shard Redis Cluster: what a
@@ -267,6 +267,66 @@ jobs:
       - run: npx tsc --noEmit -p .
       - run: npx eslint .
       - run: npm test
+
+  # The server-rendering package (`@w17/ssr`): the render contract, hostFetch
+  # (a render sends no credential), the engine polyfills and the Vite plugin.
+  ts-ssr:
+    runs-on: ubuntu-latest
+    container: node:22-alpine
+    defaults:
+      run:
+        working-directory: ts/ssr
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: npm ci --no-audit --no-fund
+      - run: npx tsc --noEmit -p .
+      - run: npx eslint .
+      - run: npm test
+
+  # The React adapter of server rendering (`@w17/ssr-react`).
+  ts-ssr-react:
+    runs-on: ubuntu-latest
+    container: node:22-alpine
+    defaults:
+      run:
+        working-directory: ts/ssr-react
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: npm ci --no-audit --no-fund
+      - run: npx tsc --noEmit -p .
+      - run: npx eslint .
+      - run: npm test
+
+  # The Vue adapter of server rendering (`@w17/ssr-vue`).
+  ts-ssr-vue:
+    runs-on: ubuntu-latest
+    container: node:22-alpine
+    defaults:
+      run:
+        working-directory: ts/ssr-vue
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: npm ci --no-audit --no-fund
+      - run: npx tsc --noEmit -p .
+      - run: npx eslint .
+      - run: npm test
+
+  # The server-rendering engine (go/lib/ssr/moejs) on real server bundles:
+  # the React and Vue fixture apps (ts/ssr-fixtures) built with the real
+  # w17Ssr() plugin and adapters, rendered on moejs through the bridge and the
+  # whole frontend path, then a short run of the benchmark so it keeps
+  # working. REQUIRE turns a missing bundle into a failure.
+  ssr-bundles:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: make ssr-bundles
+      - name: go test ./lib/ssr/moejs (bundles)
+        run: |
+          docker run --rm -e GOFLAGS=-buildvcs=false -e W17_REQUIRE_SSR_BUNDLES=1 \
+            -v "$PWD/go:/w" -w /w golang:1.27 sh -c '
+              go test -race -count=1 ./lib/ssr/... &&
+              go test -run "^$" -bench . -benchtime 20x ./lib/ssr/moejs/'
 
   # The Python business SDK (py/): its committed descriptor sets, its unit
   # tests, and the conformance suite (the Go harness against the Python

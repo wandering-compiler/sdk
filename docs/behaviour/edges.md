@@ -9,8 +9,9 @@ Packages: `go/lib/restgw` (with `go/lib/restgw/dpopgw`), `go/lib/ratelimit`, `go
 `go/core/grpcerr` (with `go/core/grpcerr/dialect`), `go/core/grpcx`, `go/lib/dpop` (with
 `go/lib/dpop/dpopclient` and `go/lib/dpop/dpopstore`), `go/lib/oauthas` (the OAuth authorization-server
 wire), `go/lib/egress` (the egress client runtime), `go/lib/frontendserve` (a static frontend's
-bundle, served by its gateway); the TypeScript DPoP client is
-`ts/dpop` (`@w17/dpop`), and the admin runtime's use of it is in `ts/admin-runtime`.
+bundle, served by its gateway), `go/lib/ssr` and `go/lib/ssr/moejs` (its pages rendered for bots);
+the TypeScript DPoP client is `ts/dpop` (`@w17/dpop`), the admin runtime's use of it is in
+`ts/admin-runtime`, and the server-rendering packages are `ts/ssr`, `ts/ssr-react` and `ts/ssr-vue`.
 
 Much of the gateway's behaviour is decided by the generated code that calls these helpers:
 which middleware is mounted and in which order, which routes skip authentication, and whether a
@@ -103,6 +104,7 @@ tier → storage or other domains; adds the principal relay interceptors).
 | E45 | Security response headers | `go/lib/secheaders` — `Middleware`, `Defaults` |
 | E46 | Static frontend serving | `go/lib/frontendserve` — `New`, `FromEnv`, `Config`, `HostOnlyHSTS` |
 | E47 | Environment basic auth | `go/lib/envgate` — `Middleware`, `FromEnv`, `Config` |
+| E48 | Server-side rendering for bots | `go/lib/ssr` — `New`, `Handler`, `Bridge`, `PageCache`, `Stamps`, `OpenStore`; `go/lib/ssr/moejs` — `New`; `ts/ssr`, `ts/ssr-react`, `ts/ssr-vue` |
 
 ---
 
@@ -1940,7 +1942,7 @@ early return of the chain inside it: a CORS preflight, a 404, a recovered panic,
 ## E46. Static frontend serving
 
 **Code.** `go/lib/frontendserve/frontendserve.go` — `New`, `FromEnv`, `Config`, `HostOnlyHSTS`,
-`Immutable`, `ContentType`, `PlaceholderMarker`.
+`Immutable`, `ContentType`, `PlaceholderMarker`, `PageRenderer`, `WriteCompressed`.
 
 **Purpose.** A gateway serves a static frontend's built bundle (a Vite app) on the frontend's own
 hosts, from its own process, so the page and its API share one origin: no CORS, no second
@@ -1991,6 +1993,10 @@ the gateway's paths are not wrapped twice.
 | E46.17 | A text file (script, style, HTML, JSON, SVG, wasm) MUST be sent as the build's precompressed variant (`.br`, then `.gz`) when the request accepts its coding, else gzipped when it is 1 KiB or more and the request accepts gzip; each representation MUST have its own ETag and `Vary: Accept-Encoding`, and a full (200) one its `Content-Length`, on HEAD too; an image, a font or a small file goes as it is | `TestCompression` |
 | E46.18 | The app's requests MUST pass `Config.Wrap`; the gateway's paths MUST NOT | `TestWrapCoversTheAppOnly` |
 | E46.19 | `HostOnlyHSTS`: every response whose `Host`, or first `X-Forwarded-Host`, is one of `<PREFIX>_FRONTEND_HSTS_HOSTS` MUST carry `Strict-Transport-Security: max-age=31536000`, replacing the gateway's; another host keeps the gateway's; unset, the handler MUST be the gateway's own | `TestHostOnlyHSTS` |
+| E46.20 | Without `Options.Pages` a page response MUST be what it was before server rendering existed, headers and body, with no `Vary: User-Agent` | `TestWithoutPagesNothingChanges` |
+| E46.21 | With `Options.Pages` (E48) every page request — GET or HEAD of `/`, `index.html` or a path the SPA fallback answers — and only those MUST be offered to the renderer with the shell; every page response MUST carry `Vary: User-Agent`; one the renderer declines MUST otherwise be the page without `Pages` | `TestPagesForBotsShellForPeople`, `TestOnlyPagePathsAreOffered` |
+| E46.22 | A path under `Options.Hidden` (the server bundle) MUST NOT be served, whoever asks; a hidden path outside the bundle MUST be refused at construction | `TestHiddenIsNeverServed` |
+| E46.23 | `WriteCompressed` MUST write a complete response with its status, gzipped when it is 1 KiB or more and the request accepts gzip, with `Vary: Accept-Encoding` and its `Content-Length`, and no body on HEAD | `TestWriteCompressed` |
 
 **Deliberate limits.**
 - Without a Vite manifest the hash is guessed from the name, towards `no-cache`: about a quarter of
@@ -2043,3 +2049,153 @@ environment's static sites and node frontends with the same credentials.
   and roles are the application's.
 - gRPC listeners are not gated: their callers are programs that authenticate themselves.
 
+
+---
+
+## E48. Server-side rendering for bots
+
+**Code.** `go/lib/ssr` — `New`, `Handler.ServePage`, `Config`, `Deps`, `Bridge`, `PageCache`,
+`Stamps`, `OpenStore`, `Canonical`, `Routes`, `Bots`, `Compose`, `EntitiesOf`,
+`UnaryClientInterceptor`; `go/lib/ssr/moejs` — `New`, `Options` (the engine, the only importer of
+`github.com/MoeForge/moejs`); `go/lib/frontendserve` — `Options.Pages`, `Options.Hidden`,
+`WriteCompressed`; `ts/ssr` (`@w17/ssr`: polyfills, `hostFetch`, the render contract, the
+`w17Ssr()` Vite plugin), `ts/ssr-react` (`@w17/ssr-react`) and `ts/ssr-vue` (`@w17/ssr-vue`);
+`ts/ssr-fixtures` (the fixture apps the engine's tests and benchmark render).
+
+**Purpose.** A static single-page app serves an empty `index.html`, so crawlers that run no
+JavaScript and every link-preview bot see no content and no `og:` tags. The gateway that serves the
+frontend (E46) renders a page for those bots itself, with an embedded JavaScript engine written in Go (no cgo): no
+Node at run time, no proxy, no network hop. The app's server bundle exports
+`render(url) → {html, head, status, location}`; people keep getting the SPA.
+
+**Pipeline.** `frontendserve` offers a page request (GET or HEAD of `/`, `index.html`, or a path
+the SPA fallback answers) to `Handler.ServePage` with the shell:
+
+1. The kill switch, or a User-Agent that is not a known bot → declined: the shell as without SSR.
+2. The bundle is not compiled yet (just after a start), or did not compile → `503`,
+   `Retry-After: 10`.
+3. An excluded route → the shell with `<meta name="robots" content="noindex">` and
+   `X-Robots-Tag: noindex`; a route not included → declined.
+4. The page cache: a fresh entry is served.
+5. A miss: one render per canonical URL in flight (the others join it); the request that starts a
+   render is charged to the per-address miss limit (`503` when over it); a runtime from the pool,
+   waiting until `render.timeout` (`503`, `PoolBusyError` reported); the render within
+   `render.timeout` (`503`, `RenderTimeoutError` reported). An API answer of 401 or 403 → the shell
+   with noindex, not cached; 429 or 5xx, a JavaScript error, the heap cap, or a call the bridge
+   refuses → `503`, `RenderFailedError` reported, not cached. Every 503 carries `Retry-After: 30`.
+6. The page is stored and served.
+
+A rendered page carries `Vary: User-Agent`, `Cache-Control: public, max-age=<ttl>`, the render's
+status (a 404 passes through; a 301, 302, 303, 307 or 308 with its `Location`), and is gzipped
+when the bot accepts it. A preview bot gets the shell with the render's head only
+(`previews: head`, the default) or the whole page (`previews: full`); a crawler always the whole
+page. The head goes at `<!--w17-ssr-head-->` (else before `</head>`, the shell's own `<title>`
+dropped when the head has one), the body at `<!--w17-ssr-body-->` (else into
+`<div id="root">` or `<div id="app">`); a shell with neither gets the shell, logged once.
+
+**The render is anonymous.** Its API calls go through `Bridge` to the gateway's own HTTP handler,
+in memory, through the same middleware a browser's call passes. A call carries only `Accept`,
+`Content-Type` and `Accept-Language`, from `192.0.2.1` (`BridgeAddr`), with the frontend's host.
+Nothing of the bot's request reaches the render but its path and query: the render runs on a
+context of its own, and the cache key is the canonical URL (the host in lower case without its
+port, the path cleaned, the query sorted, `utm_*`, `fbclid`, `gclid` and the other tracking
+parameters dropped).
+
+**The page cache** is on the system alias of feature `SSR_PAGE_CACHE` (D19), resolved by feature
+through `lib/storage/system` and handed to `OpenStore`: an OBJECT alias (a KV alias is refused for
+now). There is no in-memory tier: every hit reads the store. Keys:
+
+| Key | What |
+|---|---|
+| `<alias path>/<frontend>/<bundle12>/p/<sha[0:2]>/<sha>` | a page: a version byte and JSON (`rendered_at` = the render's start, status, location, html, head, the entity types read) |
+| `<alias path>/<frontend>/inv/<group>/<Message>` | an entity type's invalidation stamp: 8 bytes of Unix nanoseconds |
+
+`bundle12` is the first 12 hex digits of the server bundle's SHA-256, so a deploy misses the
+previous bundle's pages (left for the store's lifecycle rule). A page is fresh while it is younger
+than `cache.ttl` and its render started after the stamp of every entity type it read. The gateway's
+backend interceptor (`UnaryClientInterceptor`) notes the types a render's calls return —
+`(w17.returns_entities)`, else every message with a `(w17.entity_id)` field reachable from the
+response, as the generated client's cache tags infer them — and `Stamps.Subscribe` moves a type's
+stamp on each `w17.invalidate` (in memory at once, in the store for other replicas and restarts).
+
+**Configuration.** Codegen bakes `Config` from `w17/infra.yaml`'s `frontend.ssr:` block; the
+environment can change only these:
+
+| Setting | Default | Effect |
+|---|---|---|
+| `<PREFIX>_SSR` | on | `off` turns rendering off for this process (the kill switch): bots get the shell, `Vary: User-Agent` stays; anything but `on`, `off`, `1`, `0`, `true`, `false` is refused at boot |
+| `<PREFIX>_SSR_MISS_PER_MINUTE` | `30` | the renders one client address may start a minute; `0` is no limit; behind proxies, `<PREFIX>_RATELIMIT_TRUSTED_PROXIES` (E26) decides the address |
+| `<PREFIX>_SSR_MISS_BURST` | `10` | the burst of that limit |
+| the `SSR_PAGE_CACHE` alias's store | none | without one (or with its store left unset under `W17_ENV=dev`) pages go to `<tmp>/w17-ssr-<prefix>`, with a warning at boot: one replica's, lost on a restart |
+
+`Config` defaults: routes `/**`, the maintained bot list, `previews: head`, pool 1..4 runtimes
+(idle 5m, recycled after 500 renders), `render.timeout` 2s, `render.heap` 128Mi (at least 16Mi),
+`cache.ttl` 24h. `Validate` refuses a bad glob, `pool.min` over `pool.max`, `pool.max` under 1, a
+heap under 16Mi, a negative duration, a frontend name that is not one path segment.
+
+**The engine** (`lib/ssr/moejs`): the bundle is compiled once per process, a runtime runs its top
+level (bounded by `SpawnTimeout`, 10s) and is reused between renders. A runtime has no network,
+file system, `require` or `import()`; `fetch` and the event loop's timers are deleted before the
+bundle runs, and the bundle's polyfills (`@w17/ssr`) install a virtual clock the render drives.
+`__w17_host.fetch` returns a promise Go settles: calls run on goroutines, at most 8 at once, so
+`Promise.all` is parallel; timers advance only when no call is in flight. At 80% of the render's
+time its `AbortSignal` (`globalThis.__w17_render_signal`) is aborted; at its deadline the runtime is
+interrupted. A bundle whose first line carries `/*! w17-ssr: mutable-intrinsics */` (written by
+`w17Ssr({ mutableIntrinsics: true })`, for the FormatJS Intl polyfills) gets moejs's per-runtime
+mutable builtins. Date's zone is UTC.
+
+**Shares.** Mounted through `frontendserve` (E46) as its `Pages`; the miss limiter is a
+`ratelimit.Limiter` (E26) of its own; the bridge enters the gateway's router (E1–E19) as a
+request from `BridgeAddr`, so the gateway's own per-address limit gives every render one bucket;
+the page cache is a system alias (D19); `Stamps.Subscribe` uses the gateway's subscriber factory
+(I2) with the topic filter `w17.invalidate`.
+
+**Guarantees.**
+
+| ID | Guarantee | Test |
+|---|---|---|
+| E48.1 | A request whose User-Agent is not a known bot MUST NOT be rendered: the shell is served exactly as without SSR, plus `Vary: User-Agent` | `TestPersonGetsTheShell`, `TestPagesForBotsShellForPeople`, `TestThroughTheGateway` |
+| E48.2 | A crawler MUST get the rendered page with the API's data, its head in place of the shell's title, `Cache-Control: public, max-age=<ttl>` and `Vary: User-Agent` | `TestCrawlerGetsTheRenderedPage`, `TestThroughTheGateway`, `TestFixtureBundlesRenderOnMoejs` |
+| E48.3 | A preview bot MUST get the render's head without its body under `previews: head` (from the same cached entry a crawler's render stored), the whole page under `previews: full` | `TestPreviewGetsHeadCrawlerGetsPage`, `TestThroughTheGateway` |
+| E48.4 | An excluded route MUST get the shell with noindex and MUST NOT be rendered; a route not included MUST get the plain shell | `TestExcludedRouteGetsShellWithNoindex` |
+| E48.5 | A render's API call MUST carry only `Accept`, `Content-Type` and `Accept-Language`, from `BridgeAddr`, with the frontend's host — no `Authorization`, `DPoP`, `Cookie`, `W17-Client` or `X-Forwarded-*`, whether the render or the bot sent them; `hostFetch` MUST NOT even hand them to the host | `TestBridgeStripsCredentials`, `TestFixtureBundlesRenderOnMoejs`, `host.test.ts › never sends a credential to the host…`, `render.test.tsx › sends no credential to the host`, `render.test.ts › sends no credential to the host` |
+| E48.6 | Nothing of the bot's request but its path and query MUST reach the render (its context's values and cancellation included) | `TestRenderDoesNotSeeTheBotsRequest` |
+| E48.7 | The bridge MUST refuse, and fail the render: a URL outside `/api/` (dot segments, escaped ones and another host included), a method other than GET or HEAD, a body over 8 MiB, the events stream, `Accept: text/event-stream`, a stream ticket, more than 64 calls, a call after the render ended; an answer over 16 MiB and a panic in the handler fail it too | `TestBridgeRefuses`, `TestBridgeRefusesAfterTheRenderEnded`, `TestBridgeCallLimit`, `TestBridgeSurvivesAPanicAndCapsTheAnswer` |
+| E48.8 | An API answer of 401 or 403 MUST give the shell with noindex and MUST NOT be cached or reported | `TestDeniedAPIIsNotCached`, `TestBridgeClassifiesAnswers` |
+| E48.9 | A render over `render.timeout` MUST be interrupted, answered `503` with `Retry-After: 30`, reported (`RenderTimeoutError`, every occurrence), not cached, and its runtime discarded | `TestTimeoutIs503ReportedEveryTimeAndDiscarded`, `TestEndlessLoopIsInterrupted` |
+| E48.10 | A JavaScript error, the heap cap, an API 429 or 5xx, a status outside the contract or a redirect without a usable `Location` MUST be answered `503`, reported (`RenderFailedError`), not cached, the runtime discarded | `TestFailuresAre503AndReported`, `TestRedirectAndNotFoundPassThrough` |
+| E48.11 | A bot that waits for a runtime past `render.timeout` with every runtime busy MUST get `503` and a `PoolBusyError` report | `TestFullPoolIs503` |
+| E48.12 | Until the bundle is compiled a bot MUST get `503` with `Retry-After: 10`; a bundle that does not compile MUST be reported; codegen's placeholder bundle MUST render nothing and be logged | `TestBundleNotLoadedIs503`, `TestBundleThatDoesNotCompileIsReported`, `TestPlaceholderBundleRendersNothing` |
+| E48.13 | Concurrent requests for one uncached URL MUST cause one render | `TestOneRenderPerURLInFlight` |
+| E48.14 | The miss limit MUST be consulted only by a request that starts a render — never on a hit, never by one that joins a render in flight | `TestMissLimiterNeverOnAHit`, `TestDefaultMissLimiterIsPerAddress` |
+| E48.15 | A `w17.invalidate` of an entity type MUST make every page that read it stale and MUST leave pages of other types cached; its stamp MUST be in the store for another replica | `TestInvalidateDropsOnlyPagesOfThatType`, `TestReadsInterceptorNotesOnlyInARender`, `TestEntitiesOf` |
+| E48.16 | An invalidation that arrives while a page renders MUST leave that page stale | `TestEventDuringRenderLeavesThePageStale` |
+| E48.17 | A page older than `cache.ttl` MUST be rendered again | `TestTTL` |
+| E48.18 | Every hit MUST read the store: there is no in-memory page tier | `TestEveryHitReadsTheStore` |
+| E48.19 | The page cache MUST be the `SSR_PAGE_CACHE` object alias under its path (a page and a stamp at the keys above, on a directory and on S3), a KV alias refused; without a store, a temporary directory with a warning | `TestPageCacheOnAVolumeAlias`, `TestPageCacheOnS3Live`, `TestPageCacheOnAKVAliasIsRefused`, `TestNoStoreFallsBackToATemporaryDirectory` |
+| E48.20 | A 404 MUST pass through with its page, a redirect with its status and `Location`; a `Location` that is protocol-relative, not http(s) or carries a line break MUST be refused | `TestRedirectAndNotFoundPassThrough` |
+| E48.21 | `<PREFIX>_SSR=off` MUST render nothing and start no runtime | `TestKillSwitch` |
+| E48.22 | An endless loop (synchronous, of promise jobs, of timers) MUST be interrupted at the deadline; allocation past the heap cap MUST be stopped (the same work under a large cap completes) | `TestEndlessLoopIsInterrupted`, `TestHeapCap` |
+| E48.23 | When a render returns its timers MUST be dropped and its host calls still running cancelled and waited for | `TestNothingLeftAfterRender` |
+| E48.24 | A runtime MUST have no `fetch`, timers (before the polyfills), `require`, `process`, `XMLHttpRequest` or `WebSocket`, and `import()` MUST reject | `TestSandboxHasNoWayOut` |
+| E48.25 | Host calls MUST run in parallel, at most `MaxInFlight` at once; the render's `AbortSignal` MUST be aborted at the soft deadline | `TestHostCallsRunInParallelUpToTheCap`, `TestSoftDeadlineAbortsTheRenderSignal` |
+| E48.26 | The pool MUST keep `pool.min` warm, recycle a runtime after `MaxRenders`, discard one whose render failed, close one idle past `pool.idle` down to `pool.min`, and make a waiter give up at its deadline | `TestPoolRecyclesReapsAndWarms` |
+| E48.27 | A program that imports `lib/frontendserve` or `lib/ssr` and not `lib/ssr/moejs` MUST NOT link a JavaScript engine | `TestNoJavaScriptEngineLinked` |
+| E48.28 | The adapters MUST render with the data the app's queries fetched (dependent queries included), give every render a fresh context, pass a 404 and a redirect through, stop at the engine's signal and at `maxPasses`, and reject when the app throws | `render.test.tsx › createRender (React)`, `render.test.ts › createRender (Vue)` |
+| E48.29 | The polyfills MUST install only what the engine lacks, run timers on a virtual clock in due order without sleeping, deliver a `MessageChannel` message as a timer task, and drop every timer on `__ssr_clearTimers` | `polyfills.test.ts` |
+| E48.30 | `w17Ssr()` MUST build one classic IIFE script assigning `__ssr`, every dependency inlined and resolved as a worker, the polyfills evaluated before the app, the mutable-intrinsics banner first when asked | `vite.test.ts` |
+
+**Deliberate limits.**
+- Bot detection is the User-Agent, not a security boundary: a client faking a crawler gets the
+  anonymous page a crawler gets.
+- One render per URL in flight per replica: a cold page may render once on each replica. The store
+  is shared only when the alias's store is (S3, Azure Blob, a shared volume).
+- Invalidation is per entity type (events carry no row ids): coarse, never stale beyond the TTL.
+- The page cache is an OBJECT alias; a KV alias (the named-stores decision allows one) is refused
+  until it is built.
+- The heap cap is moejs's accounting inside the Go heap, not a wall: `GOMEMLIMIT`, `pool.max` and
+  discarding a runtime after a failure bound the process.
+- A render's URL is `https://<canonical host><path>?<query>` whatever the bot's scheme.
+- The answers a render fetched are not carried into the page for the browser's first paint; a
+  crawler needs only the HTML.
+- Svelte has no adapter yet; another framework writes `render(url)` itself.
