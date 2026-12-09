@@ -613,3 +613,45 @@ func TestComposeKeepsOneTitle(t *testing.T) {
 		}
 	}
 }
+
+// A tag inside a comment, a script or another element whose content is not
+// markup is no tag: a `<title>` there is not the shell's (its removal would
+// run on to the real </title> and leave the comment or the script open over
+// the rendered page), a `</head>` there is not where the head goes, and a
+// mount <div> there is not where the body goes. Upper case and attributes
+// are a title still.
+func TestComposeReadsOnlyMarkup(t *testing.T) {
+	for _, c := range []struct{ shell, want string }{
+		{`<html><HEAD><TITLE lang="en">S</TITLE><!--w17-ssr-head--></HEAD><body><div id="root"></div></body></html>`,
+			`<html><HEAD><title>T</title></HEAD><body><div id="root"><b>x</b></div></body></html>`},
+		{`<html><head><!-- a <title> once --><title>S</title><!--w17-ssr-head--></head><body><div id="root"></div></body></html>`,
+			`<html><head><!-- a <title> once --><title>T</title></head><body><div id="root"><b>x</b></div></body></html>`},
+		{`<html><head><script>var t = '<title>';</script><title>S</title><!--w17-ssr-head--></head><body><div id="root"></div></body></html>`,
+			`<html><head><script>var t = '<title>';</script><title>T</title></head><body><div id="root"><b>x</b></div></body></html>`},
+		{`<html><head><template><title>t</title></template><noscript><title>n</title></noscript><title>S</title></head><body><div id="root"></div></body></html>`,
+			`<html><head><template><title>t</title></template><noscript><title>n</title></noscript><title>T</title></head><body><div id="root"><b>x</b></div></body></html>`},
+		{`<html><head><STYLE>/* </head> */</STYLE></head><body><!-- <div id="root"> --><noscript><div id="app"></div></noscript><div id="root"></div></body></html>`,
+			`<html><head><STYLE>/* </head> */</STYLE><title>T</title></head><body><!-- <div id="root"> --><noscript><div id="app"></div></noscript><div id="root"><b>x</b></div></body></html>`},
+	} {
+		out, err := Compose([]byte(c.shell), "<title>T</title>", "<b>x</b>", false)
+		if err != nil || string(out) != c.want {
+			t.Errorf("shell %s\n got  %s (%v)\n want %s", c.shell, out, err, c.want)
+		}
+	}
+	// A head whose only <title> is in a script's text has none: the shell keeps its own.
+	shell := `<html><head><title>S</title></head><body><div id="root"></div></body></html>`
+	head := `<script type="application/ld+json">{"x":"<title>"}</script>`
+	out, err := Compose([]byte(shell), head, "<b>x</b>", false)
+	if err != nil || !strings.Contains(string(out), "<title>S</title>") {
+		t.Errorf("a head with a <title> in a script only dropped the shell's: %s (%v)", out, err)
+	}
+	// A shell with nothing opaque composes as before, byte for byte.
+	plain := []byte(`<html><head><meta charset="utf-8"><title>S</title><!--w17-ssr-head--></head><body><div id="app"><!--w17-ssr-body--></div></body></html>`)
+	if got := opaque(plain); &got[0] == &plain[0] {
+		t.Errorf("a shell with comments was not blanked")
+	}
+	noComments := []byte(`<html><head><title>S</title></head><body><div id="root"></div></body></html>`)
+	if got := opaque(noComments); &got[0] != &noComments[0] {
+		t.Errorf("a shell with nothing opaque was copied")
+	}
+}

@@ -50,21 +50,24 @@ type splice struct {
 
 // Compose puts head and body into the shell (index.html). The head goes at
 // HeadMarker, else before </head>; when the head has a <title>, the shell's
-// own <title> is dropped wherever it is in the shell's head; the body at BodyMarker, else inside <div id="root"> or
-// <div id="app">. Both places are found in the shell itself, so nothing the
-// head carries can receive the body. An empty body places none (a preview's
-// head-only page).
+// own <title> is dropped wherever it is in the shell's head; the body at
+// BodyMarker, else inside <div id="root"> or <div id="app">. Both places
+// are found in the shell itself, so nothing the head carries can receive the
+// body. A tag inside a comment or a script, style, template, noscript or
+// textarea is not markup, for the shell and the head alike (opaque). An
+// empty body places none (a preview's head-only page).
 func Compose(shell []byte, head, body string, noindex bool) ([]byte, error) {
 	if noindex {
 		head = NoIndexMeta + head
 	}
+	view := opaque(shell)
 	var edits []splice
 	headAt := -1
 	if head != "" {
 		if i := bytes.Index(shell, []byte(HeadMarker)); i >= 0 {
 			headAt = i
 			edits = append(edits, splice{i, i + len(HeadMarker), head})
-		} else if loc := headClose.FindIndex(shell); loc != nil {
+		} else if loc := headClose.FindIndex(view); loc != nil {
 			headAt = loc[0]
 			edits = append(edits, splice{loc[0], loc[0], head})
 		} else {
@@ -74,7 +77,7 @@ func Compose(shell []byte, head, body string, noindex bool) ([]byte, error) {
 	if body != "" {
 		if i := bytes.Index(shell, []byte(BodyMarker)); i >= 0 {
 			edits = append(edits, splice{i, i + len(BodyMarker), body})
-		} else if i := mountEnd(shell); i >= 0 {
+		} else if i := mountEnd(view); i >= 0 {
 			edits = append(edits, splice{i, i, body})
 		} else {
 			return nil, errNoPlace
@@ -86,8 +89,8 @@ func Compose(shell []byte, head, body string, noindex bool) ([]byte, error) {
 	if len(edits) == 2 && edits[0].end > edits[1].at {
 		return nil, errNoPlace
 	}
-	if headAt >= 0 && headTitle.MatchString(head) {
-		edits = dropShellTitles(shell, headAt, edits)
+	if headAt >= 0 && headTitle.Match(opaque([]byte(head))) {
+		edits = dropShellTitles(view, headAt, edits)
 	}
 	out := make([]byte, 0, len(shell)+len(head)+len(body))
 	prev := 0
@@ -99,10 +102,91 @@ func Compose(shell []byte, head, body string, noindex bool) ([]byte, error) {
 	return append(out, shell[prev:]...), nil
 }
 
+// opaqueOpen is the start tag of an element whose content is not the
+// page's markup (raw text, a template's inert fragment, what a scripting
+// browser ignores); a <title>'s content is text too, kept as it is.
+var opaqueOpen = regexp.MustCompile(`(?i)^<(script|style|template|noscript|textarea|title)[\s/>]`)
+
+// opaque is html with every comment and the whole of every opaqueOpen
+// element but <title> blanked (each byte a space), so a pattern finds the
+// page's own tags only and every offset stays the shell's. A comment or an
+// element left open blanks to the end. html itself when there is nothing
+// to blank.
+func opaque(html []byte) []byte {
+	var out []byte
+	blank := func(from, to int) {
+		if out == nil {
+			out = bytes.Clone(html)
+		}
+		for k := from; k < to; k++ {
+			out[k] = ' '
+		}
+	}
+	for i := 0; i < len(html); {
+		j := bytes.IndexByte(html[i:], '<')
+		if j < 0 {
+			break
+		}
+		i += j
+		if bytes.HasPrefix(html[i:], []byte("<!--")) {
+			end := len(html)
+			if k := bytes.Index(html[i+4:], []byte("-->")); k >= 0 {
+				end = i + 4 + k + 3
+			}
+			blank(i, end)
+			i = end
+			continue
+		}
+		m := opaqueOpen.FindSubmatchIndex(html[i:min(len(html), i+16)])
+		if m == nil {
+			i++
+			continue
+		}
+		name := html[i+m[2] : i+m[3]]
+		end := len(html)
+		if k := indexCloseTag(html[i+m[1]:], name); k >= 0 {
+			end = i + m[1] + k
+		}
+		if !bytes.EqualFold(name, []byte("title")) {
+			blank(i, end)
+		}
+		i = end
+	}
+	if out == nil {
+		return html
+	}
+	return out
+}
+
+// indexCloseTag is the end of the first </name …> in b (ASCII case
+// insensitive), -1 when there is none.
+func indexCloseTag(b, name []byte) int {
+	for i := 0; ; {
+		k := bytes.Index(b[i:], []byte("</"))
+		if k < 0 {
+			return -1
+		}
+		i += k
+		rest := b[i+2:]
+		if len(rest) > len(name) && bytes.EqualFold(rest[:len(name)], name) {
+			switch c := rest[len(name)]; c {
+			case '>', ' ', '\t', '\n', '\r', '\f', '/':
+				if e := bytes.IndexByte(rest[len(name):], '>'); e >= 0 {
+					return i + 2 + len(name) + e + 1
+				}
+				return len(b)
+			}
+		}
+		i += 2
+	}
+}
+
 // dropShellTitles adds to edits (sorted, apart) the removal of every
 // <title> of the shell's head — before the place the head goes or after it,
 // up to </head> — so a page carries the render's title alone. A <title>
 // past </head> (an SVG's in the body) stays, as does one an edit overlaps.
+// shell is the opaque view: a <title> inside a comment or a script is no
+// title.
 func dropShellTitles(shell []byte, headAt int, edits []splice) []splice {
 	limit := headAt
 	if loc := headClose.FindIndex(shell[headAt:]); loc != nil {

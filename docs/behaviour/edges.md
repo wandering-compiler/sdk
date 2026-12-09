@@ -2106,7 +2106,9 @@ ttl>`, the render's
 status (a 404 passes through; a 301, 302, 303, 307 or 308 with its `Location`), and is gzipped
 when the bot accepts it. A preview bot gets the shell with the render's head only
 (`previews: head`, the default) or the whole page (`previews: full`); a crawler always the whole
-page. The head goes at `<!--w17-ssr-head-->` (else before `</head>`); when the head has a `<title>`, the shell's own one is dropped wherever it is in the shell's head (a `<title>` of the body stays)
+page. The head goes at `<!--w17-ssr-head-->` (else before `</head>`); when the head has a `<title>`, the shell's own one is dropped wherever it is in the shell's head (a `<title>` of the body stays;
+a tag inside a comment, a `<script>`, `<style>`, `<template>`, `<noscript>` or `<textarea>` is
+text, not a tag: no `<title>`, `</head>` or mount `<div>` is looked for there, in the shell or the head)
 and the body at `<!--w17-ssr-body-->` (else into
 `<div id="root">` or `<div id="app">`, the `id` exactly `root` or `app`); both places are found
 in the shell itself, never in the head just inserted. A shell with neither gets the shell, logged
@@ -2379,6 +2381,7 @@ the page cache is a system alias (D19); `Stamps.Subscribe` uses the gateway's su
 | E48.61 | A route's p95 over the budget MUST warn, and fail only with `-enforce`; a page that changes between renders of one runtime MUST warn; a page that differs from Node's and is not the same twice on moejs MUST fail saying it is not deterministic | `TestBudgetWarnsUnlessEnforced`, `TestAPageThatChangesBetweenRendersWarns`, `TestAPageThatIsNotDeterministicFailsSayingSo` |
 | E48.62 | Given the worker program as bytes, the build check MUST start it as a gateway does (from a sealed memfd on Linux) | `TestEmbeddedWorkerRuns` |
 | E48.63 | A composed page MUST carry one `<title>`: when the render's head has one, every `<title>` of the shell's head (before or after the head marker) MUST be dropped, and a `<title>` of the body MUST stay | `TestComposeKeepsOneTitle` |
+| E48.64 | A `<title>`, `</head>` or mount `<div>` inside a comment or a `<script>`, `<style>`, `<template>`, `<noscript>` or `<textarea>` MUST NOT be taken for one, in the shell or the render's head (a comment or script MUST NOT be left open over the page); a tag in upper case or with attributes MUST be | `TestComposeReadsOnlyMarkup` |
 
 **Deliberate limits.**
 - Bot detection is the User-Agent, not a security boundary: a client faking a crawler gets the
