@@ -73,8 +73,8 @@ func dropPrivileges(l Limits, rep *Report) error {
 // empties the capability sets of every thread as the uid leaves 0.
 //
 // The securebits and the bounding set are hardening on top of the switch,
-// not a condition of it: where the kernel refuses them (gVisor answers
-// PR_SET_SECUREBITS with EINVAL) they are reported missing and the switch
+// not a condition of it: where the kernel refuses them (gVisor refuses
+// PR_SET_SECUREBITS with EPERM) they are reported missing and the switch
 // goes on. A worker left root would be the weaker outcome: uid 0, and no
 // task limit (RLIMIT_NPROC does not bound root). What they add is about
 // execve (root's capabilities on exec, file capabilities through the
@@ -92,7 +92,7 @@ func switchUser(uid int, rep *Report) (note string, err error) {
 	case syscall.ENOTSUP:
 		note = " (a cgo binary: bounding set and securebits kept)"
 	default:
-		rep.Missing = append(rep.Missing, "securebits (PR_SET_SECUREBITS: "+e.Error()+"; the user switch went on without them)")
+		rep.Missing = append(rep.Missing, "securebits (PR_SET_SECUREBITS: "+e.Error()+")")
 		dropBoundingSet(rep)
 	}
 	if err := syscall.Setgroups(nil); err != nil {
@@ -112,7 +112,7 @@ func switchUser(uid int, rep *Report) (note string, err error) {
 func dropBoundingSet(rep *Report) {
 	for c := 0; c <= lastCap(); c++ {
 		if _, _, e := syscall.AllThreadsSyscall(syscall.SYS_PRCTL, unix.PR_CAPBSET_DROP, uintptr(c), 0); e != 0 && e != syscall.EINVAL {
-			rep.Missing = append(rep.Missing, fmt.Sprintf("bounding set (PR_CAPBSET_DROP %d: %s; the user switch went on without it)", c, e.Error()))
+			rep.Missing = append(rep.Missing, fmt.Sprintf("bounding set (PR_CAPBSET_DROP %d: %s)", c, e.Error()))
 			return
 		}
 	}

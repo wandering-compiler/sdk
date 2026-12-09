@@ -25,13 +25,13 @@
 // inheritable sets, and SECBIT_NOROOT and SECBIT_NO_SETUID_FIXUP locked —
 // best effort: where the process may not switch (no CAP_SETUID) the report
 // says so. The securebits and the bounding set are hardening around the
-// switch, not a condition of it: where they are refused (gVisor answers
-// PR_SET_SECUREBITS with EINVAL; without CAP_SETPCAP both are EPERM) the
-// report says so and the switch still happens. Threads are bounded with RLIMIT_NPROC, which the kernel checks
-// against every task of the user at each clone: the worker measures the
-// user's tasks (a probe fork past which the limit refuses), and sets the
-// limit to that plus Limits.Threads, so the worker can add at most that
-// many — whatever it does, the gateway's threads are not starved. A worker
+// switch, not a condition of it: where they are refused (gVisor refuses
+// PR_SET_SECUREBITS with EPERM; without CAP_SETPCAP both are EPERM) the
+// report says so and the switch still happens. Threads are bounded with
+// RLIMIT_NPROC, which the kernel checks against every task of the user at
+// each clone: the worker measures the user's tasks (a probe fork past which
+// the limit refuses), and sets the limit to that plus Limits.Threads, so
+// the worker can add at most that many — whatever it does, the gateway's threads are not starved. A worker
 // still running as root has no such bound (root is exempt), and the report
 // says so.
 //

@@ -2228,7 +2228,7 @@ a request it confines itself:
 |---|---|---|
 | `RLIMIT_AS` | the address space it holds then + 3 × `render.heap` × its runtimes + 256 MiB: the heap cap becomes a wall the kernel holds (not in a race-detector build) | — |
 | `RLIMIT_NOFILE` 16, `RLIMIT_CORE` 0, `RLIMIT_FSIZE` 0 | yes | — |
-| user and capabilities | started as root: groups dropped, gid and uid 65534, the bounding set dropped, `SECBIT_NOROOT` and `SECBIT_NO_SETUID_FIXUP` locked (best effort: without `CAP_SETUID` it stays root, and that is reported; the securebits and the bounding set are hardening around the switch, not a condition of it — refused, as gVisor answers `PR_SET_SECUREBITS` with `EINVAL` or a container without `CAP_SETPCAP` refuses both with `EPERM`, each is reported and the switch still happens: with no `execve` (seccomp, `no_new_privs`) and the permitted set emptied as the uid leaves 0, they guard nothing the worker can reach); every capability set emptied on every thread | — |
+| user and capabilities | started as root: groups dropped, gid and uid 65534, the bounding set dropped, `SECBIT_NOROOT` and `SECBIT_NO_SETUID_FIXUP` locked (best effort: without `CAP_SETUID` it stays root, and that is reported; the securebits and the bounding set are hardening around the switch, not a condition of it — refused, as gVisor refuses `PR_SET_SECUREBITS` or a container without `CAP_SETPCAP` refuses both (`EPERM`), each is reported and the switch still happens: with no `execve` (seccomp, `no_new_privs`) and the permitted set emptied as the uid leaves 0, they guard nothing the worker can reach); every capability set emptied on every thread | — |
 | threads | the Go runtime's thread cap 64 + 8 per runtime + 2 per scheduler thread (`<PREFIX>_SSR_WORKER_THREADS`); `RLIMIT_NPROC` = the tasks its user runs when it confines itself (measured with probe forks, so tasks outside its PID namespace count) + that cap once per worker process (they share the user's count, so each has room for its siblings at their cap): a thread bomb kills the worker, never starves the gateway; a worker still root has no such bound (reported) | — |
 | `PR_SET_NO_NEW_PRIVS` | every thread | — |
 | Landlock | where the kernel has it (5.13+, an enabled LSM, not refused by a container's seccomp profile): every file-system right handled and none allowed, TCP bind/connect from ABI 4, signals and abstract sockets from ABI 6; best effort where the kernel has none (reported); a cgo worker program on a kernel that has it refuses to run | — |
@@ -2240,10 +2240,12 @@ The gateway logs the first worker's isolation report (`ssr: render workers are s
 Landlock ABI 8, so the ABI 6 ruleset with its signal and abstract-socket scopes is the one applied;
 as root, so the switch to uid 65534 is exercised); a developer's kernel 6.8 runs ABI 4. It runs the
 sandbox and the process engine twice more as root: under a seccomp profile that answers
-`PR_SET_SECUREBITS` with `EINVAL`, as gVisor does
+`PR_SET_SECUREBITS` with `EINVAL` (gVisor refuses it with `EPERM`; any errno but `ENOTSUP` takes the same path)
 (`go/lib/ssr/internal/sandbox/testdata/seccomp-refuse-securebits.json`), and without `CAP_SETPCAP`;
-`W17_SSR_REFUSED_HARDENING` (`securebits`, `setpcap`) tells the test which refusal to expect. The
-tests log the report they ran under. The ruleset of every ABI from 1 to 6, and the struct size the kernel
+`W17_SSR_REFUSED_HARDENING` (`securebits`, `setpcap`) tells the test which refusal to expect. Under
+gVisor itself (release-20261207.2, `runsc do`, as root) a worker reports `user 65534`, the task limit,
+and the securebits (`operation not permitted`) and Landlock missing. The tests log the report they
+ran under. The ruleset of every ABI from 1 to 6, and the struct size the kernel
 reads, is pinned to `golang.org/x/sys/unix` by a unit test.
 
 The bundle goes to each process over its stdin and is compiled once per process; a runtime runs its
@@ -2386,7 +2388,7 @@ the page cache is a system alias (D19); `Stamps.Subscribe` uses the gateway's su
 | E48.62 | Given the worker program as bytes, the build check MUST start it as a gateway does (from a sealed memfd on Linux) | `TestEmbeddedWorkerRuns` |
 | E48.63 | A composed page MUST carry one `<title>`: when the render's head has one, every `<title>` of the shell's head (before or after the head marker) MUST be dropped, and a `<title>` of the body MUST stay | `TestComposeKeepsOneTitle` |
 | E48.64 | A `<title>`, `</head>` or mount `<div>` inside a comment or a `<script>`, `<style>`, `<template>`, `<noscript>` or `<textarea>` MUST NOT be taken for one, in the shell or the render's head (a comment or script MUST NOT be left open over the page); a tag in upper case or with attributes MUST be | `TestComposeReadsOnlyMarkup` |
-| E48.65 | A worker started as root whose kernel refuses the securebits (`EINVAL`, as gVisor) or the securebits and the bounding set (`EPERM`, no `CAP_SETPCAP`) MUST still run as uid and gid 65534 with no capability and the task limit, and MUST report each refused layer | `TestSandboxSwitchesUserWhenHardeningIsRefused` (CI: `W17_SSR_REFUSED_HARDENING`) |
+| E48.65 | A worker started as root whose kernel refuses the securebits (as gVisor does) or the securebits and the bounding set (no `CAP_SETPCAP`) MUST still run as uid and gid 65534 with no capability and the task limit, and MUST report each refused layer | `TestSandboxSwitchesUserWhenHardeningIsRefused` (CI: `W17_SSR_REFUSED_HARDENING`) |
 
 **Deliberate limits.**
 - Bot detection is the User-Agent, not a security boundary: a client faking a crawler gets the

@@ -490,9 +490,10 @@ func TestSandboxDropsPrivileges(t *testing.T) {
 // refusedHardening names what the container this test runs in refuses
 // (W17_SSR_REFUSED_HARDENING): "securebits" — its seccomp profile
 // (testdata/seccomp-refuse-securebits.json) answers PR_SET_SECUREBITS with
-// EINVAL, as gVisor does; "setpcap" — it runs without CAP_SETPCAP
-// (`--cap-drop SETPCAP`), so the securebits and the bounding set are both
-// refused with EPERM; "" where nothing is.
+// EINVAL (gVisor refuses it with EPERM; any errno but ENOTSUP takes the
+// same path); "setpcap" — it runs without CAP_SETPCAP (`--cap-drop
+// SETPCAP`), so the securebits and the bounding set are both refused with
+// EPERM; "" where nothing is.
 func refusedHardening() string { return os.Getenv("W17_SSR_REFUSED_HARDENING") }
 
 // Break-proof: a worker started as root whose kernel refuses the
@@ -502,10 +503,10 @@ func refusedHardening() string { return os.Getenv("W17_SSR_REFUSED_HARDENING") }
 // container; elsewhere it skips.
 func TestSandboxSwitchesUserWhenHardeningIsRefused(t *testing.T) {
 	want := map[string][]string{
-		"securebits": {"securebits (PR_SET_SECUREBITS: invalid argument; the user switch went on without them)"},
+		"securebits": {"securebits (PR_SET_SECUREBITS: invalid argument)"},
 		"setpcap": {
-			"securebits (PR_SET_SECUREBITS: operation not permitted; the user switch went on without them)",
-			"bounding set (PR_CAPBSET_DROP 0: operation not permitted; the user switch went on without it)",
+			"securebits (PR_SET_SECUREBITS: operation not permitted)",
+			"bounding set (PR_CAPBSET_DROP 0: operation not permitted)",
 		},
 	}[refusedHardening()]
 	switch {
