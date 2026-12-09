@@ -359,6 +359,27 @@ jobs:
               go version &&
               go test -count=1 -v ./lib/ssr/internal/sandbox/ ./lib/ssr/internal/wire/ ./lib/ssr/procengine/ &&
               go test -count=1 ./lib/ssr/...'
+      # Where the kernel refuses the hardening around the switch, the worker
+      # still leaves root: gVisor refuses PR_SET_SECUREBITS (EPERM; the seccomp
+      # profile refuses it under runc, with EINVAL), and a container without
+      # CAP_SETPCAP refuses the securebits and the bounding set with EPERM.
+      # W17_SSR_REFUSED_HARDENING makes TestSandboxSwitchesUserWhenHardeningIsRefused
+      # run (it skips without it) and expect exactly that refusal reported.
+      - name: go test sandbox + procengine, securebits refused (as under gVisor)
+        run: |
+          docker run --rm -e GOFLAGS=-buildvcs=false -e CGO_ENABLED=0 \
+            -e W17_REQUIRE_SSR_ISOLATION=1 -e W17_REQUIRE_SSR_BUNDLES=1 \
+            -e W17_SSR_REFUSED_HARDENING=securebits \
+            --security-opt seccomp="$PWD/go/lib/ssr/internal/sandbox/testdata/seccomp-refuse-securebits.json" \
+            -v "$PWD/go:/w" -w /w golang:1.27 \
+            go test -count=1 -v ./lib/ssr/internal/sandbox/ ./lib/ssr/procengine/
+      - name: go test sandbox + procengine, no CAP_SETPCAP
+        run: |
+          docker run --rm -e GOFLAGS=-buildvcs=false -e CGO_ENABLED=0 \
+            -e W17_REQUIRE_SSR_ISOLATION=1 -e W17_REQUIRE_SSR_BUNDLES=1 \
+            -e W17_SSR_REFUSED_HARDENING=setpcap --cap-drop SETPCAP \
+            -v "$PWD/go:/w" -w /w golang:1.27 \
+            go test -count=1 -v ./lib/ssr/internal/sandbox/ ./lib/ssr/procengine/
 
   # The Python business SDK (py/): its committed descriptor sets, its unit
   # tests, and the conformance suite (the Go harness against the Python

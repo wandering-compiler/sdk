@@ -588,9 +588,10 @@ func (e *StartError) Unwrap() []error {
 const kindProgram = "program"
 
 // WeakIsolationError is a confinement layer the workers run without (no
-// Landlock on this kernel, no user switch without CAP_SETUID, a worker that
-// stays root has no thread bound, ...): reported once each through
-// Options.Report, since the deployment is weaker than lib/ssr describes.
+// Landlock on this kernel, no securebits under gVisor, no user switch
+// without CAP_SETUID, a worker that stays root has no thread bound, ...):
+// reported once each through Options.Report, since the deployment is weaker
+// than lib/ssr describes.
 type WeakIsolationError struct {
 	Missing string
 }

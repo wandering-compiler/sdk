@@ -432,9 +432,11 @@ func TestSandboxBoundsThreads(t *testing.T) {
 	}
 }
 
-// Break-proof (review 2, L3): a confined process holds no capability, and
-// one started as root runs as the unprivileged user.
-func TestSandboxDropsPrivileges(t *testing.T) {
+// confined starts a probe under every layer that sleeps once confined, and
+// returns its report and the first field of each line of its
+// /proc/<pid>/status.
+func confined(t *testing.T) (report string, st map[string]string) {
+	t.Helper()
 	cmd := exec.Command(os.Args[0], probeArg, "all", "sleep")
 	cmd.Env = []string{"GOMAXPROCS=2"}
 	out, err := cmd.StdoutPipe()
@@ -444,17 +446,16 @@ func TestSandboxDropsPrivileges(t *testing.T) {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }()
-	var report string
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
 	sc := bufio.NewScanner(out)
 	for sc.Scan() && sc.Text() != "ready" {
 		report += sc.Text() + "\n"
 	}
 	b, err := os.ReadFile("/proc/" + strconv.Itoa(cmd.Process.Pid) + "/status")
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("%v (%s)", err, report)
 	}
-	st := map[string]string{}
+	st = map[string]string{}
 	for _, l := range strings.Split(string(b), "\n") {
 		if k, v, ok := strings.Cut(l, ":"); ok {
 			if f := strings.Fields(v); len(f) > 0 {
@@ -462,6 +463,13 @@ func TestSandboxDropsPrivileges(t *testing.T) {
 			}
 		}
 	}
+	return report, st
+}
+
+// Break-proof (review 2, L3): a confined process holds no capability, and
+// one started as root runs as the unprivileged user.
+func TestSandboxDropsPrivileges(t *testing.T) {
+	report, st := confined(t)
 	for _, f := range []string{"CapInh", "CapPrm", "CapEff", "CapAmb"} {
 		if st[f] != "0000000000000000" {
 			t.Errorf("%s: %s, want none (%s)", f, st[f], report)
@@ -471,10 +479,65 @@ func TestSandboxDropsPrivileges(t *testing.T) {
 		if !strings.Contains(report, "user 65534") || st["Uid"] != "65534" || st["Gid"] != "65534" {
 			t.Errorf("started as root, still uid %s gid %s: %s", st["Uid"], st["Gid"], report)
 		}
-		if st["CapBnd"] != "0000000000000000" && !cgoBuild {
+		if st["CapBnd"] != "0000000000000000" && !cgoBuild && refusedHardening() != "setpcap" {
 			t.Errorf("bounding set %s", st["CapBnd"])
 		}
 	} else {
 		t.Logf("not root here (uid %d): no switch to test; %s", os.Geteuid(), report)
+	}
+}
+
+// refusedHardening names what the container this test runs in refuses
+// (W17_SSR_REFUSED_HARDENING): "securebits" — its seccomp profile
+// (testdata/seccomp-refuse-securebits.json) answers PR_SET_SECUREBITS with
+// EINVAL (gVisor refuses it with EPERM; any errno but ENOTSUP takes the
+// same path); "setpcap" — it runs without CAP_SETPCAP (`--cap-drop
+// SETPCAP`), so the securebits and the bounding set are both refused with
+// EPERM; "" where nothing is.
+func refusedHardening() string { return os.Getenv("W17_SSR_REFUSED_HARDENING") }
+
+// Break-proof: a worker started as root whose kernel refuses the
+// securebits (gVisor) or the bounding set (no CAP_SETPCAP) still switches
+// to the unprivileged user, holds no capability and is bounded by the task
+// limit; what was refused is reported. CI runs it as root in such a
+// container; elsewhere it skips.
+func TestSandboxSwitchesUserWhenHardeningIsRefused(t *testing.T) {
+	want := map[string][]string{
+		"securebits": {"securebits (PR_SET_SECUREBITS: invalid argument)"},
+		"setpcap": {
+			"securebits (PR_SET_SECUREBITS: operation not permitted)",
+			"bounding set (PR_CAPBSET_DROP 0: operation not permitted)",
+		},
+	}[refusedHardening()]
+	switch {
+	case refusedHardening() == "":
+		t.Skip("W17_SSR_REFUSED_HARDENING is unset: run as root under testdata/seccomp-refuse-securebits.json, or with --cap-drop SETPCAP (CI does both)")
+	case want == nil:
+		t.Fatalf("W17_SSR_REFUSED_HARDENING=%q: want securebits or setpcap", refusedHardening())
+	case os.Geteuid() != 0:
+		t.Fatalf("W17_SSR_REFUSED_HARDENING is set and this runs as uid %d: it needs root", os.Geteuid())
+	case cgoBuild:
+		t.Fatal("W17_SSR_REFUSED_HARDENING is set and this is a cgo build, which sets neither: build with CGO_ENABLED=0")
+	}
+	report, st := confined(t)
+	t.Logf("W17_SSR_REFUSED_HARDENING=%s: %s", refusedHardening(), strings.TrimSpace(report))
+	for _, w := range want {
+		if !strings.Contains(report, w) {
+			t.Errorf("the report does not say %q: %s", w, report)
+		}
+	}
+	if !strings.Contains(report, "user 65534") || st["Uid"] != "65534" || st["Gid"] != "65534" {
+		t.Errorf("started as root, still uid %s gid %s: %s", st["Uid"], st["Gid"], report)
+	}
+	for _, f := range []string{"CapInh", "CapPrm", "CapEff", "CapAmb"} {
+		if st[f] != "0000000000000000" {
+			t.Errorf("%s: %s, want none (%s)", f, st[f], report)
+		}
+	}
+	if !strings.Contains(report, "threads (RLIMIT_NPROC") || strings.Contains(report, "user switch (") || strings.Contains(report, "thread limit") {
+		t.Errorf("want the task limit and no missing user switch: %s", report)
+	}
+	if refusedHardening() == "securebits" && st["CapBnd"] != "0000000000000000" {
+		t.Errorf("bounding set %s: only the securebits are refused (%s)", st["CapBnd"], report)
 	}
 }
