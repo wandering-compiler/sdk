@@ -1089,6 +1089,13 @@ message AddFrontendIntent {
   // hosts are frontend.hosts (labels, host names, "@"); empty = the
   // preset's default (an environment's lone frontend takes its domain).
   repeated string hosts = 9;
+  // ssr: the frontend's gateway renders its pages for crawlers and
+  // link-preview bots (`frontend.ssr`; a static react or vue frontend only).
+  // The scaffold adds the server entry (src/entry-server), its Vite config
+  // and the `build:ssr` script, and the index.html markers where a rendered
+  // page goes (<!--w17-ssr-head-->, <!--w17-ssr-body-->); in an existing app
+  // only the files it lacks, and notes for the rest.
+  bool ssr = 10;
 }
 
 // FrontendScaffold is the app AddFrontendIntent scaffolds, for the client to
