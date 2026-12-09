@@ -440,8 +440,10 @@ func CachedAuthFuncWithKeyHeaders(inner AuthFunc, ttl time.Duration, extraCredHe
 			return inner(ctx, r)
 		}
 		key = addrKeyed(r, key)
-		if data, ok := c.get(key); ok {
-			return data, nil
+		if !freshAuth(ctx) {
+			if data, ok := c.get(key); ok {
+				return data, nil
+			}
 		}
 		data, err := inner(ctx, r)
 		if err != nil {
@@ -450,6 +452,22 @@ func CachedAuthFuncWithKeyHeaders(inner AuthFunc, ttl time.Duration, extraCredHe
 		c.put(key, data)
 		return data, nil
 	}
+}
+
+type freshAuthKey struct{}
+
+// WithFreshAuth marks ctx so that a cached AuthFunc ([CachedAuthFunc] and
+// its variants) asks the auth method again instead of answering from its
+// cache, and keeps the fresh answer. A check that a cached answer may have
+// gone stale for (a session that stepped up a moment ago) asks once more
+// before it refuses.
+func WithFreshAuth(ctx context.Context) context.Context {
+	return context.WithValue(ctx, freshAuthKey{}, true)
+}
+
+func freshAuth(ctx context.Context) bool {
+	v, _ := ctx.Value(freshAuthKey{}).(bool)
+	return v
 }
 
 // authCacheMaxEntries bounds how many credentials the auth cache holds at

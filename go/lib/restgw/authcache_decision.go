@@ -62,8 +62,10 @@ func CachedAuthFuncWithDecision(inner AuthFunc, ttl time.Duration, extraCredHead
 			key = strconv.Itoa(len(d.Namespace)) + ":" + d.Namespace + ":" + key
 		}
 		key = addrKeyed(r, key)
-		if data, ok := c.get(key); ok {
-			return data, nil
+		if !freshAuth(ctx) {
+			if data, ok := c.get(key); ok {
+				return data, nil
+			}
 		}
 		data, err := inner(ctx, r)
 		if err != nil {
