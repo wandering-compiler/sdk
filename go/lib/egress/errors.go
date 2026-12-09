@@ -24,6 +24,9 @@ const (
 	// A per-call client called without what it takes per call.
 	ReasonNoDestination = "DESTINATION_MISSING"
 	ReasonNoCredential  = "CREDENTIAL_MISSING" //nolint:gosec // G101: a reason code, not a credential
+	// ReasonClientCertRejected: the upstream refused the TLS client
+	// certificate in the handshake — expired, revoked or not one it knows.
+	ReasonClientCertRejected = "CLIENT_CERT_REJECTED"
 	// A dynamic destination resolving to an address the DSN's policy
 	// refuses (SSRF), or suspended after failing (its budget).
 	ReasonDestinationRefused   = "DESTINATION_REFUSED"

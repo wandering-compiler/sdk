@@ -255,13 +255,19 @@ func messageType(md protoreflect.MessageDescriptor) protoreflect.MessageType {
 func matchesClient(svc protoreflect.ServiceDescriptor, dsn *DSN) error {
 	c := wire.Client(svc.ParentFile())
 	perCall, inPath := wire.PerCall(c)
+	// A TLS client certificate that comes with the call (tls_cert=per_call)
+	// is a credential of the call too: with it, the auth scheme may be the
+	// DSN's own, or none.
+	takes := dsn.PerCall || dsn.CertPerCall
 	switch {
-	case perCall && dsn.Auth == AuthNone:
-		return fmt.Errorf("the client takes its credential with each call; its DSN names no auth scheme (auth=bearer&token=per_call, say)")
-	case perCall && !dsn.PerCall:
-		return fmt.Errorf("the client takes its credential with each call; its DSN carries one — write it per_call (token=per_call, key=per_call or user=per_call)")
+	case perCall && !takes && dsn.Auth == AuthNone:
+		return fmt.Errorf("the client takes its credential with each call; its DSN names no auth scheme (auth=bearer&token=per_call, say, or tls_cert=per_call for a TLS client certificate)")
+	case perCall && !takes:
+		return fmt.Errorf("the client takes its credential with each call; its DSN carries one — write it per_call (token=per_call, key=per_call or user=per_call), or tls_cert=per_call for a TLS client certificate")
 	case !perCall && dsn.PerCall:
 		return fmt.Errorf("the DSN says the credential comes with the call (per_call), but the client does not take one — regenerate it with --per-call-credential, or put the credential in the DSN")
+	case !perCall && dsn.CertPerCall:
+		return fmt.Errorf("the DSN says the TLS client certificate comes with the call (tls_cert=per_call), but the client does not take a credential with the call — regenerate it with --per-call-credential, or put the certificate in the DSN (tls_p12=)")
 	}
 	switch {
 	case inPath != "" && !(dsn.Auth == AuthAPIKey && dsn.KeyInPath && dsn.KeyName == inPath):
