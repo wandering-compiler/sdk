@@ -968,6 +968,16 @@ message RestEndpoint {
   // Empty takes the surface's list. See `RestApi.principal_kinds` for the
   // kinds and the refusals.
   repeated string principal_kinds = 25;
+
+  // step_up — this endpoint answers only a caller whose session re-confirmed
+  // the person (password or second factor, the auth plugin's step_up /
+  // step_up_code) no longer ago than `max_age`; any other gets 403 with the
+  // detail code `STEP_UP_REQUIRED`, which the generated clients turn into a
+  // StepUpRequiredError the app answers with a prompt. Not declared: the
+  // auth plugin's credential-issuing methods (CreateApiToken, IssueBotToken,
+  // CliAuthorize, ApproveOAuthAuthorization) on the surface's auth service
+  // ask it of a web caller within 5 minutes, nowhere else. See StepUp.
+  StepUp step_up = 26;
 }
 
 // RawResponse names the response fields the HTTP answer is made of.
@@ -1259,6 +1269,8 @@ message RestStream {
   // principal_kinds: as on RestEndpoint, checked once, when the stream
   // opens.
   repeated string principal_kinds = 14;
+  // step_up: as on RestEndpoint, checked once, when the stream opens.
+  StepUp step_up = 15;
 }
 
 // DownloadEndpoint binds a static download route under the
@@ -1417,6 +1429,24 @@ message PrincipalKindRate {
   // Tokens one principal of this kind may spend at once. Required, > 0, and
   // at least the largest `principal_cost` on the surface.
   uint32 burst = 3;
+}
+
+// StepUp is RestEndpoint.step_up / RestStream.step_up: how recently the
+// caller's session must have re-confirmed the person. The gateway reads the
+// time from the auth method's response (`int64 stepped_up_at`, Unix seconds,
+// 0 for never), so a surface whose auth response has no such field cannot
+// declare it.
+message StepUp {
+  // How recently, as a duration (`5m`, `30s`). Required unless `none`; at
+  // most 24h.
+  string max_age = 1;
+  // The kinds of caller it asks it of (web, bearer, basic); empty asks it of
+  // every caller with a session. api_key and url_token callers have no
+  // session to re-confirm: listed, they are refused.
+  repeated string kinds = 2;
+  // No step-up on this endpoint, even where the default asks for it. Nothing
+  // else may be set beside it.
+  bool none = 3;
 }
 
 // Captcha is RestEndpoint.captcha.

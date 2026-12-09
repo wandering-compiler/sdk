@@ -1893,8 +1893,17 @@ type RestEndpoint struct {
 	// Empty takes the surface's list. See `RestApi.principal_kinds` for the
 	// kinds and the refusals.
 	PrincipalKinds []string `protobuf:"bytes,25,rep,name=principal_kinds,json=principalKinds,proto3" json:"principal_kinds,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// step_up — this endpoint answers only a caller whose session re-confirmed
+	// the person (password or second factor, the auth plugin's step_up /
+	// step_up_code) no longer ago than `max_age`; any other gets 403 with the
+	// detail code `STEP_UP_REQUIRED`, which the generated clients turn into a
+	// StepUpRequiredError the app answers with a prompt. Not declared: the
+	// auth plugin's credential-issuing methods (CreateApiToken, IssueBotToken,
+	// CliAuthorize, ApproveOAuthAuthorization) on the surface's auth service
+	// ask it of a web caller within 5 minutes, nowhere else. See StepUp.
+	StepUp        *StepUp `protobuf:"bytes,26,opt,name=step_up,json=stepUp,proto3" json:"step_up,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *RestEndpoint) Reset() {
@@ -2098,6 +2107,13 @@ func (x *RestEndpoint) GetGeo() *GeoPolicy {
 func (x *RestEndpoint) GetPrincipalKinds() []string {
 	if x != nil {
 		return x.PrincipalKinds
+	}
+	return nil
+}
+
+func (x *RestEndpoint) GetStepUp() *StepUp {
+	if x != nil {
+		return x.StepUp
 	}
 	return nil
 }
@@ -2587,8 +2603,10 @@ type RestStream struct {
 	// principal_kinds: as on RestEndpoint, checked once, when the stream
 	// opens.
 	PrincipalKinds []string `protobuf:"bytes,14,rep,name=principal_kinds,json=principalKinds,proto3" json:"principal_kinds,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// step_up: as on RestEndpoint, checked once, when the stream opens.
+	StepUp        *StepUp `protobuf:"bytes,15,opt,name=step_up,json=stepUp,proto3" json:"step_up,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *RestStream) Reset() {
@@ -2715,6 +2733,13 @@ func (x *RestStream) GetPrincipalExempt() bool {
 func (x *RestStream) GetPrincipalKinds() []string {
 	if x != nil {
 		return x.PrincipalKinds
+	}
+	return nil
+}
+
+func (x *RestStream) GetStepUp() *StepUp {
+	if x != nil {
+		return x.StepUp
 	}
 	return nil
 }
@@ -3075,6 +3100,78 @@ func (x *PrincipalKindRate) GetBurst() uint32 {
 	return 0
 }
 
+// StepUp is RestEndpoint.step_up / RestStream.step_up: how recently the
+// caller's session must have re-confirmed the person. The gateway reads the
+// time from the auth method's response (`int64 stepped_up_at`, Unix seconds,
+// 0 for never), so a surface whose auth response has no such field cannot
+// declare it.
+type StepUp struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// How recently, as a duration (`5m`, `30s`). Required unless `none`; at
+	// most 24h.
+	MaxAge string `protobuf:"bytes,1,opt,name=max_age,json=maxAge,proto3" json:"max_age,omitempty"`
+	// The kinds of caller it asks it of (web, bearer, basic); empty asks it of
+	// every caller with a session. api_key and url_token callers have no
+	// session to re-confirm: listed, they are refused.
+	Kinds []string `protobuf:"bytes,2,rep,name=kinds,proto3" json:"kinds,omitempty"`
+	// No step-up on this endpoint, even where the default asks for it. Nothing
+	// else may be set beside it.
+	None          bool `protobuf:"varint,3,opt,name=none,proto3" json:"none,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StepUp) Reset() {
+	*x = StepUp{}
+	mi := &file_w17_rest_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StepUp) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StepUp) ProtoMessage() {}
+
+func (x *StepUp) ProtoReflect() protoreflect.Message {
+	mi := &file_w17_rest_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StepUp.ProtoReflect.Descriptor instead.
+func (*StepUp) Descriptor() ([]byte, []int) {
+	return file_w17_rest_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *StepUp) GetMaxAge() string {
+	if x != nil {
+		return x.MaxAge
+	}
+	return ""
+}
+
+func (x *StepUp) GetKinds() []string {
+	if x != nil {
+		return x.Kinds
+	}
+	return nil
+}
+
+func (x *StepUp) GetNone() bool {
+	if x != nil {
+		return x.None
+	}
+	return false
+}
+
 // GeoPolicy is a country policy (`RestApi.geo`, `RestEndpoint.geo`,
 // `RpcApi.geo`, `McpApi.geo`): exactly one of `allow` and `deny`, or
 // `none`.
@@ -3099,7 +3196,7 @@ type GeoPolicy struct {
 
 func (x *GeoPolicy) Reset() {
 	*x = GeoPolicy{}
-	mi := &file_w17_rest_proto_msgTypes[18]
+	mi := &file_w17_rest_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3111,7 +3208,7 @@ func (x *GeoPolicy) String() string {
 func (*GeoPolicy) ProtoMessage() {}
 
 func (x *GeoPolicy) ProtoReflect() protoreflect.Message {
-	mi := &file_w17_rest_proto_msgTypes[18]
+	mi := &file_w17_rest_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3124,7 +3221,7 @@ func (x *GeoPolicy) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GeoPolicy.ProtoReflect.Descriptor instead.
 func (*GeoPolicy) Descriptor() ([]byte, []int) {
-	return file_w17_rest_proto_rawDescGZIP(), []int{18}
+	return file_w17_rest_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *GeoPolicy) GetAllow() []string {
@@ -3243,7 +3340,7 @@ const file_w17_rest_proto_rawDesc = "" +
 	"\tendpoints\x18\x03 \x03(\v2\x11.w17.RestEndpointR\tendpoints\x12)\n" +
 	"\astreams\x18\x04 \x03(\v2\x0f.w17.RestStreamR\astreams\x123\n" +
 	"\tdownloads\x18\x05 \x03(\v2\x15.w17.DownloadEndpointR\tdownloads\x12\x12\n" +
-	"\x04name\x18\x06 \x01(\tR\x04name\"\xfa\a\n" +
+	"\x04name\x18\x06 \x01(\tR\x04name\"\xa0\b\n" +
 	"\fRestEndpoint\x12\x10\n" +
 	"\x03ref\x18\x01 \x01(\tR\x03ref\x12'\n" +
 	"\x06method\x18\x02 \x01(\x0e2\x0f.w17.HttpMethodR\x06method\x12\x12\n" +
@@ -3273,7 +3370,8 @@ const file_w17_rest_proto_rawDesc = "" +
 	"\x0eprincipal_cost\x18\x16 \x01(\rR\rprincipalCost\x12)\n" +
 	"\x10principal_exempt\x18\x17 \x01(\bR\x0fprincipalExempt\x12 \n" +
 	"\x03geo\x18\x18 \x01(\v2\x0e.w17.GeoPolicyR\x03geo\x12'\n" +
-	"\x0fprincipal_kinds\x18\x19 \x03(\tR\x0eprincipalKinds\"\xe1\x01\n" +
+	"\x0fprincipal_kinds\x18\x19 \x03(\tR\x0eprincipalKinds\x12$\n" +
+	"\astep_up\x18\x1a \x01(\v2\v.w17.StepUpR\x06stepUp\"\xe1\x01\n" +
 	"\vRawResponse\x12\x1d\n" +
 	"\n" +
 	"body_field\x18\x01 \x01(\tR\tbodyField\x12!\n" +
@@ -3296,7 +3394,7 @@ const file_w17_rest_proto_rawDesc = "" +
 	"\fFieldBinding\x12\x10\n" +
 	"\x03ref\x18\x01 \x01(\tR\x03ref\x12$\n" +
 	"\x04from\x18\x02 \x01(\x0e2\x10.w17.FieldSourceR\x04from\x12\x1b\n" +
-	"\thttp_name\x18\x03 \x01(\tR\bhttpName\"\xe7\x04\n" +
+	"\thttp_name\x18\x03 \x01(\tR\bhttpName\"\x8d\x05\n" +
 	"\n" +
 	"RestStream\x12\x10\n" +
 	"\x03ref\x18\x01 \x01(\tR\x03ref\x12\x12\n" +
@@ -3316,7 +3414,8 @@ const file_w17_rest_proto_rawDesc = "" +
 	"publicRate\x12%\n" +
 	"\x0eprincipal_cost\x18\f \x01(\rR\rprincipalCost\x12)\n" +
 	"\x10principal_exempt\x18\r \x01(\bR\x0fprincipalExempt\x12'\n" +
-	"\x0fprincipal_kinds\x18\x0e \x03(\tR\x0eprincipalKinds\"\xdd\x02\n" +
+	"\x0fprincipal_kinds\x18\x0e \x03(\tR\x0eprincipalKinds\x12$\n" +
+	"\astep_up\x18\x0f \x01(\v2\v.w17.StepUpR\x06stepUp\"\xdd\x02\n" +
 	"\x10DownloadEndpoint\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x18\n" +
 	"\ainclude\x18\x02 \x03(\tR\ainclude\x12\x18\n" +
@@ -3340,7 +3439,11 @@ const file_w17_rest_proto_rawDesc = "" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x1d\n" +
 	"\n" +
 	"per_minute\x18\x02 \x01(\rR\tperMinute\x12\x14\n" +
-	"\x05burst\x18\x03 \x01(\rR\x05burst\"\x9f\x01\n" +
+	"\x05burst\x18\x03 \x01(\rR\x05burst\"K\n" +
+	"\x06StepUp\x12\x17\n" +
+	"\amax_age\x18\x01 \x01(\tR\x06maxAge\x12\x14\n" +
+	"\x05kinds\x18\x02 \x03(\tR\x05kinds\x12\x12\n" +
+	"\x04none\x18\x03 \x01(\bR\x04none\"\x9f\x01\n" +
 	"\tGeoPolicy\x12\x14\n" +
 	"\x05allow\x18\x01 \x03(\tR\x05allow\x12\x12\n" +
 	"\x04deny\x18\x02 \x03(\tR\x04deny\x12%\n" +
@@ -3409,7 +3512,7 @@ func file_w17_rest_proto_rawDescGZIP() []byte {
 }
 
 var file_w17_rest_proto_enumTypes = make([]protoimpl.EnumInfo, 8)
-var file_w17_rest_proto_msgTypes = make([]protoimpl.MessageInfo, 19)
+var file_w17_rest_proto_msgTypes = make([]protoimpl.MessageInfo, 20)
 var file_w17_rest_proto_goTypes = []any{
 	(TokenType)(0),                   // 0: w17.TokenType
 	(FieldSource)(0),                 // 1: w17.FieldSource
@@ -3437,20 +3540,21 @@ var file_w17_rest_proto_goTypes = []any{
 	(*PublicRate)(nil),               // 23: w17.PublicRate
 	(*PrincipalRate)(nil),            // 24: w17.PrincipalRate
 	(*PrincipalKindRate)(nil),        // 25: w17.PrincipalKindRate
-	(*GeoPolicy)(nil),                // 26: w17.GeoPolicy
-	(*RequestEvents)(nil),            // 27: w17.RequestEvents
-	(*Audience)(nil),                 // 28: w17.Audience
-	(*descriptorpb.FileOptions)(nil), // 29: google.protobuf.FileOptions
+	(*StepUp)(nil),                   // 26: w17.StepUp
+	(*GeoPolicy)(nil),                // 27: w17.GeoPolicy
+	(*RequestEvents)(nil),            // 28: w17.RequestEvents
+	(*Audience)(nil),                 // 29: w17.Audience
+	(*descriptorpb.FileOptions)(nil), // 30: google.protobuf.FileOptions
 }
 var file_w17_rest_proto_depIdxs = []int32{
 	11, // 0: w17.RestApi.auth_methods:type_name -> w17.AuthMethod
 	15, // 1: w17.RestApi.groups:type_name -> w17.RestGroup
 	13, // 2: w17.RestApi.metadata_propagation:type_name -> w17.MetadataPropagation
 	9,  // 3: w17.RestApi.include:type_name -> w17.PluginInclude
-	27, // 4: w17.RestApi.request_events:type_name -> w17.RequestEvents
-	28, // 5: w17.RestApi.audience:type_name -> w17.Audience
+	28, // 4: w17.RestApi.request_events:type_name -> w17.RequestEvents
+	29, // 5: w17.RestApi.audience:type_name -> w17.Audience
 	24, // 6: w17.RestApi.principal_rate:type_name -> w17.PrincipalRate
-	26, // 7: w17.RestApi.geo:type_name -> w17.GeoPolicy
+	27, // 7: w17.RestApi.geo:type_name -> w17.GeoPolicy
 	25, // 8: w17.RestApi.principal_kind_rates:type_name -> w17.PrincipalKindRate
 	0,  // 9: w17.AuthMethod.token_types:type_name -> w17.TokenType
 	14, // 10: w17.MetadataPropagation.header_renames:type_name -> w17.HeaderRename
@@ -3467,25 +3571,27 @@ var file_w17_rest_proto_depIdxs = []int32{
 	5,  // 21: w17.RestEndpoint.captcha:type_name -> w17.Captcha
 	17, // 22: w17.RestEndpoint.raw_response:type_name -> w17.RawResponse
 	23, // 23: w17.RestEndpoint.public_rate:type_name -> w17.PublicRate
-	26, // 24: w17.RestEndpoint.geo:type_name -> w17.GeoPolicy
-	1,  // 25: w17.MetadataBinding.from:type_name -> w17.FieldSource
-	1,  // 26: w17.FieldBinding.from:type_name -> w17.FieldSource
-	7,  // 27: w17.RestStream.transport_override:type_name -> w17.StreamTransport
-	18, // 28: w17.RestStream.metadata_bindings:type_name -> w17.MetadataBinding
-	20, // 29: w17.RestStream.fields:type_name -> w17.FieldBinding
-	12, // 30: w17.RestStream.credential:type_name -> w17.Credential
-	6,  // 31: w17.RestStream.method:type_name -> w17.HttpMethod
-	4,  // 32: w17.RestStream.public_limit:type_name -> w17.PublicLimit
-	23, // 33: w17.RestStream.public_rate:type_name -> w17.PublicRate
-	3,  // 34: w17.DownloadEndpoint.content_disposition:type_name -> w17.ContentDisposition
-	2,  // 35: w17.DownloadEndpoint.url_form:type_name -> w17.URLForm
-	29, // 36: w17.rest_api:extendee -> google.protobuf.FileOptions
-	8,  // 37: w17.rest_api:type_name -> w17.RestApi
-	38, // [38:38] is the sub-list for method output_type
-	38, // [38:38] is the sub-list for method input_type
-	37, // [37:38] is the sub-list for extension type_name
-	36, // [36:37] is the sub-list for extension extendee
-	0,  // [0:36] is the sub-list for field type_name
+	27, // 24: w17.RestEndpoint.geo:type_name -> w17.GeoPolicy
+	26, // 25: w17.RestEndpoint.step_up:type_name -> w17.StepUp
+	1,  // 26: w17.MetadataBinding.from:type_name -> w17.FieldSource
+	1,  // 27: w17.FieldBinding.from:type_name -> w17.FieldSource
+	7,  // 28: w17.RestStream.transport_override:type_name -> w17.StreamTransport
+	18, // 29: w17.RestStream.metadata_bindings:type_name -> w17.MetadataBinding
+	20, // 30: w17.RestStream.fields:type_name -> w17.FieldBinding
+	12, // 31: w17.RestStream.credential:type_name -> w17.Credential
+	6,  // 32: w17.RestStream.method:type_name -> w17.HttpMethod
+	4,  // 33: w17.RestStream.public_limit:type_name -> w17.PublicLimit
+	23, // 34: w17.RestStream.public_rate:type_name -> w17.PublicRate
+	26, // 35: w17.RestStream.step_up:type_name -> w17.StepUp
+	3,  // 36: w17.DownloadEndpoint.content_disposition:type_name -> w17.ContentDisposition
+	2,  // 37: w17.DownloadEndpoint.url_form:type_name -> w17.URLForm
+	30, // 38: w17.rest_api:extendee -> google.protobuf.FileOptions
+	8,  // 39: w17.rest_api:type_name -> w17.RestApi
+	40, // [40:40] is the sub-list for method output_type
+	40, // [40:40] is the sub-list for method input_type
+	39, // [39:40] is the sub-list for extension type_name
+	38, // [38:39] is the sub-list for extension extendee
+	0,  // [0:38] is the sub-list for field type_name
 }
 
 func init() { file_w17_rest_proto_init() }
@@ -3501,7 +3607,7 @@ func file_w17_rest_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_w17_rest_proto_rawDesc), len(file_w17_rest_proto_rawDesc)),
 			NumEnums:      8,
-			NumMessages:   19,
+			NumMessages:   20,
 			NumExtensions: 1,
 			NumServices:   0,
 		},
