@@ -31,7 +31,7 @@ const secureBits = 1<<0 | 1<<1 | // SECBIT_NOROOT, _LOCKED
 func dropPrivileges(l Limits, rep *Report) error {
 	switched := false
 	if os.Geteuid() == 0 && l.UID > 0 {
-		if note, err := switchUser(l.UID); err != nil {
+		if note, err := switchUser(l.UID, rep); err != nil {
 			rep.Missing = append(rep.Missing, "user switch (running as root: "+err.Error()+")")
 		} else {
 			switched = true
@@ -71,19 +71,29 @@ func dropPrivileges(l Limits, rep *Report) error {
 // and switches gid and uid on every thread. A cgo binary can do neither of
 // the first two on every thread: it switches without them, and the kernel
 // empties the capability sets of every thread as the uid leaves 0.
-func switchUser(uid int) (note string, err error) {
+//
+// The securebits and the bounding set are hardening on top of the switch,
+// not a condition of it: where the kernel refuses them (gVisor answers
+// PR_SET_SECUREBITS with EINVAL) they are reported missing and the switch
+// goes on. A worker left root would be the weaker outcome: uid 0, and no
+// task limit (RLIMIT_NPROC does not bound root). What they add is about
+// execve (root's capabilities on exec, file capabilities through the
+// bounding set) and a way back to uid 0; the worker can do neither: its
+// seccomp filter refuses execve, setuid and prctl, no_new_privs refuses a
+// setuid or file-capability exec, and once the uid has left 0 the kernel
+// has emptied its permitted and effective sets (no keep-caps: it is off,
+// and execve cleared it when the worker started), so no CAP_SETUID brings
+// uid 0 back.
+func switchUser(uid int, rep *Report) (note string, err error) {
 	_, _, e := syscall.AllThreadsSyscall(syscall.SYS_PRCTL, unix.PR_SET_SECUREBITS, secureBits, 0)
 	switch e {
 	case 0:
-		for c := 0; c <= lastCap(); c++ {
-			if _, _, e := syscall.AllThreadsSyscall(syscall.SYS_PRCTL, unix.PR_CAPBSET_DROP, uintptr(c), 0); e != 0 && e != syscall.EINVAL {
-				return "", fmt.Errorf("PR_CAPBSET_DROP %d: %w", c, e)
-			}
-		}
+		dropBoundingSet(rep)
 	case syscall.ENOTSUP:
 		note = " (a cgo binary: bounding set and securebits kept)"
 	default:
-		return "", fmt.Errorf("PR_SET_SECUREBITS: %w", e)
+		rep.Missing = append(rep.Missing, "securebits (PR_SET_SECUREBITS: "+e.Error()+"; the user switch went on without them)")
+		dropBoundingSet(rep)
 	}
 	if err := syscall.Setgroups(nil); err != nil {
 		return "", fmt.Errorf("setgroups: %w", err)
@@ -95,6 +105,17 @@ func switchUser(uid int) (note string, err error) {
 		return "", fmt.Errorf("setresuid %d: %w", uid, err)
 	}
 	return note, nil
+}
+
+// dropBoundingSet drops every capability from the bounding set of every
+// thread; the first refusal is reported and leaves the rest of the set.
+func dropBoundingSet(rep *Report) {
+	for c := 0; c <= lastCap(); c++ {
+		if _, _, e := syscall.AllThreadsSyscall(syscall.SYS_PRCTL, unix.PR_CAPBSET_DROP, uintptr(c), 0); e != 0 && e != syscall.EINVAL {
+			rep.Missing = append(rep.Missing, fmt.Sprintf("bounding set (PR_CAPBSET_DROP %d: %s; the user switch went on without it)", c, e.Error()))
+			return
+		}
+	}
 }
 
 // lastCap is the kernel's highest capability.
