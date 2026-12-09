@@ -2286,6 +2286,30 @@ message GenerateProjectRequest {
   // not sent, and the client keeps them as they are. An engine that does not
   // know the field, or cannot use the index, regenerates everything.
   CodegenIndex prior_index = 20;
+
+  // omitted are inputs the client leaves out because the engine has them:
+  // each by the name the index gives it (a proto file by its path, a
+  // hand-written Go file as "go:" and its path) and the hash of its contents,
+  // as CodegenIndex.inputs holds them. A client omits only what its prior
+  // index lists unchanged, and only when that index says the engine takes
+  // omitted inputs (CodegenIndex.takes_omitted). An engine that lacks one
+  // answers FAILED_PRECONDITION with a MissingInputs detail before it sends
+  // anything, and the client runs again with every input.
+  repeated OmittedInput omitted = 21;
+}
+
+// OmittedInput is an input left out of a request (GenerateProjectRequest.
+// omitted).
+message OmittedInput {
+  string name = 1;
+  // hash is the first 16 bytes of the SHA-256 of its contents.
+  bytes hash = 2;
+}
+
+// MissingInputs is the detail of the FAILED_PRECONDITION an engine answers a
+// request with when it lacks inputs the request omitted.
+message MissingInputs {
+  repeated string names = 1;
 }
 
 // HandlerMsgids is one domain's share of the hand-written sentences.
@@ -2361,6 +2385,9 @@ message CodegenIndex {
   // module, the directories, the e2e inputs, the client's version, …); a
   // partial run needs the same one. Opaque to the client.
   bytes request = 7;
+  // takes_omitted says the engine takes a request that omits the inputs it
+  // already has (GenerateProjectRequest.omitted).
+  bool takes_omitted = 8;
 }
 
 message IndexPath {
