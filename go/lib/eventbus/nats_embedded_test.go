@@ -49,10 +49,12 @@ func startEmbeddedNATS(t *testing.T) string {
 }
 
 // waitFor polls cond until it returns true or the budget
-// expires, failing the test on timeout. Keeps the assertion
+// expires (stretched under the race detector, raceSlowdown), failing the
+// test on timeout. Keeps the assertion
 // loops in the NATS/Redis embedded suites compact.
 func waitFor(t *testing.T, budget time.Duration, msg string, cond func() bool) {
 	t.Helper()
+	budget *= raceSlowdown
 	deadline := time.Now().Add(budget)
 	for time.Now().Before(deadline) {
 		if cond() {
