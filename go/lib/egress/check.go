@@ -238,7 +238,7 @@ func (k *checker) run(ctx context.Context, r *checkRun, t CheckTarget, spec *w17
 	}
 	c := newCaller(t.Client, dsn, k.o.transport, k.o.tls)
 	if mode == w17pb.EgressCheckMode_EGRESS_CHECK_MODE_OPERATION {
-		if dsn.PerCall {
+		if dsn.PerCall || dsn.CertPerCall {
 			r.note("the credential comes with each call: the check has none to call %s with, so it stops at the connection", spec.GetOperation())
 			return nil
 		}
@@ -313,6 +313,9 @@ func (k *checker) connect(ctx context.Context, r *checkRun, dsn *DSN) error {
 	if cfg.ServerName == "" {
 		cfg.ServerName = host
 	}
+	if dsn.ClientCert != nil {
+		cfg = withCertificate(cfg, dsn.ClientCert)
+	}
 	tc := tls.Client(conn, cfg)
 	if err := tc.HandshakeContext(ctx); err != nil {
 		return netFailure("tls: handshake with "+addr, err)
@@ -332,6 +335,9 @@ func (k *checker) credential(ctx context.Context, r *checkRun, c *caller) error 
 		return nil
 	case dsn.PerCall:
 		r.note("auth: the credential comes with each call — none to present")
+		return nil
+	case dsn.CertPerCall:
+		r.note("auth: the TLS client certificate comes with each call — none to present")
 		return nil
 	}
 	cv, err := c.resolve(ctx)
@@ -391,7 +397,7 @@ func (k *checker) present(ctx context.Context, c *caller, cv callEnv, method, ta
 	}
 	req.Header.Set("Accept", "application/json")
 	c.authorize(req, cv)
-	resp, err := c.http.Do(req)
+	resp, err := cv.http.Do(req)
 	if err != nil {
 		return 0, err
 	}

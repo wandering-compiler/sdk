@@ -1854,7 +1854,7 @@ is which refusal goes where, the request-shape refusals, the per-address limits 
 
 ## E44. Egress client runtime
 
-**Code.** `go/lib/egress/server.go` — `Register`, `RegisterFromEnv`, `RegisterUnconfigured`, `WithTransport`, `WithTLSConfig`, `WithEnvironment`; `check.go` / `checkcmd.go` — `RegisterCheck`, `DispatchCheck` (a client's check, `mail/check.go` for a mail client); `call.go` — the call policy; `dsn.go` — `ParseDSN`, `DSN`; `oauth2.go` — the client-credentials token cache; `calltime.go` — `ClientCredentials` and the other per-call credentials; `hooks.go` — `BeforeRequest`, `AfterResponse`; `errors.go` — the `Reason*` codes. The wire codec is E34.
+**Code.** `go/lib/egress/server.go` — `Register`, `RegisterFromEnv`, `RegisterUnconfigured`, `WithTransport`, `WithTLSConfig`, `WithEnvironment`; `check.go` / `checkcmd.go` — `RegisterCheck`, `DispatchCheck` (a client's check, `mail/check.go` for a mail client); `call.go` — the call policy; `dsn.go` — `ParseDSN`, `DSN`; `oauth2.go` — the client-credentials token cache; `calltime.go` — `ClientCredentials` and the other per-call credentials; `tlscert.go` — `ParseClientCertificate`, `ParseClientCertificatePEM`, the clients per certificate; `hooks.go` — `BeforeRequest`, `AfterResponse`; `errors.go` — the `Reason*` codes. The wire codec is E34.
 
 **Purpose.** Serves a generated egress client's gRPC service in-process: each call is an HTTP
 request to a third-party API built from the client proto's options, sent with one call policy
@@ -1864,7 +1864,7 @@ request to a third-party API built from the client proto's options, sent with on
 
 | Setting | Default | Invalid or edge values |
 |---|---|---|
-| DSN (`RegisterFromEnv`: the named variable) | — | Base URL plus `auth=` (`none`, `bearer`, `basic`, `api_key` in a header or the query, `oauth2_cc` with `token_url`, `client_id`, `client_secret`, optional `scope`, `audience`, `client_auth=basic|body` and `token_param.<name>`) and its parameters, `timeout`, `max_attempts`, `proxy`. An unknown parameter, one foreign to the auth scheme, a missing credential, `max_attempts=0` or a timeout that cannot fit the total → error naming the variable, never the value. Unset → every call `FAILED_PRECONDITION` naming the variable |
+| DSN (`RegisterFromEnv`: the named variable) | — | Base URL plus `auth=` (`none`, `bearer`, `basic`, `api_key` in a header or the query, `oauth2_cc` with `token_url`, `client_id`, `client_secret`, optional `scope`, `audience`, `client_auth=basic|body` and `token_param.<name>`) and its parameters, `timeout`, `max_attempts`, `proxy`, and a TLS client certificate (`tls_p12` + `tls_p12_password`, `tls_cert` + `tls_key`, or `tls_cert=per_call`). An unknown parameter, one foreign to the auth scheme, a missing credential, `max_attempts=0` or a timeout that cannot fit the total → error naming the variable, never the value. Unset → every call `FAILED_PRECONDITION` naming the variable |
 | Attempt timeout | 10 s (`DefaultTimeout`) | DSN `timeout` |
 | Attempts | 3 (`DefaultMaxAttempts`) | DSN `max_attempts` |
 | Total per call | 30 s (`TotalTimeout`) | Fixed: every attempt and back-off included |
@@ -1897,6 +1897,7 @@ in-process connection it is registered on (no gRPC retry policy there).
 | E44.15 | A mail client's check MUST send no message: SMTP stops after AUTH (no `MAIL FROM`); an API provider is asked for its account only | `TestCheckSMTPLogsInWithoutSending`, `TestCheckAPIAccount` |
 | E44.16 | `check-clients` (`DispatchCheck`) MUST exit 0 when every client is OK or UNCONFIGURED, 1 when one FAILED or the check could not run, 3 when none failed and one was UNAVAILABLE | `TestDispatchCheck` |
 | E44.17 | A status in the operation's `accept_status` MUST answer success: the response's `EGRESS_IN_HEADER` fields MUST hold that header (a repeated string field every value) and its `EGRESS_IN_STATUS` field the status, the body of a non-2xx MUST NOT be decoded, and the redirect MUST NOT be followed; a 2xx MUST fill the same fields beside its decoded body, and a body key MUST NOT reach a header or status field; a 3xx not listed MUST stay an error | `TestResponseMeta` |
+| E44.18 | A TLS client certificate MUST be presented in the handshake: the DSN's (`tls_p12` + `tls_p12_password`, or `tls_cert` + `tls_key` in PEM) on every call, the token request included, or the one the call brings (`tls_cert=per_call`, `ClientCertificate` / `WithClientCertificate`) over connections kept per certificate. A call without the certificate the DSN takes, or with one it does not take, MUST be refused before anything is sent. The upstream refusing the certificate MUST end the call `CLIENT_CERT_REJECTED` (`INVALID_ARGUMENT` for a per-call one, `INTERNAL` for the DSN's), not retried. The certificate's key MUST NOT appear in an error, a span or `%v` | `TestClientCertificate_InTheDSN`, `TestClientCertificate_PerCall`, `TestClientCertificate_NotTakenIsRefused`, `TestDSN_ClientCertificateParameters` |
 
 **Deliberate limits.**
 - A call is not part of a storage transaction: a rollback does not undo what an upstream did.

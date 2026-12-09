@@ -2,6 +2,7 @@ package egress
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
 	"net/url"
 	"strings"
@@ -20,6 +21,9 @@ type Credential struct {
 	// and form fields of their token request (With).
 	clientID, clientSecret string
 	tokenParams            url.Values
+	// cert is a customer's TLS client certificate, for a DSN with
+	// tls_cert=per_call (tlscert.go).
+	cert *tls.Certificate
 }
 
 // Bearer is a per-call bearer token.
@@ -54,8 +58,28 @@ func (c Credential) With(name, value string) Credential {
 	return c
 }
 
+// ClientCertificate is a per-call TLS client certificate alone, for a DSN
+// whose auth scheme needs nothing from the call (auth=none, or a credential
+// of its own) and that says tls_cert=per_call. Read the certificate with
+// [ParseClientCertificate] (a customer's .p12 and its password) or
+// [ParseClientCertificatePEM].
+func ClientCertificate(cert *tls.Certificate) Credential { return Credential{cert: cert} }
+
+// WithClientCertificate adds a customer's TLS client certificate to this
+// credential, for a DSN that takes both with the call.
+func (c Credential) WithClientCertificate(cert *tls.Certificate) Credential {
+	c.cert = cert
+	return c
+}
+
 // String masks the credential: a format verb never prints it.
-func (c Credential) String() string { return "egress.Credential(" + string(c.auth) + ", masked)" }
+func (c Credential) String() string {
+	what := string(c.auth)
+	if c.cert != nil {
+		what = strings.TrimPrefix(what+"+client certificate", "+")
+	}
+	return "egress.Credential(" + what + ", masked)"
+}
 
 // GoString masks it for %#v too.
 func (c Credential) GoString() string { return c.String() }
