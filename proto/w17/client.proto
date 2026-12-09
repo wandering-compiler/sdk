@@ -172,3 +172,49 @@ message InvalidateEvent {
   // body like labels.
   map<string, string> scopes = 5;
 }
+
+// WriteOutcome is the wire payload of the reserved `w17.written` and
+// `w17.failed` eventbus topics: the outcome of ONE row of a batched write
+// that answered its caller on acceptance (`(w17.db.method).batched` with
+// `ack: ACK_ON_ACCEPT`). The storage service publishes it on the domain's
+// event hub channel after the batch holding the row was written; the
+// gateway's events hub forwards it to the caller who sent the row, and the
+// generated client pairs it with the call by `method` and `id`.
+//
+//   w17.written — the row is stored (or an identical row with its id
+//                 already was).
+//   w17.failed  — the row is not stored; code / message / reason are what
+//                 the same method with `ack: ACK_AFTER_COMMIT` would have
+//                 answered the call.
+//
+// Wire flow:
+//   bus.Dispatch(ctx, channel, "w17.written", &WriteOutcome{
+//       Method: "ReadingMutation.AcceptReading", Id: "0193…", User: "…"})
+//   → gateway forwards, to the connections of user "…" only, as:
+//       event: w17.written
+//       data: {"method":"ReadingMutation.AcceptReading","id":"0193…"}
+message WriteOutcome {
+  // method — the batched method, "<Service>.<Method>".
+  string method = 1;
+  // id — the row's id, chosen by the caller: what the client pairs the
+  // outcome with its call by (the event's dedup key).
+  string id = 2;
+  // code — the gRPC status code name of the failure ("INVALID_ARGUMENT");
+  // empty on `w17.written`.
+  string code = 3;
+  // message — the failure's message, as the status carried it.
+  string message = 4;
+  // reason — the failure's detail code (ErrorDetail.code, e.g.
+  // "UNIQUE_VIOLATION"), when it carried one.
+  string reason = 5;
+
+  // user — the user id of the caller who sent the row (the verified
+  // auth response's user_id). The hub's routing key: the outcome reaches
+  // that principal's connections and nobody else's; an outcome with no
+  // user reaches nobody. Cleared from the SSE frame body.
+  string user = 6;
+  // labels — the caller's broadcast labels (`w17-label-*`), carried for
+  // observability and for a hub that partitions by them. Cleared from the
+  // SSE frame body like user.
+  map<string, string> labels = 7;
+}

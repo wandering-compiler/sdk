@@ -8,9 +8,11 @@ import (
 	"time"
 
 	"google.golang.org/protobuf/encoding/protowire"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
 	"github.com/wandering-compiler/sdk/go/lib/eventbus"
+	w17pb "github.com/wandering-compiler/sdk/go/pb/w17"
 )
 
 // EventbusEventSource is the EventSource implementation that
@@ -120,7 +122,11 @@ type hubClient struct {
 	// scopes are the client's data scopes (AuthResp.scopes, by name), on
 	// a hub with an owner range only.
 	scopes map[string]string
-	out    chan Event
+	// user is the principal's user id (AuthResp.user_id, [PrincipalOf]):
+	// the one audience of a batched write's outcome (eventbus
+	// W17WrittenTopic / W17FailedTopic). "" for an anonymous client.
+	user string
+	out  chan Event
 	// ended is closed (under the hub's mu, once — overflowed guards it) when
 	// the client could not take an invalidation: its cleanup goroutine then
 	// ends the stream, so the browser reconnects and refetches.
@@ -291,7 +297,7 @@ func (e *EventbusEventSource) Subscribe(ctx context.Context, topics []string, us
 	if e.principal != nil {
 		labels = e.principal(userData)
 	}
-	c := &hubClient{wanted: wanted, labels: labels, out: make(chan Event, hubClientBuffer), ended: make(chan struct{})}
+	c := &hubClient{wanted: wanted, labels: labels, user: PrincipalOf(userData), out: make(chan Event, hubClientBuffer), ended: make(chan struct{})}
 	if e.rowScoped() {
 		c.scopes = e.principalScopes(userData)
 	}
@@ -471,6 +477,18 @@ func (e *EventbusEventSource) handleDelivery(ctx context.Context, channel, topic
 	if !e.anyInterested(topic) {
 		return nil
 	}
+	if eventbus.IsWriteOutcomeTopic(topic) {
+		// A batched write's outcome is the SDK's own message, decoded here
+		// rather than by the domain's transcode, and it has one audience:
+		// the caller who sent the row.
+		payload, user, err := transcodeWriteOutcome(envelope)
+		if err != nil {
+			e.reportTranscodeFailure(ctx, channel, topic, err)
+			return nil
+		}
+		e.fanOut(topic, delivery{outcome: true, user: user}, Event{Topic: topic, Data: payload})
+		return nil
+	}
 	payload, labels, skip, err := e.transcode(topic, envelope)
 	if err != nil {
 		e.reportTranscodeFailure(ctx, channel, topic, err)
@@ -507,6 +525,28 @@ type delivery struct {
 	scopes map[string]string
 	// domain: a domain event on a row-scoped hub; row: it carries a row.
 	domain, row bool
+	// outcome: a batched write's outcome, for user's connections only.
+	outcome bool
+	user    string
+}
+
+// transcodeWriteOutcome decodes a batched write's outcome
+// (w17pb.WriteOutcome) into the frame body and its audience. The routing
+// fields are cleared before marshaling: a client is not told the key it
+// was selected by.
+func transcodeWriteOutcome(envelope []byte) (payload []byte, user string, err error) {
+	var out w17pb.WriteOutcome
+	if err := proto.Unmarshal(envelope, &out); err != nil {
+		return nil, "", fmt.Errorf("write outcome unmarshal: %w", err)
+	}
+	user = out.GetUser()
+	out.User = ""
+	out.Labels = nil
+	payload, err = MarshalProto(&out)
+	if err != nil {
+		return nil, "", fmt.Errorf("write outcome marshal: %w", err)
+	}
+	return payload, user, nil
 }
 
 // rowScoped reports a hub configured by [EventbusEventSource.WithRowScopes].
@@ -670,6 +710,14 @@ func (e *EventbusEventSource) fanOut(topic string, d delivery, ev Event) {
 			continue
 		}
 		switch {
+		case d.outcome:
+			// A write's outcome reaches the connections of the caller who
+			// sent the row, and an outcome without one reaches nobody —
+			// whatever the labels say: it is about one call, not about data
+			// an organization shares.
+			if d.user == "" || c.user != d.user {
+				continue
+			}
 		case d.domain && !d.row:
 			// A domain event that carries no row: by labels on an
 			// organization-range hub, to no one on an owner-range one.
