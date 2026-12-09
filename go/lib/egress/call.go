@@ -71,6 +71,12 @@ type caller struct {
 	// tokens holds the client-credentials grant's tokens; nil for every
 	// other auth scheme.
 	tokens *tokenCache
+	// certs are the clients presenting the certificates calls brought, for
+	// a DSN with tls_cert=per_call; nil otherwise (tlscert.go).
+	certs *certClients
+	// certErr is why a per-call certificate cannot be presented: the
+	// transport is one this package did not build.
+	certErr string
 }
 
 // callEnv is what one call goes to and sends: the DSN's, or what came with
@@ -86,6 +92,11 @@ type callEnv struct {
 	// fields; token above is then the bearer token they were traded for.
 	clientID, clientSecret string
 	tokenParams            url.Values
+	// http sends the call: the caller's, or the one presenting the client
+	// certificate the call brought; certID is that certificate's identity
+	// ("" for none, or the DSN's own).
+	http   *http.Client
+	certID string
 }
 
 func newCaller(client string, dsn *DSN, rt http.RoundTripper, tlsConf *tls.Config) *caller {
@@ -93,6 +104,10 @@ func newCaller(client string, dsn *DSN, rt http.RoundTripper, tlsConf *tls.Confi
 		t := http.DefaultTransport.(*http.Transport).Clone()
 		if tlsConf != nil {
 			t.TLSClientConfig = tlsConf.Clone()
+		}
+		if dsn.ClientCert != nil {
+			// The deployment's own certificate, in every handshake.
+			t.TLSClientConfig = withCertificate(t.TLSClientConfig, dsn.ClientCert)
 		}
 		// The proxy is the DSN's or none: the environment's HTTP_PROXY is
 		// not this client's configuration.
@@ -121,6 +136,13 @@ func newCaller(client string, dsn *DSN, rt http.RoundTripper, tlsConf *tls.Confi
 	if dsn.Auth == AuthOAuth2CC {
 		c.tokens = newTokenCache()
 	}
+	if dsn.CertPerCall {
+		if t, ok := rt.(*http.Transport); ok {
+			c.certs = &certClients{base: t, byCert: map[string]*http.Client{}, redirct: c.http.CheckRedirect}
+		} else {
+			c.certErr = "the client's transport was replaced (WithTransport), so a certificate that comes with the call cannot be presented"
+		}
+	}
 	return c
 }
 
@@ -130,7 +152,7 @@ func newCaller(client string, dsn *DSN, rt http.RoundTripper, tlsConf *tls.Confi
 // say — is refused, never sent without.
 func (c *caller) resolve(ctx context.Context) (callEnv, error) {
 	cv := callEnv{base: c.dsn.Base, token: c.dsn.Token, user: c.dsn.User, password: c.dsn.Password, key: c.dsn.Key,
-		clientID: c.dsn.ClientID, clientSecret: c.dsn.ClientSecret, tokenParams: c.dsn.TokenParams}
+		clientID: c.dsn.ClientID, clientSecret: c.dsn.ClientSecret, tokenParams: c.dsn.TokenParams, http: c.http}
 	v := callValuesOf(ctx)
 	if c.dsn.Dynamic {
 		if v.dest == nil || v.dest.base == nil {
@@ -154,6 +176,24 @@ func (c *caller) resolve(ctx context.Context) (callEnv, error) {
 			cv.clientID, cv.clientSecret = cr.clientID, cr.clientSecret
 			cv.tokenParams = mergeParams(c.dsn.TokenParams, cr.tokenParams)
 		}
+	}
+	switch cr := v.cred; {
+	case c.dsn.CertPerCall && !c.dsn.PerCall && cr != nil && cr.auth != "":
+		return cv, callError(codes.InvalidArgument, c.client, ReasonNoCredential,
+			"the call brought a "+string(cr.auth)+" credential; the client's DSN carries its own and takes only the TLS client certificate with the call (egress.ClientCertificate)", nil)
+	case c.dsn.CertPerCall:
+		if cr == nil || cr.cert == nil {
+			return cv, callError(codes.FailedPrecondition, c.client, ReasonNoCredential,
+				"the client's TLS client certificate comes with the call, and this call brought none (egress.ClientCertificate, or WithClientCertificate on its credential)", nil)
+		}
+		if c.certs == nil {
+			return cv, callError(codes.Internal, c.client, ReasonUnconfigured, c.certErr, nil)
+		}
+		cv.http, cv.certID = c.certs.client(cr.cert), certID(cr.cert)
+	case cr != nil && cr.cert != nil:
+		// Never silently dropped: the caller meant it to be presented.
+		return cv, callError(codes.InvalidArgument, c.client, ReasonNoCredential,
+			"the call brought a TLS client certificate; the client's DSN does not take one (tls_cert=per_call)", nil)
 	}
 	return cv, nil
 }
@@ -391,9 +431,12 @@ func (c *caller) attempt(ctx context.Context, m *method, target *url.URL, header
 			return 0, nil, "", 0, stop(callError(codes.Internal, c.client, "HOOK_REFUSED", "before-request hook: "+err.Error(), nil))
 		}
 	}
-	resp, err := c.http.Do(r)
+	resp, err := cv.http.Do(r)
 	if err != nil {
 		if re := refusedAddressCallError(c.client, err); re != nil {
+			return 0, nil, "", 0, stop(re)
+		}
+		if re := c.certRejectedError(err); re != nil {
 			return 0, nil, "", 0, stop(re)
 		}
 		return 0, nil, "", 0, err
@@ -696,4 +739,20 @@ func redirectLocation(resp *http.Response) string {
 		return ""
 	}
 	return loc.String()
+}
+
+// certRejectedError is the call's error when err is the upstream refusing
+// the client certificate in the handshake (tlscert.go), nil for any other
+// error or a call that presented none. Not retried: the same certificate is
+// refused again. A customer's own (per call) is the caller's to renew.
+func (c *caller) certRejectedError(err error) error {
+	if (c.dsn.ClientCert == nil && !c.dsn.CertPerCall) || !certRejected(err) {
+		return nil
+	}
+	code := codes.Internal
+	if c.dsn.CertPerCall {
+		code = codes.InvalidArgument
+	}
+	return callError(code, c.client, ReasonClientCertRejected,
+		"the upstream refused the TLS client certificate ("+transportText(err)+"); it may have expired or been revoked", nil)
 }

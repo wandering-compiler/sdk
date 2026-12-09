@@ -82,6 +82,8 @@ func cacheKey(cv callEnv) string {
 	_, _ = io.WriteString(h, cv.clientSecret)
 	_, _ = h.Write([]byte{0})
 	_, _ = io.WriteString(h, cv.tokenParams.Encode())
+	_, _ = h.Write([]byte{0})
+	_, _ = io.WriteString(h, cv.certID)
 	return hex.EncodeToString(h.Sum(nil))
 }
 
@@ -191,7 +193,7 @@ func (c *caller) fetchToken(ctx context.Context, cv callEnv) (string, time.Durat
 		// they go into HTTP Basic.
 		r.SetBasicAuth(url.QueryEscape(cv.clientID), url.QueryEscape(cv.clientSecret))
 	}
-	resp, err := c.http.Do(r)
+	resp, err := cv.http.Do(r)
 	if err != nil {
 		span.Note("egress.token_request", sysevents.String("outcome", "transport"))
 		return "", 0, tokenTransportError{transportText(err)}
