@@ -51,6 +51,7 @@ func TestMarkerRoundTrip(t *testing.T) {
 		{Type: configtype.URL, Schemes: []string{"https"}, Placeholders: []string{"token"}, List: true},
 		{Type: configtype.DSN, Schemes: []string{"redis", "rediss"}},
 		{Type: configtype.String},
+		{Type: configtype.HostPort, Service: "app-storage"},
 	} {
 		m := s.Marker("APP_X")
 		v, got, ok, err := configtype.ParseMarker(m)
@@ -63,7 +64,7 @@ func TestMarkerRoundTrip(t *testing.T) {
 			t.Errorf("%q read as a marker: %v %v", prose, ok, err)
 		}
 	}
-	for _, bad := range []string{"# type APP_X int unit=weeks", "# type APP_X enum", "# type APP_X dsn", "# type APP_X int min=a", "# type APP_X url color=red"} {
+	for _, bad := range []string{"# type APP_X int unit=weeks", "# type APP_X enum", "# type APP_X dsn", "# type APP_X int min=a", "# type APP_X url color=red", "# type APP_X port service=app-storage", "# type APP_X host_port service=App_Storage"} {
 		if _, _, _, err := configtype.ParseMarker(bad); err == nil {
 			t.Errorf("%q accepted", bad)
 		}
@@ -83,5 +84,13 @@ func TestMarkersAndCheckEnv(t *testing.T) {
 	err = configtype.CheckEnv(func(k string) string { return env[k] }, "# type APP_TTL int unit=seconds min=0", "# type APP_MODE enum choices=a,b")
 	if err == nil || !strings.Contains(err.Error(), "APP_TTL: -5 is below 0") || !strings.Contains(err.Error(), "APP_MODE: not one of a, b") {
 		t.Errorf("CheckEnv: %v", err)
+	}
+}
+
+func TestHostOf(t *testing.T) {
+	for v, want := range map[string]string{"app-storage:50051": "app-storage", ":50051": "", "nope": "", "[::1]:80": "::1"} {
+		if got := configtype.HostOf(v); got != want {
+			t.Errorf("HostOf(%q) = %q, want %q", v, got, want)
+		}
 	}
 }

@@ -68,6 +68,11 @@ type Spec struct {
 	Schemes []string
 	// Placeholders are the `{name}`s a url may carry, filled at run time.
 	Placeholders []string
+	// Service names the internal service a host_port reaches (an
+	// `<domain>-storage`, a business tier, …): codegen writes the address it
+	// wires, and the checks of an environment say when the host is not that
+	// service of the stack.
+	Service string
 }
 
 // Validate reports a Spec that makes no sense.
@@ -95,6 +100,9 @@ func (s Spec) Validate() error {
 	}
 	if len(s.Placeholders) > 0 && s.Type != URL {
 		return fmt.Errorf("placeholders go with a url, not a %s", s.Type)
+	}
+	if s.Service != "" && (s.Type != HostPort || s.List || !reService.MatchString(s.Service)) {
+		return fmt.Errorf("service %q: a service is named on one host_port, in lowercase letters, digits and -", s.Service)
 	}
 	for _, w := range [][]string{s.Choices, s.Schemes, s.Placeholders} {
 		for _, v := range w {
@@ -261,6 +269,9 @@ func (s Spec) Marker(envVar string) string {
 	if len(s.Placeholders) > 0 {
 		f = append(f, "placeholders="+strings.Join(s.Placeholders, ","))
 	}
+	if s.Service != "" {
+		f = append(f, "service="+s.Service)
+	}
 	return strings.Join(f, " ")
 }
 
@@ -295,6 +306,8 @@ func ParseMarker(line string) (envVar string, s Spec, ok bool, err error) {
 			s.Placeholders = strings.Split(v, ",")
 		case "unit":
 			s.Unit = v
+		case "service":
+			s.Service = v
 		case "min", "max":
 			n, perr := strconv.ParseInt(v, 10, 64)
 			if perr != nil {
@@ -315,7 +328,20 @@ func ParseMarker(line string) (envVar string, s Spec, ok bool, err error) {
 	return f[1], s, true, nil
 }
 
-var reEnvVar = regexp.MustCompile(`^[A-Z_][A-Z0-9_]*$`)
+var (
+	reEnvVar  = regexp.MustCompile(`^[A-Z_][A-Z0-9_]*$`)
+	reService = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
+)
+
+// HostOf is a host_port value's host ("" for none, or when the value is not
+// host:port): what a check compares with Service.
+func HostOf(value string) string {
+	h, _, err := net.SplitHostPort(value)
+	if err != nil {
+		return ""
+	}
+	return h
+}
 
 // Markers reads every marker of a rendered env file: variable → its type.
 func Markers(body []byte) (map[string]Spec, error) {
