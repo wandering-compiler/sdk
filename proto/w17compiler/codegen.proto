@@ -2383,6 +2383,12 @@ message IndexArea {
   // kept says the run did not regenerate the area: its outputs are those of
   // the prior index, and the client keeps the files it holds.
   bool kept = 5;
+  // carry are the area's outputs that steps spanning the project read (a
+  // bundle's compose and env defaults, a domain's gRPC contract, its
+  // catalogs), as the engine produced them: a run that keeps the area reads
+  // them from here instead of generating the area again. Opaque to the
+  // client, which hands them back in prior_index.
+  repeated GeneratedFile carry = 6;
 }
 
 // CatalogMode is an engine's confirmation that it runs in the mode where the
