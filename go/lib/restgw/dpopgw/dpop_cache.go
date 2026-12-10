@@ -31,14 +31,45 @@ import (
 //
 // ttl <= 0 returns inner unchanged.
 func CachedAuthFunc(inner restgw.AuthFunc, ttl time.Duration, extraCredHeaders []string) restgw.AuthFunc {
+	return CachedAuthFuncWithPossession(inner, ttl, extraCredHeaders, nil)
+}
+
+// CachedAuthFuncWithPossession is [CachedAuthFunc] for a surface whose edge
+// asks the auth method BEFORE the gate runs: an edge that checks a proof's
+// possession (signature, nonce, htm/htu, ath — everything but recording its
+// jti), then asks the auth method which key the token is bound to, then lets
+// the gate record the jti. That binding call is the request's only auth
+// call, and the gate has not marked the request yet, so [CachedAuthFunc]
+// bypasses its cache for every bound request.
+//
+// possessed reports the thumbprint of the key the request proved — set by
+// the edge only after the possession checks passed for THIS request (or a
+// bound ticket naming that key was redeemed) — and "" otherwise. A request
+// it names a key for is keyed on that key exactly as a gate-verified one is
+// (the same namespace, so the two share entries); everything else is
+// [CachedAuthFunc]'s rule. A nil possessed is [CachedAuthFunc].
+//
+// What the cache then holds for a bound token is what it holds for a bearer
+// one: the auth method's answer, for ttl — a revoked token or device is
+// still answered from it until the entry expires (the cache is opt-in,
+// `<P>_AUTH_CACHE_TTL_SECONDS`). The proof itself is never cached: the
+// edge's checks and the gate's jti record run on every request.
+func CachedAuthFuncWithPossession(inner restgw.AuthFunc, ttl time.Duration, extraCredHeaders []string, possessed func(context.Context) string) restgw.AuthFunc {
 	return restgw.CachedAuthFuncWithDecision(inner, ttl, extraCredHeaders, func(ctx context.Context, r *http.Request) restgw.AuthCacheDecision {
 		v, verified := FromContext(r.Context())
 		if !verified {
 			v, verified = FromContext(ctx)
 		}
+		thumb := v.Thumbprint
+		if !verified && possessed != nil {
+			if thumb = possessed(ctx); thumb == "" {
+				thumb = possessed(r.Context())
+			}
+			verified = thumb != ""
+		}
 		switch {
 		case verified:
-			return restgw.AuthCacheDecision{Namespace: "dpop:" + v.Thumbprint, IgnoreHeader: dpop.HeaderProof}
+			return restgw.AuthCacheDecision{Namespace: "dpop:" + thumb, IgnoreHeader: dpop.HeaderProof}
 		case carriesDPoP(r):
 			return restgw.AuthCacheDecision{Bypass: true}
 		}

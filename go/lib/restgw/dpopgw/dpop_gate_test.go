@@ -523,6 +523,65 @@ func TestCachedDPoPAuthFunc_NeverAnswersAnUnverifiedRequest(t *testing.T) {
 	}
 }
 
+// possessionKey is what a test edge stamps once a request proved its key.
+type possessionKey struct{}
+
+func possessedOf(ctx context.Context) string {
+	s, _ := ctx.Value(possessionKey{}).(string)
+	return s
+}
+
+// An edge that asks the auth method before the gate runs (possession, then
+// the binding call, then the jti record): its binding calls are cached by
+// the key the edge proved — CachedAuthFunc bypassed every one of them — and
+// keyed apart per key; a request the edge proved nothing for still bypasses.
+func TestCachedDPoPAuthFuncWithPossession_CachesTheEdgesBindingCall(t *testing.T) {
+	inner := &dpCountingAuth{}
+	a, b := dpKey(t), dpKey(t)
+	bound := func(k *dpop.Key, proven bool) *http.Request {
+		r := dpReq(t, k, http.MethodGet, "/v1/notes", "tok-1", "")
+		if proven {
+			r = r.WithContext(context.WithValue(r.Context(), possessionKey{}, k.Thumbprint()))
+		}
+		return r
+	}
+	calls := func(fn restgw.AuthFunc, k *dpop.Key, proven bool, n int) int32 {
+		before := inner.calls.Load()
+		for range n {
+			r := bound(k, proven)
+			if _, err := fn(r.Context(), r); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return inner.calls.Load() - before
+	}
+
+	// Before: the binding call of every request reaches the auth method.
+	if n := calls(dpopgw.CachedAuthFunc(inner.fn, time.Minute, nil), a, true, 3); n != 3 {
+		t.Fatalf("CachedAuthFunc: %d inner calls for 3 proven requests, want 3 (it cannot see the edge's proof)", n)
+	}
+
+	cached := dpopgw.CachedAuthFuncWithPossession(inner.fn, time.Minute, nil, possessedOf)
+	if n := calls(cached, a, true, 3); n != 1 {
+		t.Errorf("key A: %d inner calls for 3 proven requests with fresh proofs, want 1", n)
+	}
+	if n := calls(cached, b, true, 2); n != 1 {
+		t.Errorf("key B presenting the same token: %d inner calls, want 1 (its own entry, never A's)", n)
+	}
+	if n := calls(cached, a, false, 2); n != 2 {
+		t.Errorf("unproven bound requests: %d inner calls, want 2 (never served from, never filling the cache)", n)
+	}
+	// A request the gate verified shares the proven key's entry.
+	g := dpGate(t, dpVerifier(t, nil), func() *bindings { bb := &bindings{}; bb.set("tok-1", a.Thumbprint()); return bb }())
+	before := inner.calls.Load()
+	if code, _ := authThrough(t, g, cached, dpReq(t, a, http.MethodGet, "/v1/notes", "tok-1", "")); code != http.StatusOK {
+		t.Fatalf("gate-verified request: %d", code)
+	}
+	if inner.calls.Load() != before {
+		t.Error("a gate-verified request of key A missed the entry its proven binding call filled")
+	}
+}
+
 // A request with no DPoP material is cached as CachedAuthFuncWithKeyHeaders
 // caches it, and ttl <= 0 is no cache at all.
 func TestCachedDPoPAuthFunc_BearerAndOff(t *testing.T) {
