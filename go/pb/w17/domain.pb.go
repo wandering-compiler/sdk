@@ -849,8 +849,8 @@ type PluginActivation struct {
 	// users and organizations work, as a few axes. Codegen checks the
 	// activation's features, the domain's roles and its surfaces against it,
 	// and the plugin refuses at run time a method the axes do not permit.
-	// docs/decisions/a-domain-declares-its-auth-model.md. During 0.3 an
-	// activation without one, and a declaration a rule refuses, only warn.
+	// During 0.3 an activation without one, and a declaration a rule refuses,
+	// only warn.
 	AuthModel     *AuthModel `protobuf:"bytes,10,opt,name=auth_model,json=authModel,proto3" json:"auth_model,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

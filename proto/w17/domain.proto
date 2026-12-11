@@ -230,8 +230,8 @@ message PluginActivation {
   // users and organizations work, as a few axes. Codegen checks the
   // activation's features, the domain's roles and its surfaces against it,
   // and the plugin refuses at run time a method the axes do not permit.
-  // docs/decisions/a-domain-declares-its-auth-model.md. During 0.3 an
-  // activation without one, and a declaration a rule refuses, only warn.
+  // During 0.3 an activation without one, and a declaration a rule refuses,
+  // only warn.
   AuthModel auth_model = 10;
 }
 
