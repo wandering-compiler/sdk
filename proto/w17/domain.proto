@@ -225,6 +225,95 @@ message PluginActivation {
   // Written as key/value entries:
   // `stores: [ { key: "attachments", value: "billing-attachments" } ]`.
   map<string, string> stores = 9;
+
+  // The auth model of this realm (0.3; auth plugin activations only): how its
+  // users and organizations work, as a few axes. Codegen checks the
+  // activation's features, the domain's roles and its surfaces against it,
+  // and the plugin refuses at run time a method the axes do not permit.
+  // During 0.3 an activation without one, and a declaration a rule refuses,
+  // only warn.
+  AuthModel auth_model = 10;
+}
+
+// AuthModel is an auth realm's model: what it is, not which plugin features
+// it turns on. Every axis is required once the message is set.
+message AuthModel {
+  // tenancy: one organization (or none), or many (org_membership).
+  enum Tenancy {
+    TENANCY_UNSPECIFIED = 0;
+    TENANCY_SINGLE      = 1;
+    TENANCY_MULTI       = 2;
+  }
+  // org_from (multi only): where a request's organization comes from.
+  enum OrgFrom {
+    ORG_FROM_UNSPECIFIED    = 0;
+    ORG_FROM_HEADER         = 1; // the W17-Org header
+    ORG_FROM_HOST           = 2; // the host (org_hosts, an audience's org_from)
+    ORG_FROM_HOST_OR_HEADER = 3;
+  }
+  // registration: how a person gets an account.
+  enum Registration {
+    REGISTRATION_UNSPECIFIED = 0;
+    REGISTRATION_OPEN        = 1; // anyone signs up
+    REGISTRATION_ALLOWLIST   = 2; // sign-up limited by sign_up_allowlist
+    REGISTRATION_INVITE      = 3; // only with an invitation (org_invite)
+    REGISTRATION_FEDERATED   = 4; // only through an identity provider, which links and never creates
+    REGISTRATION_CLOSED      = 5; // no sign-up: accounts are seeded or created by operators
+  }
+  // address_proof: whether the address is confirmed at registration
+  // (sign_up_confirmation, or email_proof_required derived/full).
+  enum AddressProof {
+    ADDRESS_PROOF_UNSPECIFIED = 0;
+    ADDRESS_PROOF_NONE        = 1;
+    ADDRESS_PROOF_CONFIRMED   = 2;
+  }
+  // operators: who runs the realm itself.
+  enum Operators {
+    OPERATORS_UNSPECIFIED    = 0;
+    OPERATORS_NONE           = 1;
+    OPERATORS_REALM_ROLES    = 2; // realm-scope roles in this activation
+    OPERATORS_SEPARATE_REALM = 3; // a second activation the admin signs in to
+  }
+  // org_admins: whether organization-scoped roles administer an
+  // organization (invites, memberships, its machine accounts).
+  enum OrgAdmins {
+    ORG_ADMINS_UNSPECIFIED = 0;
+    ORG_ADMINS_NONE        = 1;
+    ORG_ADMINS_ORG_ROLES   = 2;
+  }
+  // org_creation: who creates an organization.
+  enum OrgCreation {
+    ORG_CREATION_UNSPECIFIED = 0;
+    ORG_CREATION_OPERATORS   = 1;
+    ORG_CREATION_SELF_SERVE  = 2;
+  }
+  // machine_accounts: what a program authenticates with.
+  enum MachineAccounts {
+    MACHINE_ACCOUNTS_UNSPECIFIED      = 0;
+    MACHINE_ACCOUNTS_NONE             = 1;
+    MACHINE_ACCOUNTS_MCP_ONLY         = 2; // MCP clients through the OAuth server
+    MACHINE_ACCOUNTS_API_TOKENS       = 3; // a person's API tokens
+    MACHINE_ACCOUNTS_SERVICE_ACCOUNTS = 4; // machine accounts (service_account)
+  }
+  // products: standalone, or the identity other domains name in identity:.
+  enum Products {
+    PRODUCTS_UNSPECIFIED = 0;
+    PRODUCTS_STANDALONE  = 1;
+    PRODUCTS_IDENTITY    = 2;
+  }
+
+  Tenancy         tenancy              = 1;
+  OrgFrom         org_from             = 2;
+  Registration    registration         = 3;
+  // registration_per_org: per-host sign-up policies (org_signup) on top of
+  // registration, which is then the policy of a host without one.
+  bool            registration_per_org = 4;
+  AddressProof    address_proof        = 5;
+  Operators       operators            = 6;
+  OrgAdmins       org_admins           = 7;
+  OrgCreation     org_creation         = 8;
+  MachineAccounts machine_accounts     = 9;
+  Products        products             = 10;
 }
 
 // PluginHook binds one of a plugin's hooks (PluginActivation.hooks) to the
