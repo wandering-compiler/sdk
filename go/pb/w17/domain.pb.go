@@ -47,6 +47,479 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// tenancy: one organization (or none), or many (org_membership).
+type AuthModel_Tenancy int32
+
+const (
+	AuthModel_TENANCY_UNSPECIFIED AuthModel_Tenancy = 0
+	AuthModel_TENANCY_SINGLE      AuthModel_Tenancy = 1
+	AuthModel_TENANCY_MULTI       AuthModel_Tenancy = 2
+)
+
+// Enum value maps for AuthModel_Tenancy.
+var (
+	AuthModel_Tenancy_name = map[int32]string{
+		0: "TENANCY_UNSPECIFIED",
+		1: "TENANCY_SINGLE",
+		2: "TENANCY_MULTI",
+	}
+	AuthModel_Tenancy_value = map[string]int32{
+		"TENANCY_UNSPECIFIED": 0,
+		"TENANCY_SINGLE":      1,
+		"TENANCY_MULTI":       2,
+	}
+)
+
+func (x AuthModel_Tenancy) Enum() *AuthModel_Tenancy {
+	p := new(AuthModel_Tenancy)
+	*p = x
+	return p
+}
+
+func (x AuthModel_Tenancy) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (AuthModel_Tenancy) Descriptor() protoreflect.EnumDescriptor {
+	return file_w17_domain_proto_enumTypes[0].Descriptor()
+}
+
+func (AuthModel_Tenancy) Type() protoreflect.EnumType {
+	return &file_w17_domain_proto_enumTypes[0]
+}
+
+func (x AuthModel_Tenancy) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use AuthModel_Tenancy.Descriptor instead.
+func (AuthModel_Tenancy) EnumDescriptor() ([]byte, []int) {
+	return file_w17_domain_proto_rawDescGZIP(), []int{4, 0}
+}
+
+// org_from (multi only): where a request's organization comes from.
+type AuthModel_OrgFrom int32
+
+const (
+	AuthModel_ORG_FROM_UNSPECIFIED    AuthModel_OrgFrom = 0
+	AuthModel_ORG_FROM_HEADER         AuthModel_OrgFrom = 1 // the W17-Org header
+	AuthModel_ORG_FROM_HOST           AuthModel_OrgFrom = 2 // the host (org_hosts, an audience's org_from)
+	AuthModel_ORG_FROM_HOST_OR_HEADER AuthModel_OrgFrom = 3
+)
+
+// Enum value maps for AuthModel_OrgFrom.
+var (
+	AuthModel_OrgFrom_name = map[int32]string{
+		0: "ORG_FROM_UNSPECIFIED",
+		1: "ORG_FROM_HEADER",
+		2: "ORG_FROM_HOST",
+		3: "ORG_FROM_HOST_OR_HEADER",
+	}
+	AuthModel_OrgFrom_value = map[string]int32{
+		"ORG_FROM_UNSPECIFIED":    0,
+		"ORG_FROM_HEADER":         1,
+		"ORG_FROM_HOST":           2,
+		"ORG_FROM_HOST_OR_HEADER": 3,
+	}
+)
+
+func (x AuthModel_OrgFrom) Enum() *AuthModel_OrgFrom {
+	p := new(AuthModel_OrgFrom)
+	*p = x
+	return p
+}
+
+func (x AuthModel_OrgFrom) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (AuthModel_OrgFrom) Descriptor() protoreflect.EnumDescriptor {
+	return file_w17_domain_proto_enumTypes[1].Descriptor()
+}
+
+func (AuthModel_OrgFrom) Type() protoreflect.EnumType {
+	return &file_w17_domain_proto_enumTypes[1]
+}
+
+func (x AuthModel_OrgFrom) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use AuthModel_OrgFrom.Descriptor instead.
+func (AuthModel_OrgFrom) EnumDescriptor() ([]byte, []int) {
+	return file_w17_domain_proto_rawDescGZIP(), []int{4, 1}
+}
+
+// registration: how a person gets an account.
+type AuthModel_Registration int32
+
+const (
+	AuthModel_REGISTRATION_UNSPECIFIED AuthModel_Registration = 0
+	AuthModel_REGISTRATION_OPEN        AuthModel_Registration = 1 // anyone signs up
+	AuthModel_REGISTRATION_ALLOWLIST   AuthModel_Registration = 2 // sign-up limited by sign_up_allowlist
+	AuthModel_REGISTRATION_INVITE      AuthModel_Registration = 3 // only with an invitation (org_invite)
+	AuthModel_REGISTRATION_FEDERATED   AuthModel_Registration = 4 // only through an identity provider, which links and never creates
+	AuthModel_REGISTRATION_CLOSED      AuthModel_Registration = 5 // no sign-up: accounts are seeded or created by operators
+)
+
+// Enum value maps for AuthModel_Registration.
+var (
+	AuthModel_Registration_name = map[int32]string{
+		0: "REGISTRATION_UNSPECIFIED",
+		1: "REGISTRATION_OPEN",
+		2: "REGISTRATION_ALLOWLIST",
+		3: "REGISTRATION_INVITE",
+		4: "REGISTRATION_FEDERATED",
+		5: "REGISTRATION_CLOSED",
+	}
+	AuthModel_Registration_value = map[string]int32{
+		"REGISTRATION_UNSPECIFIED": 0,
+		"REGISTRATION_OPEN":        1,
+		"REGISTRATION_ALLOWLIST":   2,
+		"REGISTRATION_INVITE":      3,
+		"REGISTRATION_FEDERATED":   4,
+		"REGISTRATION_CLOSED":      5,
+	}
+)
+
+func (x AuthModel_Registration) Enum() *AuthModel_Registration {
+	p := new(AuthModel_Registration)
+	*p = x
+	return p
+}
+
+func (x AuthModel_Registration) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (AuthModel_Registration) Descriptor() protoreflect.EnumDescriptor {
+	return file_w17_domain_proto_enumTypes[2].Descriptor()
+}
+
+func (AuthModel_Registration) Type() protoreflect.EnumType {
+	return &file_w17_domain_proto_enumTypes[2]
+}
+
+func (x AuthModel_Registration) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use AuthModel_Registration.Descriptor instead.
+func (AuthModel_Registration) EnumDescriptor() ([]byte, []int) {
+	return file_w17_domain_proto_rawDescGZIP(), []int{4, 2}
+}
+
+// address_proof: whether the address is confirmed at registration
+// (sign_up_confirmation, or email_proof_required derived/full).
+type AuthModel_AddressProof int32
+
+const (
+	AuthModel_ADDRESS_PROOF_UNSPECIFIED AuthModel_AddressProof = 0
+	AuthModel_ADDRESS_PROOF_NONE        AuthModel_AddressProof = 1
+	AuthModel_ADDRESS_PROOF_CONFIRMED   AuthModel_AddressProof = 2
+)
+
+// Enum value maps for AuthModel_AddressProof.
+var (
+	AuthModel_AddressProof_name = map[int32]string{
+		0: "ADDRESS_PROOF_UNSPECIFIED",
+		1: "ADDRESS_PROOF_NONE",
+		2: "ADDRESS_PROOF_CONFIRMED",
+	}
+	AuthModel_AddressProof_value = map[string]int32{
+		"ADDRESS_PROOF_UNSPECIFIED": 0,
+		"ADDRESS_PROOF_NONE":        1,
+		"ADDRESS_PROOF_CONFIRMED":   2,
+	}
+)
+
+func (x AuthModel_AddressProof) Enum() *AuthModel_AddressProof {
+	p := new(AuthModel_AddressProof)
+	*p = x
+	return p
+}
+
+func (x AuthModel_AddressProof) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (AuthModel_AddressProof) Descriptor() protoreflect.EnumDescriptor {
+	return file_w17_domain_proto_enumTypes[3].Descriptor()
+}
+
+func (AuthModel_AddressProof) Type() protoreflect.EnumType {
+	return &file_w17_domain_proto_enumTypes[3]
+}
+
+func (x AuthModel_AddressProof) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use AuthModel_AddressProof.Descriptor instead.
+func (AuthModel_AddressProof) EnumDescriptor() ([]byte, []int) {
+	return file_w17_domain_proto_rawDescGZIP(), []int{4, 3}
+}
+
+// operators: who runs the realm itself.
+type AuthModel_Operators int32
+
+const (
+	AuthModel_OPERATORS_UNSPECIFIED    AuthModel_Operators = 0
+	AuthModel_OPERATORS_NONE           AuthModel_Operators = 1
+	AuthModel_OPERATORS_REALM_ROLES    AuthModel_Operators = 2 // realm-scope roles in this activation
+	AuthModel_OPERATORS_SEPARATE_REALM AuthModel_Operators = 3 // a second activation the admin signs in to
+)
+
+// Enum value maps for AuthModel_Operators.
+var (
+	AuthModel_Operators_name = map[int32]string{
+		0: "OPERATORS_UNSPECIFIED",
+		1: "OPERATORS_NONE",
+		2: "OPERATORS_REALM_ROLES",
+		3: "OPERATORS_SEPARATE_REALM",
+	}
+	AuthModel_Operators_value = map[string]int32{
+		"OPERATORS_UNSPECIFIED":    0,
+		"OPERATORS_NONE":           1,
+		"OPERATORS_REALM_ROLES":    2,
+		"OPERATORS_SEPARATE_REALM": 3,
+	}
+)
+
+func (x AuthModel_Operators) Enum() *AuthModel_Operators {
+	p := new(AuthModel_Operators)
+	*p = x
+	return p
+}
+
+func (x AuthModel_Operators) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (AuthModel_Operators) Descriptor() protoreflect.EnumDescriptor {
+	return file_w17_domain_proto_enumTypes[4].Descriptor()
+}
+
+func (AuthModel_Operators) Type() protoreflect.EnumType {
+	return &file_w17_domain_proto_enumTypes[4]
+}
+
+func (x AuthModel_Operators) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use AuthModel_Operators.Descriptor instead.
+func (AuthModel_Operators) EnumDescriptor() ([]byte, []int) {
+	return file_w17_domain_proto_rawDescGZIP(), []int{4, 4}
+}
+
+// org_admins: whether organization-scoped roles administer an
+// organization (invites, memberships, its machine accounts).
+type AuthModel_OrgAdmins int32
+
+const (
+	AuthModel_ORG_ADMINS_UNSPECIFIED AuthModel_OrgAdmins = 0
+	AuthModel_ORG_ADMINS_NONE        AuthModel_OrgAdmins = 1
+	AuthModel_ORG_ADMINS_ORG_ROLES   AuthModel_OrgAdmins = 2
+)
+
+// Enum value maps for AuthModel_OrgAdmins.
+var (
+	AuthModel_OrgAdmins_name = map[int32]string{
+		0: "ORG_ADMINS_UNSPECIFIED",
+		1: "ORG_ADMINS_NONE",
+		2: "ORG_ADMINS_ORG_ROLES",
+	}
+	AuthModel_OrgAdmins_value = map[string]int32{
+		"ORG_ADMINS_UNSPECIFIED": 0,
+		"ORG_ADMINS_NONE":        1,
+		"ORG_ADMINS_ORG_ROLES":   2,
+	}
+)
+
+func (x AuthModel_OrgAdmins) Enum() *AuthModel_OrgAdmins {
+	p := new(AuthModel_OrgAdmins)
+	*p = x
+	return p
+}
+
+func (x AuthModel_OrgAdmins) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (AuthModel_OrgAdmins) Descriptor() protoreflect.EnumDescriptor {
+	return file_w17_domain_proto_enumTypes[5].Descriptor()
+}
+
+func (AuthModel_OrgAdmins) Type() protoreflect.EnumType {
+	return &file_w17_domain_proto_enumTypes[5]
+}
+
+func (x AuthModel_OrgAdmins) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use AuthModel_OrgAdmins.Descriptor instead.
+func (AuthModel_OrgAdmins) EnumDescriptor() ([]byte, []int) {
+	return file_w17_domain_proto_rawDescGZIP(), []int{4, 5}
+}
+
+// org_creation: who creates an organization.
+type AuthModel_OrgCreation int32
+
+const (
+	AuthModel_ORG_CREATION_UNSPECIFIED AuthModel_OrgCreation = 0
+	AuthModel_ORG_CREATION_OPERATORS   AuthModel_OrgCreation = 1
+	AuthModel_ORG_CREATION_SELF_SERVE  AuthModel_OrgCreation = 2
+)
+
+// Enum value maps for AuthModel_OrgCreation.
+var (
+	AuthModel_OrgCreation_name = map[int32]string{
+		0: "ORG_CREATION_UNSPECIFIED",
+		1: "ORG_CREATION_OPERATORS",
+		2: "ORG_CREATION_SELF_SERVE",
+	}
+	AuthModel_OrgCreation_value = map[string]int32{
+		"ORG_CREATION_UNSPECIFIED": 0,
+		"ORG_CREATION_OPERATORS":   1,
+		"ORG_CREATION_SELF_SERVE":  2,
+	}
+)
+
+func (x AuthModel_OrgCreation) Enum() *AuthModel_OrgCreation {
+	p := new(AuthModel_OrgCreation)
+	*p = x
+	return p
+}
+
+func (x AuthModel_OrgCreation) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (AuthModel_OrgCreation) Descriptor() protoreflect.EnumDescriptor {
+	return file_w17_domain_proto_enumTypes[6].Descriptor()
+}
+
+func (AuthModel_OrgCreation) Type() protoreflect.EnumType {
+	return &file_w17_domain_proto_enumTypes[6]
+}
+
+func (x AuthModel_OrgCreation) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use AuthModel_OrgCreation.Descriptor instead.
+func (AuthModel_OrgCreation) EnumDescriptor() ([]byte, []int) {
+	return file_w17_domain_proto_rawDescGZIP(), []int{4, 6}
+}
+
+// machine_accounts: what a program authenticates with.
+type AuthModel_MachineAccounts int32
+
+const (
+	AuthModel_MACHINE_ACCOUNTS_UNSPECIFIED      AuthModel_MachineAccounts = 0
+	AuthModel_MACHINE_ACCOUNTS_NONE             AuthModel_MachineAccounts = 1
+	AuthModel_MACHINE_ACCOUNTS_MCP_ONLY         AuthModel_MachineAccounts = 2 // MCP clients through the OAuth server
+	AuthModel_MACHINE_ACCOUNTS_API_TOKENS       AuthModel_MachineAccounts = 3 // a person's API tokens
+	AuthModel_MACHINE_ACCOUNTS_SERVICE_ACCOUNTS AuthModel_MachineAccounts = 4 // machine accounts (service_account)
+)
+
+// Enum value maps for AuthModel_MachineAccounts.
+var (
+	AuthModel_MachineAccounts_name = map[int32]string{
+		0: "MACHINE_ACCOUNTS_UNSPECIFIED",
+		1: "MACHINE_ACCOUNTS_NONE",
+		2: "MACHINE_ACCOUNTS_MCP_ONLY",
+		3: "MACHINE_ACCOUNTS_API_TOKENS",
+		4: "MACHINE_ACCOUNTS_SERVICE_ACCOUNTS",
+	}
+	AuthModel_MachineAccounts_value = map[string]int32{
+		"MACHINE_ACCOUNTS_UNSPECIFIED":      0,
+		"MACHINE_ACCOUNTS_NONE":             1,
+		"MACHINE_ACCOUNTS_MCP_ONLY":         2,
+		"MACHINE_ACCOUNTS_API_TOKENS":       3,
+		"MACHINE_ACCOUNTS_SERVICE_ACCOUNTS": 4,
+	}
+)
+
+func (x AuthModel_MachineAccounts) Enum() *AuthModel_MachineAccounts {
+	p := new(AuthModel_MachineAccounts)
+	*p = x
+	return p
+}
+
+func (x AuthModel_MachineAccounts) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (AuthModel_MachineAccounts) Descriptor() protoreflect.EnumDescriptor {
+	return file_w17_domain_proto_enumTypes[7].Descriptor()
+}
+
+func (AuthModel_MachineAccounts) Type() protoreflect.EnumType {
+	return &file_w17_domain_proto_enumTypes[7]
+}
+
+func (x AuthModel_MachineAccounts) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use AuthModel_MachineAccounts.Descriptor instead.
+func (AuthModel_MachineAccounts) EnumDescriptor() ([]byte, []int) {
+	return file_w17_domain_proto_rawDescGZIP(), []int{4, 7}
+}
+
+// products: standalone, or the identity other domains name in identity:.
+type AuthModel_Products int32
+
+const (
+	AuthModel_PRODUCTS_UNSPECIFIED AuthModel_Products = 0
+	AuthModel_PRODUCTS_STANDALONE  AuthModel_Products = 1
+	AuthModel_PRODUCTS_IDENTITY    AuthModel_Products = 2
+)
+
+// Enum value maps for AuthModel_Products.
+var (
+	AuthModel_Products_name = map[int32]string{
+		0: "PRODUCTS_UNSPECIFIED",
+		1: "PRODUCTS_STANDALONE",
+		2: "PRODUCTS_IDENTITY",
+	}
+	AuthModel_Products_value = map[string]int32{
+		"PRODUCTS_UNSPECIFIED": 0,
+		"PRODUCTS_STANDALONE":  1,
+		"PRODUCTS_IDENTITY":    2,
+	}
+)
+
+func (x AuthModel_Products) Enum() *AuthModel_Products {
+	p := new(AuthModel_Products)
+	*p = x
+	return p
+}
+
+func (x AuthModel_Products) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (AuthModel_Products) Descriptor() protoreflect.EnumDescriptor {
+	return file_w17_domain_proto_enumTypes[8].Descriptor()
+}
+
+func (AuthModel_Products) Type() protoreflect.EnumType {
+	return &file_w17_domain_proto_enumTypes[8]
+}
+
+func (x AuthModel_Products) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use AuthModel_Products.Descriptor instead.
+func (AuthModel_Products) EnumDescriptor() ([]byte, []int) {
+	return file_w17_domain_proto_rawDescGZIP(), []int{4, 8}
+}
+
 // Domain carries every domain-scoped setting. Today: plugin
 // activations. Future fields (cross-domain re-exports, domain-
 // level observability hooks, …) land here.
@@ -371,7 +844,14 @@ type PluginActivation struct {
 	//
 	// Written as key/value entries:
 	// `stores: [ { key: "attachments", value: "billing-attachments" } ]`.
-	Stores        map[string]string `protobuf:"bytes,9,rep,name=stores,proto3" json:"stores,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	Stores map[string]string `protobuf:"bytes,9,rep,name=stores,proto3" json:"stores,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// The auth model of this realm (0.3; auth plugin activations only): how its
+	// users and organizations work, as a few axes. Codegen checks the
+	// activation's features, the domain's roles and its surfaces against it,
+	// and the plugin refuses at run time a method the axes do not permit.
+	// docs/decisions/a-domain-declares-its-auth-model.md. During 0.3 an
+	// activation without one, and a declaration a rule refuses, only warn.
+	AuthModel     *AuthModel `protobuf:"bytes,10,opt,name=auth_model,json=authModel,proto3" json:"auth_model,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -469,6 +949,133 @@ func (x *PluginActivation) GetStores() map[string]string {
 	return nil
 }
 
+func (x *PluginActivation) GetAuthModel() *AuthModel {
+	if x != nil {
+		return x.AuthModel
+	}
+	return nil
+}
+
+// AuthModel is an auth realm's model: what it is, not which plugin features
+// it turns on. Every axis is required once the message is set.
+type AuthModel struct {
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	Tenancy      AuthModel_Tenancy      `protobuf:"varint,1,opt,name=tenancy,proto3,enum=w17.AuthModel_Tenancy" json:"tenancy,omitempty"`
+	OrgFrom      AuthModel_OrgFrom      `protobuf:"varint,2,opt,name=org_from,json=orgFrom,proto3,enum=w17.AuthModel_OrgFrom" json:"org_from,omitempty"`
+	Registration AuthModel_Registration `protobuf:"varint,3,opt,name=registration,proto3,enum=w17.AuthModel_Registration" json:"registration,omitempty"`
+	// registration_per_org: per-host sign-up policies (org_signup) on top of
+	// registration, which is then the policy of a host without one.
+	RegistrationPerOrg bool                      `protobuf:"varint,4,opt,name=registration_per_org,json=registrationPerOrg,proto3" json:"registration_per_org,omitempty"`
+	AddressProof       AuthModel_AddressProof    `protobuf:"varint,5,opt,name=address_proof,json=addressProof,proto3,enum=w17.AuthModel_AddressProof" json:"address_proof,omitempty"`
+	Operators          AuthModel_Operators       `protobuf:"varint,6,opt,name=operators,proto3,enum=w17.AuthModel_Operators" json:"operators,omitempty"`
+	OrgAdmins          AuthModel_OrgAdmins       `protobuf:"varint,7,opt,name=org_admins,json=orgAdmins,proto3,enum=w17.AuthModel_OrgAdmins" json:"org_admins,omitempty"`
+	OrgCreation        AuthModel_OrgCreation     `protobuf:"varint,8,opt,name=org_creation,json=orgCreation,proto3,enum=w17.AuthModel_OrgCreation" json:"org_creation,omitempty"`
+	MachineAccounts    AuthModel_MachineAccounts `protobuf:"varint,9,opt,name=machine_accounts,json=machineAccounts,proto3,enum=w17.AuthModel_MachineAccounts" json:"machine_accounts,omitempty"`
+	Products           AuthModel_Products        `protobuf:"varint,10,opt,name=products,proto3,enum=w17.AuthModel_Products" json:"products,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
+}
+
+func (x *AuthModel) Reset() {
+	*x = AuthModel{}
+	mi := &file_w17_domain_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AuthModel) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AuthModel) ProtoMessage() {}
+
+func (x *AuthModel) ProtoReflect() protoreflect.Message {
+	mi := &file_w17_domain_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AuthModel.ProtoReflect.Descriptor instead.
+func (*AuthModel) Descriptor() ([]byte, []int) {
+	return file_w17_domain_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *AuthModel) GetTenancy() AuthModel_Tenancy {
+	if x != nil {
+		return x.Tenancy
+	}
+	return AuthModel_TENANCY_UNSPECIFIED
+}
+
+func (x *AuthModel) GetOrgFrom() AuthModel_OrgFrom {
+	if x != nil {
+		return x.OrgFrom
+	}
+	return AuthModel_ORG_FROM_UNSPECIFIED
+}
+
+func (x *AuthModel) GetRegistration() AuthModel_Registration {
+	if x != nil {
+		return x.Registration
+	}
+	return AuthModel_REGISTRATION_UNSPECIFIED
+}
+
+func (x *AuthModel) GetRegistrationPerOrg() bool {
+	if x != nil {
+		return x.RegistrationPerOrg
+	}
+	return false
+}
+
+func (x *AuthModel) GetAddressProof() AuthModel_AddressProof {
+	if x != nil {
+		return x.AddressProof
+	}
+	return AuthModel_ADDRESS_PROOF_UNSPECIFIED
+}
+
+func (x *AuthModel) GetOperators() AuthModel_Operators {
+	if x != nil {
+		return x.Operators
+	}
+	return AuthModel_OPERATORS_UNSPECIFIED
+}
+
+func (x *AuthModel) GetOrgAdmins() AuthModel_OrgAdmins {
+	if x != nil {
+		return x.OrgAdmins
+	}
+	return AuthModel_ORG_ADMINS_UNSPECIFIED
+}
+
+func (x *AuthModel) GetOrgCreation() AuthModel_OrgCreation {
+	if x != nil {
+		return x.OrgCreation
+	}
+	return AuthModel_ORG_CREATION_UNSPECIFIED
+}
+
+func (x *AuthModel) GetMachineAccounts() AuthModel_MachineAccounts {
+	if x != nil {
+		return x.MachineAccounts
+	}
+	return AuthModel_MACHINE_ACCOUNTS_UNSPECIFIED
+}
+
+func (x *AuthModel) GetProducts() AuthModel_Products {
+	if x != nil {
+		return x.Products
+	}
+	return AuthModel_PRODUCTS_UNSPECIFIED
+}
+
 // PluginHook binds one of a plugin's hooks (PluginActivation.hooks) to the
 // project methods it calls.
 type PluginHook struct {
@@ -483,7 +1090,7 @@ type PluginHook struct {
 
 func (x *PluginHook) Reset() {
 	*x = PluginHook{}
-	mi := &file_w17_domain_proto_msgTypes[4]
+	mi := &file_w17_domain_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -495,7 +1102,7 @@ func (x *PluginHook) String() string {
 func (*PluginHook) ProtoMessage() {}
 
 func (x *PluginHook) ProtoReflect() protoreflect.Message {
-	mi := &file_w17_domain_proto_msgTypes[4]
+	mi := &file_w17_domain_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -508,7 +1115,7 @@ func (x *PluginHook) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PluginHook.ProtoReflect.Descriptor instead.
 func (*PluginHook) Descriptor() ([]byte, []int) {
-	return file_w17_domain_proto_rawDescGZIP(), []int{4}
+	return file_w17_domain_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *PluginHook) GetSlot() string {
@@ -538,7 +1145,7 @@ type PresetControls struct {
 
 func (x *PresetControls) Reset() {
 	*x = PresetControls{}
-	mi := &file_w17_domain_proto_msgTypes[5]
+	mi := &file_w17_domain_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -550,7 +1157,7 @@ func (x *PresetControls) String() string {
 func (*PresetControls) ProtoMessage() {}
 
 func (x *PresetControls) ProtoReflect() protoreflect.Message {
-	mi := &file_w17_domain_proto_msgTypes[5]
+	mi := &file_w17_domain_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -563,7 +1170,7 @@ func (x *PresetControls) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PresetControls.ProtoReflect.Descriptor instead.
 func (*PresetControls) Descriptor() ([]byte, []int) {
-	return file_w17_domain_proto_rawDescGZIP(), []int{5}
+	return file_w17_domain_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *PresetControls) GetAdmin() *PresetSurface {
@@ -589,7 +1196,7 @@ type PresetSurface struct {
 
 func (x *PresetSurface) Reset() {
 	*x = PresetSurface{}
-	mi := &file_w17_domain_proto_msgTypes[6]
+	mi := &file_w17_domain_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -601,7 +1208,7 @@ func (x *PresetSurface) String() string {
 func (*PresetSurface) ProtoMessage() {}
 
 func (x *PresetSurface) ProtoReflect() protoreflect.Message {
-	mi := &file_w17_domain_proto_msgTypes[6]
+	mi := &file_w17_domain_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -614,7 +1221,7 @@ func (x *PresetSurface) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PresetSurface.ProtoReflect.Descriptor instead.
 func (*PresetSurface) Descriptor() ([]byte, []int) {
-	return file_w17_domain_proto_rawDescGZIP(), []int{6}
+	return file_w17_domain_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *PresetSurface) GetEnabled() bool {
@@ -639,7 +1246,7 @@ type PluginFeatureSet struct {
 
 func (x *PluginFeatureSet) Reset() {
 	*x = PluginFeatureSet{}
-	mi := &file_w17_domain_proto_msgTypes[7]
+	mi := &file_w17_domain_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -651,7 +1258,7 @@ func (x *PluginFeatureSet) String() string {
 func (*PluginFeatureSet) ProtoMessage() {}
 
 func (x *PluginFeatureSet) ProtoReflect() protoreflect.Message {
-	mi := &file_w17_domain_proto_msgTypes[7]
+	mi := &file_w17_domain_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -664,7 +1271,7 @@ func (x *PluginFeatureSet) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PluginFeatureSet.ProtoReflect.Descriptor instead.
 func (*PluginFeatureSet) Descriptor() ([]byte, []int) {
-	return file_w17_domain_proto_rawDescGZIP(), []int{7}
+	return file_w17_domain_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *PluginFeatureSet) GetNames() []string {
@@ -703,7 +1310,7 @@ type AuthInput struct {
 
 func (x *AuthInput) Reset() {
 	*x = AuthInput{}
-	mi := &file_w17_domain_proto_msgTypes[8]
+	mi := &file_w17_domain_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -715,7 +1322,7 @@ func (x *AuthInput) String() string {
 func (*AuthInput) ProtoMessage() {}
 
 func (x *AuthInput) ProtoReflect() protoreflect.Message {
-	mi := &file_w17_domain_proto_msgTypes[8]
+	mi := &file_w17_domain_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -728,7 +1335,7 @@ func (x *AuthInput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AuthInput.ProtoReflect.Descriptor instead.
 func (*AuthInput) Descriptor() ([]byte, []int) {
-	return file_w17_domain_proto_rawDescGZIP(), []int{8}
+	return file_w17_domain_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *AuthInput) GetHeaderName() string {
@@ -780,7 +1387,7 @@ const file_w17_domain_proto_rawDesc = "" +
 	"\x06domain\x18\x01 \x01(\tR\x06domain\"<\n" +
 	"\x12SharedRegistration\x12\x16\n" +
 	"\x06module\x18\x01 \x01(\tR\x06module\x12\x0e\n" +
-	"\x02as\x18\x02 \x01(\tR\x02as\"\x8e\x05\n" +
+	"\x02as\x18\x02 \x01(\tR\x02as\"\xbd\x05\n" +
 	"\x10PluginActivation\x12\x1f\n" +
 	"\vsource_name\x18\x01 \x01(\tR\n" +
 	"sourceName\x12#\n" +
@@ -792,7 +1399,10 @@ const file_w17_domain_proto_rawDesc = "" +
 	"\bfeatures\x18\x06 \x01(\v2\x15.w17.PluginFeatureSetR\bfeatures\x12-\n" +
 	"\apresets\x18\a \x01(\v2\x13.w17.PresetControlsR\apresets\x12%\n" +
 	"\x05hooks\x18\b \x03(\v2\x0f.w17.PluginHookR\x05hooks\x129\n" +
-	"\x06stores\x18\t \x03(\v2!.w17.PluginActivation.StoresEntryR\x06stores\x1a>\n" +
+	"\x06stores\x18\t \x03(\v2!.w17.PluginActivation.StoresEntryR\x06stores\x12-\n" +
+	"\n" +
+	"auth_model\x18\n" +
+	" \x01(\v2\x0e.w17.AuthModelR\tauthModel\x1a>\n" +
 	"\x10ConnectionsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a;\n" +
@@ -801,7 +1411,63 @@ const file_w17_domain_proto_rawDesc = "" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a9\n" +
 	"\vStoresEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\":\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xdf\f\n" +
+	"\tAuthModel\x120\n" +
+	"\atenancy\x18\x01 \x01(\x0e2\x16.w17.AuthModel.TenancyR\atenancy\x121\n" +
+	"\borg_from\x18\x02 \x01(\x0e2\x16.w17.AuthModel.OrgFromR\aorgFrom\x12?\n" +
+	"\fregistration\x18\x03 \x01(\x0e2\x1b.w17.AuthModel.RegistrationR\fregistration\x120\n" +
+	"\x14registration_per_org\x18\x04 \x01(\bR\x12registrationPerOrg\x12@\n" +
+	"\raddress_proof\x18\x05 \x01(\x0e2\x1b.w17.AuthModel.AddressProofR\faddressProof\x126\n" +
+	"\toperators\x18\x06 \x01(\x0e2\x18.w17.AuthModel.OperatorsR\toperators\x127\n" +
+	"\n" +
+	"org_admins\x18\a \x01(\x0e2\x18.w17.AuthModel.OrgAdminsR\torgAdmins\x12=\n" +
+	"\forg_creation\x18\b \x01(\x0e2\x1a.w17.AuthModel.OrgCreationR\vorgCreation\x12I\n" +
+	"\x10machine_accounts\x18\t \x01(\x0e2\x1e.w17.AuthModel.MachineAccountsR\x0fmachineAccounts\x123\n" +
+	"\bproducts\x18\n" +
+	" \x01(\x0e2\x17.w17.AuthModel.ProductsR\bproducts\"I\n" +
+	"\aTenancy\x12\x17\n" +
+	"\x13TENANCY_UNSPECIFIED\x10\x00\x12\x12\n" +
+	"\x0eTENANCY_SINGLE\x10\x01\x12\x11\n" +
+	"\rTENANCY_MULTI\x10\x02\"h\n" +
+	"\aOrgFrom\x12\x18\n" +
+	"\x14ORG_FROM_UNSPECIFIED\x10\x00\x12\x13\n" +
+	"\x0fORG_FROM_HEADER\x10\x01\x12\x11\n" +
+	"\rORG_FROM_HOST\x10\x02\x12\x1b\n" +
+	"\x17ORG_FROM_HOST_OR_HEADER\x10\x03\"\xad\x01\n" +
+	"\fRegistration\x12\x1c\n" +
+	"\x18REGISTRATION_UNSPECIFIED\x10\x00\x12\x15\n" +
+	"\x11REGISTRATION_OPEN\x10\x01\x12\x1a\n" +
+	"\x16REGISTRATION_ALLOWLIST\x10\x02\x12\x17\n" +
+	"\x13REGISTRATION_INVITE\x10\x03\x12\x1a\n" +
+	"\x16REGISTRATION_FEDERATED\x10\x04\x12\x17\n" +
+	"\x13REGISTRATION_CLOSED\x10\x05\"b\n" +
+	"\fAddressProof\x12\x1d\n" +
+	"\x19ADDRESS_PROOF_UNSPECIFIED\x10\x00\x12\x16\n" +
+	"\x12ADDRESS_PROOF_NONE\x10\x01\x12\x1b\n" +
+	"\x17ADDRESS_PROOF_CONFIRMED\x10\x02\"s\n" +
+	"\tOperators\x12\x19\n" +
+	"\x15OPERATORS_UNSPECIFIED\x10\x00\x12\x12\n" +
+	"\x0eOPERATORS_NONE\x10\x01\x12\x19\n" +
+	"\x15OPERATORS_REALM_ROLES\x10\x02\x12\x1c\n" +
+	"\x18OPERATORS_SEPARATE_REALM\x10\x03\"V\n" +
+	"\tOrgAdmins\x12\x1a\n" +
+	"\x16ORG_ADMINS_UNSPECIFIED\x10\x00\x12\x13\n" +
+	"\x0fORG_ADMINS_NONE\x10\x01\x12\x18\n" +
+	"\x14ORG_ADMINS_ORG_ROLES\x10\x02\"d\n" +
+	"\vOrgCreation\x12\x1c\n" +
+	"\x18ORG_CREATION_UNSPECIFIED\x10\x00\x12\x1a\n" +
+	"\x16ORG_CREATION_OPERATORS\x10\x01\x12\x1b\n" +
+	"\x17ORG_CREATION_SELF_SERVE\x10\x02\"\xb5\x01\n" +
+	"\x0fMachineAccounts\x12 \n" +
+	"\x1cMACHINE_ACCOUNTS_UNSPECIFIED\x10\x00\x12\x19\n" +
+	"\x15MACHINE_ACCOUNTS_NONE\x10\x01\x12\x1d\n" +
+	"\x19MACHINE_ACCOUNTS_MCP_ONLY\x10\x02\x12\x1f\n" +
+	"\x1bMACHINE_ACCOUNTS_API_TOKENS\x10\x03\x12%\n" +
+	"!MACHINE_ACCOUNTS_SERVICE_ACCOUNTS\x10\x04\"T\n" +
+	"\bProducts\x12\x18\n" +
+	"\x14PRODUCTS_UNSPECIFIED\x10\x00\x12\x17\n" +
+	"\x13PRODUCTS_STANDALONE\x10\x01\x12\x15\n" +
+	"\x11PRODUCTS_IDENTITY\x10\x02\":\n" +
 	"\n" +
 	"PluginHook\x12\x12\n" +
 	"\x04slot\x18\x01 \x01(\tR\x04slot\x12\x18\n" +
@@ -832,43 +1498,64 @@ func file_w17_domain_proto_rawDescGZIP() []byte {
 	return file_w17_domain_proto_rawDescData
 }
 
-var file_w17_domain_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
+var file_w17_domain_proto_enumTypes = make([]protoimpl.EnumInfo, 9)
+var file_w17_domain_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
 var file_w17_domain_proto_goTypes = []any{
-	(*Domain)(nil),                   // 0: w17.Domain
-	(*DomainIdentity)(nil),           // 1: w17.DomainIdentity
-	(*SharedRegistration)(nil),       // 2: w17.SharedRegistration
-	(*PluginActivation)(nil),         // 3: w17.PluginActivation
-	(*PluginHook)(nil),               // 4: w17.PluginHook
-	(*PresetControls)(nil),           // 5: w17.PresetControls
-	(*PresetSurface)(nil),            // 6: w17.PresetSurface
-	(*PluginFeatureSet)(nil),         // 7: w17.PluginFeatureSet
-	(*AuthInput)(nil),                // 8: w17.AuthInput
-	nil,                              // 9: w17.PluginActivation.ConnectionsEntry
-	nil,                              // 10: w17.PluginActivation.ChannelsEntry
-	nil,                              // 11: w17.PluginActivation.StoresEntry
-	(*StoreAlias)(nil),               // 12: w17.StoreAlias
-	(*descriptorpb.FileOptions)(nil), // 13: google.protobuf.FileOptions
+	(AuthModel_Tenancy)(0),           // 0: w17.AuthModel.Tenancy
+	(AuthModel_OrgFrom)(0),           // 1: w17.AuthModel.OrgFrom
+	(AuthModel_Registration)(0),      // 2: w17.AuthModel.Registration
+	(AuthModel_AddressProof)(0),      // 3: w17.AuthModel.AddressProof
+	(AuthModel_Operators)(0),         // 4: w17.AuthModel.Operators
+	(AuthModel_OrgAdmins)(0),         // 5: w17.AuthModel.OrgAdmins
+	(AuthModel_OrgCreation)(0),       // 6: w17.AuthModel.OrgCreation
+	(AuthModel_MachineAccounts)(0),   // 7: w17.AuthModel.MachineAccounts
+	(AuthModel_Products)(0),          // 8: w17.AuthModel.Products
+	(*Domain)(nil),                   // 9: w17.Domain
+	(*DomainIdentity)(nil),           // 10: w17.DomainIdentity
+	(*SharedRegistration)(nil),       // 11: w17.SharedRegistration
+	(*PluginActivation)(nil),         // 12: w17.PluginActivation
+	(*AuthModel)(nil),                // 13: w17.AuthModel
+	(*PluginHook)(nil),               // 14: w17.PluginHook
+	(*PresetControls)(nil),           // 15: w17.PresetControls
+	(*PresetSurface)(nil),            // 16: w17.PresetSurface
+	(*PluginFeatureSet)(nil),         // 17: w17.PluginFeatureSet
+	(*AuthInput)(nil),                // 18: w17.AuthInput
+	nil,                              // 19: w17.PluginActivation.ConnectionsEntry
+	nil,                              // 20: w17.PluginActivation.ChannelsEntry
+	nil,                              // 21: w17.PluginActivation.StoresEntry
+	(*StoreAlias)(nil),               // 22: w17.StoreAlias
+	(*descriptorpb.FileOptions)(nil), // 23: google.protobuf.FileOptions
 }
 var file_w17_domain_proto_depIdxs = []int32{
-	3,  // 0: w17.Domain.plugins:type_name -> w17.PluginActivation
-	2,  // 1: w17.Domain.register:type_name -> w17.SharedRegistration
-	1,  // 2: w17.Domain.identity:type_name -> w17.DomainIdentity
-	12, // 3: w17.Domain.store_aliases:type_name -> w17.StoreAlias
-	9,  // 4: w17.PluginActivation.connections:type_name -> w17.PluginActivation.ConnectionsEntry
-	10, // 5: w17.PluginActivation.channels:type_name -> w17.PluginActivation.ChannelsEntry
-	8,  // 6: w17.PluginActivation.auth_input:type_name -> w17.AuthInput
-	7,  // 7: w17.PluginActivation.features:type_name -> w17.PluginFeatureSet
-	5,  // 8: w17.PluginActivation.presets:type_name -> w17.PresetControls
-	4,  // 9: w17.PluginActivation.hooks:type_name -> w17.PluginHook
-	11, // 10: w17.PluginActivation.stores:type_name -> w17.PluginActivation.StoresEntry
-	6,  // 11: w17.PresetControls.admin:type_name -> w17.PresetSurface
-	13, // 12: w17.domain:extendee -> google.protobuf.FileOptions
-	0,  // 13: w17.domain:type_name -> w17.Domain
-	14, // [14:14] is the sub-list for method output_type
-	14, // [14:14] is the sub-list for method input_type
-	13, // [13:14] is the sub-list for extension type_name
-	12, // [12:13] is the sub-list for extension extendee
-	0,  // [0:12] is the sub-list for field type_name
+	12, // 0: w17.Domain.plugins:type_name -> w17.PluginActivation
+	11, // 1: w17.Domain.register:type_name -> w17.SharedRegistration
+	10, // 2: w17.Domain.identity:type_name -> w17.DomainIdentity
+	22, // 3: w17.Domain.store_aliases:type_name -> w17.StoreAlias
+	19, // 4: w17.PluginActivation.connections:type_name -> w17.PluginActivation.ConnectionsEntry
+	20, // 5: w17.PluginActivation.channels:type_name -> w17.PluginActivation.ChannelsEntry
+	18, // 6: w17.PluginActivation.auth_input:type_name -> w17.AuthInput
+	17, // 7: w17.PluginActivation.features:type_name -> w17.PluginFeatureSet
+	15, // 8: w17.PluginActivation.presets:type_name -> w17.PresetControls
+	14, // 9: w17.PluginActivation.hooks:type_name -> w17.PluginHook
+	21, // 10: w17.PluginActivation.stores:type_name -> w17.PluginActivation.StoresEntry
+	13, // 11: w17.PluginActivation.auth_model:type_name -> w17.AuthModel
+	0,  // 12: w17.AuthModel.tenancy:type_name -> w17.AuthModel.Tenancy
+	1,  // 13: w17.AuthModel.org_from:type_name -> w17.AuthModel.OrgFrom
+	2,  // 14: w17.AuthModel.registration:type_name -> w17.AuthModel.Registration
+	3,  // 15: w17.AuthModel.address_proof:type_name -> w17.AuthModel.AddressProof
+	4,  // 16: w17.AuthModel.operators:type_name -> w17.AuthModel.Operators
+	5,  // 17: w17.AuthModel.org_admins:type_name -> w17.AuthModel.OrgAdmins
+	6,  // 18: w17.AuthModel.org_creation:type_name -> w17.AuthModel.OrgCreation
+	7,  // 19: w17.AuthModel.machine_accounts:type_name -> w17.AuthModel.MachineAccounts
+	8,  // 20: w17.AuthModel.products:type_name -> w17.AuthModel.Products
+	16, // 21: w17.PresetControls.admin:type_name -> w17.PresetSurface
+	23, // 22: w17.domain:extendee -> google.protobuf.FileOptions
+	9,  // 23: w17.domain:type_name -> w17.Domain
+	24, // [24:24] is the sub-list for method output_type
+	24, // [24:24] is the sub-list for method input_type
+	23, // [23:24] is the sub-list for extension type_name
+	22, // [22:23] is the sub-list for extension extendee
+	0,  // [0:22] is the sub-list for field type_name
 }
 
 func init() { file_w17_domain_proto_init() }
@@ -877,19 +1564,20 @@ func file_w17_domain_proto_init() {
 		return
 	}
 	file_w17_project_proto_init()
-	file_w17_domain_proto_msgTypes[6].OneofWrappers = []any{}
+	file_w17_domain_proto_msgTypes[7].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_w17_domain_proto_rawDesc), len(file_w17_domain_proto_rawDesc)),
-			NumEnums:      0,
-			NumMessages:   12,
+			NumEnums:      9,
+			NumMessages:   13,
 			NumExtensions: 1,
 			NumServices:   0,
 		},
 		GoTypes:           file_w17_domain_proto_goTypes,
 		DependencyIndexes: file_w17_domain_proto_depIdxs,
+		EnumInfos:         file_w17_domain_proto_enumTypes,
 		MessageInfos:      file_w17_domain_proto_msgTypes,
 		ExtensionInfos:    file_w17_domain_proto_extTypes,
 	}.Build()
