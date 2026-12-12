@@ -368,103 +368,148 @@ func (v *Verifier) VerifyResult(ctx context.Context, req Request) (Result, error
 func (v *Verifier) verify(ctx context.Context, req Request) (string, bool, error) {
 	now := v.now()
 
+	// Steps 1-5 depend only on the proof's bytes, the request's method,
+	// path and token, the clock and the nonce key. When this request's
+	// context already holds them for the same proof and request
+	// (WithVerifyOnce), they are not run again; the clock-dependent step 3
+	// is, and steps 6 and 7 always are.
+	slot, _ := ctx.Value(onceKey{}).(*onceSlot)
+	if e := slot.match(v, req); e != nil {
+		if err := v.fresh(e.claims, e.thumb, now); err != nil {
+			return "", false, err
+		}
+		return v.bindAndRecord(ctx, req, e.thumb, e.hash, e.claims, now, true)
+	}
+	if fullCheckHook != nil {
+		fullCheckHook()
+	}
+	thumb, hash, c, cached, err := v.checkProof(req, now)
+	if err != nil {
+		return "", false, err
+	}
+	thumb, unrecorded, err := v.bindAndRecord(ctx, req, thumb, hash, c, now, cached)
+	if err != nil {
+		return "", false, err
+	}
+	slot.store(v, req, thumb, hash, c)
+	return thumb, unrecorded, nil
+}
+
+// checkProof runs steps 1-5: header, signature, nonce or iat, htm and htu,
+// ath. verified reports that the signature verdict came from the reuse
+// cache.
+func (v *Verifier) checkProof(req Request, now time.Time) (thumb, hash string, c *claimsIn, verified bool, err error) {
 	// 1. Header.
 	switch {
 	case len(req.Proofs) == 0 || (len(req.Proofs) == 1 && req.Proofs[0] == ""):
-		return "", false, ErrMissingProof
+		return "", "", nil, false, ErrMissingProof
 	case len(req.Proofs) > 1:
-		return "", false, fmt.Errorf("%w: %d DPoP headers", ErrMalformed, len(req.Proofs))
+		return "", "", nil, false, fmt.Errorf("%w: %d DPoP headers", ErrMalformed, len(req.Proofs))
 	}
 	proof := req.Proofs[0]
 	if len(proof) > MaxProofBytes {
-		return "", false, fmt.Errorf("%w: proof longer than %d bytes", ErrMalformed, MaxProofBytes)
+		return "", "", nil, false, fmt.Errorf("%w: proof longer than %d bytes", ErrMalformed, MaxProofBytes)
 	}
 	alg, err := checkHeader(proof)
 	if err != nil {
-		return "", false, err
+		return "", "", nil, false, err
 	}
 	jws, err := jose.ParseSignedCompact(proof, AllowedAlgs)
 	if err != nil {
 		var unexpected *jose.ErrUnexpectedSignatureAlgorithm
 		if errors.As(err, &unexpected) {
-			return "", false, fmt.Errorf("%w: %w", ErrBadAlg, err)
+			return "", "", nil, false, fmt.Errorf("%w: %w", ErrBadAlg, err)
 		}
-		return "", false, fmt.Errorf("%w: %w", ErrMalformed, err)
+		return "", "", nil, false, fmt.Errorf("%w: %w", ErrMalformed, err)
 	}
 	if len(jws.Signatures) != 1 {
-		return "", false, fmt.Errorf("%w: want one signature", ErrMalformed)
+		return "", "", nil, false, fmt.Errorf("%w: want one signature", ErrMalformed)
 	}
 	jwk := jws.Signatures[0].Header.JSONWebKey
 	if jwk == nil {
-		return "", false, fmt.Errorf("%w: no jwk", ErrBadKey)
+		return "", "", nil, false, fmt.Errorf("%w: no jwk", ErrBadKey)
 	}
 	if !keyFitsAlg(jwk.Key, alg) {
-		return "", false, fmt.Errorf("%w: %T does not fit %s", ErrBadKey, jwk.Key, alg)
+		return "", "", nil, false, fmt.Errorf("%w: %T does not fit %s", ErrBadKey, jwk.Key, alg)
 	}
-	thumb, err := Thumbprint(jwk.Key)
+	thumb, err = Thumbprint(jwk.Key)
 	if err != nil {
-		return "", false, fmt.Errorf("%w: %w", ErrBadKey, err)
+		return "", "", nil, false, fmt.Errorf("%w: %w", ErrBadKey, err)
 	}
 	sum := sha256.Sum256([]byte(proof))
-	hash := hex.EncodeToString(sum[:])
+	hash = hex.EncodeToString(sum[:])
 
 	// 2. Signature: a cached verdict for these exact bytes, or the check.
 	var payload []byte
-	verified := v.cached(hash, now)
+	verified = v.cached(hash, now)
 	if verified {
 		payload = jws.UnsafePayloadWithoutVerification()
 	} else {
 		payload, err = jws.Verify(jwk)
 		if err != nil {
-			return "", false, fmt.Errorf("%w: %w", ErrBadSignature, err)
+			return "", "", nil, false, fmt.Errorf("%w: %w", ErrBadSignature, err)
 		}
 	}
-	c, err := parseClaims(payload)
+	c, err = parseClaims(payload)
 	if err != nil {
-		return "", false, err
+		return "", "", nil, false, err
 	}
 
 	// 3. Nonce, or iat when nonces are off.
-	if v.nonces != nil {
-		if c.Nonce == nil || *c.Nonce == "" || !v.nonces.Valid(*c.Nonce, thumb) {
-			fresh, err := v.nonces.Issue(thumb)
-			if err != nil {
-				return "", false, fmt.Errorf("dpop: issue nonce: %w", err)
-			}
-			return "", false, &NonceError{Nonce: fresh, Missing: c.Nonce == nil || *c.Nonce == ""}
-		}
-	} else {
-		iat := time.Unix(*c.IAT, 0)
-		if d := now.Sub(iat); d > v.iat || d < -v.iat {
-			return "", false, fmt.Errorf("%w: iat %s from now", ErrStaleProof, -d)
-		}
+	if err := v.fresh(c, thumb, now); err != nil {
+		return "", "", nil, false, err
 	}
 
 	// 4. htm and htu.
 	if !strings.HasPrefix(req.Path, "/") {
-		return "", false, fmt.Errorf("%w: request path %q does not start with /", ErrHTUMismatch, req.Path)
+		return "", "", nil, false, fmt.Errorf("%w: request path %q does not start with /", ErrHTUMismatch, req.Path)
 	}
 	if *c.HTM != req.Method {
-		return "", false, fmt.Errorf("%w: htm %q, request %q", ErrHTMMismatch, *c.HTM, req.Method)
+		return "", "", nil, false, fmt.Errorf("%w: htm %q, request %q", ErrHTMMismatch, *c.HTM, req.Method)
 	}
 	path, _, _ := strings.Cut(req.Path, "?")
 	want, err := NormalizeHTU(v.origin + path)
 	if err != nil {
-		return "", false, fmt.Errorf("%w: request path %q: %w", ErrHTUMismatch, req.Path, err)
+		return "", "", nil, false, fmt.Errorf("%w: request path %q: %w", ErrHTUMismatch, req.Path, err)
 	}
 	if gotHTU, err := NormalizeHTU(*c.HTU); err != nil || !v.htuMatches(gotHTU, want, path) {
-		return "", false, fmt.Errorf("%w: htu %q, want %q", ErrHTUMismatch, *c.HTU, want)
+		return "", "", nil, false, fmt.Errorf("%w: htu %q, want %q", ErrHTUMismatch, *c.HTU, want)
 	}
 
 	// 5. ath.
 	if req.AccessToken != "" {
 		if c.ATH == nil || subtle.ConstantTimeCompare([]byte(*c.ATH), []byte(AccessTokenHash(req.AccessToken))) != 1 {
-			return "", false, ErrATHMismatch
+			return "", "", nil, false, ErrATHMismatch
 		}
 	} else if c.ATH != nil {
-		return "", false, fmt.Errorf("%w: ath present without an access token", ErrATHMismatch)
+		return "", "", nil, false, fmt.Errorf("%w: ath present without an access token", ErrATHMismatch)
 	}
+	return thumb, hash, c, verified, nil
+}
 
+// fresh is step 3: the nonce, or the iat window when nonces are off.
+func (v *Verifier) fresh(c *claimsIn, thumb string, now time.Time) error {
+	if v.nonces != nil {
+		if c.Nonce == nil || *c.Nonce == "" || !v.nonces.Valid(*c.Nonce, thumb) {
+			fresh, err := v.nonces.Issue(thumb)
+			if err != nil {
+				return fmt.Errorf("dpop: issue nonce: %w", err)
+			}
+			return &NonceError{Nonce: fresh, Missing: c.Nonce == nil || *c.Nonce == ""}
+		}
+		return nil
+	}
+	iat := time.Unix(*c.IAT, 0)
+	if d := now.Sub(iat); d > v.iat || d < -v.iat {
+		return fmt.Errorf("%w: iat %s from now", ErrStaleProof, -d)
+	}
+	return nil
+}
+
+// bindAndRecord runs steps 6 and 7: the binding, then the jti. verified
+// reports that the signature verdict is already in the reuse cache.
+func (v *Verifier) bindAndRecord(ctx context.Context, req Request, thumb, hash string, c *claimsIn, now time.Time, verified bool) (string, bool, error) {
+	var err error
 	// 6. Binding: given, or looked up now that the proof verified.
 	binding := req.Binding
 	if binding == "" && req.AccessToken != "" && req.BindingLookup != nil {
