@@ -172,3 +172,20 @@ func TestOverload(t *testing.T) {
 		}
 	}
 }
+
+// A resource keeps the name it was given; an unnamed one has none.
+func TestNameTarget(t *testing.T) {
+	type pool struct{ n int }
+	a, b := &pool{1}, &pool{2}
+	adaptive.NameTarget(a, "app-postgres")
+	adaptive.NameTarget(b, "")
+	if got := adaptive.TargetOf(a); got != "app-postgres" {
+		t.Fatalf("TargetOf(a) = %q", got)
+	}
+	if got := adaptive.TargetOf(b); got != "" {
+		t.Fatalf("TargetOf(b) = %q", got)
+	}
+	if got := adaptive.TargetOf(nil); got != "" {
+		t.Fatalf("TargetOf(nil) = %q", got)
+	}
+}

@@ -126,8 +126,9 @@ type Config struct {
 	// database connections the method holds at most. 0 → DefaultWriters.
 	Writers int
 	// Target is the database as the load store names it (the connection's
-	// name): its pressure, when the process reads one, holds the writers'
-	// adaptive limit (adaptive.Config.Target). Empty: none.
+	// name; generated code passes adaptive.TargetOf of its pool): its
+	// pressure, when the process reads one, holds the writers' adaptive
+	// limit (adaptive.Config.Target). Empty: none.
 	Target string
 	// TupleSize is the number of bind values one row carries.
 	TupleSize int

@@ -87,6 +87,30 @@ func SetPressureSource(fn func(service string) float64) {
 	pressureSource.Unlock()
 }
 
+// targets names resources (a database pool) as the load store knows them.
+var targets sync.Map // resource → string
+
+// NameTarget names resource (a *sql.DB, say) as the load store knows the
+// service behind it — the connection's name. The limits on that resource
+// (batched writers, materialized fan-outs) read the name with TargetOf when
+// they are made, so name it before their first use. An empty target or a
+// nil resource is ignored.
+func NameTarget(resource any, target string) {
+	if resource != nil && target != "" {
+		targets.Store(resource, target)
+	}
+}
+
+// TargetOf is the name NameTarget gave resource, "" when none.
+func TargetOf(resource any) string {
+	if resource == nil {
+		return ""
+	}
+	t, _ := targets.Load(resource)
+	s, _ := t.(string)
+	return s
+}
+
 // targetPressure is target's pressure from the installed source, 0 when
 // none is installed or nothing is known.
 func targetPressure(target string) float64 {

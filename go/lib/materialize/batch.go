@@ -215,20 +215,6 @@ var poolLimiters sync.Map
 // MaxOpenConnections.
 const unlimitedPoolCeiling = 32
 
-// poolTargets names each pool's database as the load store knows it
-// (SetPoolTarget).
-var poolTargets sync.Map // *sql.DB → string
-
-// SetPoolTarget names pool's database as the load store knows it (the
-// connection's name), so the fan-outs' shared limit on it backs off while
-// that database's pressure is saturated (adaptive.Config.Target). Call it
-// once, before the pool's first fan-out.
-func SetPoolTarget(pool *sql.DB, target string) {
-	if pool != nil && target != "" {
-		poolTargets.Store(pool, target)
-	}
-}
-
 // poolLimiter is the adaptive limit every parallel fan-out on pool shares:
 // at most the pool's connections less the one effectiveParallel reserves.
 // Nil for a nil pool.
@@ -243,8 +229,9 @@ func poolLimiter(pool *sql.DB) *adaptive.Limiter {
 	if m := pool.Stats().MaxOpenConnections; m > 0 {
 		ceiling = m - 1
 	}
-	target, _ := poolTargets.Load(pool)
-	name, _ := target.(string)
-	l, _ := poolLimiters.LoadOrStore(pool, adaptive.New(adaptive.Config{Name: "materialize", Min: 1, Max: ceiling, Target: name}))
+	// The database's name in the load store (adaptive.NameTarget, which the
+	// generated storage main calls for each connection): its pressure holds
+	// the fan-outs back.
+	l, _ := poolLimiters.LoadOrStore(pool, adaptive.New(adaptive.Config{Name: "materialize", Min: 1, Max: ceiling, Target: adaptive.TargetOf(pool)}))
 	return l.(*adaptive.Limiter)
 }
