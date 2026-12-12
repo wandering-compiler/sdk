@@ -32,7 +32,7 @@ func TestImportReportsUnderRun(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		defer store.Close()
+		defer func() { _ = store.Close() }()
 		deadline := time.Now().Add(5 * time.Second)
 		for time.Now().Before(deadline) {
 			all, _ := store.All(ctx)

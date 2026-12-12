@@ -21,7 +21,7 @@ const GCMMetricPrefix = "custom.googleapis.com/w17/load/"
 
 const (
 	gcmEndpoint = "https://monitoring.googleapis.com"
-	gcmTokenURL = "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token"
+	gcmTokenURL = "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token" //nolint:gosec // G101: the metadata server's token endpoint, not a credential
 )
 
 // GCMStore keeps samples as Google Cloud Monitoring custom metrics over the
@@ -104,7 +104,7 @@ func (s *GCMStore) accessToken(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("loadstat/cloud: gcm token: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return "", httpError("gcm token", resp)
 	}
@@ -148,7 +148,7 @@ func (s *GCMStore) do(ctx context.Context, what, method, u string, body, out any
 	if err != nil {
 		return fmt.Errorf("loadstat/cloud: %s: %w", what, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode/100 != 2 {
 		return httpError(what, resp)
 	}

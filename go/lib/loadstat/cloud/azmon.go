@@ -123,7 +123,7 @@ func (s *AzmonStore) do(ctx context.Context, what, scope, method, u string, body
 	if err != nil {
 		return fmt.Errorf("loadstat/cloud: %s: %w", what, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode/100 != 2 {
 		return httpError(what, resp)
 	}
