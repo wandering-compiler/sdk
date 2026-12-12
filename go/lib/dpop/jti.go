@@ -77,9 +77,17 @@ func (h *expiryHeap) Pop() any {
 	return x
 }
 
-// MemoryJTIStore is an in-process [JTIStore] for a single replica. Expired
-// entries are dropped in expiry order (a min-heap), at a cost of O(log n)
-// each, as later Records pass their expiry time.
+// MemoryJTIStore is an in-process [JTIStore]: for tests, and for nothing
+// that serves traffic. It is correct for a single process only — a proof it
+// accepted is unknown to every other replica, which would accept it again —
+// and a deployment cannot promise it stays one replica. A gateway generated
+// by codegen 0.3 never uses it: its replay stores are on Redis
+// (dpopstore.RedisJTIStore) and it refuses to start without one. It remains
+// the [Config] default and the store of the single-replica dev stacks of
+// code generated before 0.3, which this package does not change.
+//
+// Expired entries are dropped in expiry order (a min-heap), at a cost of
+// O(log n) each, as later Records pass their expiry time.
 type MemoryJTIStore struct {
 	mu     sync.Mutex
 	m      map[string]jtiEntry
