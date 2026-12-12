@@ -79,6 +79,38 @@ func TestRedisJTIStore_KeysCarryTheTTL(t *testing.T) {
 	}
 }
 
+// A key's share is counted over the ttl each Record is given — the
+// verifier's jti ttl, the nonce lifetime — not over a fixed window: with a
+// 4-minute ttl (a 2-minute nonce bucket) the share frees 4 minutes after
+// the entries were first seen.
+func TestRedisJTIStore_PerKeyShareFollowsTheTTL(t *testing.T) {
+	mr := miniredis.RunT(t)
+	client := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { _ = client.Close() })
+	s, err := dpopstore.NewRedisJTIStore(client, dpopstore.WithRedisMaxPerKey(2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const ttl = 4 * time.Minute
+	ctx := context.Background()
+	t0 := time.Unix(1_800_000_000, 0)
+	rec := func(i int, at time.Time) error {
+		_, _, err := s.Record(ctx, fmt.Sprint("tp\x00", i), dpop.JTIRecord{Thumbprint: "tp", ProofHash: fmt.Sprint(i), FirstSeen: at}, ttl)
+		return err
+	}
+	for i := range 2 {
+		if err := rec(i, t0); err != nil {
+			t.Fatalf("record %d: %v", i, err)
+		}
+	}
+	if err := rec(2, t0.Add(ttl-time.Second)); !errors.Is(err, dpop.ErrJTIStoreFull) {
+		t.Fatalf("a second before the ttl ends = %v, want ErrJTIStoreFull", err)
+	}
+	if err := rec(3, t0.Add(ttl+time.Second)); err != nil {
+		t.Fatalf("after the ttl: %v", err)
+	}
+}
+
 // A flood of unbound proofs from throwaway keys, each a new thumbprint, takes
 // at most the mint store's total cap of Redis — refused proofs leave no key
 // behind — so the memory a noeviction Redis has left for the bound store is

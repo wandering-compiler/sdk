@@ -767,6 +767,71 @@ func TestMemoryJTIStore_PerKeyCap(t *testing.T) {
 	}
 }
 
+// ttlStore records the ttl the verifier asks a store to keep each jti for.
+type ttlStore struct {
+	dpop.JTIStore
+	ttls []time.Duration
+}
+
+func (s *ttlStore) Record(ctx context.Context, key string, rec dpop.JTIRecord, ttl time.Duration) (dpop.JTIRecord, bool, error) {
+	s.ttls = append(s.ttls, ttl)
+	return s.JTIStore.Record(ctx, key, rec, ttl)
+}
+
+// A key's share is counted over the jti ttl the verifier hands the store —
+// the nonce lifetime, two buckets — not over a fixed window: with a
+// 2-minute bucket an entry holds its key's place for 4 minutes, so the
+// default share (DefaultMaxJTIsPerKey) is 10 000 / 240 s ≈ 41 proofs a
+// second per key, sustained.
+func TestVerify_PerKeyShareFollowsNonceLifetime(t *testing.T) {
+	c := newClock()
+	const bucket = 2 * time.Minute
+	nonces := hmacNonces(t, c, bucket)
+	if got := nonces.Lifetime(); got != 2*bucket {
+		t.Fatalf("Lifetime = %v, want %v", got, 2*bucket)
+	}
+	store := &ttlStore{JTIStore: dpop.NewMemoryJTIStore(100, dpop.WithMaxJTIsPerKey(2))}
+	v := newVerifier(t, nonces, func(cfg *dpop.Config) { cfg.Now = c.Now; cfg.JTIs = dpop.NewMemoryJTIStore(0); cfg.MintJTIs = store })
+	k := mustKey(t)
+	ctx := context.Background()
+	seq := 0
+	present := func() error {
+		t.Helper()
+		nonce, err := nonces.Issue(k.Thumbprint())
+		if err != nil {
+			t.Fatal(err)
+		}
+		seq++
+		cl := claims(c, nonce)
+		cl.JTI = fmt.Sprintf("jti-%d", seq)
+		_, err = v.Verify(ctx, get(sign(t, k, cl)))
+		return err
+	}
+	for i := range 2 {
+		if err := present(); err != nil {
+			t.Fatalf("proof %d: %v", i, err)
+		}
+	}
+	if err := present(); !errors.Is(err, dpop.ErrJTIStoreFull) {
+		t.Fatalf("third proof = %v, want ErrJTIStoreFull", err)
+	}
+	for _, ttl := range store.ttls {
+		if ttl != 2*bucket {
+			t.Fatalf("jti ttl %v, want the nonce lifetime %v", ttl, 2*bucket)
+		}
+	}
+	// Still inside the lifetime: the share is still taken.
+	c.Advance(2*bucket - time.Second)
+	if err := present(); !errors.Is(err, dpop.ErrJTIStoreFull) {
+		t.Fatalf("a second before the lifetime ends = %v, want ErrJTIStoreFull", err)
+	}
+	// Past it: the share is free again (long before a 2 × 5-minute window).
+	c.Advance(2 * time.Second)
+	if err := present(); err != nil {
+		t.Fatalf("after the lifetime: %v", err)
+	}
+}
+
 // Entries leave in expiry order regardless of insertion order, a re-recorded
 // key keeps its new entry, and a full store frees room as entries expire.
 func TestMemoryJTIStore_ExpiresInOrder(t *testing.T) {

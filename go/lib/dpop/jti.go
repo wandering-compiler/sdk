@@ -48,7 +48,11 @@ const (
 	// DefaultMaxJTIs bounds the entries of the whole store.
 	DefaultMaxJTIs = 200_000
 	// DefaultMaxJTIsPerKey bounds the entries one key thumbprint may hold,
-	// so a single bound key cannot take the store from everyone else.
+	// so a single bound key cannot take the store from everyone else. An
+	// entry holds its place for the jti ttl the verifier passes (the nonce
+	// lifetime, two buckets), so one key may present this many proofs per
+	// lifetime: ~41 a second with a 2-minute bucket (10 000 / 240 s), ~16.7
+	// with the 5-minute [DefaultNonceBucket].
 	DefaultMaxJTIsPerKey = 10_000
 )
 
