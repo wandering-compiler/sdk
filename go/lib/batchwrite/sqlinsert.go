@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/wandering-compiler/sdk/go/lib/adaptive"
 )
 
 // SQLInsert is the [FlushFunc] the storage codegen wires for a relational
@@ -116,3 +118,13 @@ func normKey(k string) string { return strings.ToLower(strings.TrimSpace(k)) }
 
 // String names the statement in a log line.
 func (s SQLInsert) String() string { return fmt.Sprintf("batchwrite.SQLInsert(%s)", s.Insert) }
+
+// TargetOf is db's name in the load store (adaptive.NameTarget, which the
+// generated storage main sets for each connection) — what a generated
+// Config passes as Target.
+func TargetOf(db *sql.DB) string {
+	if db == nil {
+		return ""
+	}
+	return adaptive.TargetOf(db)
+}

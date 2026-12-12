@@ -28,7 +28,7 @@ const (
 
 // DSN is a client's connection string, parsed:
 //
-//	https://api.example.com/v1?auth=bearer&token=…&timeout=10s&max_attempts=3
+//	https://api.example.com/v1?auth=bearer&token=…&timeout=10s&max_attempts=3&max_parallel=32
 //
 // The base URL is everything but the query; the query holds the connection
 // parameters. The whole string is a secret (it carries the credential), so
@@ -91,6 +91,19 @@ type DSN struct {
 	// MaxCooldown, while the destination keeps failing). Zero = defaults.
 	Budget   int
 	Cooldown time.Duration
+
+	// MaxParallel is the ceiling of each destination host's adaptive
+	// concurrency limit (`max_parallel=`): attempts beyond the current
+	// limit wait for a slot, and the limit falls when the upstream slows
+	// down, refuses (429, 502, 503, 504) or cannot be reached. Zero =
+	// DefaultMaxParallel. Unlimited: `max_parallel=0`, no limit at all.
+	MaxParallel int
+	Unlimited   bool
+	// LoadService names the upstream as the load store knows it
+	// (`load_service=`, e.g. another w17 binary): when this process reports
+	// its load, that service's pressure holds the limit too, so calls back
+	// off a saturated upstream before its answers slow down.
+	LoadService string
 }
 
 // PerCallValue is how a DSN writes a credential that comes with the call.
@@ -122,7 +135,8 @@ func ParseDSN(s string) (*DSN, error) {
 		d.Auth = Auth(a)
 	}
 	allowed := map[string]bool{"auth": true, "timeout": true, "max_attempts": true, "proxy": true,
-		"tls_p12": true, "tls_p12_password": true, "tls_cert": true, "tls_key": true}
+		"tls_p12": true, "tls_p12_password": true, "tls_cert": true, "tls_key": true,
+		"max_parallel": true, "load_service": true}
 	if dynamic {
 		allowed["allow"], allowed["budget"], allowed["cooldown"] = true, true, true
 	}
@@ -221,6 +235,13 @@ func ParseDSN(s string) (*DSN, error) {
 			return nil, fmt.Errorf("egress DSN: max_attempts=%q is not a positive integer", m)
 		}
 	}
+	if m := q.Get("max_parallel"); m != "" {
+		if d.MaxParallel, err = strconv.Atoi(m); err != nil || d.MaxParallel < 0 {
+			return nil, fmt.Errorf("egress DSN: max_parallel=%q is not a non-negative integer (0 turns the limit off)", m)
+		}
+		d.Unlimited = d.MaxParallel == 0
+	}
+	d.LoadService = q.Get("load_service")
 	if p := q.Get("proxy"); p != "" {
 		if d.Proxy, err = url.Parse(p); err != nil || d.Proxy.Host == "" {
 			return nil, fmt.Errorf("egress DSN: proxy is not a URL")
