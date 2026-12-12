@@ -67,6 +67,33 @@ type Func func(context.Context) error
 // Run satisfies [Component].
 func (f Func) Run(ctx context.Context) error { return f(ctx) }
 
+// loadReporter starts the process's load reporting (SetLoadReporter).
+var loadReporter struct {
+	sync.Mutex
+	fn func(ctx context.Context, service string) (stop func())
+}
+
+// SetLoadReporter installs what Run calls, once per supervisor, to report
+// the process's load under its service name. Package loadstat/report
+// installs loadstat.Start from its init, so a binary reports its load by
+// importing it — bootstrap itself links no load store, and a binary that
+// does not import it reports nothing.
+func SetLoadReporter(fn func(ctx context.Context, service string) (stop func())) {
+	loadReporter.Lock()
+	loadReporter.fn = fn
+	loadReporter.Unlock()
+}
+
+func startLoadReport(ctx context.Context, service string) (stop func()) {
+	loadReporter.Lock()
+	fn := loadReporter.fn
+	loadReporter.Unlock()
+	if fn == nil || service == "" {
+		return nil
+	}
+	return fn(ctx, service)
+}
+
 // Run is the process entrypoint. It initialises observability once
 // from obs, installs a single SIGINT/SIGTERM handler that cancels a
 // context derived from parent, runs every component concurrently on
@@ -147,6 +174,13 @@ func RunGraceful(parent context.Context, obs obscore.Config, resources []func(co
 	go watchSignals(sigCh, cancel, finished)
 	gate := &teardownGate{deadline: deadline}
 	ctx = context.WithValue(ctx, teardownGateKey{}, gate)
+
+	// The process's load, reported for as long as it runs, when the binary
+	// links a reporter (package loadstat/report, which the generated mains
+	// import) and W17_LOAD_DSN names a store.
+	if stop := startLoadReport(ctx, obs.ServiceName); stop != nil {
+		defer stop()
+	}
 
 	var wg sync.WaitGroup
 	errCh := make(chan error, len(comps))

@@ -14,6 +14,8 @@ import (
 
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
+
+	"github.com/wandering-compiler/sdk/go/lib/adaptive"
 )
 
 // DefaultTTL is how long a sample lives: an instance that stopped reporting
@@ -156,17 +158,15 @@ func Report(ctx context.Context, store Store, service, instance string, sampler 
 	}
 }
 
-// Start reports this process's load as service, when EnvDSN names a store;
-// it returns the stop function (a no-op when nothing was started). The
-// instance is the host name (the container's, on every target).
+// Start reports this process's load as service, when EnvDSN names a store,
+// and installs the store's view as the process's pressure source
+// (adaptive.SetPressureSource), so every limit with a Target backs off a
+// saturated target. It returns the stop function (a no-op when nothing was
+// started). The instance is the host name (the container's, on every
+// target).
 func Start(ctx context.Context, service string) (stop func()) {
 	dsn := strings.TrimSpace(os.Getenv(EnvDSN))
 	if dsn == "" || service == "" {
-		return func() {}
-	}
-	store, err := OpenNATS(ctx, dsn, DefaultTTL)
-	if err != nil {
-		log.Printf("loadstat: %s: the load is not reported: %v", service, err)
 		return func() {}
 	}
 	instance, _ := os.Hostname()
@@ -175,12 +175,52 @@ func Start(ctx context.Context, service string) (stop func()) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
+		// The store may not be up yet (a broker started beside this binary,
+		// a name not yet in DNS): retried until it is, so a binary that
+		// booted first still reports once it can. Logged once.
+		store := openRetrying(ctx, service, dsn)
+		if store == nil {
+			return
+		}
+		defer func() { _ = store.Close() }()
+		view := NewView(ctx, store, DefaultInterval)
+		adaptive.SetPressureSource(func(target string) float64 { return view.Pressure(target)() })
+		defer adaptive.SetPressureSource(nil)
 		Report(ctx, store, service, instance, &Sampler{}, DefaultInterval)
 	}()
 	return func() {
 		cancel()
 		wg.Wait()
-		_ = store.Close()
+	}
+}
+
+// openRetrying opens dsn's store, retrying with a growing pause (1 s to
+// 30 s) until it opens or ctx ends (nil then). A DSN no store accepts (an
+// unknown scheme) is not retried.
+func openRetrying(ctx context.Context, service, dsn string) Store {
+	pause, logged := time.Second, false
+	for {
+		store, err := Open(ctx, dsn, DefaultTTL)
+		if err == nil {
+			if logged {
+				log.Printf("loadstat: %s: the load is reported", service)
+			}
+			return store
+		}
+		if strings.Contains(err.Error(), "not linked into this binary") || strings.Contains(err.Error(), "is not a store DSN") {
+			log.Printf("loadstat: %s: the load is not reported: %v", service, err)
+			return nil
+		}
+		if !logged {
+			log.Printf("loadstat: %s: the load is not reported yet (retrying): %v", service, err)
+			logged = true
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(pause):
+		}
+		pause = min(pause*2, 30*time.Second)
 	}
 }
 
@@ -200,6 +240,11 @@ func NewView(ctx context.Context, store Store, interval time.Duration) *View {
 		interval = DefaultInterval
 	}
 	v := &View{store: store, ttl: DefaultTTL}
+	// A store whose samples live longer (a cloud provider's metrics come
+	// at minute granularity) says so; its samples age by its lifetime.
+	if t, ok := store.(interface{ TTL() time.Duration }); ok && t.TTL() > 0 {
+		v.ttl = t.TTL()
+	}
 	v.refresh(ctx)
 	go func() {
 		t := time.NewTicker(interval)

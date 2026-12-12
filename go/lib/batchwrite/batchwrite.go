@@ -125,6 +125,11 @@ type Config struct {
 	// Writers is how many batches are written at the same time — how many
 	// database connections the method holds at most. 0 → DefaultWriters.
 	Writers int
+	// Target is the database as the load store names it (the connection's
+	// name; generated code passes adaptive.TargetOf of its pool): its
+	// pressure, when the process reads one, holds the writers' adaptive
+	// limit (adaptive.Config.Target). Empty: none.
+	Target string
 	// TupleSize is the number of bind values one row carries.
 	TupleSize int
 	// FlushTimeout bounds one statement. 0 → DefaultFlushTimeout.
@@ -263,7 +268,7 @@ func New(cfg Config) *Buffer {
 	// are follows the statements themselves (adaptive): a database that
 	// slows down or refuses gets fewer at once, and the batches waiting
 	// grow instead.
-	b.lim = adaptive.New(adaptive.Config{Name: "batchwrite " + b.cfg.Method, Min: 1, Max: b.cfg.Writers})
+	b.lim = adaptive.New(adaptive.Config{Name: "batchwrite " + b.cfg.Method, Min: 1, Max: b.cfg.Writers, Target: b.cfg.Target})
 
 	var wg sync.WaitGroup
 	wg.Add(b.cfg.Writers)

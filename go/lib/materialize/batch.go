@@ -229,6 +229,9 @@ func poolLimiter(pool *sql.DB) *adaptive.Limiter {
 	if m := pool.Stats().MaxOpenConnections; m > 0 {
 		ceiling = m - 1
 	}
-	l, _ := poolLimiters.LoadOrStore(pool, adaptive.New(adaptive.Config{Name: "materialize", Min: 1, Max: ceiling}))
+	// The database's name in the load store (adaptive.NameTarget, which the
+	// generated storage main calls for each connection): its pressure holds
+	// the fan-outs back.
+	l, _ := poolLimiters.LoadOrStore(pool, adaptive.New(adaptive.Config{Name: "materialize", Min: 1, Max: ceiling, Target: adaptive.TargetOf(pool)}))
 	return l.(*adaptive.Limiter)
 }

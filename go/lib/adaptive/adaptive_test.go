@@ -115,6 +115,28 @@ func TestLimiter_Pressure(t *testing.T) {
 	}
 }
 
+// A limit with a Target reads that service's pressure from the process's
+// source, installed after the limit was made, and asks for its own target.
+func TestLimiter_TargetPressure(t *testing.T) {
+	t.Cleanup(func() { adaptive.SetPressureSource(nil) })
+	busy := adaptive.New(adaptive.Config{Name: "t", Min: 1, Max: 32, Target: "db"})
+	var asked sync.Map
+	adaptive.SetPressureSource(func(service string) float64 {
+		asked.Store(service, true)
+		if service == "db" {
+			return 0.95
+		}
+		return 0
+	})
+	call(t, busy, 300, 32, fixed(time.Millisecond), ok)
+	if busy.Limit() >= 32 {
+		t.Fatalf("limit %d with its target at 0.95", busy.Limit())
+	}
+	if _, ok := asked.Load("db"); !ok {
+		t.Fatal("the source was not asked for the limit's target")
+	}
+}
+
 // A waiting Acquire ends with its context.
 func TestLimiter_AcquireHonoursContext(t *testing.T) {
 	l := adaptive.New(adaptive.Config{Name: "t", Max: 1})
@@ -148,5 +170,22 @@ func TestOverload(t *testing.T) {
 		if got := adaptive.Overload(c.err); got != c.want {
 			t.Errorf("Overload(%v) = %v, want %v", c.err, got, c.want)
 		}
+	}
+}
+
+// A resource keeps the name it was given; an unnamed one has none.
+func TestNameTarget(t *testing.T) {
+	type pool struct{ n int }
+	a, b := &pool{1}, &pool{2}
+	adaptive.NameTarget(a, "app-postgres")
+	adaptive.NameTarget(b, "")
+	if got := adaptive.TargetOf(a); got != "app-postgres" {
+		t.Fatalf("TargetOf(a) = %q", got)
+	}
+	if got := adaptive.TargetOf(b); got != "" {
+		t.Fatalf("TargetOf(b) = %q", got)
+	}
+	if got := adaptive.TargetOf(nil); got != "" {
+		t.Fatalf("TargetOf(nil) = %q", got)
 	}
 }
