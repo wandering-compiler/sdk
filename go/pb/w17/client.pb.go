@@ -148,6 +148,134 @@ func (x *InvalidateEvent) GetScopes() map[string]string {
 	return nil
 }
 
+// WriteOutcome is the wire payload of the reserved `w17.written` and
+// `w17.failed` eventbus topics: the outcome of ONE row of a batched write
+// that answered its caller on acceptance (`(w17.db.method).batched` with
+// `ack: ACK_ON_ACCEPT`). The storage service publishes it on the domain's
+// event hub channel after the batch holding the row was written; the
+// gateway's events hub forwards it to the caller who sent the row, and the
+// generated client pairs it with the call by `method` and `id`.
+//
+//	w17.written — the row is stored (or an identical row with its id
+//	              already was).
+//	w17.failed  — the row is not stored; code / message / reason are what
+//	              the same method with `ack: ACK_AFTER_COMMIT` would have
+//	              answered the call.
+//
+// Wire flow:
+//
+//	bus.Dispatch(ctx, channel, "w17.written", &WriteOutcome{
+//	    Method: "ReadingMutation.AcceptReading", Id: "0193…", User: "…"})
+//	→ gateway forwards, to the connections of user "…" only, as:
+//	    event: w17.written
+//	    data: {"method":"ReadingMutation.AcceptReading","id":"0193…"}
+type WriteOutcome struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// method — the batched method, "<Service>.<Method>".
+	Method string `protobuf:"bytes,1,opt,name=method,proto3" json:"method,omitempty"`
+	// id — the row's id, chosen by the caller: what the client pairs the
+	// outcome with its call by (the event's dedup key).
+	Id string `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	// code — the gRPC status code name of the failure ("INVALID_ARGUMENT");
+	// empty on `w17.written`.
+	Code string `protobuf:"bytes,3,opt,name=code,proto3" json:"code,omitempty"`
+	// message — the failure's message, as the status carried it.
+	Message string `protobuf:"bytes,4,opt,name=message,proto3" json:"message,omitempty"`
+	// reason — the failure's detail code (ErrorDetail.code, e.g.
+	// "UNIQUE_VIOLATION"), when it carried one.
+	Reason string `protobuf:"bytes,5,opt,name=reason,proto3" json:"reason,omitempty"`
+	// user — the user id of the caller who sent the row (the verified
+	// auth response's user_id). The hub's routing key: the outcome reaches
+	// that principal's connections and nobody else's; an outcome with no
+	// user reaches nobody. Cleared from the SSE frame body.
+	User string `protobuf:"bytes,6,opt,name=user,proto3" json:"user,omitempty"`
+	// labels — the caller's broadcast labels (`w17-label-*`), carried for
+	// observability and for a hub that partitions by them. Cleared from the
+	// SSE frame body like user.
+	Labels        map[string]string `protobuf:"bytes,7,rep,name=labels,proto3" json:"labels,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WriteOutcome) Reset() {
+	*x = WriteOutcome{}
+	mi := &file_w17_client_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WriteOutcome) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WriteOutcome) ProtoMessage() {}
+
+func (x *WriteOutcome) ProtoReflect() protoreflect.Message {
+	mi := &file_w17_client_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WriteOutcome.ProtoReflect.Descriptor instead.
+func (*WriteOutcome) Descriptor() ([]byte, []int) {
+	return file_w17_client_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *WriteOutcome) GetMethod() string {
+	if x != nil {
+		return x.Method
+	}
+	return ""
+}
+
+func (x *WriteOutcome) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *WriteOutcome) GetCode() string {
+	if x != nil {
+		return x.Code
+	}
+	return ""
+}
+
+func (x *WriteOutcome) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
+func (x *WriteOutcome) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+func (x *WriteOutcome) GetUser() string {
+	if x != nil {
+		return x.User
+	}
+	return ""
+}
+
+func (x *WriteOutcome) GetLabels() map[string]string {
+	if x != nil {
+		return x.Labels
+	}
+	return nil
+}
+
 var file_w17_client_proto_extTypes = []protoimpl.ExtensionInfo{
 	{
 		ExtendedType:  (*descriptorpb.MethodOptions)(nil),
@@ -252,6 +380,17 @@ const file_w17_client_proto_rawDesc = "" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a9\n" +
 	"\vScopesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x82\x02\n" +
+	"\fWriteOutcome\x12\x16\n" +
+	"\x06method\x18\x01 \x01(\tR\x06method\x12\x0e\n" +
+	"\x02id\x18\x02 \x01(\tR\x02id\x12\x12\n" +
+	"\x04code\x18\x03 \x01(\tR\x04code\x12\x18\n" +
+	"\amessage\x18\x04 \x01(\tR\amessage\x12\x16\n" +
+	"\x06reason\x18\x05 \x01(\tR\x06reason\x12\x12\n" +
+	"\x04user\x18\x06 \x01(\tR\x04user\x125\n" +
+	"\x06labels\x18\a \x03(\v2\x1d.w17.WriteOutcome.LabelsEntryR\x06labels\x1a9\n" +
+	"\vLabelsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01:K\n" +
 	"\x10returns_entities\x12\x1e.google.protobuf.MethodOptions\x18܇\x03 \x03(\tR\x0freturnsEntities:K\n" +
 	"\x10touches_entities\x12\x1e.google.protobuf.MethodOptions\x18݇\x03 \x03(\tR\x0ftouchesEntities:<\n" +
@@ -269,25 +408,28 @@ func file_w17_client_proto_rawDescGZIP() []byte {
 	return file_w17_client_proto_rawDescData
 }
 
-var file_w17_client_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
+var file_w17_client_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
 var file_w17_client_proto_goTypes = []any{
 	(*InvalidateEvent)(nil),            // 0: w17.InvalidateEvent
-	nil,                                // 1: w17.InvalidateEvent.LabelsEntry
-	nil,                                // 2: w17.InvalidateEvent.ScopesEntry
-	(*descriptorpb.MethodOptions)(nil), // 3: google.protobuf.MethodOptions
-	(*descriptorpb.FieldOptions)(nil),  // 4: google.protobuf.FieldOptions
+	(*WriteOutcome)(nil),               // 1: w17.WriteOutcome
+	nil,                                // 2: w17.InvalidateEvent.LabelsEntry
+	nil,                                // 3: w17.InvalidateEvent.ScopesEntry
+	nil,                                // 4: w17.WriteOutcome.LabelsEntry
+	(*descriptorpb.MethodOptions)(nil), // 5: google.protobuf.MethodOptions
+	(*descriptorpb.FieldOptions)(nil),  // 6: google.protobuf.FieldOptions
 }
 var file_w17_client_proto_depIdxs = []int32{
-	1, // 0: w17.InvalidateEvent.labels:type_name -> w17.InvalidateEvent.LabelsEntry
-	2, // 1: w17.InvalidateEvent.scopes:type_name -> w17.InvalidateEvent.ScopesEntry
-	3, // 2: w17.returns_entities:extendee -> google.protobuf.MethodOptions
-	3, // 3: w17.touches_entities:extendee -> google.protobuf.MethodOptions
-	4, // 4: w17.entity_id:extendee -> google.protobuf.FieldOptions
-	5, // [5:5] is the sub-list for method output_type
-	5, // [5:5] is the sub-list for method input_type
-	5, // [5:5] is the sub-list for extension type_name
-	2, // [2:5] is the sub-list for extension extendee
-	0, // [0:2] is the sub-list for field type_name
+	2, // 0: w17.InvalidateEvent.labels:type_name -> w17.InvalidateEvent.LabelsEntry
+	3, // 1: w17.InvalidateEvent.scopes:type_name -> w17.InvalidateEvent.ScopesEntry
+	4, // 2: w17.WriteOutcome.labels:type_name -> w17.WriteOutcome.LabelsEntry
+	5, // 3: w17.returns_entities:extendee -> google.protobuf.MethodOptions
+	5, // 4: w17.touches_entities:extendee -> google.protobuf.MethodOptions
+	6, // 5: w17.entity_id:extendee -> google.protobuf.FieldOptions
+	6, // [6:6] is the sub-list for method output_type
+	6, // [6:6] is the sub-list for method input_type
+	6, // [6:6] is the sub-list for extension type_name
+	3, // [3:6] is the sub-list for extension extendee
+	0, // [0:3] is the sub-list for field type_name
 }
 
 func init() { file_w17_client_proto_init() }
@@ -301,7 +443,7 @@ func file_w17_client_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_w17_client_proto_rawDesc), len(file_w17_client_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   3,
+			NumMessages:   5,
 			NumExtensions: 3,
 			NumServices:   0,
 		},

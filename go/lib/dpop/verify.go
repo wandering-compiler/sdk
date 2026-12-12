@@ -2,6 +2,7 @@ package dpop
 
 import (
 	"bytes"
+	"container/heap"
 	"context"
 	"crypto/ecdsa"
 	"crypto/ed25519"
@@ -239,6 +240,10 @@ type Verifier struct {
 
 	mu    sync.Mutex
 	cache map[string]time.Time // proof hash → end of its reuse window
+	// exp holds the cache's entries in expiry order, so making room drops
+	// the expired ones without scanning the cache (a full cache of live
+	// entries used to be scanned on every verified proof, under mu).
+	exp expiryHeap
 }
 
 // NewVerifier validates cfg and returns a verifier.
@@ -688,17 +693,22 @@ func (v *Verifier) remember(hash string, now time.Time) {
 	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	if len(v.cache) >= v.cacheMax {
-		for h, until := range v.cache {
-			if !now.Before(until) {
-				delete(v.cache, h)
-			}
-		}
-		if len(v.cache) >= v.cacheMax {
-			return
+	// Entries leave in expiry order; one already gone (cached dropped it,
+	// or it was cached again with a later end) is skipped.
+	for len(v.exp) > 0 && !now.Before(v.exp[0].expires) {
+		x := heap.Pop(&v.exp).(expiry)
+		if until, ok := v.cache[x.key]; ok && until.Equal(x.expires) {
+			delete(v.cache, x.key)
 		}
 	}
-	v.cache[hash] = now.Add(v.reuse)
+	if _, ok := v.cache[hash]; !ok && len(v.cache) >= v.cacheMax {
+		// Full of live entries: this proof's signature is simply checked
+		// again if it is presented again.
+		return
+	}
+	until := now.Add(v.reuse)
+	v.cache[hash] = until
+	heap.Push(&v.exp, expiry{key: hash, expires: until})
 }
 
 // htuMatches reports whether got is the configured origin plus path, or one

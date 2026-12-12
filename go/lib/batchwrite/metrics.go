@@ -79,3 +79,34 @@ func (in *instruments) split() {
 	}
 	in.splits.Add(1)
 }
+
+// outcomesC counts the outcomes of accepted rows (`ack: ACK_ON_ACCEPT`):
+// outcome written / failed, published true / false.
+var outcomesC = metrics.Default.Counter("w17.batchwrite.outcomes", "", "Outcomes of accepted batched rows, by outcome and whether they were published.", metrics.Scope(scope))
+
+// outcomeInstruments are one method's outcome series, bound once.
+type outcomeInstruments struct {
+	series [2][2]*metrics.BoundCounter // [written][published]
+}
+
+func newOutcomeInstruments(method string) *outcomeInstruments {
+	m := metrics.A("method", method)
+	in := &outcomeInstruments{}
+	for w, wn := range []string{"failed", "written"} {
+		for p, pn := range []string{"false", "true"} {
+			in.series[w][p] = outcomesC.With(m, metrics.A("outcome", wn), metrics.A("published", pn))
+		}
+	}
+	return in
+}
+
+func (in *outcomeInstruments) add(written, published bool) {
+	w, p := 0, 0
+	if written {
+		w = 1
+	}
+	if published {
+		p = 1
+	}
+	in.series[w][p].Add(1)
+}

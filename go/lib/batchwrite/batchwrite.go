@@ -25,6 +25,13 @@
 // A caller whose context ends while it waits gets its context's error.
 // Its row may still be written — the id makes the retry safe.
 //
+// Answer on acceptance (`ack: ACK_ON_ACCEPT`): [Buffer.Accept] returns as
+// soon as the buffer holds the row, and the row's outcome — written, or its
+// own error — goes to [Config.Outcome] once its batch was written, on the
+// buffer's outcome workers. The generated handler sets Outcome to
+// [Outcomes], which publishes it to the caller as a `w17.written` /
+// `w17.failed` event.
+//
 // The package is called by generated code only; the w17 DQL guide's
 // "Many small writes — batch them" is its user documentation.
 package batchwrite
@@ -55,6 +62,9 @@ const (
 	DefaultMaxWait      = 20 * time.Millisecond
 	DefaultWriters      = 2
 	DefaultFlushTimeout = 30 * time.Second
+	// DefaultOutcomeWorkers is how many accepted rows' outcomes are
+	// delivered at once ([Config.OutcomeWorkers]).
+	DefaultOutcomeWorkers = 64
 )
 
 // ErrClosed answers a row handed to a buffer that is shutting down. The
@@ -72,6 +82,10 @@ var ErrConflict = errors.New("batchwrite: a row with this id already exists with
 // wrong length — a bug in the flush, never in the caller's row.
 var ErrResult = errors.New("batchwrite: the flush answered a different number of rows than it was given")
 
+// ErrNoOutcome answers [Buffer.Accept] on a buffer whose Config has no
+// Outcome: an accepted row's result would have nobody to go to.
+var ErrNoOutcome = errors.New("batchwrite: the buffer has no Outcome, so it cannot accept a row without waiting for it")
+
 // Row is one caller's row.
 type Row struct {
 	// Key is the row's caller-supplied id as text — what the batch's
@@ -80,6 +94,12 @@ type Row struct {
 	// Args are the row's bind values, in the order of the INSERT's VALUES
 	// tuple.
 	Args []any
+
+	// User and Labels name who the row's outcome is for, on a row handed in
+	// with [Buffer.Accept]: the caller's user id and broadcast labels
+	// ([Caller]). The buffer only carries them to [Config.Outcome].
+	User   string
+	Labels map[string]string
 }
 
 // FlushFunc writes rows as one statement.
@@ -114,6 +134,18 @@ type Config struct {
 	// Splittable reports whether a statement error may be cured by
 	// writing fewer rows. nil → [Splittable].
 	Splittable func(error) bool
+
+	// Outcome receives the result of every row handed in with
+	// [Buffer.Accept] — nil when it is written, else its own error — once
+	// its batch was written (or, on a shutdown that gave up, abandoned).
+	// ctx is the accepting call's, detached from its cancellation: its
+	// metadata (the caller's language, trace) without its deadline. It runs
+	// on the buffer's outcome workers, never on a writer, and [Buffer.Close]
+	// waits for it. nil: Accept is refused ([ErrNoOutcome]).
+	Outcome func(ctx context.Context, r Row, err error)
+	// OutcomeWorkers is how many outcomes are delivered at once.
+	// 0 → DefaultOutcomeWorkers.
+	OutcomeWorkers int
 }
 
 // Splittable is the default [Config.Splittable]: every error but a lost
@@ -149,17 +181,27 @@ type pending struct {
 	ctx   context.Context
 	row   Row
 	start time.Time
-	done  chan error // buffered 1
+	done  chan error // buffered 1; nil for an accepted row
+	// accepted: handed in with Accept — its caller was answered already,
+	// and its result goes to Config.Outcome.
+	accepted bool
+}
+
+// outcome is one accepted row's result on its way to Config.Outcome.
+type outcome struct {
+	p   *pending
+	err error
 }
 
 // Buffer collects the rows of one batched method and writes them in
 // batches. Build it with [New]; stop it with [Buffer.Close].
 type Buffer struct {
-	cfg     Config
-	err     error // a Config New refused: every Submit answers it
-	in      chan *pending
-	batches chan []*pending
-	stop    chan struct{}
+	cfg      Config
+	err      error // a Config New refused: every Submit answers it
+	in       chan *pending
+	batches  chan []*pending
+	outcomes chan outcome // nil without Config.Outcome
+	stop     chan struct{}
 
 	mu     sync.RWMutex // held for reading while a row is handed in
 	closed bool
@@ -180,7 +222,7 @@ func New(cfg Config) *Buffer {
 	b := &Buffer{cfg: cfg, stop: make(chan struct{}), finished: make(chan struct{})}
 	if cfg.Flush == nil {
 		b.err = fmt.Errorf("batchwrite %s: no Flush", cfg.Method)
-	} else if cfg.TupleSize < 0 || cfg.MaxRows < 0 || cfg.Writers < 0 || cfg.MaxWait < 0 {
+	} else if cfg.TupleSize < 0 || cfg.MaxRows < 0 || cfg.Writers < 0 || cfg.MaxWait < 0 || cfg.OutcomeWorkers < 0 {
 		b.err = fmt.Errorf("batchwrite %s: negative setting", cfg.Method)
 	}
 	if b.err != nil {
@@ -206,6 +248,9 @@ func New(cfg Config) *Buffer {
 	}
 	if b.cfg.Splittable == nil {
 		b.cfg.Splittable = Splittable
+	}
+	if b.cfg.OutcomeWorkers == 0 {
+		b.cfg.OutcomeWorkers = DefaultOutcomeWorkers
 	}
 	// A full batch per writer plus one being collected may be in flight
 	// before a caller waits to hand its row in.
@@ -234,9 +279,29 @@ func New(cfg Config) *Buffer {
 			}
 		}()
 	}
+	var owg sync.WaitGroup
+	if b.cfg.Outcome != nil {
+		// Room for every row of the batches being written, so a writer
+		// hands its answers over without waiting on a slow publish.
+		b.outcomes = make(chan outcome, b.cfg.MaxRows*b.cfg.Writers)
+		owg.Add(b.cfg.OutcomeWorkers)
+		for range b.cfg.OutcomeWorkers {
+			go func() {
+				defer owg.Done()
+				for o := range b.outcomes {
+					b.deliver(o)
+				}
+			}()
+		}
+	}
 	go b.collect()
 	go func() {
 		wg.Wait()
+		if b.outcomes != nil {
+			// Every writer returned: no answer is handed over any more.
+			close(b.outcomes)
+			owg.Wait()
+		}
 		close(b.finished)
 	}()
 	return b
@@ -291,10 +356,49 @@ func (b *Buffer) Submit(ctx context.Context, r Row) error {
 	}
 }
 
+// Accept hands one row in and returns as soon as the buffer holds it — the
+// answer of `ack: ACK_ON_ACCEPT`. The row is written with the next batch
+// whatever its caller does next, and its result goes to [Config.Outcome].
+//
+// It returns nil when the row is accepted, [ErrClosed] when the buffer is
+// shutting down, [ErrNoOutcome] when the buffer has nowhere to send the
+// result, or ctx's error when the buffer stayed full until the caller
+// stopped waiting — the row was then NOT accepted and no outcome follows.
+func (b *Buffer) Accept(ctx context.Context, r Row) error {
+	if b.err != nil {
+		return b.err
+	}
+	if b.cfg.Outcome == nil {
+		return ErrNoOutcome
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	// The caller is answered now; the row outlives its call.
+	p := &pending{ctx: context.WithoutCancel(ctx), row: r, start: time.Now(), accepted: true}
+	b.mu.RLock()
+	if b.closed {
+		b.mu.RUnlock()
+		return ErrClosed
+	}
+	select {
+	case b.in <- p:
+		b.mu.RUnlock()
+		b.stats.submitted.Add(1)
+		b.stats.accepted.Add(1)
+		return nil
+	case <-ctx.Done():
+		b.mu.RUnlock()
+		b.stats.refused.Add(1)
+		return ctx.Err()
+	}
+}
+
 // Close stops taking rows, writes every row already handed in, and waits
-// for the writers — at most until ctx ends, when it abandons what is left
-// (those callers get an error) and returns ctx's error. Safe to call more
-// than once.
+// for the writers and the outcomes of accepted rows — at most until ctx
+// ends, when it abandons what is left (those callers get an error, accepted
+// rows a failed outcome) and returns ctx's error. Safe to call more than
+// once.
 func (b *Buffer) Close(ctx context.Context) error {
 	b.once.Do(func() {
 		b.mu.Lock()
@@ -448,13 +552,37 @@ func (b *Buffer) answer(p *pending, err error) {
 		b.stats.failed.Add(1)
 	}
 	b.inst.row(err == nil)
+	if p.accepted {
+		b.inst.wait(time.Since(p.start), err == nil)
+		b.outcomes <- outcome{p: p, err: err}
+		return
+	}
 	p.done <- err
+}
+
+// deliver hands one accepted row's result to Config.Outcome. A panic there
+// is the outcome's own failure: logged, and the worker goes on.
+func (b *Buffer) deliver(o outcome) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("batchwrite %s: outcome panicked: %v\n%s", b.cfg.Method, r, debug.Stack())
+		}
+	}()
+	b.cfg.Outcome(o.p.ctx, o.p.row, o.err)
+	b.stats.outcomes.Add(1)
 }
 
 // Stats is a snapshot of a buffer's counters.
 type Stats struct {
-	// Submitted rows were handed in.
+	// Submitted rows were handed in (by Submit or Accept).
 	Submitted int64
+	// Accepted rows were handed in with Accept, their callers answered at
+	// once; Refused callers of Accept were not taken (the buffer stayed
+	// full until their context ended).
+	Accepted, Refused int64
+	// Outcomes is the number of accepted rows' results handed to
+	// Config.Outcome.
+	Outcomes int64
 	// Written rows were answered success.
 	Written int64
 	// Failed rows were answered an error by the flush.
@@ -479,13 +607,15 @@ type Stats struct {
 
 type counters struct {
 	submitted, written, failed, abandoned, skipped, batches, fullBatches, statements, splits atomic.Int64
+	accepted, refused, outcomes                                                              atomic.Int64
 }
 
 // Stats reports the buffer's counters.
 func (b *Buffer) Stats() Stats {
 	s := &b.stats
 	return Stats{
-		Submitted: s.submitted.Load(), Written: s.written.Load(), Failed: s.failed.Load(),
+		Submitted: s.submitted.Load(), Accepted: s.accepted.Load(), Refused: s.refused.Load(), Outcomes: s.outcomes.Load(),
+		Written: s.written.Load(), Failed: s.failed.Load(),
 		Abandoned: s.abandoned.Load(), Skipped: s.skipped.Load(), Batches: s.batches.Load(),
 		FullBatches: s.fullBatches.Load(), Statements: s.statements.Load(), Splits: s.splits.Load(),
 		WriteLimit: b.writeLimit(),
