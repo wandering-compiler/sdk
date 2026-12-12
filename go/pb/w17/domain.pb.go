@@ -581,7 +581,6 @@ type Domain struct {
 	// contract reads `GLOBAL_<AS>` first and the domain's own variable as a
 	// fallback through 0.3. Every setting declared with one `as`, in any
 	// domain, must agree on type and on `secret`.
-	// docs/decisions/global-settings-and-global-console-values.md.
 	Globals       []*GlobalSetting `protobuf:"bytes,5,rep,name=globals,proto3" json:"globals,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
