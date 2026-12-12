@@ -17,6 +17,9 @@
 //     request is keyed on its credential AND the verified thumbprint, and a
 //     request that carries DPoP material but was not verified is never
 //     answered from the cache.
+//   - [VerifyOnce] lets the gate reuse an edge's checks of this request's
+//     proof (lib/dpop's WithVerifyOnce): one signature check per request,
+//     the binding and the jti record still the gate's.
 //   - [SetDeviceMetadata] stamps the verified thumbprint as the device id
 //     (`x-w17-device`, read by principal.DeviceID) on the backend call.
 //   - [TicketPrincipal] + [NewWSAuth] bind a stream ticket to the
@@ -282,4 +285,20 @@ func SetDeviceMetadata(ctx context.Context, v Verified) context.Context {
 	}
 	principal.SetDeviceID(md, v.DeviceID())
 	return metadata.NewOutgoingContext(ctx, md)
+}
+
+// VerifyOnce gives every request a [dpop.WithVerifyOnce] slot, so a proof
+// checked by the edge before the auth call is not parsed and verified again
+// when [Gate.Verify] records its jti: the gate reuses the edge's checks of
+// that exact proof and request, and still checks the nonce (or iat), the
+// token's binding and the jti — one record per request, a replay refused.
+//
+// Mount it outside the edge (the first verifier of the request) and the
+// gate. The slot lives only in the request's context: nothing a client
+// sends creates or fills it, and a request whose proof, method, path or
+// token differ from what the slot holds is verified in full.
+func VerifyOnce(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(w, r.WithContext(dpop.WithVerifyOnce(r.Context())))
+	})
 }
