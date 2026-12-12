@@ -94,7 +94,7 @@ func (x AuthModel_Tenancy) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use AuthModel_Tenancy.Descriptor instead.
 func (AuthModel_Tenancy) EnumDescriptor() ([]byte, []int) {
-	return file_w17_domain_proto_rawDescGZIP(), []int{4, 0}
+	return file_w17_domain_proto_rawDescGZIP(), []int{5, 0}
 }
 
 // org_from (multi only): where a request's organization comes from.
@@ -147,7 +147,7 @@ func (x AuthModel_OrgFrom) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use AuthModel_OrgFrom.Descriptor instead.
 func (AuthModel_OrgFrom) EnumDescriptor() ([]byte, []int) {
-	return file_w17_domain_proto_rawDescGZIP(), []int{4, 1}
+	return file_w17_domain_proto_rawDescGZIP(), []int{5, 1}
 }
 
 // registration: how a person gets an account.
@@ -206,7 +206,7 @@ func (x AuthModel_Registration) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use AuthModel_Registration.Descriptor instead.
 func (AuthModel_Registration) EnumDescriptor() ([]byte, []int) {
-	return file_w17_domain_proto_rawDescGZIP(), []int{4, 2}
+	return file_w17_domain_proto_rawDescGZIP(), []int{5, 2}
 }
 
 // address_proof: whether the address is confirmed at registration
@@ -257,7 +257,7 @@ func (x AuthModel_AddressProof) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use AuthModel_AddressProof.Descriptor instead.
 func (AuthModel_AddressProof) EnumDescriptor() ([]byte, []int) {
-	return file_w17_domain_proto_rawDescGZIP(), []int{4, 3}
+	return file_w17_domain_proto_rawDescGZIP(), []int{5, 3}
 }
 
 // operators: who runs the realm itself.
@@ -310,7 +310,7 @@ func (x AuthModel_Operators) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use AuthModel_Operators.Descriptor instead.
 func (AuthModel_Operators) EnumDescriptor() ([]byte, []int) {
-	return file_w17_domain_proto_rawDescGZIP(), []int{4, 4}
+	return file_w17_domain_proto_rawDescGZIP(), []int{5, 4}
 }
 
 // org_admins: whether organization-scoped roles administer an
@@ -361,7 +361,7 @@ func (x AuthModel_OrgAdmins) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use AuthModel_OrgAdmins.Descriptor instead.
 func (AuthModel_OrgAdmins) EnumDescriptor() ([]byte, []int) {
-	return file_w17_domain_proto_rawDescGZIP(), []int{4, 5}
+	return file_w17_domain_proto_rawDescGZIP(), []int{5, 5}
 }
 
 // org_creation: who creates an organization.
@@ -411,7 +411,7 @@ func (x AuthModel_OrgCreation) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use AuthModel_OrgCreation.Descriptor instead.
 func (AuthModel_OrgCreation) EnumDescriptor() ([]byte, []int) {
-	return file_w17_domain_proto_rawDescGZIP(), []int{4, 6}
+	return file_w17_domain_proto_rawDescGZIP(), []int{5, 6}
 }
 
 // machine_accounts: what a program authenticates with.
@@ -467,7 +467,7 @@ func (x AuthModel_MachineAccounts) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use AuthModel_MachineAccounts.Descriptor instead.
 func (AuthModel_MachineAccounts) EnumDescriptor() ([]byte, []int) {
-	return file_w17_domain_proto_rawDescGZIP(), []int{4, 7}
+	return file_w17_domain_proto_rawDescGZIP(), []int{5, 7}
 }
 
 // products: standalone, or the identity other domains name in identity:.
@@ -517,7 +517,7 @@ func (x AuthModel_Products) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use AuthModel_Products.Descriptor instead.
 func (AuthModel_Products) EnumDescriptor() ([]byte, []int) {
-	return file_w17_domain_proto_rawDescGZIP(), []int{4, 8}
+	return file_w17_domain_proto_rawDescGZIP(), []int{5, 8}
 }
 
 // Domain carries every domain-scoped setting. Today: plugin
@@ -566,7 +566,23 @@ type Domain struct {
 	//     { key: "rates", store: "cache", path: "billing:rates",
 	//       writer: WRITER_BUSINESS, kv: { default_ttl: "15m" } }
 	//   ]
-	StoreAliases  []*StoreAlias `protobuf:"bytes,4,rep,name=store_aliases,json=storeAliases,proto3" json:"store_aliases,omitempty"`
+	StoreAliases []*StoreAlias `protobuf:"bytes,4,rep,name=store_aliases,json=storeAliases,proto3" json:"store_aliases,omitempty"`
+	// Settings of this domain that are project-global (0.3): each one setting
+	// (a unit, never a whole config) whose environment variable becomes
+	// `GLOBAL_<AS>`, the same in every bundle and domain that declares it
+	// global, so one value on the console serves them all.
+	//
+	//   globals: [
+	//     { setting: "auth.sms_dsn" },                          // GLOBAL_SMS_DSN
+	//     { setting: "business.payment_key", as: "stripe_key" } // GLOBAL_STRIPE_KEY
+	//   ]
+	//
+	// The bundle's code keeps reading its setting as before; the generated env
+	// contract reads `GLOBAL_<AS>` first and the domain's own variable as a
+	// fallback through 0.3. Every setting declared with one `as`, in any
+	// domain, must agree on type and on `secret`.
+	// docs/decisions/global-settings-and-global-console-values.md.
+	Globals       []*GlobalSetting `protobuf:"bytes,5,rep,name=globals,proto3" json:"globals,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -629,6 +645,72 @@ func (x *Domain) GetStoreAliases() []*StoreAlias {
 	return nil
 }
 
+func (x *Domain) GetGlobals() []*GlobalSetting {
+	if x != nil {
+		return x.Globals
+	}
+	return nil
+}
+
+// GlobalSetting is one row of (w17.domain).globals.
+type GlobalSetting struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The setting: `<registered_as>.<name>` for a setting (plugin.yaml `env:`)
+	// of this domain's plugin activation, `business.<name>` for this domain's
+	// business config key (lock `business_bundles[].env`). An address that
+	// names nothing is refused.
+	Setting string `protobuf:"bytes,1,opt,name=setting,proto3" json:"setting,omitempty"`
+	// The global value's name, snake_case; default the setting's own name. The
+	// variable is `GLOBAL_` + its upper-case form.
+	As            string `protobuf:"bytes,2,opt,name=as,proto3" json:"as,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GlobalSetting) Reset() {
+	*x = GlobalSetting{}
+	mi := &file_w17_domain_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GlobalSetting) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GlobalSetting) ProtoMessage() {}
+
+func (x *GlobalSetting) ProtoReflect() protoreflect.Message {
+	mi := &file_w17_domain_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GlobalSetting.ProtoReflect.Descriptor instead.
+func (*GlobalSetting) Descriptor() ([]byte, []int) {
+	return file_w17_domain_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *GlobalSetting) GetSetting() string {
+	if x != nil {
+		return x.Setting
+	}
+	return ""
+}
+
+func (x *GlobalSetting) GetAs() string {
+	if x != nil {
+		return x.As
+	}
+	return ""
+}
+
 // DomainIdentity names the domain a product authenticates against.
 type DomainIdentity struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -641,7 +723,7 @@ type DomainIdentity struct {
 
 func (x *DomainIdentity) Reset() {
 	*x = DomainIdentity{}
-	mi := &file_w17_domain_proto_msgTypes[1]
+	mi := &file_w17_domain_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -653,7 +735,7 @@ func (x *DomainIdentity) String() string {
 func (*DomainIdentity) ProtoMessage() {}
 
 func (x *DomainIdentity) ProtoReflect() protoreflect.Message {
-	mi := &file_w17_domain_proto_msgTypes[1]
+	mi := &file_w17_domain_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -666,7 +748,7 @@ func (x *DomainIdentity) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DomainIdentity.ProtoReflect.Descriptor instead.
 func (*DomainIdentity) Descriptor() ([]byte, []int) {
-	return file_w17_domain_proto_rawDescGZIP(), []int{1}
+	return file_w17_domain_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *DomainIdentity) GetDomain() string {
@@ -695,7 +777,7 @@ type SharedRegistration struct {
 
 func (x *SharedRegistration) Reset() {
 	*x = SharedRegistration{}
-	mi := &file_w17_domain_proto_msgTypes[2]
+	mi := &file_w17_domain_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -707,7 +789,7 @@ func (x *SharedRegistration) String() string {
 func (*SharedRegistration) ProtoMessage() {}
 
 func (x *SharedRegistration) ProtoReflect() protoreflect.Message {
-	mi := &file_w17_domain_proto_msgTypes[2]
+	mi := &file_w17_domain_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -720,7 +802,7 @@ func (x *SharedRegistration) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SharedRegistration.ProtoReflect.Descriptor instead.
 func (*SharedRegistration) Descriptor() ([]byte, []int) {
-	return file_w17_domain_proto_rawDescGZIP(), []int{2}
+	return file_w17_domain_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *SharedRegistration) GetModule() string {
@@ -858,7 +940,7 @@ type PluginActivation struct {
 
 func (x *PluginActivation) Reset() {
 	*x = PluginActivation{}
-	mi := &file_w17_domain_proto_msgTypes[3]
+	mi := &file_w17_domain_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -870,7 +952,7 @@ func (x *PluginActivation) String() string {
 func (*PluginActivation) ProtoMessage() {}
 
 func (x *PluginActivation) ProtoReflect() protoreflect.Message {
-	mi := &file_w17_domain_proto_msgTypes[3]
+	mi := &file_w17_domain_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -883,7 +965,7 @@ func (x *PluginActivation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PluginActivation.ProtoReflect.Descriptor instead.
 func (*PluginActivation) Descriptor() ([]byte, []int) {
-	return file_w17_domain_proto_rawDescGZIP(), []int{3}
+	return file_w17_domain_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *PluginActivation) GetSourceName() string {
@@ -978,7 +1060,7 @@ type AuthModel struct {
 
 func (x *AuthModel) Reset() {
 	*x = AuthModel{}
-	mi := &file_w17_domain_proto_msgTypes[4]
+	mi := &file_w17_domain_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -990,7 +1072,7 @@ func (x *AuthModel) String() string {
 func (*AuthModel) ProtoMessage() {}
 
 func (x *AuthModel) ProtoReflect() protoreflect.Message {
-	mi := &file_w17_domain_proto_msgTypes[4]
+	mi := &file_w17_domain_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1003,7 +1085,7 @@ func (x *AuthModel) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AuthModel.ProtoReflect.Descriptor instead.
 func (*AuthModel) Descriptor() ([]byte, []int) {
-	return file_w17_domain_proto_rawDescGZIP(), []int{4}
+	return file_w17_domain_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *AuthModel) GetTenancy() AuthModel_Tenancy {
@@ -1090,7 +1172,7 @@ type PluginHook struct {
 
 func (x *PluginHook) Reset() {
 	*x = PluginHook{}
-	mi := &file_w17_domain_proto_msgTypes[5]
+	mi := &file_w17_domain_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1102,7 +1184,7 @@ func (x *PluginHook) String() string {
 func (*PluginHook) ProtoMessage() {}
 
 func (x *PluginHook) ProtoReflect() protoreflect.Message {
-	mi := &file_w17_domain_proto_msgTypes[5]
+	mi := &file_w17_domain_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1115,7 +1197,7 @@ func (x *PluginHook) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PluginHook.ProtoReflect.Descriptor instead.
 func (*PluginHook) Descriptor() ([]byte, []int) {
-	return file_w17_domain_proto_rawDescGZIP(), []int{5}
+	return file_w17_domain_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *PluginHook) GetSlot() string {
@@ -1145,7 +1227,7 @@ type PresetControls struct {
 
 func (x *PresetControls) Reset() {
 	*x = PresetControls{}
-	mi := &file_w17_domain_proto_msgTypes[6]
+	mi := &file_w17_domain_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1157,7 +1239,7 @@ func (x *PresetControls) String() string {
 func (*PresetControls) ProtoMessage() {}
 
 func (x *PresetControls) ProtoReflect() protoreflect.Message {
-	mi := &file_w17_domain_proto_msgTypes[6]
+	mi := &file_w17_domain_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1170,7 +1252,7 @@ func (x *PresetControls) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PresetControls.ProtoReflect.Descriptor instead.
 func (*PresetControls) Descriptor() ([]byte, []int) {
-	return file_w17_domain_proto_rawDescGZIP(), []int{6}
+	return file_w17_domain_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *PresetControls) GetAdmin() *PresetSurface {
@@ -1196,7 +1278,7 @@ type PresetSurface struct {
 
 func (x *PresetSurface) Reset() {
 	*x = PresetSurface{}
-	mi := &file_w17_domain_proto_msgTypes[7]
+	mi := &file_w17_domain_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1208,7 +1290,7 @@ func (x *PresetSurface) String() string {
 func (*PresetSurface) ProtoMessage() {}
 
 func (x *PresetSurface) ProtoReflect() protoreflect.Message {
-	mi := &file_w17_domain_proto_msgTypes[7]
+	mi := &file_w17_domain_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1221,7 +1303,7 @@ func (x *PresetSurface) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PresetSurface.ProtoReflect.Descriptor instead.
 func (*PresetSurface) Descriptor() ([]byte, []int) {
-	return file_w17_domain_proto_rawDescGZIP(), []int{7}
+	return file_w17_domain_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *PresetSurface) GetEnabled() bool {
@@ -1246,7 +1328,7 @@ type PluginFeatureSet struct {
 
 func (x *PluginFeatureSet) Reset() {
 	*x = PluginFeatureSet{}
-	mi := &file_w17_domain_proto_msgTypes[8]
+	mi := &file_w17_domain_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1258,7 +1340,7 @@ func (x *PluginFeatureSet) String() string {
 func (*PluginFeatureSet) ProtoMessage() {}
 
 func (x *PluginFeatureSet) ProtoReflect() protoreflect.Message {
-	mi := &file_w17_domain_proto_msgTypes[8]
+	mi := &file_w17_domain_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1271,7 +1353,7 @@ func (x *PluginFeatureSet) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PluginFeatureSet.ProtoReflect.Descriptor instead.
 func (*PluginFeatureSet) Descriptor() ([]byte, []int) {
-	return file_w17_domain_proto_rawDescGZIP(), []int{8}
+	return file_w17_domain_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *PluginFeatureSet) GetNames() []string {
@@ -1310,7 +1392,7 @@ type AuthInput struct {
 
 func (x *AuthInput) Reset() {
 	*x = AuthInput{}
-	mi := &file_w17_domain_proto_msgTypes[9]
+	mi := &file_w17_domain_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1322,7 +1404,7 @@ func (x *AuthInput) String() string {
 func (*AuthInput) ProtoMessage() {}
 
 func (x *AuthInput) ProtoReflect() protoreflect.Message {
-	mi := &file_w17_domain_proto_msgTypes[9]
+	mi := &file_w17_domain_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1335,7 +1417,7 @@ func (x *AuthInput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AuthInput.ProtoReflect.Descriptor instead.
 func (*AuthInput) Descriptor() ([]byte, []int) {
-	return file_w17_domain_proto_rawDescGZIP(), []int{9}
+	return file_w17_domain_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *AuthInput) GetHeaderName() string {
@@ -1377,12 +1459,16 @@ var File_w17_domain_proto protoreflect.FileDescriptor
 
 const file_w17_domain_proto_rawDesc = "" +
 	"\n" +
-	"\x10w17/domain.proto\x12\x03w17\x1a google/protobuf/descriptor.proto\x1a\x11w17/project.proto\"\xd5\x01\n" +
+	"\x10w17/domain.proto\x12\x03w17\x1a google/protobuf/descriptor.proto\x1a\x11w17/project.proto\"\x83\x02\n" +
 	"\x06Domain\x12/\n" +
 	"\aplugins\x18\x01 \x03(\v2\x15.w17.PluginActivationR\aplugins\x123\n" +
 	"\bregister\x18\x02 \x03(\v2\x17.w17.SharedRegistrationR\bregister\x12/\n" +
 	"\bidentity\x18\x03 \x01(\v2\x13.w17.DomainIdentityR\bidentity\x124\n" +
-	"\rstore_aliases\x18\x04 \x03(\v2\x0f.w17.StoreAliasR\fstoreAliases\"(\n" +
+	"\rstore_aliases\x18\x04 \x03(\v2\x0f.w17.StoreAliasR\fstoreAliases\x12,\n" +
+	"\aglobals\x18\x05 \x03(\v2\x12.w17.GlobalSettingR\aglobals\"9\n" +
+	"\rGlobalSetting\x12\x18\n" +
+	"\asetting\x18\x01 \x01(\tR\asetting\x12\x0e\n" +
+	"\x02as\x18\x02 \x01(\tR\x02as\"(\n" +
 	"\x0eDomainIdentity\x12\x16\n" +
 	"\x06domain\x18\x01 \x01(\tR\x06domain\"<\n" +
 	"\x12SharedRegistration\x12\x16\n" +
@@ -1499,7 +1585,7 @@ func file_w17_domain_proto_rawDescGZIP() []byte {
 }
 
 var file_w17_domain_proto_enumTypes = make([]protoimpl.EnumInfo, 9)
-var file_w17_domain_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
+var file_w17_domain_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
 var file_w17_domain_proto_goTypes = []any{
 	(AuthModel_Tenancy)(0),           // 0: w17.AuthModel.Tenancy
 	(AuthModel_OrgFrom)(0),           // 1: w17.AuthModel.OrgFrom
@@ -1511,51 +1597,53 @@ var file_w17_domain_proto_goTypes = []any{
 	(AuthModel_MachineAccounts)(0),   // 7: w17.AuthModel.MachineAccounts
 	(AuthModel_Products)(0),          // 8: w17.AuthModel.Products
 	(*Domain)(nil),                   // 9: w17.Domain
-	(*DomainIdentity)(nil),           // 10: w17.DomainIdentity
-	(*SharedRegistration)(nil),       // 11: w17.SharedRegistration
-	(*PluginActivation)(nil),         // 12: w17.PluginActivation
-	(*AuthModel)(nil),                // 13: w17.AuthModel
-	(*PluginHook)(nil),               // 14: w17.PluginHook
-	(*PresetControls)(nil),           // 15: w17.PresetControls
-	(*PresetSurface)(nil),            // 16: w17.PresetSurface
-	(*PluginFeatureSet)(nil),         // 17: w17.PluginFeatureSet
-	(*AuthInput)(nil),                // 18: w17.AuthInput
-	nil,                              // 19: w17.PluginActivation.ConnectionsEntry
-	nil,                              // 20: w17.PluginActivation.ChannelsEntry
-	nil,                              // 21: w17.PluginActivation.StoresEntry
-	(*StoreAlias)(nil),               // 22: w17.StoreAlias
-	(*descriptorpb.FileOptions)(nil), // 23: google.protobuf.FileOptions
+	(*GlobalSetting)(nil),            // 10: w17.GlobalSetting
+	(*DomainIdentity)(nil),           // 11: w17.DomainIdentity
+	(*SharedRegistration)(nil),       // 12: w17.SharedRegistration
+	(*PluginActivation)(nil),         // 13: w17.PluginActivation
+	(*AuthModel)(nil),                // 14: w17.AuthModel
+	(*PluginHook)(nil),               // 15: w17.PluginHook
+	(*PresetControls)(nil),           // 16: w17.PresetControls
+	(*PresetSurface)(nil),            // 17: w17.PresetSurface
+	(*PluginFeatureSet)(nil),         // 18: w17.PluginFeatureSet
+	(*AuthInput)(nil),                // 19: w17.AuthInput
+	nil,                              // 20: w17.PluginActivation.ConnectionsEntry
+	nil,                              // 21: w17.PluginActivation.ChannelsEntry
+	nil,                              // 22: w17.PluginActivation.StoresEntry
+	(*StoreAlias)(nil),               // 23: w17.StoreAlias
+	(*descriptorpb.FileOptions)(nil), // 24: google.protobuf.FileOptions
 }
 var file_w17_domain_proto_depIdxs = []int32{
-	12, // 0: w17.Domain.plugins:type_name -> w17.PluginActivation
-	11, // 1: w17.Domain.register:type_name -> w17.SharedRegistration
-	10, // 2: w17.Domain.identity:type_name -> w17.DomainIdentity
-	22, // 3: w17.Domain.store_aliases:type_name -> w17.StoreAlias
-	19, // 4: w17.PluginActivation.connections:type_name -> w17.PluginActivation.ConnectionsEntry
-	20, // 5: w17.PluginActivation.channels:type_name -> w17.PluginActivation.ChannelsEntry
-	18, // 6: w17.PluginActivation.auth_input:type_name -> w17.AuthInput
-	17, // 7: w17.PluginActivation.features:type_name -> w17.PluginFeatureSet
-	15, // 8: w17.PluginActivation.presets:type_name -> w17.PresetControls
-	14, // 9: w17.PluginActivation.hooks:type_name -> w17.PluginHook
-	21, // 10: w17.PluginActivation.stores:type_name -> w17.PluginActivation.StoresEntry
-	13, // 11: w17.PluginActivation.auth_model:type_name -> w17.AuthModel
-	0,  // 12: w17.AuthModel.tenancy:type_name -> w17.AuthModel.Tenancy
-	1,  // 13: w17.AuthModel.org_from:type_name -> w17.AuthModel.OrgFrom
-	2,  // 14: w17.AuthModel.registration:type_name -> w17.AuthModel.Registration
-	3,  // 15: w17.AuthModel.address_proof:type_name -> w17.AuthModel.AddressProof
-	4,  // 16: w17.AuthModel.operators:type_name -> w17.AuthModel.Operators
-	5,  // 17: w17.AuthModel.org_admins:type_name -> w17.AuthModel.OrgAdmins
-	6,  // 18: w17.AuthModel.org_creation:type_name -> w17.AuthModel.OrgCreation
-	7,  // 19: w17.AuthModel.machine_accounts:type_name -> w17.AuthModel.MachineAccounts
-	8,  // 20: w17.AuthModel.products:type_name -> w17.AuthModel.Products
-	16, // 21: w17.PresetControls.admin:type_name -> w17.PresetSurface
-	23, // 22: w17.domain:extendee -> google.protobuf.FileOptions
-	9,  // 23: w17.domain:type_name -> w17.Domain
-	24, // [24:24] is the sub-list for method output_type
-	24, // [24:24] is the sub-list for method input_type
-	23, // [23:24] is the sub-list for extension type_name
-	22, // [22:23] is the sub-list for extension extendee
-	0,  // [0:22] is the sub-list for field type_name
+	13, // 0: w17.Domain.plugins:type_name -> w17.PluginActivation
+	12, // 1: w17.Domain.register:type_name -> w17.SharedRegistration
+	11, // 2: w17.Domain.identity:type_name -> w17.DomainIdentity
+	23, // 3: w17.Domain.store_aliases:type_name -> w17.StoreAlias
+	10, // 4: w17.Domain.globals:type_name -> w17.GlobalSetting
+	20, // 5: w17.PluginActivation.connections:type_name -> w17.PluginActivation.ConnectionsEntry
+	21, // 6: w17.PluginActivation.channels:type_name -> w17.PluginActivation.ChannelsEntry
+	19, // 7: w17.PluginActivation.auth_input:type_name -> w17.AuthInput
+	18, // 8: w17.PluginActivation.features:type_name -> w17.PluginFeatureSet
+	16, // 9: w17.PluginActivation.presets:type_name -> w17.PresetControls
+	15, // 10: w17.PluginActivation.hooks:type_name -> w17.PluginHook
+	22, // 11: w17.PluginActivation.stores:type_name -> w17.PluginActivation.StoresEntry
+	14, // 12: w17.PluginActivation.auth_model:type_name -> w17.AuthModel
+	0,  // 13: w17.AuthModel.tenancy:type_name -> w17.AuthModel.Tenancy
+	1,  // 14: w17.AuthModel.org_from:type_name -> w17.AuthModel.OrgFrom
+	2,  // 15: w17.AuthModel.registration:type_name -> w17.AuthModel.Registration
+	3,  // 16: w17.AuthModel.address_proof:type_name -> w17.AuthModel.AddressProof
+	4,  // 17: w17.AuthModel.operators:type_name -> w17.AuthModel.Operators
+	5,  // 18: w17.AuthModel.org_admins:type_name -> w17.AuthModel.OrgAdmins
+	6,  // 19: w17.AuthModel.org_creation:type_name -> w17.AuthModel.OrgCreation
+	7,  // 20: w17.AuthModel.machine_accounts:type_name -> w17.AuthModel.MachineAccounts
+	8,  // 21: w17.AuthModel.products:type_name -> w17.AuthModel.Products
+	17, // 22: w17.PresetControls.admin:type_name -> w17.PresetSurface
+	24, // 23: w17.domain:extendee -> google.protobuf.FileOptions
+	9,  // 24: w17.domain:type_name -> w17.Domain
+	25, // [25:25] is the sub-list for method output_type
+	25, // [25:25] is the sub-list for method input_type
+	24, // [24:25] is the sub-list for extension type_name
+	23, // [23:24] is the sub-list for extension extendee
+	0,  // [0:23] is the sub-list for field type_name
 }
 
 func init() { file_w17_domain_proto_init() }
@@ -1564,14 +1652,14 @@ func file_w17_domain_proto_init() {
 		return
 	}
 	file_w17_project_proto_init()
-	file_w17_domain_proto_msgTypes[7].OneofWrappers = []any{}
+	file_w17_domain_proto_msgTypes[8].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_w17_domain_proto_rawDesc), len(file_w17_domain_proto_rawDesc)),
 			NumEnums:      9,
-			NumMessages:   13,
+			NumMessages:   14,
 			NumExtensions: 1,
 			NumServices:   0,
 		},
