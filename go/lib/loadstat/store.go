@@ -169,26 +169,58 @@ func Start(ctx context.Context, service string) (stop func()) {
 	if dsn == "" || service == "" {
 		return func() {}
 	}
-	store, err := Open(ctx, dsn, DefaultTTL)
-	if err != nil {
-		log.Printf("loadstat: %s: the load is not reported: %v", service, err)
-		return func() {}
-	}
 	instance, _ := os.Hostname()
 	ctx, cancel := context.WithCancel(ctx)
-	view := NewView(ctx, store, DefaultInterval)
-	adaptive.SetPressureSource(func(target string) float64 { return view.Pressure(target)() })
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
+		// The store may not be up yet (a broker started beside this binary,
+		// a name not yet in DNS): retried until it is, so a binary that
+		// booted first still reports once it can. Logged once.
+		store := openRetrying(ctx, service, dsn)
+		if store == nil {
+			return
+		}
+		defer func() { _ = store.Close() }()
+		view := NewView(ctx, store, DefaultInterval)
+		adaptive.SetPressureSource(func(target string) float64 { return view.Pressure(target)() })
+		defer adaptive.SetPressureSource(nil)
 		Report(ctx, store, service, instance, &Sampler{}, DefaultInterval)
 	}()
 	return func() {
-		adaptive.SetPressureSource(nil)
 		cancel()
 		wg.Wait()
-		_ = store.Close()
+	}
+}
+
+// openRetrying opens dsn's store, retrying with a growing pause (1 s to
+// 30 s) until it opens or ctx ends (nil then). A DSN no store accepts (an
+// unknown scheme) is not retried.
+func openRetrying(ctx context.Context, service, dsn string) Store {
+	pause, logged := time.Second, false
+	for {
+		store, err := Open(ctx, dsn, DefaultTTL)
+		if err == nil {
+			if logged {
+				log.Printf("loadstat: %s: the load is reported", service)
+			}
+			return store
+		}
+		if strings.Contains(err.Error(), "not linked into this binary") || strings.Contains(err.Error(), "is not a store DSN") {
+			log.Printf("loadstat: %s: the load is not reported: %v", service, err)
+			return nil
+		}
+		if !logged {
+			log.Printf("loadstat: %s: the load is not reported yet (retrying): %v", service, err)
+			logged = true
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(pause):
+		}
+		pause = min(pause*2, 30*time.Second)
 	}
 }
 

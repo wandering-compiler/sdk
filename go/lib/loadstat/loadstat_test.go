@@ -2,6 +2,8 @@ package loadstat_test
 
 import (
 	"context"
+	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"testing"
@@ -124,4 +126,43 @@ func TestStart_WithoutDSN(t *testing.T) {
 	t.Setenv(loadstat.EnvDSN, "")
 	stop := loadstat.Start(context.Background(), "app-storage")
 	stop()
+}
+
+// A store that is not up when the binary starts is retried: the reports
+// begin once it is.
+func TestStart_RetriesUntilTheStoreIsUp(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := l.Addr().(*net.TCPAddr).Port
+	_ = l.Close()
+	opts := natsserver.DefaultTestOptions
+	opts.Port = port
+	opts.JetStream = true
+	opts.StoreDir = t.TempDir()
+	url := fmt.Sprintf("nats://127.0.0.1:%d", port)
+
+	t.Setenv(loadstat.EnvDSN, url)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	stop := loadstat.Start(ctx, "late")
+	defer stop()
+
+	time.Sleep(300 * time.Millisecond)
+	srv := natsserver.RunServer(&opts)
+	defer srv.Shutdown()
+	store, err := loadstat.OpenNATS(ctx, url, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if all, _ := store.All(ctx); len(all) > 0 && all[0].Service == "late" {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatal("no sample after the store came up")
 }
