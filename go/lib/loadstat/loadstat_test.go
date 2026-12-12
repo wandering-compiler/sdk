@@ -54,6 +54,9 @@ func TestSample_Pressure(t *testing.T) {
 	if p := (loadstat.Sample{CPU: 0.2, Memory: 0.7, Disk: -1}).Pressure(); p != 0.7 {
 		t.Errorf("pressure %v, want the busiest share 0.7", p)
 	}
+	if p := (loadstat.Sample{CPU: 0.2, Memory: 0.3, Disk: 0.95}).Pressure(); p != 0.3 {
+		t.Errorf("a full disk counted in the pressure: %v, want 0.3", p)
+	}
 	if p := (loadstat.Sample{CPU: -1, Memory: -1, Disk: -1}).Pressure(); p != -1 {
 		t.Errorf("pressure %v, want unknown", p)
 	}

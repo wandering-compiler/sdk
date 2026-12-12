@@ -36,10 +36,12 @@ type Sample struct {
 	At       time.Time `json:"at"`
 }
 
-// Pressure is the busiest known share of the sample, -1 when none is known.
+// Pressure is the busier known share of CPU and memory, -1 when neither is
+// known. Disk is reported but not counted: in a container it is the host's
+// root filesystem, so one full host disk would throttle every limit.
 func (s Sample) Pressure() float64 {
 	p := -1.0
-	for _, v := range []float64{s.CPU, s.Memory, s.Disk} {
+	for _, v := range []float64{s.CPU, s.Memory} {
 		if v > p {
 			p = v
 		}
