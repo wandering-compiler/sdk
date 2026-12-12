@@ -291,3 +291,27 @@ func TestRunGraceful_HeldResourcesAreNotClosed(t *testing.T) {
 	}
 	bootstrap.HoldResources(context.Background(), "no supervisor") // must not panic
 }
+
+// A linked load reporter is started with the service's name for as long as
+// Run runs, and stopped before Run returns.
+func TestRun_LoadReporter(t *testing.T) {
+	var service string
+	var stopped atomic.Bool
+	bootstrap.SetLoadReporter(func(_ context.Context, s string) func() {
+		service = s
+		return func() { stopped.Store(true) }
+	})
+	t.Cleanup(func() { bootstrap.SetLoadReporter(nil) })
+	err := bootstrap.Run(context.Background(), testObs, bootstrap.Func(func(context.Context) error {
+		if stopped.Load() {
+			t.Error("the reporter stopped while the component ran")
+		}
+		return nil
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if service != testObs.ServiceName || !stopped.Load() {
+		t.Fatalf("reporter started for %q, stopped %v", service, stopped.Load())
+	}
+}

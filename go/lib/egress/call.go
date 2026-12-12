@@ -77,6 +77,9 @@ type caller struct {
 	// certErr is why a per-call certificate cannot be presented: the
 	// transport is one this package did not build.
 	certErr string
+	// limits holds each destination host's adaptive concurrency limit,
+	// which every HTTP attempt waits under; nil with `max_parallel=0`.
+	limits *limiters
 }
 
 // callEnv is what one call goes to and sends: the DSN's, or what came with
@@ -136,6 +139,7 @@ func newCaller(client string, dsn *DSN, rt http.RoundTripper, tlsConf *tls.Confi
 	if dsn.Auth == AuthOAuth2CC {
 		c.tokens = newTokenCache()
 	}
+	c.limits = newLimiters(client, dsn)
 	if dsn.CertPerCall {
 		if t, ok := rt.(*http.Transport); ok {
 			c.certs = &certClients{base: t, byCert: map[string]*http.Client{}, redirct: c.http.CheckRedirect}
@@ -286,10 +290,10 @@ func (c *caller) attempts(ctx context.Context, span *sysevents.Outbound, m *meth
 			// The grant's token, cached or fetched now; a failure to get one
 			// is this attempt's failure.
 			if cv.token, err = c.tokens.token(ctx, c, cv); err == nil {
-				status, respBody, location, wait, err = c.attempt(ctx, m, target, req.Header, body, contentType, out, cv)
+				status, respBody, location, wait, err = c.limitedAttempt(ctx, m, target, req.Header, body, contentType, out, cv)
 			}
 		} else {
-			status, respBody, location, wait, err = c.attempt(ctx, m, target, req.Header, body, contentType, out, cv)
+			status, respBody, location, wait, err = c.limitedAttempt(ctx, m, target, req.Header, body, contentType, out, cv)
 		}
 		span.SetAttempts(attempt)
 		if err == nil && wire.Accepted(m.call, status) {
@@ -390,6 +394,22 @@ type stopError struct{ err error }
 func (e stopError) Error() string { return e.err.Error() }
 
 func stop(err error) error { return stopError{err} }
+
+// limitedAttempt is attempt under the destination host's concurrency limit:
+// it waits for a slot (a ctx that ends meanwhile is the call's end, as
+// during a back-off) and reports the attempt's outcome to the limit.
+func (c *caller) limitedAttempt(ctx context.Context, m *method, target *url.URL, header http.Header, body []byte, contentType string, out proto.Message, cv callEnv) (status int, failBody []byte, location string, wait time.Duration, err error) {
+	if c.limits == nil {
+		return c.attempt(ctx, m, target, header, body, contentType, out, cv)
+	}
+	tok, err := c.limits.forHost(target.Host).Acquire(ctx)
+	if err != nil {
+		return 0, nil, "", 0, err
+	}
+	status, failBody, location, wait, err = c.attempt(ctx, m, target, header, body, contentType, out, cv)
+	tok.Done(limitOutcome(status, err))
+	return status, failBody, location, wait, err
+}
 
 // attempt sends the request once. It returns the status and, for a failure,
 // the (capped) body; for a success it decodes into out. wait is the

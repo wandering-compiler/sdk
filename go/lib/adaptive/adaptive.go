@@ -61,6 +61,42 @@ type Config struct {
 	Pressure func() float64
 	// Saturated is the Pressure above which the limit backs off. Default 0.9.
 	Saturated float64
+	// Target names the service the calls go to (a database, another
+	// binary, a vendor) as the load store knows it. With Pressure unset, the
+	// limit reads that service's pressure from the process's pressure
+	// source (SetPressureSource; loadstat.Start installs one when the
+	// binary reports its load), so the calls back off a target that is
+	// saturated before its answers slow down. Empty: no external input.
+	Target string
+}
+
+// pressureSource answers a service's pressure in [0, 1]; nil until a load
+// store is opened (loadstat.Start).
+var pressureSource struct {
+	sync.RWMutex
+	fn func(service string) float64
+}
+
+// SetPressureSource installs how this process reads another service's
+// pressure: every limit with a Target and no Pressure of its own consults
+// it on each decision. nil removes it. Installed once per process, by
+// loadstat.Start; a limit created before it reads it too.
+func SetPressureSource(fn func(service string) float64) {
+	pressureSource.Lock()
+	pressureSource.fn = fn
+	pressureSource.Unlock()
+}
+
+// targetPressure is target's pressure from the installed source, 0 when
+// none is installed or nothing is known.
+func targetPressure(target string) float64 {
+	pressureSource.RLock()
+	fn := pressureSource.fn
+	pressureSource.RUnlock()
+	if fn == nil {
+		return 0
+	}
+	return fn(target)
 }
 
 // Limiter is an adaptive concurrency limit. Safe for concurrent use.
@@ -108,6 +144,10 @@ func New(cfg Config) *Limiter {
 	}
 	if cfg.Saturated <= 0 || cfg.Saturated > 1 {
 		cfg.Saturated = 0.9
+	}
+	if cfg.Pressure == nil && cfg.Target != "" {
+		target := cfg.Target
+		cfg.Pressure = func() float64 { return targetPressure(target) }
 	}
 	l := &Limiter{cfg: cfg, limit: cfg.Initial, gauge: limitG.With(metrics.A("name", cfg.Name))}
 	l.cond = sync.NewCond(&l.mu)

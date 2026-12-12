@@ -14,6 +14,8 @@ import (
 
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
+
+	"github.com/wandering-compiler/sdk/go/lib/adaptive"
 )
 
 // DefaultTTL is how long a sample lives: an instance that stopped reporting
@@ -156,21 +158,26 @@ func Report(ctx context.Context, store Store, service, instance string, sampler 
 	}
 }
 
-// Start reports this process's load as service, when EnvDSN names a store;
-// it returns the stop function (a no-op when nothing was started). The
-// instance is the host name (the container's, on every target).
+// Start reports this process's load as service, when EnvDSN names a store,
+// and installs the store's view as the process's pressure source
+// (adaptive.SetPressureSource), so every limit with a Target backs off a
+// saturated target. It returns the stop function (a no-op when nothing was
+// started). The instance is the host name (the container's, on every
+// target).
 func Start(ctx context.Context, service string) (stop func()) {
 	dsn := strings.TrimSpace(os.Getenv(EnvDSN))
 	if dsn == "" || service == "" {
 		return func() {}
 	}
-	store, err := OpenNATS(ctx, dsn, DefaultTTL)
+	store, err := Open(ctx, dsn, DefaultTTL)
 	if err != nil {
 		log.Printf("loadstat: %s: the load is not reported: %v", service, err)
 		return func() {}
 	}
 	instance, _ := os.Hostname()
 	ctx, cancel := context.WithCancel(ctx)
+	view := NewView(ctx, store, DefaultInterval)
+	adaptive.SetPressureSource(func(target string) float64 { return view.Pressure(target)() })
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() {
@@ -178,6 +185,7 @@ func Start(ctx context.Context, service string) (stop func()) {
 		Report(ctx, store, service, instance, &Sampler{}, DefaultInterval)
 	}()
 	return func() {
+		adaptive.SetPressureSource(nil)
 		cancel()
 		wg.Wait()
 		_ = store.Close()
@@ -200,6 +208,11 @@ func NewView(ctx context.Context, store Store, interval time.Duration) *View {
 		interval = DefaultInterval
 	}
 	v := &View{store: store, ttl: DefaultTTL}
+	// A store whose samples live longer (a cloud provider's metrics come
+	// at minute granularity) says so; its samples age by its lifetime.
+	if t, ok := store.(interface{ TTL() time.Duration }); ok && t.TTL() > 0 {
+		v.ttl = t.TTL()
+	}
 	v.refresh(ctx)
 	go func() {
 		t := time.NewTicker(interval)

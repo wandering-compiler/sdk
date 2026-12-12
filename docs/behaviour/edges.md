@@ -1864,9 +1864,10 @@ request to a third-party API built from the client proto's options, sent with on
 
 | Setting | Default | Invalid or edge values |
 |---|---|---|
-| DSN (`RegisterFromEnv`: the named variable) | — | Base URL plus `auth=` (`none`, `bearer`, `basic`, `api_key` in a header or the query, `oauth2_cc` with `token_url`, `client_id`, `client_secret`, optional `scope`, `audience`, `client_auth=basic|body` and `token_param.<name>`) and its parameters, `timeout`, `max_attempts`, `proxy`, and a TLS client certificate (`tls_p12` + `tls_p12_password`, `tls_cert` + `tls_key`, or `tls_cert=per_call`). An unknown parameter, one foreign to the auth scheme, a missing credential, `max_attempts=0` or a timeout that cannot fit the total → error naming the variable, never the value. Unset → every call `FAILED_PRECONDITION` naming the variable |
+| DSN (`RegisterFromEnv`: the named variable) | — | Base URL plus `auth=` (`none`, `bearer`, `basic`, `api_key` in a header or the query, `oauth2_cc` with `token_url`, `client_id`, `client_secret`, optional `scope`, `audience`, `client_auth=basic|body` and `token_param.<name>`) and its parameters, `timeout`, `max_attempts`, `max_parallel`, `load_service`, `proxy`, and a TLS client certificate (`tls_p12` + `tls_p12_password`, `tls_cert` + `tls_key`, or `tls_cert=per_call`). An unknown parameter, one foreign to the auth scheme, a missing credential, `max_attempts=0`, a negative or non-integer `max_parallel` or a timeout that cannot fit the total → error naming the variable, never the value. Unset → every call `FAILED_PRECONDITION` naming the variable |
 | Attempt timeout | 10 s (`DefaultTimeout`) | DSN `timeout` |
 | Attempts | 3 (`DefaultMaxAttempts`) | DSN `max_attempts` |
+| Concurrent attempts per destination host | adaptive limit, ceiling 64 (`DefaultMaxParallel`) | DSN `max_parallel` (`0` = no limit). Each attempt waits for a slot (the call's deadline bounds the wait); a transport failure or 429/502/503/504 lowers the limit, a 4xx does not. DSN `load_service=<name>`: that service's reported pressure holds the limit too (`adaptive.Config.Target`) |
 | Total per call | 30 s (`TotalTimeout`) | Fixed: every attempt and back-off included |
 | Back-off | 200 ms doubling, capped at 5 s; `Retry-After` honoured within the cap | Fixed |
 | Response body | 10 MiB (`MaxResponseBytes`) | Fixed; enforced while reading |
