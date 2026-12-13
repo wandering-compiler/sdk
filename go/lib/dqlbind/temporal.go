@@ -187,9 +187,9 @@ func (z *Zoned) Zone() sql.Scanner {
 //	r := dqlbind.DateRangeScan(&out.Stay)
 //	rows.Scan(…, r.Start(), r.End(), …)
 type RangeScan struct {
-	parse  func(src any) (any, error)
-	set    func(start, end any)
-	start  any
+	parse func(src any) (any, error)
+	set   func(start, end any)
+	start any
 }
 
 // Start scans the start bound.

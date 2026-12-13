@@ -418,7 +418,7 @@ func ParseZonedDateTime(s string) (*timepb.ZonedDateTime, error) {
 	if err != nil {
 		return bad()
 	}
-	t := time.Date(int(p.Year), time.Month(p.Month), int(p.Day), int(p.Hours), int(p.Minutes), int(p.Seconds), int(p.Nanos), loc)
+	t := time.Date(int(p.GetYear()), time.Month(p.GetMonth()), int(p.GetDay()), int(p.GetHours()), int(p.GetMinutes()), int(p.GetSeconds()), int(p.GetNanos()), loc)
 	return &timepb.ZonedDateTime{Instant: timestamppb.New(t), TimeZone: zone}, nil
 }
 
@@ -470,7 +470,7 @@ func ParseRangeLiteral(s string) (start, end Bound, err error) {
 	body := s[1 : len(s)-1]
 	parts, err := splitRangeBody(body)
 	if err != nil {
-		return start, end, fmt.Errorf("%q: %v", s, err)
+		return start, end, fmt.Errorf("%q: %w", s, err)
 	}
 	start, end = parts[0], parts[1]
 	if hi != ')' && !(hi == ']' && end.Unbounded) {
@@ -538,17 +538,19 @@ func CheckDateRange(r *timepb.DateRange) error {
 	if r == nil {
 		return errors.New("range is missing")
 	}
-	if r.Start != nil {
-		if err := CheckDate(r.Start); err != nil {
+	start, end := r.GetStart(), r.GetEnd()
+	if start != nil {
+		if err := CheckDate(start); err != nil {
 			return fmt.Errorf("start: %w", err)
 		}
 	}
-	if r.End != nil {
-		if err := CheckDate(r.End); err != nil {
+	if end != nil {
+		if err := CheckDate(end); err != nil {
 			return fmt.Errorf("end: %w", err)
 		}
 	}
-	return CheckOrder(r.Start != nil && r.End != nil, r.Start != nil && r.End != nil && DateTime(r.Start).Before(DateTime(r.End)))
+	both := start != nil && end != nil
+	return CheckOrder(both, both && DateTime(start).Before(DateTime(end)))
 }
 
 // CheckInstantRange checks both bounds and their order.
@@ -556,14 +558,16 @@ func CheckInstantRange(r *timepb.InstantRange) error {
 	if r == nil {
 		return errors.New("range is missing")
 	}
-	for name, b := range map[string]*timestamppb.Timestamp{"start": r.Start, "end": r.End} {
+	start, end := r.GetStart(), r.GetEnd()
+	for name, b := range map[string]*timestamppb.Timestamp{"start": start, "end": end} {
 		if b != nil {
 			if err := b.CheckValid(); err != nil {
 				return fmt.Errorf("%s: %w", name, err)
 			}
 		}
 	}
-	return CheckOrder(r.Start != nil && r.End != nil, r.Start != nil && r.End != nil && r.Start.AsTime().Before(r.End.AsTime()))
+	both := start != nil && end != nil
+	return CheckOrder(both, both && start.AsTime().Before(end.AsTime()))
 }
 
 // CheckPlainDateTimeRange checks both bounds and their order.
@@ -571,17 +575,19 @@ func CheckPlainDateTimeRange(r *timepb.PlainDateTimeRange) error {
 	if r == nil {
 		return errors.New("range is missing")
 	}
-	if r.Start != nil {
-		if err := CheckPlainDateTime(r.Start); err != nil {
+	start, end := r.GetStart(), r.GetEnd()
+	if start != nil {
+		if err := CheckPlainDateTime(start); err != nil {
 			return fmt.Errorf("start: %w", err)
 		}
 	}
-	if r.End != nil {
-		if err := CheckPlainDateTime(r.End); err != nil {
+	if end != nil {
+		if err := CheckPlainDateTime(end); err != nil {
 			return fmt.Errorf("end: %w", err)
 		}
 	}
-	return CheckOrder(r.Start != nil && r.End != nil, r.Start != nil && r.End != nil && PlainDateTimeTime(r.Start).Before(PlainDateTimeTime(r.End)))
+	both := start != nil && end != nil
+	return CheckOrder(both, both && PlainDateTimeTime(start).Before(PlainDateTimeTime(end)))
 }
 
 // CheckInt32Range checks the order of the bounds.
@@ -589,7 +595,8 @@ func CheckInt32Range(r *timepb.Int32Range) error {
 	if r == nil {
 		return errors.New("range is missing")
 	}
-	return CheckOrder(r.Start != nil && r.End != nil, r.Start != nil && r.End != nil && *r.Start < *r.End)
+	both := r.Start != nil && r.End != nil
+	return CheckOrder(both, both && r.GetStart() < r.GetEnd())
 }
 
 // CheckInt64Range checks the order of the bounds.
@@ -597,7 +604,8 @@ func CheckInt64Range(r *timepb.Int64Range) error {
 	if r == nil {
 		return errors.New("range is missing")
 	}
-	return CheckOrder(r.Start != nil && r.End != nil, r.Start != nil && r.End != nil && *r.Start < *r.End)
+	both := r.Start != nil && r.End != nil
+	return CheckOrder(both, both && r.GetStart() < r.GetEnd())
 }
 
 // CheckDecimalRange checks that both bounds are decimals and in order.
@@ -608,13 +616,13 @@ func CheckDecimalRange(r *timepb.DecimalRange) error {
 	var lo, hi float64
 	var err error
 	if r.Start != nil {
-		if lo, err = strconv.ParseFloat(*r.Start, 64); err != nil {
-			return fmt.Errorf("start: %q is not a decimal", *r.Start)
+		if lo, err = strconv.ParseFloat(r.GetStart(), 64); err != nil {
+			return fmt.Errorf("start: %q is not a decimal", r.GetStart())
 		}
 	}
 	if r.End != nil {
-		if hi, err = strconv.ParseFloat(*r.End, 64); err != nil {
-			return fmt.Errorf("end: %q is not a decimal", *r.End)
+		if hi, err = strconv.ParseFloat(r.GetEnd(), 64); err != nil {
+			return fmt.Errorf("end: %q is not a decimal", r.GetEnd())
 		}
 	}
 	return CheckOrder(r.Start != nil && r.End != nil, lo < hi)

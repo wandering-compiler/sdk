@@ -349,49 +349,52 @@ func AppendTemporalJSON(dst []byte, msg proto.Message) []byte {
 			return strconv.AppendQuote(b, t.AsTime().UTC().Format(time.RFC3339Nano))
 		}
 	}
+	quote := func(s string) func([]byte) []byte {
+		return func(b []byte) []byte { return strconv.AppendQuote(b, s) }
+	}
 	switch v := msg.(type) {
 	case *timepb.DateRange:
-		if v.Start != nil {
-			bound("start", func(b []byte) []byte { return strconv.AppendQuote(b, w17time.FormatDate(v.Start)) })
+		if v.GetStart() != nil {
+			bound("start", quote(w17time.FormatDate(v.GetStart())))
 		}
-		if v.End != nil {
-			bound("end", func(b []byte) []byte { return strconv.AppendQuote(b, w17time.FormatDate(v.End)) })
+		if v.GetEnd() != nil {
+			bound("end", quote(w17time.FormatDate(v.GetEnd())))
 		}
 	case *timepb.InstantRange:
-		if v.Start != nil {
-			bound("start", ts(v.Start))
+		if v.GetStart() != nil {
+			bound("start", ts(v.GetStart()))
 		}
-		if v.End != nil {
-			bound("end", ts(v.End))
+		if v.GetEnd() != nil {
+			bound("end", ts(v.GetEnd()))
 		}
 	case *timepb.PlainDateTimeRange:
-		if v.Start != nil {
-			bound("start", func(b []byte) []byte { return strconv.AppendQuote(b, w17time.FormatPlainDateTime(v.Start)) })
+		if v.GetStart() != nil {
+			bound("start", quote(w17time.FormatPlainDateTime(v.GetStart())))
 		}
-		if v.End != nil {
-			bound("end", func(b []byte) []byte { return strconv.AppendQuote(b, w17time.FormatPlainDateTime(v.End)) })
+		if v.GetEnd() != nil {
+			bound("end", quote(w17time.FormatPlainDateTime(v.GetEnd())))
 		}
 	case *timepb.Int32Range:
 		if v.Start != nil {
-			bound("start", func(b []byte) []byte { return strconv.AppendInt(b, int64(*v.Start), 10) })
+			bound("start", func(b []byte) []byte { return strconv.AppendInt(b, int64(v.GetStart()), 10) })
 		}
 		if v.End != nil {
-			bound("end", func(b []byte) []byte { return strconv.AppendInt(b, int64(*v.End), 10) })
+			bound("end", func(b []byte) []byte { return strconv.AppendInt(b, int64(v.GetEnd()), 10) })
 		}
 	case *timepb.Int64Range:
 		// int64 as a JSON string, as protojson writes every int64.
 		if v.Start != nil {
-			bound("start", func(b []byte) []byte { return strconv.AppendQuote(b, strconv.FormatInt(*v.Start, 10)) })
+			bound("start", quote(strconv.FormatInt(v.GetStart(), 10)))
 		}
 		if v.End != nil {
-			bound("end", func(b []byte) []byte { return strconv.AppendQuote(b, strconv.FormatInt(*v.End, 10)) })
+			bound("end", quote(strconv.FormatInt(v.GetEnd(), 10)))
 		}
 	case *timepb.DecimalRange:
 		if v.Start != nil {
-			bound("start", func(b []byte) []byte { return strconv.AppendQuote(b, *v.Start) })
+			bound("start", quote(v.GetStart()))
 		}
 		if v.End != nil {
-			bound("end", func(b []byte) []byte { return strconv.AppendQuote(b, *v.End) })
+			bound("end", quote(v.GetEnd()))
 		}
 	}
 	return append(dst, '}')
