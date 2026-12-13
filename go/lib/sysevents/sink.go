@@ -5,7 +5,6 @@ import (
 	"sync"
 
 	"google.golang.org/protobuf/encoding/protowire"
-	"google.golang.org/protobuf/proto"
 
 	"github.com/wandering-compiler/sdk/go/lib/eventbus"
 	syseventspb "github.com/wandering-compiler/sdk/go/pb/w17/sysevents"
@@ -63,21 +62,17 @@ func (s StreamSink) writeEncoded(ctx context.Context, batch *syseventspb.SystemE
 // encodedBatch is batch, whose events are raws, as a message holding its
 // encoding.
 func encodedBatch(batch *syseventspb.SystemEvents, raws [][]byte) *syseventspb.SystemEvents {
-	head, _ := proto.Marshal(&syseventspb.SystemEvents{Service: batch.GetService(), Instance: batch.GetInstance()})
-	tail, _ := proto.Marshal(&syseventspb.SystemEvents{
-		Dropped: batch.GetDropped(), Environment: batch.GetEnvironment(), ServiceVersion: batch.GetServiceVersion(),
-	})
-	n := len(head) + len(tail)
+	n := sizeBatchFrame(batch)
 	for _, b := range raws {
 		n += protowire.SizeTag(3) + protowire.SizeBytes(len(b))
 	}
 	wire := make([]byte, 0, n)
-	wire = append(wire, head...)
+	wire = appendBatchHead(wire, batch)
 	for _, b := range raws {
 		wire = protowire.AppendTag(wire, 3, protowire.BytesType)
 		wire = protowire.AppendBytes(wire, b)
 	}
-	wire = append(wire, tail...)
+	wire = appendBatchTail(wire, batch)
 	env := &syseventspb.SystemEvents{}
 	env.ProtoReflect().SetUnknown(wire)
 	return env

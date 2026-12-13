@@ -39,6 +39,11 @@ func (r *Recorder) write(q *queue) {
 		_, encodes = r.cfg.Sink.(encodedSink)
 		raws       [][]byte
 		rawsOK     = true
+		// enc hand-encodes the events (wire.go) into arena, which the next
+		// batch reuses: raws are views into it, read only while the batch
+		// is written.
+		enc   eventEncoder
+		arena []byte
 	)
 	timer.Stop()
 	flush := func() {
@@ -54,7 +59,15 @@ func (r *Recorder) write(q *queue) {
 		for _, w := range waiters {
 			w <- err
 		}
-		batch, size, waiters, raws, rawsOK = nil, 0, nil, nil, true
+		batch, size, waiters, rawsOK = nil, 0, nil, true
+		clear(raws)
+		raws = raws[:0]
+		// A batch is BatchBytes and one event; an arena grown far past that
+		// by an outsized event is let go rather than held.
+		if cap(arena) > 4*r.cfg.BatchBytes {
+			arena = nil
+		}
+		arena = arena[:0]
 	}
 	for {
 		select {
@@ -72,14 +85,16 @@ func (r *Recorder) write(q *queue) {
 			batch = append(batch, ev)
 			var n int
 			if encodes {
-				b, err := proto.Marshal(ev)
-				if err != nil {
+				start := len(arena)
+				var err error
+				if arena, err = enc.appendEvent(arena, ev); err != nil {
 					rawsOK = false
 				}
+				b := arena[start:len(arena):len(arena)]
 				raws = append(raws, b)
 				n = len(b)
 			} else {
-				n = proto.Size(ev)
+				n = sizeEvent(ev)
 			}
 			size += protowire.SizeTag(3) + protowire.SizeBytes(n)
 			if p.done != nil {
