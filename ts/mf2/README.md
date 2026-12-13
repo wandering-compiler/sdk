@@ -19,7 +19,7 @@ const { text, errors } = format(compiledMessage, { locale: "cs", args: { n: 3 } 
 Built-in functions: `:string`, `:number`, `:integer`, `:offset`, and the
 Draft `:percent`, `:currency`, `:date`, `:time`, `:datetime`. Numbers,
 amounts and dates use w17's frozen format table (`src/formats.json`, the
-copy of `go/lib/i18n/formats.json`), so a value in a message reads as it
+copy of `go/internal/i18nformat/formats.json`), so a value in a message reads as it
 does outside one. A `Money` argument (minor units, scale, currency) is
 w17's MONEY; a `Date` argument is an instant, rendered in UTC as w17
 renders dates.

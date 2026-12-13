@@ -11,7 +11,7 @@ import (
 )
 
 // :date, :time and :datetime (Draft in the specification) format with
-// the patterns of w17's frozen format table (lib/i18n formats.json): a
+// the patterns of w17's frozen format table (go/internal/i18nformat formats.json, lib/i18n's table): a
 // date as `date_format` (`short_date_format` for length=short), a time as
 // `time_format` at the asked precision and clock, a date-time as
 // `datetime_format`. Values render in UTC, as w17's formatting outside

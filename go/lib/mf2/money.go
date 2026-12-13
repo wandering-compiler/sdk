@@ -7,7 +7,7 @@ import (
 )
 
 // :percent and :currency, formatted with w17's frozen format table
-// (lib/i18n formats.json) — the locale's percent and currency shapes, the
+// (go/internal/i18nformat formats.json, lib/i18n's table) — the locale's percent and currency shapes, the
 // currency table's symbols and decimals — so an amount in a message reads
 // as the same amount outside one (i18nformat.FormatMoney, the MONEY preset).
 

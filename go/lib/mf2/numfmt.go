@@ -43,7 +43,7 @@ type NumberSymbols struct {
 }
 
 // symbolsFor is a locale's number symbols: the row of w17's frozen format
-// table (lib/i18n formats.json) the locale resolves to, so a number in a
+// table (go/internal/i18nformat formats.json, lib/i18n's table) the locale resolves to, so a number in a
 // message reads as the same number formatted outside one. The sign is
 // ASCII, as there.
 func symbolsFor(locale string) NumberSymbols {

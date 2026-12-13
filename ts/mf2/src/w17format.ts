@@ -1,4 +1,4 @@
-// w17's frozen format table (go/lib/i18n formats.json — this is its copy,
+// w17's frozen format table (go/internal/i18nformat/formats.json — this is its copy,
 // checked equal by a Go test) and the pieces of its formatters the
 // MessageFormat 2 functions share, so a number, an amount or a date in a
 // message reads as it does outside one. Mirrors go/lib/i18n.
