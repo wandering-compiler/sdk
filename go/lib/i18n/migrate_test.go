@@ -68,6 +68,9 @@ msgstr "Jejda {b}"
 	if probs := CheckMF2Catalog(out); len(probs) != 1 {
 		t.Errorf("check: %q", probs)
 	}
+	if st := Stats(out); len(st.Problems) != 1 {
+		t.Errorf("status shows the MF2 problem: %v", st.Problems)
+	}
 	// Idempotent: an MF2 catalog is left alone.
 	again, rep2, _ := MigrateToMF2(out, "cs")
 	if string(again) != body || !rep2.AlreadyMF2 {
