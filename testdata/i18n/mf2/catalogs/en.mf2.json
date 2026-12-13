@@ -1,0 +1,116 @@
+{
+  "translations": {
+    "Field {field} is required": {
+      "type": "message",
+      "declarations": [],
+      "pattern": [
+        "Field ",
+        {
+          "type": "expression",
+          "arg": {
+            "type": "variable",
+            "name": "field"
+          }
+        },
+        " is required"
+      ]
+    },
+    "You have {count} new messages": {
+      "type": "select",
+      "declarations": [
+        {
+          "type": "input",
+          "name": "count",
+          "value": {
+            "type": "expression",
+            "arg": {
+              "type": "variable",
+              "name": "count"
+            },
+            "function": {
+              "type": "function",
+              "name": "number"
+            }
+          }
+        }
+      ],
+      "selectors": [
+        {
+          "type": "variable",
+          "name": "count"
+        }
+      ],
+      "variants": [
+        {
+          "keys": [
+            {
+              "type": "literal",
+              "value": "one"
+            }
+          ],
+          "value": [
+            "You have ",
+            {
+              "type": "expression",
+              "arg": {
+                "type": "variable",
+                "name": "count"
+              }
+            },
+            " new message"
+          ]
+        },
+        {
+          "keys": [
+            {
+              "type": "*"
+            }
+          ],
+          "value": [
+            "You have ",
+            {
+              "type": "expression",
+              "arg": {
+                "type": "variable",
+                "name": "count"
+              }
+            },
+            " new messages"
+          ]
+        }
+      ]
+    }
+  },
+  "source": {
+    "Field {field} is required": {
+      "type": "message",
+      "declarations": [],
+      "pattern": [
+        "Field ",
+        {
+          "type": "expression",
+          "arg": {
+            "type": "variable",
+            "name": "field"
+          }
+        },
+        " is required"
+      ]
+    },
+    "You have {count} new messages": {
+      "type": "message",
+      "declarations": [],
+      "pattern": [
+        "You have ",
+        {
+          "type": "expression",
+          "arg": {
+            "type": "variable",
+            "name": "count"
+          }
+        },
+        " new messages"
+      ]
+    }
+  }
+}

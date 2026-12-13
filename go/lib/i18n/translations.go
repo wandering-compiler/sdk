@@ -109,7 +109,7 @@ func CompileMF2Catalog(po []byte) (*MF2Compiled, []string) {
 			}
 			continue
 		}
-		m, _ := mf2.Parse(e.Msgstr)
+		m, _ := mf2.Parse(mf2.TranslationSource(e.Msgid, e.Msgstr))
 		out.Translations[e.Msgid] = m
 	}
 	sort.Strings(problems)

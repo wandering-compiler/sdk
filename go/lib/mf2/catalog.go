@@ -115,8 +115,12 @@ func (p Problem) String() string { return fmt.Sprintf("%q: %s", p.Msgid, p.Messa
 // declarations, a .match with no `*` variant, …), and every variable it
 // reads is one the msgid passes. An empty msgstr is untranslated, not
 // wrong.
+//
+// A msgstr that is the msgid itself (the default language's baseline, which
+// the scaffold seeds with the source sentence) is the source message: it is
+// read as the msgid is ([TranslationSource]), so it is not wrong either.
 func CheckTranslation(msgid, msgstr string) []Problem {
-	if msgstr == "" {
+	if msgstr == "" || msgstr == msgid {
 		return nil
 	}
 	var out []Problem
@@ -152,6 +156,16 @@ func CheckTranslation(msgid, msgstr string) []Problem {
 		}
 	}, func(*Markup) {})
 	return out
+}
+
+// TranslationSource is the MessageFormat 2 source of a catalog entry's
+// translation: the msgstr, or — when the msgstr is the msgid, the default
+// language's baseline — the msgid read as a source message (FromGettext).
+func TranslationSource(msgid, msgstr string) string {
+	if msgstr == msgid {
+		return FromGettext(msgid)
+	}
+	return msgstr
 }
 
 func dollar(names []string) string {

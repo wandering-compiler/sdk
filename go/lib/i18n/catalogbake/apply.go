@@ -111,16 +111,23 @@ func Render(bake *codegenpb.CatalogBake, cats []Catalog) ([]byte, error) {
 			return nil, fmt.Errorf("an MF2 JSON catalog is baked from exactly one MessageFormat 2 catalog, got %d (%d MF2)", len(cats), mf2Cats)
 		}
 		return RenderMF2JSON(cats[0].Body)
-	case mf2Cats > 0 && shape == codegenpb.CatalogBake_SHAPE_TS && !bake.GetAdmin():
-		if mf2Cats != len(cats) {
-			return nil, fmt.Errorf("the client's catalogs mix MessageFormat 2 and gettext: regenerate so every catalog follows (w17.project).translations")
-		}
-		return RenderMF2TS(MF2Table(cats))
 	case mf2Cats > 0:
-		// w17client.js and the admin format MessageFormat 2 in a later
-		// round; until then, refuse rather than show a translation's
-		// source text.
-		return nil, fmt.Errorf("%d MessageFormat 2 catalog(s): the %s does not support MF2 yet", mf2Cats, shapeName(bake))
+		if mf2Cats != len(cats) {
+			return nil, fmt.Errorf("the %s's catalogs mix MessageFormat 2 and gettext: regenerate so every catalog follows (w17.project).translations", shapeName(bake))
+		}
+		table := MF2Table(cats)
+		if bake.GetAdmin() {
+			table = MF2AdminTable(cats)
+		}
+		switch shape {
+		case codegenpb.CatalogBake_SHAPE_TS:
+			return RenderMF2TS(table)
+		case codegenpb.CatalogBake_SHAPE_JS_VAR:
+			return RenderMF2JSVar(table)
+		case codegenpb.CatalogBake_SHAPE_JSON_KEY:
+			return RenderMF2JSONKey(table)
+		}
+		return nil, fmt.Errorf("catalog shape %s is unknown to this client — update it", shape)
 	}
 	var table map[string]map[string]string
 	if bake.GetAdmin() {

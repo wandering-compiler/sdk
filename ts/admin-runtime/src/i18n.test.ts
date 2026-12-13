@@ -117,3 +117,39 @@ describe("translatorFor", () => {
     expect(translatorFor({ default_language: "en" })("Save")).toBe("Save");
   });
 });
+
+describe("MF2 catalogs", () => {
+  // As the build compiles them: `{n} rows` and its Czech plural, and the
+  // msgid compiled as a source message under "".
+  const v = (name: string) => ({ type: "expression" as const, arg: { type: "variable" as const, name } });
+  const mf2: AdminCatalogs = {
+    "": { "{n} rows": { type: "message", declarations: [], pattern: [v("n"), " rows"] } },
+    cs: {
+      "{n} rows": {
+        type: "select",
+        declarations: [
+          { type: "input", name: "n", value: { ...v("n"), function: { type: "function", name: "number" } } },
+        ],
+        selectors: [{ type: "variable", name: "n" }],
+        variants: [
+          { keys: [{ type: "literal", value: "one" }], value: [v("n"), " řádek"] },
+          { keys: [{ type: "literal", value: "few" }], value: [v("n"), " řádky"] },
+          { keys: [{ type: "*" }], value: [v("n"), " řádků"] },
+        ],
+      },
+      Save: "Uložit",
+    },
+  };
+  it("formats a compiled message in the catalog's language", () => {
+    const t = makeTranslator(mf2, "cs", "en");
+    expect(t("{n} rows", { n: 1 })).toBe("1 řádek");
+    expect(t("{n} rows", { n: 3 })).toBe("3 řádky");
+    expect(t("{n} rows", { n: 1234 })).toBe("1 234 řádků");
+    expect(t("Save")).toBe("Uložit");
+  });
+  it("falls back to the source message, then the msgid", () => {
+    const t = makeTranslator(mf2, "de", "en");
+    expect(t("{n} rows", { n: 1234 })).toBe("1,234 rows");
+    expect(t("Plain")).toBe("Plain");
+  });
+});
