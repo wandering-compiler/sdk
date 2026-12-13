@@ -25,6 +25,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/wandering-compiler/sdk/go/lib/mf2"
 )
 
 // File is one Go file: its project-root-relative slash path and body.
@@ -96,8 +98,129 @@ var msgidArg = map[string]map[string]struct {
 		"OnPresent":   {6, true},
 	},
 	i18nImport: {
-		"T": {1, false},
+		"T":     {1, false},
+		"TArgs": {1, false},
 	},
+}
+
+// paramsArg is where a harvested call passes its placeholder values when the
+// call takes them positionally (i18n.T's params, ForUserWith's); grpcerr.User
+// takes them as options (grpcerr.WithParams / WithArgs), found among its
+// trailing arguments.
+var paramsArg = map[string]map[string]int{
+	grpcerrImport: {"ForUserWith": 6},
+	i18nImport:    {"T": 2, "TArgs": 2},
+}
+
+// paramNames reads the keys of a map literal of string keys
+// (`map[string]string{"count": …}`). ok is false for anything else — a
+// variable, a computed key — which this harvest cannot see into.
+func paramNames(e ast.Expr, consts map[string]string) ([]string, bool) {
+	lit, ok := e.(*ast.CompositeLit)
+	if !ok {
+		return nil, false
+	}
+	if _, isMap := lit.Type.(*ast.MapType); !isMap {
+		return nil, false
+	}
+	var out []string
+	for _, el := range lit.Elts {
+		kv, ok := el.(*ast.KeyValueExpr)
+		if !ok {
+			return nil, false
+		}
+		k, ok := evalString(kv.Key, consts)
+		if !ok {
+			return nil, false
+		}
+		out = append(out, k)
+	}
+	return out, true
+}
+
+// passedParams is every placeholder name a harvested call passes, and
+// whether the harvest saw all of them (a params value it cannot read makes
+// the set unknown).
+func passedParams(call *ast.CallExpr, imp, fn, pkgAlias string, aliases map[string]string, consts map[string]string) ([]string, bool) {
+	if i, ok := paramsArg[imp][fn]; ok {
+		if i >= len(call.Args) {
+			return nil, true // no params passed
+		}
+		if id, isIdent := call.Args[i].(*ast.Ident); isIdent && id.Name == "nil" {
+			return nil, true
+		}
+		return paramNames(call.Args[i], consts)
+	}
+	if imp != grpcerrImport || fn != "User" {
+		return nil, false
+	}
+	var out []string
+	for _, a := range call.Args[4:] {
+		opt, ok := a.(*ast.CallExpr)
+		if !ok {
+			return nil, false // an option built elsewhere: unknown
+		}
+		sel, ok := opt.Fun.(*ast.SelectorExpr)
+		if !ok {
+			return nil, false
+		}
+		x, ok := sel.X.(*ast.Ident)
+		if !ok || aliases[x.Name] != grpcerrImport {
+			return nil, false
+		}
+		switch sel.Sel.Name {
+		case "WithParams", "WithArgs":
+			if len(opt.Args) != 1 {
+				return nil, false
+			}
+			names, ok := paramNames(opt.Args[0], consts)
+			if !ok {
+				return nil, false
+			}
+			out = append(out, names...)
+		}
+	}
+	return out, true
+}
+
+// checkParams compares what a call passes with the variables its msgid
+// reads (`{name}`, or an MF2 source's `$name`) and describes each mismatch:
+// a variable nothing passes shows as a hole in the sentence, a value no
+// variable reads is lost.
+func checkParams(msgid string, passed []string) []string {
+	m, errs := mf2.Parse(mf2.FromGettext(msgid))
+	if errs != nil {
+		return nil
+	}
+	vars := map[string]bool{}
+	for _, v := range m.Variables() {
+		vars[v] = true
+	}
+	given := map[string]bool{}
+	for _, p := range passed {
+		given[p] = true
+	}
+	var out []string
+	for _, v := range sortedSet(vars) {
+		if !given[v] {
+			out = append(out, fmt.Sprintf("%q reads {%s}, which this call does not pass", msgid, v))
+		}
+	}
+	for _, p := range sortedSet(given) {
+		if !vars[p] {
+			out = append(out, fmt.Sprintf("this call passes {%s}, which %q does not read", p, msgid))
+		}
+	}
+	return out
+}
+
+func sortedSet(m map[string]bool) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // Harvest reads the sentences out of files.
@@ -191,6 +314,12 @@ func Harvest(files []File) Result {
 				return true
 			}
 			add(domain, msgid, p.path, arg.Pos())
+			if passed, known := passedParams(call, imp, sel.Sel.Name, pkg.Name, aliases, dirConsts); known {
+				line := fset.Position(call.Pos()).Line
+				for _, w := range checkParams(msgid, passed) {
+					warnings = append(warnings, fmt.Sprintf("%s:%d: %s", p.path, line, w))
+				}
+			}
 			return true
 		})
 	}

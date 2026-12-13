@@ -186,6 +186,23 @@ func WithParams(params map[string]string) Option {
 	return func(o *errcore.Options) { o.Params = params }
 }
 
+// WithArgs is [WithParams] with typed values: a number, an mf2.Decimal, an
+// mf2.Money, a time.Time. In a MessageFormat 2 catalog
+// (`(w17.project).translations: TRANSLATIONS_MF2`) each is formatted and
+// selected on as what it is — `{count}` picks the plural variant, `{price}`
+// renders as money in the caller's language. On the wire (ErrorDetail.params)
+// and in a gettext catalog each is its text: a number its plain decimal, a
+// time its RFC 3339 instant, a money its decimal amount at its scale
+// ("1250.00").
+//
+//	grpcerr.User(ctx, codes.FailedPrecondition, "QUOTA", "You have {count} files left.",
+//	    grpcerr.WithArgs(map[string]any{"count": left}))
+//
+// It merges with WithParams; a name in both takes the WithArgs value.
+func WithArgs(args map[string]any) Option {
+	return func(o *errcore.Options) { o.Args = args }
+}
+
 // WithField names the request field the refusal is about; it lands in
 // ErrorDetail.field, where a form puts the sentence next to the input.
 func WithField(field string) Option {

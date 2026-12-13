@@ -5,10 +5,13 @@ package errcore
 
 import (
 	"context"
+	"fmt"
 	"strings"
+	"time"
 
 	"github.com/wandering-compiler/sdk/go/internal/placeholder"
 	"github.com/wandering-compiler/sdk/go/lib/i18n"
+	"github.com/wandering-compiler/sdk/go/lib/mf2"
 	w17pb "github.com/wandering-compiler/sdk/go/pb/w17"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -86,6 +89,10 @@ func UserMsgid(c codes.Code) string {
 // (grpcerr.WithParams, WithField, WithDev).
 type Options struct {
 	Params map[string]string
+	// Args are typed values for the msgid's variables (grpcerr.WithArgs):
+	// formatted as what they are (i18n.TArgs) in an MF2 catalog, and sent
+	// on the wire as their text, merged over Params.
+	Args   map[string]any
 	Field  string
 	Dev    string
 	HasDev bool
@@ -110,11 +117,54 @@ func Apply(opts []Option) Options {
 // dev defaults to the msgid with its params filled in, untranslated.
 func User(ctx context.Context, c codes.Code, method, code, msgid string, opts []Option) error {
 	o := Apply(opts)
+	params := o.Params
+	if len(o.Args) > 0 {
+		params = make(map[string]string, len(o.Params)+len(o.Args))
+		for k, v := range o.Params {
+			params[k] = v
+		}
+		for k, v := range o.Args {
+			params[k] = ArgText(v)
+		}
+	}
 	dev := o.Dev
 	if !o.HasDev {
-		dev = placeholder.Fill(msgid, o.Params)
+		dev = placeholder.Fill(msgid, params)
 	}
-	return Caller(ctx, c, method, dev, code, o.Field, msgid, o.Params)
+	if len(o.Args) == 0 {
+		return Caller(ctx, c, method, dev, code, o.Field, msgid, params)
+	}
+	args := make(map[string]any, len(params))
+	for k, v := range o.Params {
+		args[k] = v
+	}
+	for k, v := range o.Args {
+		args[k] = v
+	}
+	return caller(ctx, c, method, dev, code, o.Field, msgid, params, i18n.TArgs(ctx, msgid, args))
+}
+
+// ArgText is a typed argument as text: what the wire's ErrorDetail.params
+// carries for it (a client re-translates with it) and what the operator's
+// copy shows. A number is its plain decimal, a time its RFC 3339 instant, an
+// mf2.Money its decimal amount; anything else its fmt.Sprint.
+func ArgText(v any) string {
+	switch x := v.(type) {
+	case string:
+		return x
+	case time.Time:
+		return x.UTC().Format(time.RFC3339Nano)
+	case mf2.Money:
+		s, _ := x.OptionString()
+		return s
+	case float64:
+		return mf2.DecimalFromFloat(x).String()
+	case float32:
+		return mf2.DecimalFromFloat(float64(x)).String()
+	case mf2.Decimal:
+		return x.String()
+	}
+	return fmt.Sprint(v)
 }
 
 // MethodFromContext is the method being served, as "Svc.Method" (the gRPC
@@ -151,6 +201,11 @@ func ShortMethod(full string) string {
 // One string cannot serve both. That is the whole defect this replaces: the
 // gateway was showing the operator's copy because it was the only copy.
 func Caller(ctx context.Context, c codes.Code, method, dev, code, field, userMsgid string, params map[string]string) error {
+	return caller(ctx, c, method, dev, code, field, userMsgid, params, i18n.T(ctx, userMsgid, params))
+}
+
+// caller is Caller with the person's sentence already translated.
+func caller(ctx context.Context, c codes.Code, method, dev, code, field, userMsgid string, params map[string]string, message string) error {
 	msg := dev
 	if method != "" {
 		msg = method + ": " + dev
@@ -158,7 +213,7 @@ func Caller(ctx context.Context, c codes.Code, method, dev, code, field, userMsg
 	st := status.New(c, msg)
 	with, err := st.WithDetails(protoadapt.MessageV1Of(&w17pb.ErrorDetail{
 		Code:    code,
-		Message: i18n.T(ctx, userMsgid, params),
+		Message: message,
 		Field:   field,
 		Msgid:   userMsgid,
 		Params:  params,
