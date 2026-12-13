@@ -1,9 +1,23 @@
 // The built-in functions — go/lib/mf2/functions.go, mirrored.
-import { addInt, isInteger, parseDecimal, roundAt, stripTrailingZeros, intFrac } from "./decimal";
-import { defaultNumberOptions } from "./numfmt";
-import { type MF2Error, type Value, FallbackValue, NumberValue, StringValue, bad } from "./values";
-import { dateTimeFunction } from "./datetime";
-import { currencyFunction, percentFunction } from "./money";
+import {
+  addInt,
+  isInteger,
+  parseDecimal,
+  roundAt,
+  stripTrailingZeros,
+  intFrac,
+} from "./decimal.js";
+import { defaultNumberOptions } from "./numfmt.js";
+import {
+  type MF2Error,
+  type Value,
+  FallbackValue,
+  NumberValue,
+  StringValue,
+  bad,
+} from "./values.js";
+import { dateTimeFunction } from "./datetime.js";
+import { currencyFunction, percentFunction } from "./money.js";
 
 export interface Call {
   locale: string;

@@ -83,3 +83,13 @@ func TestNumberFormatting_Options(t *testing.T) {
 		}
 	}
 }
+
+// The locale's case and separator do not matter.
+func TestPluralCategory_LocaleSpelling(t *testing.T) {
+	three, _ := ParseDecimal("3")
+	for _, l := range []string{"cs", "CS", "cs-CZ", "cs_cz", "Cs-cZ"} {
+		if got := PluralCategory(l, false, three); got != "few" {
+			t.Errorf("%s: %s", l, got)
+		}
+	}
+}

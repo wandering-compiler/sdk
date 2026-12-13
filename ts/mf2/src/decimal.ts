@@ -144,7 +144,7 @@ export function roundAt(d: Decimal, exp: number, inc0: number, mode: RoundingMod
     const twice = r * 2n;
     const half = twice < unit ? -1 : twice === unit ? 0 : 1;
     const neg = d.neg;
-    let up = false;
+    let up: boolean;
     switch (mode) {
       case "ceil":
         up = !neg;

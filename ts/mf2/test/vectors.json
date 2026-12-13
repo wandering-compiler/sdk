@@ -11685,6 +11685,103 @@
   "errors": []
  },
  {
+  "src": ".input {$n :number} .match $n one {{one}} few {{few}} * {{other}}",
+  "message": {
+   "type": "select",
+   "declarations": [
+    {
+     "type": "input",
+     "name": "n",
+     "value": {
+      "type": "expression",
+      "arg": {
+       "type": "variable",
+       "name": "n"
+      },
+      "function": {
+       "type": "function",
+       "name": "number"
+      }
+     }
+    }
+   ],
+   "selectors": [
+    {
+     "type": "variable",
+     "name": "n"
+    }
+   ],
+   "variants": [
+    {
+     "keys": [
+      {
+       "type": "literal",
+       "value": "one"
+      }
+     ],
+     "value": [
+      "one"
+     ]
+    },
+    {
+     "keys": [
+      {
+       "type": "literal",
+       "value": "few"
+      }
+     ],
+     "value": [
+      "few"
+     ]
+    },
+    {
+     "keys": [
+      {
+       "type": "*"
+      }
+     ],
+     "value": [
+      "other"
+     ]
+    }
+   ]
+  },
+  "locale": "CS-cz",
+  "args": [
+   {
+    "name": "n",
+    "value": 3
+   }
+  ],
+  "bidi": "none",
+  "exp": "few",
+  "errors": []
+ },
+ {
+  "src": "{1234.5 :number}",
+  "message": {
+   "type": "message",
+   "declarations": [],
+   "pattern": [
+    {
+     "type": "expression",
+     "arg": {
+      "type": "literal",
+      "value": "1234.5"
+     },
+     "function": {
+      "type": "function",
+      "name": "number"
+     }
+    }
+   ]
+  },
+  "locale": "pt_BR",
+  "bidi": "none",
+  "exp": "1.234,5",
+  "errors": []
+ },
+ {
   "src": "{0.42 :percent}",
   "message": {
    "type": "message",

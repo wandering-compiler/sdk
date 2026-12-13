@@ -7,9 +7,9 @@ import {
   numberLiteral,
   stripTrailingZeros,
   toPlainString,
-} from "./decimal";
-import { type NumberOptions, defaultNumberOptions, formatNumber, roundNumber } from "./numfmt";
-import { pluralCategory } from "./plural";
+} from "./decimal.js";
+import { type NumberOptions, defaultNumberOptions, formatNumber, roundNumber } from "./numfmt.js";
+import { pluralCategory } from "./plural.js";
 
 export type ErrorType =
   | "syntax-error"
@@ -53,11 +53,14 @@ export function bad(type: ErrorType, detail?: string): MF2Error {
 }
 
 export class StringValue implements Value {
-  constructor(
-    readonly s: string,
-    readonly selector = false,
-    readonly unresolved = "",
-  ) {}
+  readonly s: string;
+  readonly selector: boolean;
+  readonly unresolved: string;
+  constructor(s: string, selector = false, unresolved = "") {
+    this.s = s;
+    this.selector = selector;
+    this.unresolved = unresolved;
+  }
   formatString(): string {
     return this.unresolved !== "" ? "{" + this.unresolved + "}" : this.s;
   }
@@ -80,14 +83,27 @@ export class StringValue implements Value {
 }
 
 export class NumberValue implements Value {
+  value: Decimal;
+  opts: NumberOptions;
+  integer: boolean;
+  annotated: boolean;
+  selectSet: boolean;
+  selectBad: boolean;
   constructor(
-    public value: Decimal,
-    public opts: NumberOptions = defaultNumberOptions(),
-    public integer = false,
-    public annotated = false,
-    public selectSet = false,
-    public selectBad = false,
-  ) {}
+    value: Decimal,
+    opts: NumberOptions = defaultNumberOptions(),
+    integer = false,
+    annotated = false,
+    selectSet = false,
+    selectBad = false,
+  ) {
+    this.value = value;
+    this.opts = opts;
+    this.integer = integer;
+    this.annotated = annotated;
+    this.selectSet = selectSet;
+    this.selectBad = selectBad;
+  }
   clone(): NumberValue {
     return new NumberValue(
       { ...this.value },
@@ -152,7 +168,10 @@ export class NumberValue implements Value {
 
 /** A value that failed to resolve. */
 export class FallbackValue implements Value {
-  constructor(readonly source: string) {}
+  readonly source: string;
+  constructor(source: string) {
+    this.source = source;
+  }
   formatString(): string {
     return "{" + this.source + "}";
   }

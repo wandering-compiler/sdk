@@ -1,6 +1,6 @@
 // :date, :time and :datetime — go/lib/mf2/datetime.go, mirrored.
-import type { Call } from "./functions";
-import { optionString } from "./functions";
+import type { Call } from "./functions.js";
+import { optionString } from "./functions.js";
 import {
   type Direction,
   type MF2Error,
@@ -8,8 +8,8 @@ import {
   StringValue,
   bad,
   localeDirection,
-} from "./values";
-import { type CivilTime, parseTemporal, renderTimePattern, resolveFormats } from "./w17format";
+} from "./values.js";
+import { type CivilTime, parseTemporal, renderTimePattern, resolveFormats } from "./w17format.js";
 
 const dateLiteral =
   /^([0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])(T([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9](\.[0-9]{1,9})?)?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])?)?|([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9](\.[0-9]{1,9})?)?)$/;
@@ -24,11 +24,14 @@ export class DateTimeValue implements Value {
   length = "";
   precision = "";
   hour12 = "";
-  constructor(
-    public at: CivilTime,
-    public hasDate: boolean,
-    public hasTime: boolean,
-  ) {}
+  at: CivilTime;
+  hasDate: boolean;
+  hasTime: boolean;
+  constructor(at: CivilTime, hasDate: boolean, hasTime: boolean) {
+    this.at = at;
+    this.hasDate = hasDate;
+    this.hasTime = hasTime;
+  }
   clone(): DateTimeValue {
     const d = new DateTimeValue({ ...this.at }, this.hasDate, this.hasTime);
     d.kind = this.kind;

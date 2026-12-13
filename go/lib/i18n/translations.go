@@ -72,3 +72,59 @@ func CheckMF2Catalog(po []byte) []string {
 	}
 	return out
 }
+
+// MF2Compiled is an MF2 catalog compiled for a runtime with no
+// MessageFormat 2 parser (TypeScript, Python, Rust): every message as the
+// specification's data model.
+type MF2Compiled struct {
+	// Translations are the catalog's served translations by msgid
+	// (untranslated, fuzzy and failing entries are left out: they fall
+	// through the chain).
+	Translations map[string]*mf2.Message `json:"translations"`
+	// Source holds the msgids that do not format as their own text (they
+	// carry placeholders), compiled as source messages (mf2.FromGettext):
+	// what the chain formats when no catalog translates them.
+	Source map[string]*mf2.Message `json:"source"`
+}
+
+// CompileMF2Catalog compiles an MF2 catalog ([MF2Compiled]). The problems
+// are [CheckMF2Catalog]'s; the entries they name are left out.
+func CompileMF2Catalog(po []byte) (*MF2Compiled, []string) {
+	out := &MF2Compiled{Translations: map[string]*mf2.Message{}, Source: map[string]*mf2.Message{}}
+	fuzzy := fuzzyIDs(po)
+	var problems []string
+	for _, e := range EntriesFromPO(po) {
+		if e.Msgid == "" {
+			continue
+		}
+		if src := SourceMessage(e.Msgid); src != nil {
+			out.Source[e.Msgid] = src
+		}
+		if e.Msgstr == "" || fuzzy[e.Msgid] {
+			continue
+		}
+		if p := mf2.CheckTranslation(e.Msgid, e.Msgstr); p != nil {
+			for _, x := range p {
+				problems = append(problems, fmt.Sprintf("%q: %s", e.Msgid, x.Message))
+			}
+			continue
+		}
+		m, _ := mf2.Parse(e.Msgstr)
+		out.Translations[e.Msgid] = m
+	}
+	sort.Strings(problems)
+	return out, problems
+}
+
+// SourceMessage is a msgid compiled as a source message, or nil when it
+// formats as its own text (no placeholder, nothing escaped).
+func SourceMessage(msgid string) *mf2.Message {
+	if !strings.ContainsAny(msgid, "{}\\") {
+		return nil
+	}
+	m, errs := mf2.Parse(mf2.FromGettext(msgid))
+	if errs != nil {
+		return nil
+	}
+	return m
+}

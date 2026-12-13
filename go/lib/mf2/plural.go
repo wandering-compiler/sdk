@@ -38,6 +38,17 @@ func init() {
 	if err := json.Unmarshal(pluralsData, &plurals); err != nil {
 		panic("mf2: plurals.gen.json: " + err.Error())
 	}
+	plurals.Cardinal = lowerKeys(plurals.Cardinal)
+	plurals.Ordinal = lowerKeys(plurals.Ordinal)
+}
+
+// lowerKeys keys the tables by lowercase tag (lookupLocale lowercases).
+func lowerKeys(t map[string][]pluralRule) map[string][]pluralRule {
+	out := make(map[string][]pluralRule, len(t))
+	for k, v := range t {
+		out[strings.ToLower(k)] = v
+	}
+	return out
 }
 
 // CLDRVersion is the CLDR release the plural rules come from.
@@ -70,8 +81,10 @@ func PluralCategory(locale string, ordinal bool, d Decimal) string {
 	return "other"
 }
 
+// lookupLocale finds a locale's rules: the tag (case and `_` / `-`
+// spelling do not matter), then shorter and shorter prefixes of it.
 func lookupLocale(table map[string][]pluralRule, locale string) []pluralRule {
-	tag := strings.ReplaceAll(locale, "_", "-")
+	tag := strings.ToLower(strings.ReplaceAll(locale, "_", "-"))
 	for tag != "" {
 		if r, ok := table[tag]; ok {
 			return r

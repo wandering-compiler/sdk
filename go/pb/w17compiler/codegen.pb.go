@@ -417,6 +417,11 @@ const (
 	// JSON_KEY is the `"catalogs": {…}` member of an admin's
 	// `schema/admin.json`; no translations removes the member.
 	CatalogBake_SHAPE_JSON_KEY CatalogBake_Shape = 3
+	// MF2_JSON is a whole `<lang>.mf2.json` file: one MessageFormat 2
+	// catalog (po_paths holds exactly it) compiled to the specification's
+	// data model, for the runtimes that format MF2 without a parser
+	// (catalogbake.RenderMF2JSON).
+	CatalogBake_SHAPE_MF2_JSON CatalogBake_Shape = 4
 )
 
 // Enum value maps for CatalogBake_Shape.
@@ -426,12 +431,14 @@ var (
 		1: "SHAPE_TS",
 		2: "SHAPE_JS_VAR",
 		3: "SHAPE_JSON_KEY",
+		4: "SHAPE_MF2_JSON",
 	}
 	CatalogBake_Shape_value = map[string]int32{
 		"SHAPE_UNSPECIFIED": 0,
 		"SHAPE_TS":          1,
 		"SHAPE_JS_VAR":      2,
 		"SHAPE_JSON_KEY":    3,
+		"SHAPE_MF2_JSON":    4,
 	}
 )
 
@@ -15015,17 +15022,18 @@ const file_w17compiler_codegen_proto_rawDesc = "" +
 	"\x04kept\x18\x05 \x01(\bR\x04kept\x128\n" +
 	"\x05carry\x18\x06 \x03(\v2\".w17.storage.codegen.GeneratedFileR\x05carry\"7\n" +
 	"\vCatalogMode\x12(\n" +
-	"\x10client_merges_po\x18\x01 \x01(\bR\x0eclientMergesPo\"\xf2\x01\n" +
+	"\x10client_merges_po\x18\x01 \x01(\bR\x0eclientMergesPo\"\x86\x02\n" +
 	"\vCatalogBake\x12 \n" +
 	"\vplaceholder\x18\x01 \x01(\tR\vplaceholder\x12<\n" +
 	"\x05shape\x18\x02 \x01(\x0e2&.w17.storage.codegen.CatalogBake.ShapeR\x05shape\x12\x19\n" +
 	"\bpo_paths\x18\x03 \x03(\tR\apoPaths\x12\x14\n" +
-	"\x05admin\x18\x04 \x01(\bR\x05admin\"R\n" +
+	"\x05admin\x18\x04 \x01(\bR\x05admin\"f\n" +
 	"\x05Shape\x12\x15\n" +
 	"\x11SHAPE_UNSPECIFIED\x10\x00\x12\f\n" +
 	"\bSHAPE_TS\x10\x01\x12\x10\n" +
 	"\fSHAPE_JS_VAR\x10\x02\x12\x12\n" +
-	"\x0eSHAPE_JSON_KEY\x10\x03\"B\n" +
+	"\x0eSHAPE_JSON_KEY\x10\x03\x12\x12\n" +
+	"\x0eSHAPE_MF2_JSON\x10\x04\"B\n" +
 	"\x0eSdkRequirement\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\tR\aversion\x12\x16\n" +
 	"\x06source\x18\x02 \x01(\tR\x06source\"\xc6\x01\n" +
