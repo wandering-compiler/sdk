@@ -1,6 +1,10 @@
 package mf2
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/wandering-compiler/sdk/go/lib/i18n"
+)
 
 // NumberOptions are the resolved options of a number function. A digit
 // option of -1 is unset.
@@ -38,13 +42,15 @@ type NumberSymbols struct {
 	Grouping, Secondary, MinGrouping int
 }
 
-// rootSymbols are the CLDR root (latn) symbols. Locale data from CLDR
-// arrives with the formatting functions (round 2); until then every
-// locale formats with these.
-var rootSymbols = NumberSymbols{Decimal: ".", Group: ",", Minus: "-", Plus: "+", Grouping: 3, Secondary: 3, MinGrouping: 1}
-
-// symbolsFor is a locale's number symbols.
-func symbolsFor(string) NumberSymbols { return rootSymbols }
+// symbolsFor is a locale's number symbols: the row of w17's frozen format
+// table (lib/i18n formats.json) the locale resolves to, so a number in a
+// message reads as the same number formatted outside one. The sign is
+// ASCII, as there.
+func symbolsFor(locale string) NumberSymbols {
+	f := i18n.ResolveFormats(locale)
+	return NumberSymbols{Decimal: f.DecimalSeparator, Group: f.ThousandSeparator, Minus: "-", Plus: "+",
+		Grouping: f.Grouping, Secondary: f.Grouping, MinGrouping: 1}
+}
 
 // fractionBounds are the effective min / max fraction digits.
 func fractionBounds(o NumberOptions, integer bool) (int, int) {
@@ -110,8 +116,9 @@ func applyTrailing(r Decimal, o NumberOptions) Decimal {
 }
 
 // FormatNumber writes a rounded decimal with a locale's symbols; neg is
-// the sign of the value before rounding (a negative value rounding to
-// zero still shows its sign under signDisplay auto, as ECMA-402 does).
+// the sign of the value before rounding. A value that rounds to zero
+// loses its sign under signDisplay auto ("0", not "-0"), as w17's
+// formatting outside messages does.
 func FormatNumber(locale string, r Decimal, o NumberOptions, neg bool) string {
 	sym := symbolsFor(locale)
 	ip, fp := r.intFrac(r.fracCount())
@@ -146,7 +153,7 @@ func FormatNumber(locale string, r Decimal, o NumberOptions, neg bool) string {
 		}
 	case "never":
 	default: // auto
-		if neg {
+		if neg && !zero {
 			sign = sym.Minus
 		}
 	}
@@ -154,7 +161,7 @@ func FormatNumber(locale string, r Decimal, o NumberOptions, neg bool) string {
 }
 
 func group(ip string, sym NumberSymbols, mode string) string {
-	if mode == "never" || sym.Grouping <= 0 {
+	if mode == "never" || sym.Grouping <= 0 || sym.Group == "" {
 		return ip
 	}
 	minG := sym.MinGrouping

@@ -11,6 +11,7 @@ import {
   stripTrailingZeros,
   withFraction,
 } from "./decimal";
+import { resolveFormats } from "./w17format";
 
 /** Resolved number options; a digit option of -1 is unset. */
 export interface NumberOptions {
@@ -55,20 +56,19 @@ interface NumberSymbols {
   minGrouping: number;
 }
 
-// The CLDR root (latn) symbols — every locale until the CLDR number data
-// arrives (round 2), as in the Go runtime.
-const rootSymbols: NumberSymbols = {
-  decimal: ".",
-  group: ",",
-  minus: "-",
-  plus: "+",
-  grouping: 3,
-  secondary: 3,
-  minGrouping: 1,
-};
-
-function symbolsFor(): NumberSymbols {
-  return rootSymbols;
+// A locale's symbols: its row of w17's format table (w17format.ts), as
+// the Go runtime reads it.
+function symbolsFor(locale: string): NumberSymbols {
+  const f = resolveFormats(locale);
+  return {
+    decimal: f.decimal_separator,
+    group: f.thousand_separator,
+    minus: "-",
+    plus: "+",
+    grouping: f.grouping,
+    secondary: f.grouping,
+    minGrouping: 1,
+  };
 }
 
 function fractionBounds(o: NumberOptions): [number, number] {
@@ -111,7 +111,7 @@ export function roundNumber(d: Decimal, o: NumberOptions): Decimal {
 }
 
 function group(ip: string, sym: NumberSymbols, mode: string): string {
-  if (mode === "never" || sym.grouping <= 0) return ip;
+  if (mode === "never" || sym.grouping <= 0 || sym.group === "") return ip;
   let minG = sym.minGrouping;
   if (mode === "always") minG = 1;
   else if (mode === "min2" && minG < 2) minG = 2;
@@ -128,9 +128,8 @@ function group(ip: string, sym: NumberSymbols, mode: string): string {
   return parts.join(sym.group);
 }
 
-export function formatNumber(_locale: string, r: Decimal, o: NumberOptions, neg: boolean): string {
-  void _locale; // every locale formats with the root symbols until round 2
-  const sym = symbolsFor();
+export function formatNumber(locale: string, r: Decimal, o: NumberOptions, neg: boolean): string {
+  const sym = symbolsFor(locale);
   const [ipRaw, fp] = intFrac(r, fracCount(r));
   let ip = ipRaw;
   if (o.minimumIntegerDigits > 0 && ip.length < o.minimumIntegerDigits) {
@@ -154,7 +153,7 @@ export function formatNumber(_locale: string, r: Decimal, o: NumberOptions, neg:
     case "never":
       break;
     default:
-      if (neg) sign = sym.minus;
+      if (neg && !zero) sign = sym.minus;
   }
   return sign + s;
 }

@@ -286,6 +286,11 @@ func suiteArgs(ps []suiteParam) map[string]any {
 		if f, ok := v.(float64); ok && f == float64(int64(f)) {
 			v = int64(f)
 		}
+		if m, ok := v.(map[string]any); ok {
+			if mo, ok := m["money"].(map[string]any); ok {
+				v = Money{Units: mo["units"].(string), Scale: int(mo["scale"].(float64)), Currency: mo["currency"].(string)}
+			}
+		}
 		out[p.Name] = v
 	}
 	return out
@@ -294,14 +299,15 @@ func suiteArgs(ps []suiteParam) map[string]any {
 // needsLocaleData are the cases that format a number with a locale's own
 // symbols — CLDR number data arrives with the formatting functions
 // (round 2); until then every locale uses the root symbols.
-var needsLocaleData = map[string]bool{"{$one} et {$two}": true}
+var needsLocaleData = map[string]bool{}
 
 // draftTags are suite tags for functions not built yet (round 2).
-var draftTags = map[string]bool{":currency": true, ":percent": true, ":date": true, ":datetime": true, ":time": true}
+var draftTags = map[string]bool{}
 
 func TestSuite_Formatting(t *testing.T) {
 	files := []string{"syntax.json", "bidi.json", "fallback.json", "pattern-selection.json", "u-options.json",
-		"functions/number.json", "functions/integer.json", "functions/string.json", "functions/offset.json"}
+		"functions/number.json", "functions/integer.json", "functions/string.json", "functions/offset.json",
+		"functions/currency.json", "functions/percent.json", "functions/date.json", "functions/time.json", "functions/datetime.json"}
 	for _, file := range files {
 		for _, c := range loadSuite(t, file) {
 			skip := false

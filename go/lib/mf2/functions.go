@@ -26,14 +26,20 @@ type Handler func(c *Call) (Value, []*Error)
 // Functions is a function registry by name.
 type Functions map[string]Handler
 
-// Builtins are the default functions: :string, :number, :integer and
-// :offset.
+// Builtins are the default functions: :string, :number, :integer,
+// :offset, and the Draft :percent, :currency, :date, :time, :datetime.
 func Builtins() Functions {
 	return Functions{
 		"string":  stringFunction,
 		"number":  func(c *Call) (Value, []*Error) { return numberFunction(c, false) },
 		"integer": func(c *Call) (Value, []*Error) { return numberFunction(c, true) },
 		"offset":  offsetFunction,
+		// Draft in the specification; formatted with w17's format table.
+		"percent":  percentFunction,
+		"currency": currencyFunction,
+		"date":     dateTimeFunction("date"),
+		"time":     dateTimeFunction("time"),
+		"datetime": dateTimeFunction("datetime"),
 	}
 }
 

@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"sort"
 	"testing"
+
+	"github.com/wandering-compiler/sdk/go/lib/i18n"
 )
 
 // The TypeScript runtime (ts/mf2) is held to the Go runtime's output:
@@ -44,12 +46,32 @@ var extraVectors = []suiteCase{
 	{Src: "{$x :number}", Locale: "en", Params: []suiteParam{{Name: "x", Value: 1e21}}},
 	{Src: "{$x :number maximumFractionDigits=20}", Locale: "en", Params: []suiteParam{{Name: "x", Value: 1e-7}}},
 	{Src: "{12345 :number useGrouping=min2}", Locale: "en"},
+	{Src: "{1234567.5 :number}", Locale: "cs"},
+	{Src: "{0.42 :percent}", Locale: "cs"},
+	{Src: "{0.125 :percent maximumFractionDigits=1}", Locale: "en"},
+	{Src: "{1234.5 :currency currency=CZK}", Locale: "cs"},
+	{Src: "{1234.5 :currency currency=EUR currencyDisplay=code}", Locale: "en-US"},
+	{Src: "{-1234.5 :currency currency=JPY}", Locale: "en-US"},
+	{Src: "{1234.5 :currency currency=EUR fractionDigits=0 signDisplay=always}", Locale: "de"},
+	{Src: "{|2026-12-13| :date}", Locale: "cs"},
+	{Src: "{|2026-12-13| :date length=short}", Locale: "en-US"},
+	{Src: "{|2026-12-13T14:05:09Z| :time precision=second}", Locale: "cs"},
+	{Src: "{|2026-12-13T14:05:09Z| :time}", Locale: "en-US"},
+	{Src: "{|2026-12-13T14:05:09Z| :time hour12=false precision=hour}", Locale: "en-US"},
+	{Src: "{|2026-12-13T14:05:09+02:00| :datetime}", Locale: "cs"},
+	{Src: "{|09:30| :time hour12=true}", Locale: "cs"},
+	{Src: "{$d :date}", Locale: "pl", Params: []suiteParam{{Name: "d", Value: "2026-02-03"}}},
+	{Src: "{$p :currency}", Locale: "cs", Params: []suiteParam{{Name: "p", Value: map[string]any{"money": map[string]any{"units": "123450", "scale": 2.0, "currency": "CZK"}}}}},
+	{Src: "{$p}", Locale: "en-US", Params: []suiteParam{{Name: "p", Value: map[string]any{"money": map[string]any{"units": "-99", "scale": 2.0, "currency": "EUR"}}}}},
+	{Src: "{$p}", Locale: "de", Params: []suiteParam{{Name: "p", Value: map[string]any{"money": map[string]any{"units": "123456", "scale": 3.0, "currency": ""}}}}},
+	{Src: "{$p :currency currencyDisplay=code}", Locale: "en", Params: []suiteParam{{Name: "p", Value: map[string]any{"money": map[string]any{"units": "5", "scale": 0.0, "currency": "XYZ"}}}}},
 	{Src: "مرحبا {$name}", Locale: "ar", BidiIsolation: "default", Params: []suiteParam{{Name: "name", Value: "Jiří"}}},
 }
 
 func buildVectors(t *testing.T) []vector {
 	files := []string{"syntax.json", "bidi.json", "fallback.json", "pattern-selection.json", "u-options.json",
-		"functions/number.json", "functions/integer.json", "functions/string.json", "functions/offset.json"}
+		"functions/number.json", "functions/integer.json", "functions/string.json", "functions/offset.json",
+		"functions/currency.json", "functions/percent.json", "functions/date.json", "functions/time.json", "functions/datetime.json"}
 	var cases []suiteCase
 	for _, f := range files {
 		cases = append(cases, loadSuite(t, f)...)
@@ -82,7 +104,11 @@ func buildVectors(t *testing.T) []vector {
 		got, errs := Format(&compiled, Options{Locale: c.Locale, Args: args, Bidi: BidiStrategy(bidi), Functions: suiteFunctions()})
 		v := vector{Src: c.Src, Message: raw, Locale: c.Locale, Bidi: bidi, Exp: got, Errors: errorTypes(errs)}
 		for _, p := range c.Params {
-			v.Args = append(v.Args, vectorArg{Name: p.Name, Value: args[p.Name]})
+			val := args[p.Name]
+			if _, isMoney := val.(Money); isMoney {
+				val = p.Value // the {"money": …} spelling the TS test decodes
+			}
+			v.Args = append(v.Args, vectorArg{Name: p.Name, Value: val})
 		}
 		sort.Slice(v.Args, func(i, j int) bool { return v.Args[i].Name < v.Args[j].Name })
 		out = append(out, v)
@@ -106,11 +132,18 @@ func TestVectors_TypeScriptRuntimeIsCurrent(t *testing.T) {
 		if err := os.WriteFile(filepath.Join("..", "..", "..", "ts", "mf2", "src", "plurals.gen.json"), pluralsData, 0o644); err != nil {
 			t.Fatal(err)
 		}
+		if err := os.WriteFile(filepath.Join("..", "..", "..", "ts", "mf2", "src", "formats.json"), i18n.FormatTableJSON(), 0o644); err != nil {
+			t.Fatal(err)
+		}
 		return
 	}
 	have, err := os.ReadFile(path)
 	if err != nil || !bytes.Equal(have, b.Bytes()) {
 		t.Fatalf("ts/mf2/test/vectors.json is stale: run MF2_UPDATE_VECTORS=1 go test ./lib/mf2/")
+	}
+	table, err := os.ReadFile(filepath.Join("..", "..", "..", "ts", "mf2", "src", "formats.json"))
+	if err != nil || !bytes.Equal(table, i18n.FormatTableJSON()) {
+		t.Fatalf("ts/mf2/src/formats.json is not lib/i18n's format table: run MF2_UPDATE_VECTORS=1 go test ./lib/mf2/")
 	}
 	plur, err := os.ReadFile(filepath.Join("..", "..", "..", "ts", "mf2", "src", "plurals.gen.json"))
 	if err != nil || !bytes.Equal(plur, pluralsData) {

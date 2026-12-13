@@ -2,6 +2,8 @@
 import { addInt, isInteger, parseDecimal, roundAt, stripTrailingZeros, intFrac } from "./decimal";
 import { defaultNumberOptions } from "./numfmt";
 import { type MF2Error, type Value, FallbackValue, NumberValue, StringValue, bad } from "./values";
+import { dateTimeFunction } from "./datetime";
+import { currencyFunction, percentFunction } from "./money";
 
 export interface Call {
   locale: string;
@@ -22,6 +24,12 @@ export function builtins(): Functions {
     ["number", (c) => numberFunction(c, false)],
     ["integer", (c) => numberFunction(c, true)],
     ["offset", offsetFunction],
+    // Draft in the specification; formatted with w17's format table.
+    ["percent", percentFunction],
+    ["currency", currencyFunction],
+    ["date", dateTimeFunction("date")],
+    ["time", dateTimeFunction("time")],
+    ["datetime", dateTimeFunction("datetime")],
   ]);
 }
 
@@ -45,7 +53,7 @@ function stringFunction(c: Call): [Value | undefined, MF2Error[]] {
   return [new StringValue(s, true), []];
 }
 
-function numericOperand(c: Call): NumberValue | MF2Error {
+export function numericOperand(c: Call): NumberValue | MF2Error {
   if (!c.operand || c.fallback) return bad("bad-operand", "a numeric operand is required");
   if (c.operand instanceof NumberValue) return c.operand.clone();
   if (c.operand instanceof StringValue) {
@@ -76,7 +84,7 @@ export function digitOption(v: Value): number | undefined {
   return n > 100 ? undefined : n;
 }
 
-const enumOptions: Record<string, string[]> = {
+export const enumOptions: Record<string, string[]> = {
   signDisplay: ["auto", "always", "exceptZero", "negative", "never"],
   useGrouping: ["auto", "always", "never", "min2"],
   trailingZeroDisplay: ["auto", "stripIfInteger"],
@@ -98,7 +106,7 @@ const roundingIncrements = new Set([
   1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 2500, 5000,
 ]);
 
-function numberFunction(c: Call, integer: boolean): [Value | undefined, MF2Error[]] {
+export function numberFunction(c: Call, integer: boolean): [Value | undefined, MF2Error[]] {
   const nv = numericOperand(c);
   if (!(nv instanceof NumberValue)) return [undefined, [nv]];
   const errs: MF2Error[] = [];

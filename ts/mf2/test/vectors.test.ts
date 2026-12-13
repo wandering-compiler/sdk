@@ -28,13 +28,17 @@ import {
   stripTrailingZeros,
   withFraction,
   type Decimal,
+  Money,
 } from "../src/index";
 
 interface Vector {
   src: string;
   message: Message;
   locale: string;
-  args?: { name: string; value: string | number }[];
+  args?: {
+    name: string;
+    value: string | number | { money: { units: string; scale: number; currency: string } };
+  }[];
   bidi: "default" | "none";
   exp: string;
   errors: string[];
@@ -144,7 +148,13 @@ describe("the Go runtime's vectors", () => {
   for (const v of vectors as unknown as Vector[]) {
     it(JSON.stringify(v.src) + " " + v.locale, () => {
       const args: Record<string, Arg> = {};
-      for (const a of v.args ?? []) args[a.name] = a.value;
+      for (const a of v.args ?? []) {
+        const val = a.value;
+        args[a.name] =
+          typeof val === "object"
+            ? new Money(val.money.units, val.money.scale, val.money.currency)
+            : val;
+      }
       const r = format(v.message, {
         locale: v.locale,
         args,
