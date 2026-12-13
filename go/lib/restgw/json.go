@@ -197,7 +197,8 @@ func DecodeRequestRewrite(r *http.Request, msg proto.Message, rewriteJSON func([
 		}
 		return nil
 	}
-	if isFormMedia(mediaType(r.Header.Get("Content-Type"))) {
+	form := isFormMedia(mediaType(r.Header.Get("Content-Type")))
+	if form {
 		if body, err = formToJSON(body); err != nil {
 			return err
 		}
@@ -205,7 +206,7 @@ func DecodeRequestRewrite(r *http.Request, msg proto.Message, rewriteJSON func([
 	if rewriteJSON != nil && len(bytes.TrimSpace(body)) > 0 {
 		body = rewriteJSON(body)
 	}
-	return UnmarshalProto(body, msg)
+	return unmarshalProto(body, msg, form)
 }
 
 // isFormMedia reports an HTML form's encoding.
@@ -247,14 +248,24 @@ func formToJSON(body []byte) ([]byte, error) {
 // the protojson decode. Messages without aliases bypass the
 // rewrite path entirely.
 //
-// Keys are proto field names (snake_case) or rest_aliases. A key
-// that is a field's lowerCamel JSON name — at any depth — is
-// refused with a [*protojsonx.JSONNameError] naming the proto
-// name (`unknown field "checkInDay": use "check_in_day"`); the
-// handlers answer it 400 / INVALID_ARGUMENT. Any other unknown key
-// is discarded. testdata/json_input_golden.txt pins every accepted
-// and refused form.
+// The input is strict (protojsonx.CheckInput, on what the client
+// sent): keys are proto field names (snake_case), rest_aliases or a
+// collapsed oneof's name. A field's lowerCamel JSON name is refused
+// with a [*protojsonx.JSONNameError] naming the proto name (`unknown
+// field "checkInDay": use "check_in_day"`); any other unknown key, an
+// enum string that names no value, a collapsed oneof that is no single
+// arm and a key given twice with a [*protojsonx.InputError]. The
+// handlers answer both 400 / INVALID_ARGUMENT with a details entry
+// ([WriteDecodeError]). testdata/json_input_golden.txt pins every
+// accepted and refused form.
 func UnmarshalProto(data []byte, msg proto.Message) error {
+	return unmarshalProto(data, msg, false)
+}
+
+// unmarshalProto is UnmarshalProto; form says data is an HTML form's POST
+// turned into JSON, whose unknown keys are dropped rather than refused
+// (protojsonx.CheckFormInput).
+func unmarshalProto(data []byte, msg proto.Message, form bool) error {
 	trimmed := bytes.TrimSpace(data)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
 		return nil
@@ -262,16 +273,16 @@ func UnmarshalProto(data []byte, msg proto.Message) error {
 	payload := data
 	if msg != nil {
 		desc := msg.ProtoReflect().Descriptor()
-		// Proto names only (0.3): a key that names a field by its
-		// lowerCamel JSON name is refused, naming the proto name to use —
-		// never accepted (protojson takes both) and never dropped as an
-		// unknown field. Checked on what the client sent, before any
-		// rewrite below normalises it. A key that names nothing is still
-		// discarded by the decoder.
-		if protojsonx.HasAnyJSONName(desc) {
-			if err := protojsonx.CheckProtoNames(payload, desc, aliasFor); err != nil {
-				return fmt.Errorf("invalid JSON: %w", err)
-			}
+		// Strict input (0.3): proto names only, no unknown key, no enum
+		// string that names no value, no collapsed oneof that is no single
+		// arm, no key twice — refused, never dropped. Checked on what the
+		// client sent, before any rewrite below normalises it.
+		check := protojsonx.CheckInput
+		if form {
+			check = protojsonx.CheckFormInput
+		}
+		if err := check(payload, desc, aliasFor); err != nil {
+			return fmt.Errorf("invalid JSON: %w", err)
 		}
 		// Expand the collapsed-oneof dialect back to protojson's
 		// flat shape BEFORE the alias restore (so inner variant

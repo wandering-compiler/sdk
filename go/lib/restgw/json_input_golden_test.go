@@ -224,6 +224,21 @@ var jsonInputCases = []jsonInputCase{
 	{name: "unknown/top-level", body: `{"nope":1,"user_name":"a"}`},
 	{name: "unknown/nested", body: `{"child":{"nope":true,"child_note":"n"}}`},
 	{name: "unknown/object-value", body: `{"nope":{"deep":[1,2]}}`},
+	{name: "unknown/typo", body: `{"user_nam":"a"}`},
+	{name: "unknown/upper-camel", body: `{"CheckInDay":"x"}`},
+	{name: "unknown/upper-case", body: `{"COUNT":1}`},
+	{name: "unknown/in-list-element", body: `{"children":[{"child_note":"a"},{"chlid_note":"b"}]}`},
+	{name: "unknown/in-map-value", body: `{"child_by_key":{"k":{"nope":1}}}`},
+	{name: "unknown/in-oneof-arm", body: `{"pick_one":{"w17_discriminator":"child_arm","nope":1}}`},
+	{name: "unknown/discriminator-outside-an-arm", body: `{"child":{"w17_discriminator":"child","child_note":"n"}}`},
+	{name: "unknown/struct-contents-are-data", body: `{"meta":{"anything":{"Goes":[1]}}}`},
+	{name: "unknown/map-keys-are-data", body: `{"attrs":{"Nope":"v"}}`},
+	{name: "duplicate/nested", body: `{"child":{"child_n":1,"child_n":2}}`},
+	{name: "duplicate/map-key", body: `{"attrs":{"k":"a","k":"b"}}`},
+	{name: "duplicate/struct-key", body: `{"meta":{"a":1,"a":2}}`},
+	{name: "duplicate/oneof-key", body: `{"choice":"a","choice":"b"}`},
+	{name: "duplicate/collapsed-and-flat-same-arm", body: `{"choice":"hi","text":"ho"}`},
+	{name: "duplicate/discriminator", body: `{"choice":{"w17_discriminator":"arm","w17_discriminator":"arm"}}`},
 
 	// null.
 	{name: "null/scalar", body: `{"user_name":null,"count":null}`},
@@ -281,6 +296,10 @@ var jsonInputCases = []jsonInputCase{
 	{name: "enum/unknown-number", body: `{"kind":9}`},
 	{name: "enum/unknown-number-string", body: `{"kind":"9"}`},
 	{name: "enum/repeated-mixed", body: `{"kinds":[1,"KIND_BETA","2","KIND_GAMMA"]}`},
+	{name: "enum/empty-string", body: `{"kind":""}`},
+	{name: "enum/number-string-out-of-range", body: `{"kind":"99999999999"}`},
+	{name: "enum/repeated-all-known", body: `{"kinds":[1,"KIND_BETA","2"]}`},
+	{name: "enum/form-short-name", body: `kind=ALPHA`, contentType: "application/x-www-form-urlencoded"},
 
 	// Repeated and maps.
 	{name: "repeated/list", body: `{"tags":["a","b"]}`},
@@ -339,6 +358,11 @@ var jsonInputCases = []jsonInputCase{
 	{name: "oneof/collapsed-unknown-discriminator", body: `{"choice":{"w17_discriminator":"nope","child_note":"n"}}`},
 	{name: "oneof/collapsed-and-flat", body: `{"choice":"hi","num":3}`},
 	{name: "oneof/collapsed-null", body: `{"choice":null}`},
+	{name: "oneof/collapsed-empty-object", body: `{"choice":{}}`},
+	{name: "oneof/collapsed-list", body: `{"choice":[1]}`},
+	{name: "oneof/collapsed-discriminator-not-string", body: `{"choice":{"w17_discriminator":1}}`},
+	{name: "oneof/collapsed-discriminator-scalar-arm", body: `{"choice":{"w17_discriminator":"text"}}`},
+	{name: "oneof/collapsed-no-number-arm", body: `{"pick_one":3}`},
 
 	// lowerCamel at every depth (proto names only since 0.3).
 	{name: "camel/repeated-message-element", body: `{"children":[{"child_note":"a"},{"childNote":"b"}]}`},
@@ -363,6 +387,7 @@ var jsonInputCases = []jsonInputCase{
 	{name: "plain/snake-and-camel-same-field", body: `{"user_name":"a","userName":"b"}`, msg: "Plain"},
 	{name: "plain/duplicate-key", body: `{"user_name":"a","user_name":"b"}`, msg: "Plain"},
 	{name: "plain/unknown-field", body: `{"nope":1,"count":"7"}`, msg: "Plain"},
+	{name: "plain/unknown-upper-case", body: `{"USER_NAME":"a"}`, msg: "Plain"},
 	{name: "plain/int64-number", body: `{"big":9007199254740993}`, msg: "Plain"},
 	{name: "plain/trailing-data", body: `{"count":1} {}`, msg: "Plain"},
 
@@ -370,6 +395,9 @@ var jsonInputCases = []jsonInputCase{
 	{name: "form/fields", body: `user_name=ann&count=7&kind=KIND_ALPHA&tags=a&tags=b`, contentType: "application/x-www-form-urlencoded"},
 	{name: "form/bool", body: `flag=true`, contentType: "application/x-www-form-urlencoded"},
 	{name: "form/lower-camel", body: `userName=ann`, contentType: "application/x-www-form-urlencoded"},
+	{name: "form/unknown", body: `user_name=ann&nope=1`, contentType: "application/x-www-form-urlencoded"},
+	{name: "form/provider-extra-fields", body: `user_name=ann&id_token=x.y.z&user=%7B%7D`, contentType: "application/x-www-form-urlencoded"},
+	{name: "form/upper-case-unknown", body: `USER_NAME=ann`, contentType: "application/x-www-form-urlencoded"},
 }
 
 // decodeJSONInput runs body through DecodeRequest as a generated handler

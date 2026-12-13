@@ -9,6 +9,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"google.golang.org/protobuf/types/descriptorpb"
+
 	"github.com/wandering-compiler/sdk/go/lib/protojsonx"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 )
@@ -35,6 +37,32 @@ func TestWriteDecodeError_ALowerCamelKeyIsNamedToTheCaller(t *testing.T) {
 	d := env.Error.Details[0]
 	if d.Field != "checkInDay" || d.Code != restgw.CodeUseProtoName || d.Params["proto_name"] != "check_in_day" {
 		t.Errorf("detail %+v, want field checkInDay, code %s, proto_name check_in_day", d, restgw.CodeUseProtoName)
+	}
+}
+
+// The strict input's other refusals are answered the same way: one detail
+// with the key, the code and the facts to act on.
+func TestWriteDecodeError_AnInputErrorIsNamedToTheCaller(t *testing.T) {
+	desc := (&descriptorpb.FileDescriptorProto{}).ProtoReflect().Descriptor()
+	for _, tc := range []struct{ body, code, field string }{
+		{`{"nope":1}`, restgw.CodeUnknownField, "nope"},
+		{`{"name":"a","name":"b"}`, restgw.CodeDuplicateField, "name"},
+	} {
+		w := httptest.NewRecorder()
+		restgw.WriteDecodeError(context.Background(), w, fmt.Errorf("invalid JSON: %w", protojsonx.CheckInput([]byte(tc.body), desc, nil)))
+		var env struct {
+			Error struct {
+				Code    string              `json:"code"`
+				Details []restgw.FieldError `json:"details"`
+			} `json:"error"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &env); err != nil {
+			t.Fatal(err)
+		}
+		if w.Code != http.StatusBadRequest || env.Error.Code != "INVALID_ARGUMENT" || len(env.Error.Details) != 1 ||
+			env.Error.Details[0].Code != tc.code || env.Error.Details[0].Field != tc.field {
+			t.Errorf("%s: %d %s", tc.body, w.Code, w.Body)
+		}
 	}
 }
 

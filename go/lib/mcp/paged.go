@@ -90,9 +90,9 @@ func (s *Server) CallPaged(
 	p *PagedTool,
 	invoke PagedInvoke,
 ) (*mcp.CallToolResult, error) {
-	return s.CallUnary(ctx, req, reqMsg, func(ctx context.Context, reqMsg proto.Message) (proto.Message, error) {
+	return s.callUnary(ctx, req, reqMsg, func(ctx context.Context, reqMsg proto.Message) (proto.Message, error) {
 		return s.callPaged(ctx, req, reqMsg, p, invoke)
-	})
+	}, p.CursorParam, p.LimitParam)
 }
 
 func (s *Server) callPaged(
@@ -167,7 +167,8 @@ func (s *Server) callPaged(
 
 // pagingArgs reads the cursor and the limit from the tool's arguments. The
 // request decode discards them (they are no field of the request), so they
-// are read from the raw arguments here. A limit above MaxLimit is clamped and
+// are read from the raw arguments here (CallPaged keeps them out of the
+// strict request decode). A limit above MaxLimit is clamped and
 // echoed; a limit that is no whole number is refused, as on REST.
 func pagingArgs(ctx context.Context, req mcp.CallToolRequest, p *PagedTool) (string, uint32, error) {
 	args, err := argumentMap(req.GetRawArguments())

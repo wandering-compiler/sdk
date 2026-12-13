@@ -136,7 +136,7 @@ writers.
 | E1.1 | A body longer than `MaxRequestBodyBytes` MUST be refused without reading more than limit + 1 bytes | `TestDecodeRequest_BodyTooLarge` |
 | E1.2 | Empty, whitespace-only and `null` JSON bodies MUST leave the message untouched and succeed | `TestDecodeRequest_EmptyNoop` |
 | E1.3 | An empty protobuf body MUST succeed; a malformed one MUST be an error | `TestDecodeRequest_ProtobufEmptyAndBad` |
-| E1.4 | Unknown JSON fields MUST be ignored | `TestDecodeRequest_IgnoresUnknownFields` |
+| E1.4 | An unknown JSON key MUST be refused (`UNKNOWN_FIELD`, E2.9); an HTML form's unknown field MUST be dropped | `TestDecodeRequest_RefusesUnknownFields`, `TestDecodeRequest_FormBody` |
 | E1.5 | The response format MUST follow the highest-q, most specific, earliest `Accept` entry | `TestResponseFormat`, `TestNegotiation_HTTPRoundTrip` |
 | E1.6 | A marshal failure MUST be a JSON 500 envelope, never a partial body, in either format | `TestWriteResponse_MarshalErrorIs500` |
 | E1.7 | `WriteResponseFiltered` MUST NOT mutate the caller's message | `TestWriteResponseFiltered_ClearsNamedFields` |
@@ -184,7 +184,7 @@ the alias rewrite. SSE and WS writers use `MarshalProtoAppend`.
 | E2.6 | Invalid UTF-8 in a string field MUST be a marshal error, not mangled output — on the reflective path and on a registered generated marshaler's (whose output is validated and answered with protojson's error) | `TestMarshalProto_InvalidUTF8Errors`, `TestMarshalProto_InvalidUTF8ErrorsOnTheFastPath` |
 | E2.7 | Decoding MUST NOT lose numeric precision on input: a 64-bit integer sent as a JSON number keeps its value on every message, including messages reshaped for a oneof or a `rest_alias` | `TestUnmarshalProto_KeepsSixtyFourBitNumbersExact`, `TestDecodeRequest_KeepsSixtyFourBitNumbersExact`, `TestRestoreAliasesOnRequestJSON_KeepsNumbersExact` |
 | E2.8 | The fast path and the reflective path MUST produce the same JSON value for the same message, and the float leaves MUST be byte-identical to protojson (`'f'` form unless the magnitude is below `1e-6` or at least `1e21`, then `'e'` with `e-07` written `e-7`) | `TestFastPathEncoders_MatchTheReflectivePath`, `TestFastPathFloatLeaves_AreByteIdenticalToProtojson` (the well-known-type and scalar encoders; per-message marshalers are generated and not covered here) |
-| E2.9 | JSON input MUST take proto field names only: a key that names a field (or a genuine oneof) by its lowerCamel JSON name, at any depth — nested and list-element messages, map values, collapsed oneof arms, a `w17_discriminator` value — MUST be refused as `*protojsonx.JSONNameError` (`unknown field "checkInDay": use "check_in_day"`), on REST bodies (JSON and form), WS text frames and MCP tool arguments; `WriteDecodeError` MUST answer it as 400 `INVALID_ARGUMENT` with one `details[]` entry `{field: <key sent>, code: USE_PROTO_NAME, params.proto_name}`; map keys and Struct contents are data and are never checked; every other unknown key stays ignored (E1.4). The accepted input forms are pinned by a golden | `TestJSONInputGolden` (`testdata/json_input_golden.txt`), `TestUnmarshalProto_ProtoNamesOnly`, `TestWriteDecodeError_ALowerCamelKeyIsNamedToTheCaller`, `TestWriteDecodeError_AnyOtherFailureKeepsTheParserToTheOperator` |
+| E2.9 | JSON input MUST be strict (`protojsonx.CheckInput`, one streaming pass over what the client sent, no tree, no allocation for a body it takes), on REST bodies, WS text frames, MCP tool arguments and the admin: a key MUST be a field's proto name, a genuine oneof's name, `w17_discriminator` inside a collapsed message arm, or (REST) a `rest_alias`. A lowerCamel JSON name, at any depth, MUST be refused as `*protojsonx.JSONNameError` (`unknown field "checkInDay": use "check_in_day"`, detail `USE_PROTO_NAME` with `params.proto_name`); any other unknown key as `*protojsonx.InputError` `UNKNOWN_FIELD`; an enum string that is neither a value name exactly nor a decimal int32 as `INVALID_VALUE` (`params.enum`); a collapsed oneof value that is no single arm — an object without a discriminator where the oneof has no one object arm, a discriminator naming no message arm, a bare value no arm takes — as `INVALID_VALUE` (`params.oneof`); a key given twice in any object, or a field given twice under two spellings (a `rest_alias` and its proto name, a collapsed oneof and its arm), as `DUPLICATE_FIELD`. Map keys and Struct/Value/ListValue/Any contents are data, checked only for a key given twice. The first refusal in document order is answered; a body that is not JSON is left to the decoder. `WriteDecodeError` MUST answer each as 400 `INVALID_ARGUMENT` with one `details[]` entry `{field, code, params}`. An HTML form's POST (`CheckFormInput`) drops an unknown field instead — an OAuth `form_post` callback carries the provider's own fields — and is otherwise as strict. MCP's paged tools keep their `cursor`/`limit` arguments out of the decode. The accepted input forms are pinned by a golden | `TestJSONInputGolden` (`testdata/json_input_golden.txt`), `TestCheckInput_MatchesReference`, `TestCheckInput_RandomMatchesReference`, `TestCheckInput_Refusals`, `TestCheckInput_NoAllocs`, `TestUnmarshalProto_ProtoNamesOnly`, `TestWriteDecodeError_ALowerCamelKeyIsNamedToTheCaller`, `TestWriteDecodeError_AnInputErrorIsNamedToTheCaller`, `TestWriteDecodeError_AnyOtherFailureKeepsTheParserToTheOperator` |
 
 **Deliberate limits.**
 - The reflective alias and oneof rewrite re-encodes through `encoding/json`, which HTML-escapes
@@ -1143,7 +1143,7 @@ accepts for this resource.
 |---|---|---|
 | E29.1 | proto3 `optional` (synthetic oneof) MUST NOT be collapsed | `TestOneof_Proto3Optional_NotCollapsed` |
 | E29.2 | Message, scalar, enum and object-WKT arms MUST round-trip | `TestCollapse_AllArmShapes`, `TestObjectWKT_RoundTrip` |
-| E29.3 | Ambiguous bare values MUST be left unresolved (protojson then decides) | `TestExpand_Ambiguities` |
+| E29.3 | Ambiguous bare values MUST be left unresolved by the expand; the strict input check refuses them before it runs (E2.9) | `TestExpand_Ambiguities`, `TestJSONInputGolden` |
 | E29.4 | A oneof key MUST be its proto name; a lowerCamel oneof key is refused by the proto-name check before the expand (E2.9) | `TestExpand_CamelCaseOneofKey` (single-word identity), `TestExpand_SnakeCaseOneofKey`, `TestJSONInputGolden` |
 | E29.5 | Malformed JSON MUST pass through unchanged so protojson reports it | `TestExpand_NonObjectAndMalformed` |
 | E29.6 | Reshaping MUST NOT change any value: numbers are decoded with `UseNumber` and written back as their original text | `TestExpand_KeepsNumbersExact`, `TestCollapse_KeepsNumbersExact`, `TestMarshalProto_ReshapedResponseKeepsValues` |
@@ -1151,8 +1151,8 @@ accepts for this resource.
 
 **Deliberate limits.**
 - At most one bare arm per JSON primitive kind.
-- An unknown discriminator leaves the oneof key in place, where `DiscardUnknown` drops it: the
-  oneof arrives unset, with no error.
+- An unknown discriminator leaves the oneof key in place in the expand; on a request it never
+  gets there, refused by the strict input check (E2.9).
 
 ---
 

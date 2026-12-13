@@ -3,6 +3,7 @@ package restgw_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -19,19 +20,18 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
+	"github.com/wandering-compiler/sdk/go/lib/protojsonx"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 )
 
 // A key the message does not declare is dropped, and the fields it does
 // declare still decode: an older server keeps serving a newer client.
-func TestDecodeRequest_IgnoresUnknownFields(t *testing.T) {
-	req := httptest.NewRequest(http.MethodPost, "/x", strings.NewReader(`{"name":"orders.proto","addedInV2":{"deep":[1,2]},"package":"shop"}`))
-	got := &descriptorpb.FileDescriptorProto{}
-	if err := restgw.DecodeRequest(req, got); err != nil {
-		t.Fatalf("DecodeRequest = %v, want unknown fields ignored", err)
-	}
-	if got.GetName() != "orders.proto" || got.GetPackage() != "shop" {
-		t.Errorf("decoded %v, want the declared fields kept", got)
+func TestDecodeRequest_RefusesUnknownFields(t *testing.T) {
+	req := httptest.NewRequest(http.MethodPost, "/x", strings.NewReader(`{"name":"orders.proto","added_in_v2":{"deep":[1,2]},"package":"shop"}`))
+	err := restgw.DecodeRequest(req, &descriptorpb.FileDescriptorProto{})
+	var ie *protojsonx.InputError
+	if !errors.As(err, &ie) || ie.Code != protojsonx.CodeUnknownField || ie.Field != "added_in_v2" {
+		t.Fatalf("DecodeRequest = %v, want UNKNOWN_FIELD added_in_v2 (unknown keys are refused, not dropped)", err)
 	}
 }
 

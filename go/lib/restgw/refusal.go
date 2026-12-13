@@ -136,15 +136,34 @@ func WriteInvalidRequest(ctx context.Context, w http.ResponseWriter, operator st
 // `params.proto_name` the name to send instead.
 const CodeUseProtoName = "USE_PROTO_NAME"
 
-// WriteDecodeError answers a request body [DecodeRequest] refused. A key
-// that named a field by its lowerCamel JSON name ([protojsonx.JSONNameError])
-// is answered as the input it is — INVALID_ARGUMENT with a `details` entry
-// naming the key and, in `params.proto_name`, the proto name to use — since
-// the caller can act on that. Anything else is [WriteInvalidRequest]: the
-// parser's words go to the operator only.
+// The other `details[].code`s of a JSON body the strict input refuses
+// (protojsonx.CheckInput): a key that names nothing (`field` the key), a
+// value the field cannot take — an enum string that names no value
+// (`params.enum`), a collapsed oneof that is no single arm
+// (`params.oneof`) — and a key given twice (`field` the field, and
+// `params.map_key` for a map key).
+const (
+	CodeUnknownField   = protojsonx.CodeUnknownField
+	CodeInvalidValue   = protojsonx.CodeInvalidValue
+	CodeDuplicateField = protojsonx.CodeDuplicateField
+)
+
+// WriteDecodeError answers a request body [DecodeRequest] refused. A body
+// the strict JSON input refuses ([protojsonx.JSONNameError],
+// [protojsonx.InputError]) is answered as the input it is —
+// INVALID_ARGUMENT with one `details` entry naming the key, its code and
+// what to send instead — since the caller can act on that. Anything else is
+// [WriteInvalidRequest]: the parser's words go to the operator only.
 func WriteDecodeError(ctx context.Context, w http.ResponseWriter, err error) {
+	var detail FieldError
 	var nameErr *protojsonx.JSONNameError
-	if !errors.As(err, &nameErr) {
+	var inputErr *protojsonx.InputError
+	switch {
+	case errors.As(err, &nameErr):
+		detail = FieldError{Field: nameErr.Key, Code: CodeUseProtoName, Params: map[string]string{"proto_name": nameErr.Want}}
+	case errors.As(err, &inputErr):
+		detail = FieldError{Field: inputErr.Field, Code: inputErr.Code, Params: inputErr.Params}
+	default:
 		msg := "invalid request body"
 		if err != nil {
 			msg = err.Error()
@@ -152,16 +171,12 @@ func WriteDecodeError(ctx context.Context, w http.ResponseWriter, err error) {
 		WriteInvalidRequest(ctx, w, msg)
 		return
 	}
+	detail.Message = i18n.T(ctx, MsgidMalformedValue, nil)
+	detail.Msgid = MsgidMalformedValue
 	reportByCode(ctx, codes.InvalidArgument, status.Error(codes.InvalidArgument, err.Error()))
 	WriteErrorWithDetails(w, http.StatusBadRequest, "INVALID_ARGUMENT",
 		i18n.T(ctx, grpcerr.UserMsgid(codes.InvalidArgument), nil),
-		[]FieldError{{
-			Field:   nameErr.Key,
-			Code:    CodeUseProtoName,
-			Message: i18n.T(ctx, MsgidMalformedValue, nil),
-			Msgid:   MsgidMalformedValue,
-			Params:  map[string]string{"proto_name": nameErr.Want},
-		}})
+		[]FieldError{detail})
 }
 
 // WriteInternal is WriteRefusal for the gateway's own failure. Same reason for

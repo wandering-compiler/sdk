@@ -21,7 +21,9 @@ func formRequest(body string) *http.Request {
 // An HTML form's POST — an OAuth provider with response_mode form_post
 // comes back so — decodes into the request as the JSON object of its
 // fields: a string, an integer and an enum name each from its value, and a
-// field the message does not declare dropped as an unknown JSON key is.
+// field the message does not declare dropped (protojsonx.CheckFormInput:
+// a provider posts fields of its own, as Sign in with Apple's id_token and
+// user) — where a JSON body refuses it.
 func TestDecodeRequest_FormBody(t *testing.T) {
 	var msg descriptorpb.FieldDescriptorProto
 	err := restgw.DecodeRequest(formRequest("name=code&number=7&label=LABEL_REPEATED&user=%7B%22name%22%3A%7B%7D%7D"), &msg)

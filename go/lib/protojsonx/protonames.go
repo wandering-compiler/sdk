@@ -2,7 +2,6 @@ package protojsonx
 
 import (
 	"fmt"
-	"sort"
 	"sync"
 
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -23,78 +22,74 @@ func (e *JSONNameError) Error() string {
 	return fmt.Sprintf("unknown field %q: use %q", e.Key, e.Want)
 }
 
-// nameInfo is what [CheckProtoNames] needs to know about a message tree
-// before it reads a body: whether anything in it can be named by a key
-// that is not a proto name, and whether one of those names could be
-// written without an upper-case letter.
-type nameInfo struct {
-	// camel: a field (or genuine oneof) somewhere in the tree has a JSON
-	// name that differs from its proto name.
-	camel bool
-	// caseless: one of those JSON names has no A–Z byte — a digit after an
-	// underscore (field_2 → field2) or a custom json_name. Without one, a
-	// refusable key always carries an upper-case letter.
-	caseless bool
+// The codes of an [InputError], the `details[].code` a gateway answers it
+// with. UNKNOWN_FIELD and INVALID_VALUE are the vocabulary the stores and
+// the gateway already answer with.
+const (
+	// CodeUnknownField: a key that names no field (Field is the key).
+	CodeUnknownField = "UNKNOWN_FIELD"
+	// CodeInvalidValue: a value the field cannot take — an enum string that
+	// is not one of its value names (Params["enum"]), or a collapsed oneof
+	// whose value is no single arm (Params["oneof"]).
+	CodeInvalidValue = "INVALID_VALUE"
+	// CodeDuplicateField: a key given twice in one object, or one field
+	// given under two spellings (Field is the field's proto name).
+	CodeDuplicateField = "DUPLICATE_FIELD"
+)
+
+// InputError refuses a request body the w17 JSON input does not take:
+// an unknown key, an enum string that names no value, a collapsed oneof
+// that is no single arm, a key given twice. [JSONNameError] is the fifth
+// kind, a lowerCamel key, kept apart for the name it carries.
+type InputError struct {
+	// Code is one of the Code* constants above.
+	Code string
+	// Field is the key the refusal is about, as the request spelled it (a
+	// value's refusal names the key of the field it was given for).
+	Field string
+	// Params are the facts that make the refusal actionable; nil when none.
+	Params map[string]string
+	msg    string
 }
 
-// camelCache memoises nameInfo per message descriptor.
-var camelCache sync.Map // protoreflect.MessageDescriptor → nameInfo
+func (e *InputError) Error() string { return e.msg }
 
-func nameInfoOf(desc protoreflect.MessageDescriptor) nameInfo {
-	if v, ok := camelCache.Load(desc); ok {
-		return v.(nameInfo)
-	}
-	var info nameInfo
-	walkJSONNames(desc, map[protoreflect.MessageDescriptor]bool{}, &info)
-	camelCache.Store(desc, info)
-	return info
-}
+// camelCache memoises HasAnyJSONName per message descriptor.
+var camelCache sync.Map // protoreflect.MessageDescriptor → bool
 
 // HasAnyJSONName reports whether desc, or a message reachable from it,
 // has a field (or genuine oneof) whose lowerCamel JSON name differs from
-// its proto name — the trees [CheckProtoNames] has anything to refuse in.
-// Cached per message.
+// its proto name. Cached per message.
 func HasAnyJSONName(desc protoreflect.MessageDescriptor) bool {
 	if desc == nil {
 		return false
 	}
-	return nameInfoOf(desc).camel
+	if v, ok := camelCache.Load(desc); ok {
+		return v.(bool)
+	}
+	got := hasJSONName(desc, map[protoreflect.MessageDescriptor]bool{})
+	camelCache.Store(desc, got)
+	return got
 }
 
-func walkJSONNames(desc protoreflect.MessageDescriptor, seen map[protoreflect.MessageDescriptor]bool, info *nameInfo) {
+func hasJSONName(desc protoreflect.MessageDescriptor, seen map[protoreflect.MessageDescriptor]bool) bool {
 	if seen[desc] || isWKT(desc) {
-		return
+		return false
 	}
 	seen[desc] = true
-	note := func(jsonName string) {
-		info.camel = true
-		if !hasUpper(jsonName) {
-			info.caseless = true
-		}
-	}
 	oneofs := desc.Oneofs()
 	for i := 0; i < oneofs.Len(); i++ {
-		if od := oneofs.Get(i); !od.IsSynthetic() {
-			if camel := snakeToCamel(string(od.Name())); camel != string(od.Name()) {
-				note(camel)
-			}
+		if od := oneofs.Get(i); !od.IsSynthetic() && snakeToCamel(string(od.Name())) != string(od.Name()) {
+			return true
 		}
 	}
 	fields := desc.Fields()
 	for i := 0; i < fields.Len(); i++ {
 		fd := fields.Get(i)
 		if fd.JSONName() != string(fd.Name()) {
-			note(fd.JSONName())
+			return true
 		}
-		if m := fieldMessage(fd); m != nil {
-			walkJSONNames(m, seen, info)
-		}
-	}
-}
-
-func hasUpper(s string) bool {
-	for i := 0; i < len(s); i++ {
-		if s[i]-'A' < 26 {
+		if m := fieldMessage(fd); m != nil && hasJSONName(m, seen) {
 			return true
 		}
 	}
@@ -108,170 +103,4 @@ func fieldMessage(fd protoreflect.FieldDescriptor) protoreflect.MessageDescripto
 		return fd.MapValue().Message()
 	}
 	return fd.Message()
-}
-
-// CheckProtoNames refuses a request body for desc that names a field by
-// its lowerCamel JSON name instead of its proto name, at any depth:
-// nested messages, list elements, map values, the arm of a collapsed
-// oneof (named by [DiscriminatorKey]) and a collapsed oneof's own key. The
-// error is a [*JSONNameError] for the first such key (in key order, so the
-// answer is stable).
-//
-// Only that case is refused. A key that names nothing — neither a proto
-// name, nor a JSON name, nor a rest_alias (aliasOf, nil when the surface
-// has none) — is left for the decoder, which discards unknown fields.
-// Well-known types are not walked: a Struct's keys are data.
-//
-// raw that is not a JSON object (or not JSON) passes: the decoder reports
-// it.
-//
-// It runs on nearly every JSON body, so the common answer — nothing to
-// refuse — costs one pass over the bytes and builds nothing: a body with no
-// upper-case letter (and no escape) is skipped outright when no name in the
-// tree could be written without one, and any other body is walked as a
-// stream of keys against the descriptor. Only a body the walk finds a
-// refusable key in is decoded into a tree, which names the first key in
-// key order and, for a body that turns out not to be JSON, refuses nothing.
-func CheckProtoNames(raw []byte, desc protoreflect.MessageDescriptor, aliasOf AliasFunc) error {
-	if desc == nil {
-		return nil
-	}
-	info := nameInfoOf(desc)
-	if !info.camel {
-		return nil
-	}
-	if !info.caseless && !mayNameCamel(raw) {
-		return nil
-	}
-	if !scanForJSONNames(raw, desc, aliasOf) {
-		return nil
-	}
-	node, err := DecodeTree(raw)
-	if err != nil {
-		return nil
-	}
-	return checkNames(node, desc, aliasOf)
-}
-
-// mayNameCamel reports whether raw could spell a key with an upper-case
-// letter: a literal A–Z byte, or an escape (`\u0049` is an `I`).
-func mayNameCamel(raw []byte) bool {
-	for _, c := range raw {
-		if c-'A' < 26 || c == '\\' {
-			return true
-		}
-	}
-	return false
-}
-
-func checkNames(node any, desc protoreflect.MessageDescriptor, aliasOf AliasFunc) error {
-	obj, ok := node.(map[string]any)
-	if !ok || desc == nil || isWKT(desc) {
-		return nil
-	}
-	keys := make([]string, 0, len(obj))
-	for k := range obj {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	fields := desc.Fields()
-	for _, k := range keys {
-		v := obj[k]
-		fd := fields.ByName(protoreflect.Name(k))
-		if fd == nil && aliasOf != nil {
-			for i := 0; i < fields.Len(); i++ {
-				if aliasOf(fields.Get(i)) == k {
-					fd = fields.Get(i)
-					break
-				}
-			}
-		}
-		if fd != nil {
-			if err := checkValue(v, fd, aliasOf); err != nil {
-				return err
-			}
-			continue
-		}
-		if od := desc.Oneofs().ByName(protoreflect.Name(k)); od != nil && !od.IsSynthetic() {
-			if err := checkCollapsedArm(v, od, aliasOf); err != nil {
-				return err
-			}
-			continue
-		}
-		if fd := fields.ByJSONName(k); fd != nil {
-			return &JSONNameError{Key: k, Want: string(fd.Name())}
-		}
-		oneofs := desc.Oneofs()
-		for i := 0; i < oneofs.Len(); i++ {
-			if od := oneofs.Get(i); !od.IsSynthetic() && snakeToCamel(string(od.Name())) == k {
-				return &JSONNameError{Key: k, Want: string(od.Name())}
-			}
-		}
-		// Unknown: the decoder discards it.
-	}
-	return nil
-}
-
-// checkCollapsedArm walks a collapsed oneof's value: a message arm is an
-// object naming its arm in DiscriminatorKey (a proto name; the decoder
-// drops one it does not know), its other keys that arm's fields.
-func checkCollapsedArm(v any, od protoreflect.OneofDescriptor, aliasOf AliasFunc) error {
-	obj, ok := v.(map[string]any)
-	if !ok {
-		return nil
-	}
-	disc, ok := obj[DiscriminatorKey].(string)
-	if !ok {
-		return nil
-	}
-	fd := od.Fields().ByName(protoreflect.Name(disc))
-	if fd == nil {
-		// The discriminator names an arm by its JSON name: refused like a
-		// key, or the arm would be dropped without a word.
-		if byJSON := od.Fields().ByJSONName(disc); byJSON != nil {
-			return &JSONNameError{Key: disc, Want: string(byJSON.Name())}
-		}
-		return nil
-	}
-	if fd.Message() == nil {
-		return nil
-	}
-	return checkNames(obj, fd.Message(), aliasOf)
-}
-
-func checkValue(v any, fd protoreflect.FieldDescriptor, aliasOf AliasFunc) error {
-	m := fieldMessage(fd)
-	if m == nil {
-		return nil
-	}
-	switch {
-	case fd.IsMap():
-		mm, ok := v.(map[string]any)
-		if !ok {
-			return nil
-		}
-		keys := make([]string, 0, len(mm))
-		for k := range mm {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		for _, k := range keys {
-			if err := checkNames(mm[k], m, aliasOf); err != nil {
-				return err
-			}
-		}
-	case fd.IsList():
-		list, ok := v.([]any)
-		if !ok {
-			return nil
-		}
-		for _, e := range list {
-			if err := checkNames(e, m, aliasOf); err != nil {
-				return err
-			}
-		}
-	default:
-		return checkNames(v, m, aliasOf)
-	}
-	return nil
 }
