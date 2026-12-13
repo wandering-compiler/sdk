@@ -167,6 +167,9 @@ func (v *NumberValue) BetterThan(_, k1, k2 string) bool {
 
 // valueFromArg turns an argument into a value.
 func valueFromArg(a any) Value {
+	if v, ok := temporalArg(a); ok {
+		return v
+	}
 	switch x := a.(type) {
 	case Value:
 		return x

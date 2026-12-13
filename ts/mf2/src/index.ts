@@ -27,3 +27,5 @@ export {
   type Value,
 } from "./values";
 export * from "./decimal";
+export { CurrencyValue, Money, PercentValue } from "./money";
+export { DateTimeValue } from "./datetime";

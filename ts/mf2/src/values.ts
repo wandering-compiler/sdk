@@ -161,10 +161,10 @@ export class FallbackValue implements Value {
   }
 }
 
-/** An argument: a string, a number, a bigint, a boolean or a Value. */
-export type Arg = string | number | bigint | boolean | Value;
+/** An argument: a string, a number, a bigint, a boolean, a Date or a Value. */
+export type Arg = string | number | bigint | boolean | Date | Value;
 
-export function valueFromArg(a: Arg): Value {
+export function valueFromArg(a: Exclude<Arg, Date>): Value {
   switch (typeof a) {
     case "string":
       return new StringValue(a);

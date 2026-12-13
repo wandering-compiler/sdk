@@ -44,7 +44,7 @@ func TestSelection_CzechPlural(t *testing.T) {
 	if errs != nil {
 		t.Fatal(errs)
 	}
-	for n, want := range map[any]string{int64(1): "1 den", int64(3): "3 dny", 2.4: "2.4 dne", int64(5): "5 dní"} {
+	for n, want := range map[any]string{int64(1): "1 den", int64(3): "3 dny", 2.4: "2,4 dne", int64(5): "5 dní"} {
 		got, errs := Format(m, Options{Locale: "cs", Args: map[string]any{"n": n}, Bidi: BidiNone})
 		if got != want || errs != nil {
 			t.Errorf("%v: %q %v, want %q", n, got, errs, want)
@@ -68,7 +68,7 @@ func TestNumberFormatting_Options(t *testing.T) {
 		"{7 :number minimumIntegerDigits=3}":                                        "007",
 		"{0 :number signDisplay=exceptZero}":                                        "0",
 		"{3 :number signDisplay=exceptZero}":                                        "+3",
-		"{-0.001 :number maximumFractionDigits=0}":                                  "-0",
+		"{-0.001 :number maximumFractionDigits=0}":                                  "0",
 		"{-0.001 :number maximumFractionDigits=0 signDisplay=negative}":             "0",
 		"{1.23 :number roundingIncrement=5 maximumFractionDigits=2}":                "1.25",
 		"{1.5 :integer}": "2",

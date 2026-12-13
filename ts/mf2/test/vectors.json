@@ -2257,6 +2257,44 @@
   "errors": []
  },
  {
+  "src": "{$one} et {$two}",
+  "message": {
+   "type": "message",
+   "declarations": [],
+   "pattern": [
+    {
+     "type": "expression",
+     "arg": {
+      "type": "variable",
+      "name": "one"
+     }
+    },
+    " et ",
+    {
+     "type": "expression",
+     "arg": {
+      "type": "variable",
+      "name": "two"
+     }
+    }
+   ]
+  },
+  "locale": "fr",
+  "args": [
+   {
+    "name": "one",
+    "value": 1.3
+   },
+   {
+    "name": "two",
+    "value": 4.2
+   }
+  ],
+  "bidi": "none",
+  "exp": "1,3 et 4,2",
+  "errors": []
+ },
+ {
   "src": ".local $foo = {bar} {{bar {$foo}}}",
   "message": {
    "type": "message",
@@ -9496,6 +9534,1513 @@
   "errors": []
  },
  {
+  "src": "{:currency}",
+  "message": {
+   "type": "message",
+   "declarations": [],
+   "pattern": [
+    {
+     "type": "expression",
+     "function": {
+      "type": "function",
+      "name": "currency"
+     }
+    }
+   ]
+  },
+  "locale": "en-US",
+  "bidi": "none",
+  "exp": "{:currency}",
+  "errors": [
+   "bad-operand"
+  ]
+ },
+ {
+  "src": "{foo :currency}",
+  "message": {
+   "type": "message",
+   "declarations": [],
+   "pattern": [
+    {
+     "type": "expression",
+     "arg": {
+      "type": "literal",
+      "value": "foo"
+     },
+     "function": {
+      "type": "function",
+      "name": "currency"
+     }
+    }
+   ]
+  },
+  "locale": "en-US",
+  "bidi": "none",
+  "exp": "{|foo|}",
+  "errors": [
+   "bad-operand"
+  ]
+ },
+ {
+  "src": "{42 :currency}",
+  "message": {
+   "type": "message",
+   "declarations": [],
+   "pattern": [
+    {
+     "type": "expression",
+     "arg": {
+      "type": "literal",
+      "value": "42"
+     },
+     "function": {
+      "type": "function",
+      "name": "currency"
+     }
+    }
+   ]
+  },
+  "locale": "en-US",
+  "bidi": "none",
+  "exp": "{|42|}",
+  "errors": [
+   "bad-operand"
+  ]
+ },
+ {
+  "src": ".local $n = {42 :number} {{{$n :currency}}}",
+  "message": {
+   "type": "message",
+   "declarations": [
+    {
+     "type": "local",
+     "name": "n",
+     "value": {
+      "type": "expression",
+      "arg": {
+       "type": "literal",
+       "value": "42"
+      },
+      "function": {
+       "type": "function",
+       "name": "number"
+      }
+     }
+    }
+   ],
+   "pattern": [
+    {
+     "type": "expression",
+     "arg": {
+      "type": "variable",
+      "name": "n"
+     },
+     "function": {
+      "type": "function",
+      "name": "currency"
+     }
+    }
+   ]
+  },
+  "locale": "en-US",
+  "bidi": "none",
+  "exp": "{$n}",
+  "errors": [
+   "bad-operand"
+  ]
+ },
+ {
+  "src": "{42 :currency currency=EUR}",
+  "message": {
+   "type": "message",
+   "declarations": [],
+   "pattern": [
+    {
+     "type": "expression",
+     "arg": {
+      "type": "literal",
+      "value": "42"
+     },
+     "function": {
+      "type": "function",
+      "name": "currency",
+      "options": {
+       "currency": {
+        "type": "literal",
+        "value": "EUR"
+       }
+      }
+     }
+    }
+   ]
+  },
+  "locale": "en-US",
+  "bidi": "none",
+  "exp": "€42.00",
+  "errors": []
+ },
+ {
+  "src": ".local $n = {42 :number} {{{$n :currency currency=EUR}}}",
+  "message": {
+   "type": "message",
+   "declarations": [
+    {
+     "type": "local",
+     "name": "n",
+     "value": {
+      "type": "expression",
+      "arg": {
+       "type": "literal",
+       "value": "42"
+      },
+      "function": {
+       "type": "function",
+       "name": "number"
+      }
+     }
+    }
+   ],
+   "pattern": [
+    {
+     "type": "expression",
+     "arg": {
+      "type": "variable",
+      "name": "n"
+     },
+     "function": {
+      "type": "function",
+      "name": "currency",
+      "options": {
+       "currency": {
+        "type": "literal",
+        "value": "EUR"
+       }
+      }
+     }
+    }
+   ]
+  },
+  "locale": "en-US",
+  "bidi": "none",
+  "exp": "€42.00",
+  "errors": []
+ },
+ {
+  "src": ".local $n = {42 :integer} {{{$n :currency currency=EUR}}}",
+  "message": {
+   "type": "message",
+   "declarations": [
+    {
+     "type": "local",
+     "name": "n",
+     "value": {
+      "type": "expression",
+      "arg": {
+       "type": "literal",
+       "value": "42"
+      },
+      "function": {
+       "type": "function",
+       "name": "integer"
+      }
+     }
+    }
+   ],
+   "pattern": [
+    {
+     "type": "expression",
+     "arg": {
+      "type": "variable",
+      "name": "n"
+     },
+     "function": {
+      "type": "function",
+      "name": "currency",
+      "options": {
+       "currency": {
+        "type": "literal",
+        "value": "EUR"
+       }
+      }
+     }
+    }
+   ]
+  },
+  "locale": "en-US",
+  "bidi": "none",
+  "exp": "€42.00",
+  "errors": []
+ },
+ {
+  "src": ".local $n = {42 :currency currency=EUR} {{{$n :currency}}}",
+  "message": {
+   "type": "message",
+   "declarations": [
+    {
+     "type": "local",
+     "name": "n",
+     "value": {
+      "type": "expression",
+      "arg": {
+       "type": "literal",
+       "value": "42"
+      },
+      "function": {
+       "type": "function",
+       "name": "currency",
+       "options": {
+        "currency": {
+         "type": "literal",
+         "value": "EUR"
+        }
+       }
+      }
+     }
+    }
+   ],
+   "pattern": [
+    {
+     "type": "expression",
+     "arg": {
+      "type": "variable",
+      "name": "n"
+     },
+     "function": {
+      "type": "function",
+      "name": "currency"
+     }
+    }
+   ]
+  },
+  "locale": "en-US",
+  "bidi": "none",
+  "exp": "€42.00",
+  "errors": []
+ },
+ {
+  "src": "{42 :currency currency=EUR fractionDigits=auto}",
+  "message": {
+   "type": "message",
+   "declarations": [],
+   "pattern": [
+    {
+     "type": "expression",
+     "arg": {
+      "type": "literal",
+      "value": "42"
+     },
+     "function": {
+      "type": "function",
+      "name": "currency",
+      "options": {
+       "currency": {
+        "type": "literal",
+        "value": "EUR"
+       },
+       "fractionDigits": {
+        "type": "literal",
+        "value": "auto"
+       }
+      }
+     }
+    }
+   ]
+  },
+  "locale": "en-US",
+  "bidi": "none",
+  "exp": "€42.00",
+  "errors": []
+ },
+ {
+  "src": "{42 :currency currency=EUR fractionDigits=2}",
+  "message": {
+   "type": "message",
+   "declarations": [],
+   "pattern": [
+    {
+     "type": "expression",
+     "arg": {
+      "type": "literal",
+      "value": "42"
+     },
+     "function": {
+      "type": "function",
+      "name": "currency",
+      "options": {
+       "currency": {
+        "type": "literal",
+        "value": "EUR"
+       },
+       "fractionDigits": {
+        "type": "literal",
+        "value": "2"
+       }
+      }
+     }
+    }
+   ]
+  },
+  "locale": "en-US",
+  "bidi": "none",
+  "exp": "€42.00",
+  "errors": []
+ },
+ {
+  "src": "{$x :currency currency=EUR}",
+  "message": {
+   "type": "message",
+   "declarations": [],
+   "pattern": [
+    {
+     "type": "expression",
+     "arg": {
+      "type": "variable",
+      "name": "x"
+     },
+     "function": {
+      "type": "function",
+      "name": "currency",
+      "options": {
+       "currency": {
+        "type": "literal",
+        "value": "EUR"
+       }
+      }
+     }
+    }
+   ]
+  },
+  "locale": "en-US",
+  "args": [
+   {
+    "name": "x",
+    "value": 41
+   }
+  ],
+  "bidi": "none",
+  "exp": "€41.00",
+  "errors": []
+ },
+ {
+  "src": ".local $n = {42 :currency currency=EUR} .match $n * {{other}}",
+  "message": {
+   "type": "select",
+   "declarations": [
+    {
+     "type": "local",
+     "name": "n",
+     "value": {
+      "type": "expression",
+      "arg": {
+       "type": "literal",
+       "value": "42"
+      },
+      "function": {
+       "type": "function",
+       "name": "currency",
+       "options": {
+        "currency": {
+         "type": "literal",
+         "value": "EUR"
+        }
+       }
+      }
+     }
+    }
+   ],
+   "selectors": [
+    {
+     "type": "variable",
+     "name": "n"
+    }
+   ],
+   "variants": [
+    {
+     "keys": [
+      {
+       "type": "*"
+      }
+     ],
+     "value": [
+      "other"
+     ]
+    }
+   ]
+  },
+  "locale": "en-US",
+  "bidi": "none",
+  "exp": "other",
+  "errors": [
+   "bad-selector"
+  ]
+ },
+ {
+  "src": "{:percent}",
+  "message": {
+   "type": "message",
+   "declarations": [],
+   "pattern": [
+    {
+     "type": "expression",
+     "function": {
+      "type": "function",
+      "name": "percent"
+     }
+    }
+   ]
+  },
+  "locale": "en-US",
+  "bidi": "none",
+  "exp": "{:percent}",
+  "errors": [
+   "bad-operand"
+  ]
+ },
+ {
+  "src": "{foo :percent}",
+  "message": {
+   "type": "message",
+   "declarations": [],
+   "pattern": [
+    {
+     "type": "expression",
+     "arg": {
+      "type": "literal",
+      "value": "foo"
+     },
+     "function": {
+      "type": "function",
+      "name": "percent"
+     }
+    }
+   ]
+  },
+  "locale": "en-US",
+  "bidi": "none",
+  "exp": "{|foo|}",
+  "errors": [
+   "bad-operand"
+  ]
+ },
+ {
+  "src": "{1 :percent}",
+  "message": {
+   "type": "message",
+   "declarations": [],
+   "pattern": [
+    {
+     "type": "expression",
+     "arg": {
+      "type": "literal",
+      "value": "1"
+     },
+     "function": {
+      "type": "function",
+      "name": "percent"
+     }
+    }
+   ]
+  },
+  "locale": "en-US",
+  "bidi": "none",
+  "exp": "100%",
+  "errors": []
+ },
+ {
+  "src": ".local $n = {0.42 :number} {{{$n :percent}}}",
+  "message": {
+   "type": "message",
+   "declarations": [
+    {
+     "type": "local",
+     "name": "n",
+     "value": {
+      "type": "expression",
+      "arg": {
+       "type": "literal",
+       "value": "0.42"
+      },
+      "function": {
+       "type": "function",
+       "name": "number"
+      }
+     }
+    }
+   ],
+   "pattern": [
+    {
+     "type": "expression",
+     "arg": {
+      "type": "variable",
+      "name": "n"
+     },
+     "function": {
+      "type": "function",
+      "name": "percent"
+     }
+    }
+   ]
+  },
+  "locale": "en-US",
+  "bidi": "none",
+  "exp": "42%",
+  "errors": []
+ },
+ {
+  "src": ".local $n = {42 :integer} {{{$n :percent}}}",
+  "message": {
+   "type": "message",
+   "declarations": [
+    {
+     "type": "local",
+     "name": "n",
+     "value": {
+      "type": "expression",
+      "arg": {
+       "type": "literal",
+       "value": "42"
+      },
+      "function": {
+       "type": "function",
+       "name": "integer"
+      }
+     }
+    }
+   ],
+   "pattern": [
+    {
+     "type": "expression",
+     "arg": {
+      "type": "variable",
+      "name": "n"
+     },
+     "function": {
+      "type": "function",
+      "name": "percent"
+     }
+    }
+   ]
+  },
+  "locale": "en-US",
+  "bidi": "none",
+  "exp": "4,200%",
+  "errors": []
+ },
+ {
+  "src": ".local $n = {0.01 :percent} {{{$n :percent}}}",
+  "message": {
+   "type": "message",
+   "declarations": [
+    {
+     "type": "local",
+     "name": "n",
+     "value": {
+      "type": "expression",
+      "arg": {
+       "type": "literal",
+       "value": "0.01"
+      },
+      "function": {
+       "type": "function",
+       "name": "percent"
+      }
+     }
+    }
+   ],
+   "pattern": [
+    {
+     "type": "expression",
+     "arg": {
+      "type": "variable",
+      "name": "n"
+     },
+     "function": {
+      "type": "function",
+      "name": "percent"
+     }
+    }
+   ]
+  },
+  "locale": "en-US",
+  "bidi": "none",
+  "exp": "1%",
+  "errors": []
+ },
+ {
+  "src": "{0.12345678 :percent}",
+  "message": {
+   "type": "message",
+   "declarations": [],
+   "pattern": [
+    {
+     "type": "expression",
+     "arg": {
+      "type": "literal",
+      "value": "0.12345678"
+     },
+     "function": {
+      "type": "function",
+      "name": "percent"
+     }
+    }
+   ]
+  },
+  "locale": "en-US",
+  "bidi": "none",
+  "exp": "12%",
+  "errors": []
+ },
+ {
+  "src": "{0.12345678 :percent maximumFractionDigits=1}",
+  "message": {
+   "type": "message",
+   "declarations": [],
+   "pattern": [
+    {
+     "type": "expression",
+     "arg": {
+      "type": "literal",
+      "value": "0.12345678"
+     },
+     "function": {
+      "type": "function",
+      "name": "percent",
+      "options": {
+       "maximumFractionDigits": {
+        "type": "literal",
+        "value": "1"
+       }
+      }
+     }
+    }
+   ]
+  },
+  "locale": "en-US",
+  "bidi": "none",
+  "exp": "12.3%",
+  "errors": []
+ },
+ {
+  "src": "{0.12 :percent minimumFractionDigits=1}",
+  "message": {
+   "type": "message",
+   "declarations": [],
+   "pattern": [
+    {
+     "type": "expression",
+     "arg": {
+      "type": "literal",
+      "value": "0.12"
+     },
+     "function": {
+      "type": "function",
+      "name": "percent",
+      "options": {
+       "minimumFractionDigits": {
+        "type": "literal",
+        "value": "1"
+       }
+      }
+     }
+    }
+   ]
+  },
+  "locale": "en-US",
+  "bidi": "none",
+  "exp": "12.0%",
+  "errors": []
+ },
+ {
+  "src": "{0.12 :percent minimumSignificantDigits=1}",
+  "message": {
+   "type": "message",
+   "declarations": [],
+   "pattern": [
+    {
+     "type": "expression",
+     "arg": {
+      "type": "literal",
+      "value": "0.12"
+     },
+     "function": {
+      "type": "function",
+      "name": "percent",
+      "options": {
+       "minimumSignificantDigits": {
+        "type": "literal",
+        "value": "1"
+       }
+      }
+     }
+    }
+   ]
+  },
+  "locale": "en-US",
+  "bidi": "none",
+  "exp": "12%",
+  "errors": []
+ },
+ {
+  "src": "{$x :percent}",
+  "message": {
+   "type": "message",
+   "declarations": [],
+   "pattern": [
+    {
+     "type": "expression",
+     "arg": {
+      "type": "variable",
+      "name": "x"
+     },
+     "function": {
+      "type": "function",
+      "name": "percent"
+     }
+    }
+   ]
+  },
+  "locale": "en-US",
+  "args": [
+   {
+    "name": "x",
+    "value": 0.99
+   }
+  ],
+  "bidi": "none",
+  "exp": "99%",
+  "errors": []
+ },
+ {
+  "src": ".input {$n :percent} .match $n one {{one}} * {{other}}",
+  "message": {
+   "type": "select",
+   "declarations": [
+    {
+     "type": "input",
+     "name": "n",
+     "value": {
+      "type": "expression",
+      "arg": {
+       "type": "variable",
+       "name": "n"
+      },
+      "function": {
+       "type": "function",
+       "name": "percent"
+      }
+     }
+    }
+   ],
+   "selectors": [
+    {
+     "type": "variable",
+     "name": "n"
+    }
+   ],
+   "variants": [
+    {
+     "keys": [
+      {
+       "type": "literal",
+       "value": "one"
+      }
+     ],
+     "value": [
+      "one"
+     ]
+    },
+    {
+     "keys": [
+      {
+       "type": "*"
+      }
+     ],
+     "value": [
+      "other"
+     ]
+    }
+   ]
+  },
+  "locale": "en-US",
+  "args": [
+   {
+    "name": "n",
+    "value": 0.01
+   }
+  ],
+  "bidi": "none",
+  "exp": "one",
+  "errors": []
+ },
+ {
+  "src": ".input {$n :percent} .match $n one {{one}} * {{other}}",
+  "message": {
+   "type": "select",
+   "declarations": [
+    {
+     "type": "input",
+     "name": "n",
+     "value": {
+      "type": "expression",
+      "arg": {
+       "type": "variable",
+       "name": "n"
+      },
+      "function": {
+       "type": "function",
+       "name": "percent"
+      }
+     }
+    }
+   ],
+   "selectors": [
+    {
+     "type": "variable",
+     "name": "n"
+    }
+   ],
+   "variants": [
+    {
+     "keys": [
+      {
+       "type": "literal",
+       "value": "one"
+      }
+     ],
+     "value": [
+      "one"
+     ]
+    },
+    {
+     "keys": [
+      {
+       "type": "*"
+      }
+     ],
+     "value": [
+      "other"
+     ]
+    }
+   ]
+  },
+  "locale": "en-US",
+  "args": [
+   {
+    "name": "n",
+    "value": 1
+   }
+  ],
+  "bidi": "none",
+  "exp": "other",
+  "errors": []
+ },
+ {
+  "src": "{:date}",
+  "message": {
+   "type": "message",
+   "declarations": [],
+   "pattern": [
+    {
+     "type": "expression",
+     "function": {
+      "type": "function",
+      "name": "date"
+     }
+    }
+   ]
+  },
+  "locale": "en-US",
+  "bidi": "none",
+  "exp": "{:date}",
+  "errors": [
+   "bad-operand"
+  ]
+ },
+ {
+  "src": "{horse :date}",
+  "message": {
+   "type": "message",
+   "declarations": [],
+   "pattern": [
+    {
+     "type": "expression",
+     "arg": {
+      "type": "literal",
+      "value": "horse"
+     },
+     "function": {
+      "type": "function",
+      "name": "date"
+     }
+    }
+   ]
+  },
+  "locale": "en-US",
+  "bidi": "none",
+  "exp": "{|horse|}",
+  "errors": [
+   "bad-operand"
+  ]
+ },
+ {
+  "src": "{|2006-01-02| :date}",
+  "message": {
+   "type": "message",
+   "declarations": [],
+   "pattern": [
+    {
+     "type": "expression",
+     "arg": {
+      "type": "literal",
+      "value": "2006-01-02"
+     },
+     "function": {
+      "type": "function",
+      "name": "date"
+     }
+    }
+   ]
+  },
+  "locale": "en-US",
+  "bidi": "none",
+  "exp": "01/02/2006",
+  "errors": []
+ },
+ {
+  "src": "{|2006-01-02T15:04:06| :date}",
+  "message": {
+   "type": "message",
+   "declarations": [],
+   "pattern": [
+    {
+     "type": "expression",
+     "arg": {
+      "type": "literal",
+      "value": "2006-01-02T15:04:06"
+     },
+     "function": {
+      "type": "function",
+      "name": "date"
+     }
+    }
+   ]
+  },
+  "locale": "en-US",
+  "bidi": "none",
+  "exp": "01/02/2006",
+  "errors": []
+ },
+ {
+  "src": "{|2006-01-02| :date length=long}",
+  "message": {
+   "type": "message",
+   "declarations": [],
+   "pattern": [
+    {
+     "type": "expression",
+     "arg": {
+      "type": "literal",
+      "value": "2006-01-02"
+     },
+     "function": {
+      "type": "function",
+      "name": "date",
+      "options": {
+       "length": {
+        "type": "literal",
+        "value": "long"
+       }
+      }
+     }
+    }
+   ]
+  },
+  "locale": "en-US",
+  "bidi": "none",
+  "exp": "01/02/2006",
+  "errors": []
+ },
+ {
+  "src": ".local $d = {|2006-01-02| :date length=long} {{{$d}}}",
+  "message": {
+   "type": "message",
+   "declarations": [
+    {
+     "type": "local",
+     "name": "d",
+     "value": {
+      "type": "expression",
+      "arg": {
+       "type": "literal",
+       "value": "2006-01-02"
+      },
+      "function": {
+       "type": "function",
+       "name": "date",
+       "options": {
+        "length": {
+         "type": "literal",
+         "value": "long"
+        }
+       }
+      }
+     }
+    }
+   ],
+   "pattern": [
+    {
+     "type": "expression",
+     "arg": {
+      "type": "variable",
+      "name": "d"
+     }
+    }
+   ]
+  },
+  "locale": "en-US",
+  "bidi": "none",
+  "exp": "01/02/2006",
+  "errors": []
+ },
+ {
+  "src": ".local $d = {|2006-01-02| :datetime dateLength=long timePrecision=second} {{{$d :date}}}",
+  "message": {
+   "type": "message",
+   "declarations": [
+    {
+     "type": "local",
+     "name": "d",
+     "value": {
+      "type": "expression",
+      "arg": {
+       "type": "literal",
+       "value": "2006-01-02"
+      },
+      "function": {
+       "type": "function",
+       "name": "datetime",
+       "options": {
+        "dateLength": {
+         "type": "literal",
+         "value": "long"
+        },
+        "timePrecision": {
+         "type": "literal",
+         "value": "second"
+        }
+       }
+      }
+     }
+    }
+   ],
+   "pattern": [
+    {
+     "type": "expression",
+     "arg": {
+      "type": "variable",
+      "name": "d"
+     },
+     "function": {
+      "type": "function",
+      "name": "date"
+     }
+    }
+   ]
+  },
+  "locale": "en-US",
+  "bidi": "none",
+  "exp": "01/02/2006",
+  "errors": []
+ },
+ {
+  "src": "{:time}",
+  "message": {
+   "type": "message",
+   "declarations": [],
+   "pattern": [
+    {
+     "type": "expression",
+     "function": {
+      "type": "function",
+      "name": "time"
+     }
+    }
+   ]
+  },
+  "locale": "en-US",
+  "bidi": "none",
+  "exp": "{:time}",
+  "errors": [
+   "bad-operand"
+  ]
+ },
+ {
+  "src": "{horse :time}",
+  "message": {
+   "type": "message",
+   "declarations": [],
+   "pattern": [
+    {
+     "type": "expression",
+     "arg": {
+      "type": "literal",
+      "value": "horse"
+     },
+     "function": {
+      "type": "function",
+      "name": "time"
+     }
+    }
+   ]
+  },
+  "locale": "en-US",
+  "bidi": "none",
+  "exp": "{|horse|}",
+  "errors": [
+   "bad-operand"
+  ]
+ },
+ {
+  "src": "{|2006-01-02T15:04:06| :time}",
+  "message": {
+   "type": "message",
+   "declarations": [],
+   "pattern": [
+    {
+     "type": "expression",
+     "arg": {
+      "type": "literal",
+      "value": "2006-01-02T15:04:06"
+     },
+     "function": {
+      "type": "function",
+      "name": "time"
+     }
+    }
+   ]
+  },
+  "locale": "en-US",
+  "bidi": "none",
+  "exp": "3:04 PM",
+  "errors": []
+ },
+ {
+  "src": "{|2006-01-02T15:04:06| :time precision=second}",
+  "message": {
+   "type": "message",
+   "declarations": [],
+   "pattern": [
+    {
+     "type": "expression",
+     "arg": {
+      "type": "literal",
+      "value": "2006-01-02T15:04:06"
+     },
+     "function": {
+      "type": "function",
+      "name": "time",
+      "options": {
+       "precision": {
+        "type": "literal",
+        "value": "second"
+       }
+      }
+     }
+    }
+   ]
+  },
+  "locale": "en-US",
+  "bidi": "none",
+  "exp": "3:04:06 PM",
+  "errors": []
+ },
+ {
+  "src": ".local $t = {|2006-01-02T15:04:06| :time precision=second} {{{$t}}}",
+  "message": {
+   "type": "message",
+   "declarations": [
+    {
+     "type": "local",
+     "name": "t",
+     "value": {
+      "type": "expression",
+      "arg": {
+       "type": "literal",
+       "value": "2006-01-02T15:04:06"
+      },
+      "function": {
+       "type": "function",
+       "name": "time",
+       "options": {
+        "precision": {
+         "type": "literal",
+         "value": "second"
+        }
+       }
+      }
+     }
+    }
+   ],
+   "pattern": [
+    {
+     "type": "expression",
+     "arg": {
+      "type": "variable",
+      "name": "t"
+     }
+    }
+   ]
+  },
+  "locale": "en-US",
+  "bidi": "none",
+  "exp": "3:04:06 PM",
+  "errors": []
+ },
+ {
+  "src": ".local $t = {|2006-01-02T15:04:06| :datetime dateLength=long timePrecision=second} {{{$t :time}}}",
+  "message": {
+   "type": "message",
+   "declarations": [
+    {
+     "type": "local",
+     "name": "t",
+     "value": {
+      "type": "expression",
+      "arg": {
+       "type": "literal",
+       "value": "2006-01-02T15:04:06"
+      },
+      "function": {
+       "type": "function",
+       "name": "datetime",
+       "options": {
+        "dateLength": {
+         "type": "literal",
+         "value": "long"
+        },
+        "timePrecision": {
+         "type": "literal",
+         "value": "second"
+        }
+       }
+      }
+     }
+    }
+   ],
+   "pattern": [
+    {
+     "type": "expression",
+     "arg": {
+      "type": "variable",
+      "name": "t"
+     },
+     "function": {
+      "type": "function",
+      "name": "time"
+     }
+    }
+   ]
+  },
+  "locale": "en-US",
+  "bidi": "none",
+  "exp": "3:04:06 PM",
+  "errors": []
+ },
+ {
+  "src": "{:datetime}",
+  "message": {
+   "type": "message",
+   "declarations": [],
+   "pattern": [
+    {
+     "type": "expression",
+     "function": {
+      "type": "function",
+      "name": "datetime"
+     }
+    }
+   ]
+  },
+  "locale": "en-US",
+  "bidi": "none",
+  "exp": "{:datetime}",
+  "errors": [
+   "bad-operand"
+  ]
+ },
+ {
+  "src": "{$x :datetime}",
+  "message": {
+   "type": "message",
+   "declarations": [],
+   "pattern": [
+    {
+     "type": "expression",
+     "arg": {
+      "type": "variable",
+      "name": "x"
+     },
+     "function": {
+      "type": "function",
+      "name": "datetime"
+     }
+    }
+   ]
+  },
+  "locale": "en-US",
+  "args": [
+   {
+    "name": "x",
+    "value": true
+   }
+  ],
+  "bidi": "none",
+  "exp": "{$x}",
+  "errors": [
+   "bad-operand"
+  ]
+ },
+ {
+  "src": "{horse :datetime}",
+  "message": {
+   "type": "message",
+   "declarations": [],
+   "pattern": [
+    {
+     "type": "expression",
+     "arg": {
+      "type": "literal",
+      "value": "horse"
+     },
+     "function": {
+      "type": "function",
+      "name": "datetime"
+     }
+    }
+   ]
+  },
+  "locale": "en-US",
+  "bidi": "none",
+  "exp": "{|horse|}",
+  "errors": [
+   "bad-operand"
+  ]
+ },
+ {
+  "src": "{|2006-01-02T15:04:06| :datetime}",
+  "message": {
+   "type": "message",
+   "declarations": [],
+   "pattern": [
+    {
+     "type": "expression",
+     "arg": {
+      "type": "literal",
+      "value": "2006-01-02T15:04:06"
+     },
+     "function": {
+      "type": "function",
+      "name": "datetime"
+     }
+    }
+   ]
+  },
+  "locale": "en-US",
+  "bidi": "none",
+  "exp": "01/02/2006 3:04 PM",
+  "errors": []
+ },
+ {
+  "src": "{|2006-01-02T15:04:06| :datetime dateLength=long}",
+  "message": {
+   "type": "message",
+   "declarations": [],
+   "pattern": [
+    {
+     "type": "expression",
+     "arg": {
+      "type": "literal",
+      "value": "2006-01-02T15:04:06"
+     },
+     "function": {
+      "type": "function",
+      "name": "datetime",
+      "options": {
+       "dateLength": {
+        "type": "literal",
+        "value": "long"
+       }
+      }
+     }
+    }
+   ]
+  },
+  "locale": "en-US",
+  "bidi": "none",
+  "exp": "01/02/2006 3:04 PM",
+  "errors": []
+ },
+ {
+  "src": "{|2006-01-02T15:04:06| :datetime timePrecision=second}",
+  "message": {
+   "type": "message",
+   "declarations": [],
+   "pattern": [
+    {
+     "type": "expression",
+     "arg": {
+      "type": "literal",
+      "value": "2006-01-02T15:04:06"
+     },
+     "function": {
+      "type": "function",
+      "name": "datetime",
+      "options": {
+       "timePrecision": {
+        "type": "literal",
+        "value": "second"
+       }
+      }
+     }
+    }
+   ]
+  },
+  "locale": "en-US",
+  "bidi": "none",
+  "exp": "01/02/2006 3:04:06 PM",
+  "errors": []
+ },
+ {
+  "src": "{$dt :datetime}",
+  "message": {
+   "type": "message",
+   "declarations": [],
+   "pattern": [
+    {
+     "type": "expression",
+     "arg": {
+      "type": "variable",
+      "name": "dt"
+     },
+     "function": {
+      "type": "function",
+      "name": "datetime"
+     }
+    }
+   ]
+  },
+  "locale": "en-US",
+  "args": [
+   {
+    "name": "dt",
+    "value": "2006-01-02T15:04:06"
+   }
+  ],
+  "bidi": "none",
+  "exp": "01/02/2006 3:04 PM",
+  "errors": []
+ },
+ {
   "src": ".input {$n :number}\n.match $n\none {{{$n} den}}\nfew {{{$n} dny}}\nmany {{{$n} dne}}\n* {{{$n} dní}}",
   "message": {
    "type": "select",
@@ -9716,7 +11261,7 @@
    }
   ],
   "bidi": "none",
-  "exp": "2.4 dne",
+  "exp": "2,4 dne",
   "errors": []
  },
  {
@@ -9982,7 +11527,7 @@
   },
   "locale": "en",
   "bidi": "none",
-  "exp": "-0",
+  "exp": "0",
   "errors": []
  },
  {
@@ -10113,6 +11658,584 @@
   "locale": "en",
   "bidi": "none",
   "exp": "12,345",
+  "errors": []
+ },
+ {
+  "src": "{1234567.5 :number}",
+  "message": {
+   "type": "message",
+   "declarations": [],
+   "pattern": [
+    {
+     "type": "expression",
+     "arg": {
+      "type": "literal",
+      "value": "1234567.5"
+     },
+     "function": {
+      "type": "function",
+      "name": "number"
+     }
+    }
+   ]
+  },
+  "locale": "cs",
+  "bidi": "none",
+  "exp": "1 234 567,5",
+  "errors": []
+ },
+ {
+  "src": "{0.42 :percent}",
+  "message": {
+   "type": "message",
+   "declarations": [],
+   "pattern": [
+    {
+     "type": "expression",
+     "arg": {
+      "type": "literal",
+      "value": "0.42"
+     },
+     "function": {
+      "type": "function",
+      "name": "percent"
+     }
+    }
+   ]
+  },
+  "locale": "cs",
+  "bidi": "none",
+  "exp": "42 %",
+  "errors": []
+ },
+ {
+  "src": "{0.125 :percent maximumFractionDigits=1}",
+  "message": {
+   "type": "message",
+   "declarations": [],
+   "pattern": [
+    {
+     "type": "expression",
+     "arg": {
+      "type": "literal",
+      "value": "0.125"
+     },
+     "function": {
+      "type": "function",
+      "name": "percent",
+      "options": {
+       "maximumFractionDigits": {
+        "type": "literal",
+        "value": "1"
+       }
+      }
+     }
+    }
+   ]
+  },
+  "locale": "en",
+  "bidi": "none",
+  "exp": "12.5%",
+  "errors": []
+ },
+ {
+  "src": "{1234.5 :currency currency=CZK}",
+  "message": {
+   "type": "message",
+   "declarations": [],
+   "pattern": [
+    {
+     "type": "expression",
+     "arg": {
+      "type": "literal",
+      "value": "1234.5"
+     },
+     "function": {
+      "type": "function",
+      "name": "currency",
+      "options": {
+       "currency": {
+        "type": "literal",
+        "value": "CZK"
+       }
+      }
+     }
+    }
+   ]
+  },
+  "locale": "cs",
+  "bidi": "none",
+  "exp": "1 234,50 Kč",
+  "errors": []
+ },
+ {
+  "src": "{1234.5 :currency currency=EUR currencyDisplay=code}",
+  "message": {
+   "type": "message",
+   "declarations": [],
+   "pattern": [
+    {
+     "type": "expression",
+     "arg": {
+      "type": "literal",
+      "value": "1234.5"
+     },
+     "function": {
+      "type": "function",
+      "name": "currency",
+      "options": {
+       "currency": {
+        "type": "literal",
+        "value": "EUR"
+       },
+       "currencyDisplay": {
+        "type": "literal",
+        "value": "code"
+       }
+      }
+     }
+    }
+   ]
+  },
+  "locale": "en-US",
+  "bidi": "none",
+  "exp": "EUR 1,234.50",
+  "errors": []
+ },
+ {
+  "src": "{-1234.5 :currency currency=JPY}",
+  "message": {
+   "type": "message",
+   "declarations": [],
+   "pattern": [
+    {
+     "type": "expression",
+     "arg": {
+      "type": "literal",
+      "value": "-1234.5"
+     },
+     "function": {
+      "type": "function",
+      "name": "currency",
+      "options": {
+       "currency": {
+        "type": "literal",
+        "value": "JPY"
+       }
+      }
+     }
+    }
+   ]
+  },
+  "locale": "en-US",
+  "bidi": "none",
+  "exp": "-JP¥1,235",
+  "errors": []
+ },
+ {
+  "src": "{1234.5 :currency currency=EUR fractionDigits=0 signDisplay=always}",
+  "message": {
+   "type": "message",
+   "declarations": [],
+   "pattern": [
+    {
+     "type": "expression",
+     "arg": {
+      "type": "literal",
+      "value": "1234.5"
+     },
+     "function": {
+      "type": "function",
+      "name": "currency",
+      "options": {
+       "currency": {
+        "type": "literal",
+        "value": "EUR"
+       },
+       "fractionDigits": {
+        "type": "literal",
+        "value": "0"
+       },
+       "signDisplay": {
+        "type": "literal",
+        "value": "always"
+       }
+      }
+     }
+    }
+   ]
+  },
+  "locale": "de",
+  "bidi": "none",
+  "exp": "+1.235 €",
+  "errors": []
+ },
+ {
+  "src": "{|2026-12-13| :date}",
+  "message": {
+   "type": "message",
+   "declarations": [],
+   "pattern": [
+    {
+     "type": "expression",
+     "arg": {
+      "type": "literal",
+      "value": "2026-12-13"
+     },
+     "function": {
+      "type": "function",
+      "name": "date"
+     }
+    }
+   ]
+  },
+  "locale": "cs",
+  "bidi": "none",
+  "exp": "13.12.2026",
+  "errors": []
+ },
+ {
+  "src": "{|2026-12-13| :date length=short}",
+  "message": {
+   "type": "message",
+   "declarations": [],
+   "pattern": [
+    {
+     "type": "expression",
+     "arg": {
+      "type": "literal",
+      "value": "2026-12-13"
+     },
+     "function": {
+      "type": "function",
+      "name": "date",
+      "options": {
+       "length": {
+        "type": "literal",
+        "value": "short"
+       }
+      }
+     }
+    }
+   ]
+  },
+  "locale": "en-US",
+  "bidi": "none",
+  "exp": "12/13/2026",
+  "errors": []
+ },
+ {
+  "src": "{|2026-12-13T14:05:09Z| :time precision=second}",
+  "message": {
+   "type": "message",
+   "declarations": [],
+   "pattern": [
+    {
+     "type": "expression",
+     "arg": {
+      "type": "literal",
+      "value": "2026-12-13T14:05:09Z"
+     },
+     "function": {
+      "type": "function",
+      "name": "time",
+      "options": {
+       "precision": {
+        "type": "literal",
+        "value": "second"
+       }
+      }
+     }
+    }
+   ]
+  },
+  "locale": "cs",
+  "bidi": "none",
+  "exp": "14:05:09",
+  "errors": []
+ },
+ {
+  "src": "{|2026-12-13T14:05:09Z| :time}",
+  "message": {
+   "type": "message",
+   "declarations": [],
+   "pattern": [
+    {
+     "type": "expression",
+     "arg": {
+      "type": "literal",
+      "value": "2026-12-13T14:05:09Z"
+     },
+     "function": {
+      "type": "function",
+      "name": "time"
+     }
+    }
+   ]
+  },
+  "locale": "en-US",
+  "bidi": "none",
+  "exp": "2:05 PM",
+  "errors": []
+ },
+ {
+  "src": "{|2026-12-13T14:05:09Z| :time hour12=false precision=hour}",
+  "message": {
+   "type": "message",
+   "declarations": [],
+   "pattern": [
+    {
+     "type": "expression",
+     "arg": {
+      "type": "literal",
+      "value": "2026-12-13T14:05:09Z"
+     },
+     "function": {
+      "type": "function",
+      "name": "time",
+      "options": {
+       "hour12": {
+        "type": "literal",
+        "value": "false"
+       },
+       "precision": {
+        "type": "literal",
+        "value": "hour"
+       }
+      }
+     }
+    }
+   ]
+  },
+  "locale": "en-US",
+  "bidi": "none",
+  "exp": "14",
+  "errors": []
+ },
+ {
+  "src": "{|2026-12-13T14:05:09+02:00| :datetime}",
+  "message": {
+   "type": "message",
+   "declarations": [],
+   "pattern": [
+    {
+     "type": "expression",
+     "arg": {
+      "type": "literal",
+      "value": "2026-12-13T14:05:09+02:00"
+     },
+     "function": {
+      "type": "function",
+      "name": "datetime"
+     }
+    }
+   ]
+  },
+  "locale": "cs",
+  "bidi": "none",
+  "exp": "13.12.2026 12:05",
+  "errors": []
+ },
+ {
+  "src": "{|09:30| :time hour12=true}",
+  "message": {
+   "type": "message",
+   "declarations": [],
+   "pattern": [
+    {
+     "type": "expression",
+     "arg": {
+      "type": "literal",
+      "value": "09:30"
+     },
+     "function": {
+      "type": "function",
+      "name": "time",
+      "options": {
+       "hour12": {
+        "type": "literal",
+        "value": "true"
+       }
+      }
+     }
+    }
+   ]
+  },
+  "locale": "cs",
+  "bidi": "none",
+  "exp": "9:30 AM",
+  "errors": []
+ },
+ {
+  "src": "{$d :date}",
+  "message": {
+   "type": "message",
+   "declarations": [],
+   "pattern": [
+    {
+     "type": "expression",
+     "arg": {
+      "type": "variable",
+      "name": "d"
+     },
+     "function": {
+      "type": "function",
+      "name": "date"
+     }
+    }
+   ]
+  },
+  "locale": "pl",
+  "args": [
+   {
+    "name": "d",
+    "value": "2026-02-03"
+   }
+  ],
+  "bidi": "none",
+  "exp": "03.02.2026",
+  "errors": []
+ },
+ {
+  "src": "{$p :currency}",
+  "message": {
+   "type": "message",
+   "declarations": [],
+   "pattern": [
+    {
+     "type": "expression",
+     "arg": {
+      "type": "variable",
+      "name": "p"
+     },
+     "function": {
+      "type": "function",
+      "name": "currency"
+     }
+    }
+   ]
+  },
+  "locale": "cs",
+  "args": [
+   {
+    "name": "p",
+    "value": {
+     "money": {
+      "currency": "CZK",
+      "scale": 2,
+      "units": "123450"
+     }
+    }
+   }
+  ],
+  "bidi": "none",
+  "exp": "1 234,50 Kč",
+  "errors": []
+ },
+ {
+  "src": "{$p}",
+  "message": {
+   "type": "message",
+   "declarations": [],
+   "pattern": [
+    {
+     "type": "expression",
+     "arg": {
+      "type": "variable",
+      "name": "p"
+     }
+    }
+   ]
+  },
+  "locale": "en-US",
+  "args": [
+   {
+    "name": "p",
+    "value": {
+     "money": {
+      "currency": "EUR",
+      "scale": 2,
+      "units": "-99"
+     }
+    }
+   }
+  ],
+  "bidi": "none",
+  "exp": "-€0.99",
+  "errors": []
+ },
+ {
+  "src": "{$p}",
+  "message": {
+   "type": "message",
+   "declarations": [],
+   "pattern": [
+    {
+     "type": "expression",
+     "arg": {
+      "type": "variable",
+      "name": "p"
+     }
+    }
+   ]
+  },
+  "locale": "de",
+  "args": [
+   {
+    "name": "p",
+    "value": {
+     "money": {
+      "currency": "",
+      "scale": 3,
+      "units": "123456"
+     }
+    }
+   }
+  ],
+  "bidi": "none",
+  "exp": "123,456",
+  "errors": []
+ },
+ {
+  "src": "{$p :currency currencyDisplay=code}",
+  "message": {
+   "type": "message",
+   "declarations": [],
+   "pattern": [
+    {
+     "type": "expression",
+     "arg": {
+      "type": "variable",
+      "name": "p"
+     },
+     "function": {
+      "type": "function",
+      "name": "currency",
+      "options": {
+       "currencyDisplay": {
+        "type": "literal",
+        "value": "code"
+       }
+      }
+     }
+    }
+   ]
+  },
+  "locale": "en",
+  "args": [
+   {
+    "name": "p",
+    "value": {
+     "money": {
+      "currency": "XYZ",
+      "scale": 0,
+      "units": "5"
+     }
+    }
+   }
+  ],
+  "bidi": "none",
+  "exp": "XYZ 5.00",
   "errors": []
  },
  {

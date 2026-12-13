@@ -1,6 +1,7 @@
 // The formatter — go/lib/mf2/format.go, mirrored. It formats a message in
 // its compiled form (the specification's data model, written by the w17
 // build); nothing is parsed here.
+import { dateArg } from "./datetime";
 import { type Call, type Functions, builtins, optionString } from "./functions";
 import type { Expression, Key, Message, Option, Pattern } from "./model";
 import {
@@ -98,7 +99,9 @@ class Formatter {
       this.emit(bad("unresolved-variable", "$" + name));
       return { v: new FallbackValue("$" + name), fb: true, dir: "", source: "$" + name };
     }
-    return { v: valueFromArg(this.args.get(name) as Arg), fb: false, dir: "", source: "$" + name };
+    const a = this.args.get(name) as Arg;
+    const v = a instanceof Date ? dateArg(a) : valueFromArg(a);
+    return { v, fb: false, dir: "", source: "$" + name };
   }
 
   private expression(e: Expression, input: boolean): Resolved {
