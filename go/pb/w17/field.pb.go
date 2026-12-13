@@ -361,6 +361,9 @@ const (
 	//                                stripped per proto3 norm)
 	//   google.protobuf.Timestamp  → DATETIME
 	//   google.protobuf.Duration   → INTERVAL
+	//   w17.time.<Message>         → its type (DATE, TIME, PLAIN_DATETIME,
+	//                                YEAR_MONTH, MONTH_DAY, PERIOD,
+	//                                ZONED_DATETIME, RANGE)
 	//   repeated <T>               → list/array; element kind resolves
 	//                                recursively (element-AUTO = the same
 	//                                rules applied to <T>)
@@ -625,12 +628,56 @@ const (
 	// DECIMAL when you need precision/scale they don't cover. An amount of
 	// money is MONEY (int64 minor units), not DECIMAL: DECIMAL has no currency.
 	Type_DECIMAL Type = 16
-	// Temporal (carrier: google.protobuf.Timestamp)
-	Type_DATE     Type = 20
-	Type_TIME     Type = 21
+	// Temporal — one carrier per meaning (the messages are in
+	// w17/time/time.proto). Only the ISO calendar.
+	//
+	// DATE — a calendar date (w17.time.Date; JSON "2026-12-13"). Below the
+	// 0.3 contract also a google.protobuf.Timestamp, which travels as the
+	// instant of midnight UTC.
+	Type_DATE Type = 20
+	// TIME — a time of day (w17.time.TimeOfDay; JSON "09:30:00"). Below
+	// the 0.3 contract also a google.protobuf.Timestamp.
+	Type_TIME Type = 21
+	// DATETIME — an instant (google.protobuf.Timestamp; JSON RFC 3339 in
+	// UTC). PG TIMESTAMPTZ.
 	Type_DATETIME Type = 22
-	// Duration (carrier: google.protobuf.Duration)
+	// PLAIN_DATETIME — a date and time with no zone, what a wall clock
+	// shows (w17.time.PlainDateTime; JSON "2026-12-13T10:00:00"). PG
+	// TIMESTAMP.
+	Type_PLAIN_DATETIME Type = 23
+	// ZONED_DATETIME — an instant and its IANA zone
+	// (w17.time.ZonedDateTime; JSON "2026-12-13T10:00:00+01:00[Europe/Prague]").
+	// Two columns: the instant `<name>` and the zone `<name>_tz`. Orders and
+	// compares as its instant.
+	Type_ZONED_DATETIME Type = 24
+	// YEAR_MONTH — a month of a year (w17.time.YearMonth; JSON "2026-12").
+	// Stored as a DATE on the month's first day.
+	Type_YEAR_MONTH Type = 25
+	// MONTH_DAY — a day of the year without the year (w17.time.MonthDay;
+	// JSON "--12-24"). Stored as `MM-DD` text, which sorts in calendar
+	// order.
+	Type_MONTH_DAY Type = 26
+	// TIME_ZONE — an IANA zone identifier (string carrier; JSON
+	// "Europe/Prague"), checked against the zone database the binary
+	// carries.
+	Type_TIME_ZONE Type = 27
+	// RANGE — a half-open range [start, end) (a w17.time.*Range: DateRange,
+	// InstantRange, PlainDateTimeRange, Int32Range, Int64Range,
+	// DecimalRange); an absent bound is unbounded. JSON
+	// {"start": …, "end": …}. PG a native range type (daterange,
+	// tstzrange, tsrange, int4range, int8range, numrange); MySQL / SQLite
+	// two columns `<name>_start` and `<name>_end`, so it cannot be nullable
+	// there. DQL overlaps(a, b) and contains(range, x);
+	// (w17.db.table).no_overlap on PG.
+	Type_RANGE Type = 28
+	// Duration — INTERVAL is an exact length (google.protobuf.Duration;
+	// JSON "1.5s"). A calendar offset ("in 3 months") is PERIOD.
 	Type_INTERVAL Type = 30
+	// PERIOD — a calendar offset: years, months, weeks, days
+	// (w17.time.Period; JSON ISO 8601 "P1Y2M3W4D"). Stored as its canonical
+	// ISO 8601 text on every dialect; compared by equality only, never
+	// added to an INTERVAL.
+	Type_PERIOD Type = 31
 	// Enumerated value (carrier: string / int32 / int64; also auto-inferred
 	// on bare proto-enum fields). Dispatch per carrier:
 	//   string  → PG `CREATE TYPE <table>_<col> AS ENUM (names…)` + column
@@ -677,7 +724,14 @@ var (
 		20: "DATE",
 		21: "TIME",
 		22: "DATETIME",
+		23: "PLAIN_DATETIME",
+		24: "ZONED_DATETIME",
+		25: "YEAR_MONTH",
+		26: "MONTH_DAY",
+		27: "TIME_ZONE",
+		28: "RANGE",
 		30: "INTERVAL",
+		31: "PERIOD",
 		50: "ENUM",
 	}
 	Type_value = map[string]int32{
@@ -711,7 +765,14 @@ var (
 		"DATE":           20,
 		"TIME":           21,
 		"DATETIME":       22,
+		"PLAIN_DATETIME": 23,
+		"ZONED_DATETIME": 24,
+		"YEAR_MONTH":     25,
+		"MONTH_DAY":      26,
+		"TIME_ZONE":      27,
+		"RANGE":          28,
 		"INTERVAL":       30,
+		"PERIOD":         31,
 		"ENUM":           50,
 	}
 )
@@ -751,9 +812,11 @@ type AutoDefault int32
 const (
 	AutoDefault_AUTO_DEFAULT_UNSPECIFIED AutoDefault = 0
 	// Temporal — resolved per Type:
-	//   DATE     → CURRENT_DATE
-	//   TIME     → CURRENT_TIME
-	//   DATETIME → NOW() / CURRENT_TIMESTAMP
+	//   DATE           → CURRENT_DATE
+	//   TIME           → CURRENT_TIME
+	//   DATETIME       → NOW() / CURRENT_TIMESTAMP
+	//   PLAIN_DATETIME → the current UTC wall time (PG LOCALTIMESTAMP in
+	//                    the session's UTC zone)
 	AutoDefault_NOW AutoDefault = 1
 	// UUID generation — valid on string carrier with type UUID.
 	AutoDefault_UUID_V4 AutoDefault = 10
@@ -1180,8 +1243,16 @@ type Field struct {
 	// Where an explicit value IS constrained:
 	//   bool    — must NOT set a type (one column shape, nothing to refine)
 	//   bytes   — only JSON, or nothing
-	//   Timestamp — DATE / TIME / DATETIME (infers DATETIME)
+	//   Timestamp — DATETIME (infers it); DATE / TIME below the 0.3
+	//               contract only (a warning on 0.3: use w17.time.Date /
+	//               w17.time.TimeOfDay)
 	//   Duration  — INTERVAL only (infers INTERVAL)
+	//   w17.time.* (w17/time/time.proto) — the one type the message
+	//               carries (inferred): Date → DATE, TimeOfDay → TIME,
+	//               PlainDateTime → PLAIN_DATETIME, YearMonth → YEAR_MONTH,
+	//               MonthDay → MONTH_DAY, Period → PERIOD, ZonedDateTime →
+	//               ZONED_DATETIME, *Range → RANGE
+	//   string  — TIME_ZONE among the string types
 	//   map / repeated / message — AUTO only
 	// The full carrier × type matrix is enforced at IR build time.
 	Type Type `protobuf:"varint,1,opt,name=type,proto3,enum=w17.Type" json:"type,omitempty"`
@@ -1679,6 +1750,9 @@ type Field struct {
 	// money (scale + currency from the field), DECIMAL → decimal:<scale>,
 	// PERCENTAGE → percent,
 	// RATIO → number, DATE → date, TIME → time, DATETIME → datetime,
+	// PLAIN_DATETIME → datetime (no zone conversion), ZONED_DATETIME →
+	// datetime in its own zone, YEAR_MONTH → year_month, MONTH_DAY →
+	// month_day,
 	// NUMBER / COUNTER / SMALL_INTEGER → number. ID is deliberately
 	// unformatted — grouping the digits of a row id ("1,234") reads as
 	// a quantity it is not.
@@ -2817,7 +2891,7 @@ const file_w17_field_proto_rawDesc = "" +
 	"\x17VALIDATION_FK_VIOLATION\x103\x12\x17\n" +
 	"\x13VALIDATION_NOT_NULL\x104\x12\x1f\n" +
 	"\x1bVALIDATION_CHECK_CONSTRAINT\x105\x12\x18\n" +
-	"\x14VALIDATION_EXCLUSION\x106*\xa1\x03\n" +
+	"\x14VALIDATION_EXCLUSION\x106*\x8e\x04\n" +
 	"\x04Type\x12\b\n" +
 	"\x04AUTO\x10\x00\x12\b\n" +
 	"\x04CHAR\x10\x01\x12\b\n" +
@@ -2854,8 +2928,17 @@ const file_w17_field_proto_rawDesc = "" +
 	"\aDECIMAL\x10\x10\x12\b\n" +
 	"\x04DATE\x10\x14\x12\b\n" +
 	"\x04TIME\x10\x15\x12\f\n" +
-	"\bDATETIME\x10\x16\x12\f\n" +
-	"\bINTERVAL\x10\x1e\x12\b\n" +
+	"\bDATETIME\x10\x16\x12\x12\n" +
+	"\x0ePLAIN_DATETIME\x10\x17\x12\x12\n" +
+	"\x0eZONED_DATETIME\x10\x18\x12\x0e\n" +
+	"\n" +
+	"YEAR_MONTH\x10\x19\x12\r\n" +
+	"\tMONTH_DAY\x10\x1a\x12\r\n" +
+	"\tTIME_ZONE\x10\x1b\x12\t\n" +
+	"\x05RANGE\x10\x1c\x12\f\n" +
+	"\bINTERVAL\x10\x1e\x12\n" +
+	"\n" +
+	"\x06PERIOD\x10\x1f\x12\b\n" +
 	"\x04ENUM\x102*\xb1\x01\n" +
 	"\vAutoDefault\x12\x1c\n" +
 	"\x18AUTO_DEFAULT_UNSPECIFIED\x10\x00\x12\a\n" +

@@ -37,13 +37,14 @@ outside the compiler can resolve them** — which is what a plugin author needs.
 | `egresscheck/check.proto` | the `EgressCheck` service a bundle serving egress clients answers (`<binary> check-clients`), in its own Go package |
 | `queuedwrite/row.proto` | `Row`, one accepted call of a queued write on its broker stream (`(w17.db.method).queued`), in its own Go package |
 | `sysevents/sysevents.proto` | `SystemEvent` / `SystemEvents`, one served call (with its `origin` and, from an edge node, its `Edge`) and one batch of them on the `w17-system` stream (`go/lib/sysevents`, read by `go/lib/sysevents/subscriber`), in its own Go package |
+| `time/time.proto` | the temporal value messages a field carries (`Date`, `TimeOfDay`, `PlainDateTime`, `YearMonth`, `MonthDay`, `Period`, `ZonedDateTime`, the `*Range`s), in their own Go package |
 | `paging.proto`, `rpc.proto`, `mcp.proto`, `cli.proto`, `client.proto`, `error.proto`, `lock.proto` | the remaining surfaces |
 | `pg/`, `mysql/`, `sqlite/` | the per-dialect escape hatches — a native column type, a dialect-only module or project setting |
 
-**33 files.** The five under `pg/`, `mysql/` and `sqlite/` are easy to miss and
+**34 files.** The five under `pg/`, `mysql/` and `sqlite/` are easy to miss and
 are part of the contract: `(w17.pg.column)` and its siblings are what a project
 writes when it needs a type the portable vocabulary does not name. `grant/`,
-`egresscheck/`, `queuedwrite/` and `sysevents/` hold service and wire contracts, not vocabulary: each its own Go
+`egresscheck/`, `queuedwrite/`, `sysevents/` and `time/` hold service, wire and value contracts, not vocabulary: each its own Go
 package, so the vocabulary's does not link gRPC.
 
 They import nothing but each other and
