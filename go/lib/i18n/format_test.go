@@ -87,7 +87,7 @@ func applyVector(v formatVector) string {
 	case "datetime":
 		return FormatDateTime(raw, f)
 	case "pattern":
-		c, ok := parseTemporal(raw)
+		c, ok := ParseTemporal(raw)
 		if !ok {
 			return raw
 		}

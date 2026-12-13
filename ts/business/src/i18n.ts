@@ -31,6 +31,10 @@ export const LANGUAGE_METADATA_KEY = "w17-language";
 /** The language a process starts with as its default. */
 export const COMPILE_TIME_DEFAULT_LANGUAGE = "en";
 
+// The header of a catalog in the MF2 translations mode, whose msgstrs are
+// MessageFormat 2 messages.
+const MF2_HEADER = /^"X-W17-Translations:\s*mf2\\n"\s*$/im;
+
 /** Only this many bytes of a language value are parsed (the client sends it). */
 const MAX_LANGUAGE_VALUE = 512;
 
@@ -235,6 +239,7 @@ export function parsePo(body: string): PoFile {
 export function registerCatalog(lang: string, body: string | Uint8Array): string[] {
   if (lang === "") return [];
   const text = typeof body === "string" ? body : Buffer.from(body).toString("utf8");
+  if (MF2_HEADER.test(text)) return [`${lang}: a MessageFormat 2 catalog (X-W17-Translations: mf2); this runtime does not format MF2 yet, so it is not served and its msgids are used`];
   const po = parsePo(text);
   const problems = po.problems.map((p) => `${lang}: ${p}`);
   const entries = new Map<string, string>();

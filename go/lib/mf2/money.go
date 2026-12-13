@@ -3,13 +3,13 @@ package mf2
 import (
 	"strings"
 
-	"github.com/wandering-compiler/sdk/go/lib/i18n"
+	"github.com/wandering-compiler/sdk/go/internal/i18nformat"
 )
 
 // :percent and :currency, formatted with w17's frozen format table
-// (lib/i18n formats.json) — the locale's percent and currency shapes, the
+// (go/internal/i18nformat formats.json, lib/i18n's table) — the locale's percent and currency shapes, the
 // currency table's symbols and decimals — so an amount in a message reads
-// as the same amount outside one (i18n.FormatMoney, the MONEY preset).
+// as the same amount outside one (i18nformat.FormatMoney, the MONEY preset).
 
 // Money is a w17 MONEY value: an amount of minor units at a scale, in a
 // currency. Passed as an argument, :currency formats it as the MONEY
@@ -34,7 +34,7 @@ func (m Money) decimal() (Decimal, bool) {
 
 // FormatString implements Value: the MONEY preset.
 func (m Money) FormatString(locale string) (string, *Error) {
-	return i18n.FormatMoney(m.Units, m.Scale, m.Currency, i18n.ResolveFormats(locale)), nil
+	return i18nformat.FormatMoney(m.Units, m.Scale, m.Currency, i18nformat.ResolveFormats(locale)), nil
 }
 
 // Direction implements Value.
@@ -59,10 +59,10 @@ type CurrencyValue struct {
 
 // FormatString implements Value.
 func (c *CurrencyValue) FormatString(locale string) (string, *Error) {
-	f := i18n.ResolveFormats(locale)
-	code := i18n.NormalizeCurrencyCode(c.Currency)
+	f := i18nformat.ResolveFormats(locale)
+	code := i18nformat.NormalizeCurrencyCode(c.Currency)
 	places, symbol := 2, code
-	if cur, ok := i18n.LookupCurrency(code); ok {
+	if cur, ok := i18nformat.LookupCurrency(code); ok {
 		places = cur.Decimals
 		if cur.Symbol != "" {
 			symbol = cur.Symbol
@@ -88,7 +88,7 @@ func (c *CurrencyValue) FormatString(locale string) (string, *Error) {
 	if shape == "" {
 		shape = "{value} {symbol}"
 	}
-	shape = i18n.SpaceWordSymbol(shape, symbol)
+	shape = i18nformat.SpaceWordSymbol(shape, symbol)
 	out := strings.NewReplacer("{value}", num, "{symbol}", symbol).Replace(shape)
 	return signFor(o.SignDisplay, c.Value.Neg, r.IsZero()) + out, nil
 }
@@ -132,7 +132,7 @@ type PercentValue struct {
 // FormatString implements Value: the locale's percent shape.
 func (p *PercentValue) FormatString(locale string) (string, *Error) {
 	num, _ := p.NumberValue.FormatString(locale)
-	shape := i18n.ResolveFormats(locale).PercentFormat
+	shape := i18nformat.ResolveFormats(locale).PercentFormat
 	if shape == "" {
 		return num, nil
 	}
@@ -164,7 +164,7 @@ func currencyFunction(c *Call) (Value, []*Error) {
 	var errs []*Error
 	if v, ok := c.Options["currency"]; ok {
 		s, _ := optionString(v)
-		if code := i18n.NormalizeCurrencyCode(s); code != "" {
+		if code := i18nformat.NormalizeCurrencyCode(s); code != "" {
 			out.Currency = code
 		} else {
 			errs = append(errs, bad(ErrBadOption, "currency="+s))

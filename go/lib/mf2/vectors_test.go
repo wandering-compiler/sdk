@@ -8,7 +8,7 @@ import (
 	"sort"
 	"testing"
 
-	"github.com/wandering-compiler/sdk/go/lib/i18n"
+	"github.com/wandering-compiler/sdk/go/internal/i18nformat"
 )
 
 // The TypeScript runtime (ts/mf2) is held to the Go runtime's output:
@@ -132,7 +132,7 @@ func TestVectors_TypeScriptRuntimeIsCurrent(t *testing.T) {
 		if err := os.WriteFile(filepath.Join("..", "..", "..", "ts", "mf2", "src", "plurals.gen.json"), pluralsData, 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join("..", "..", "..", "ts", "mf2", "src", "formats.json"), i18n.FormatTableJSON(), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join("..", "..", "..", "ts", "mf2", "src", "formats.json"), i18nformat.FormatTableJSON(), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		return
@@ -142,7 +142,7 @@ func TestVectors_TypeScriptRuntimeIsCurrent(t *testing.T) {
 		t.Fatalf("ts/mf2/test/vectors.json is stale: run MF2_UPDATE_VECTORS=1 go test ./lib/mf2/")
 	}
 	table, err := os.ReadFile(filepath.Join("..", "..", "..", "ts", "mf2", "src", "formats.json"))
-	if err != nil || !bytes.Equal(table, i18n.FormatTableJSON()) {
+	if err != nil || !bytes.Equal(table, i18nformat.FormatTableJSON()) {
 		t.Fatalf("ts/mf2/src/formats.json is not lib/i18n's format table: run MF2_UPDATE_VECTORS=1 go test ./lib/mf2/")
 	}
 	plur, err := os.ReadFile(filepath.Join("..", "..", "..", "ts", "mf2", "src", "plurals.gen.json"))

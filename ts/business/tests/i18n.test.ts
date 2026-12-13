@@ -97,6 +97,12 @@ describe("catalog problems", () => {
     expect(i18n.lookup("cs", "A")).toBe("Á");
     expect(i18n.lookup("cs", "B")).toBe("B");
   });
+  it("refuses a MessageFormat 2 catalog rather than serve its source", () => {
+    const problems = i18n.registerCatalog("cs", 'msgid ""\nmsgstr ""\n"Language: cs\\n"\n"X-W17-Translations: mf2\\n"\n\nmsgid "{n} files"\nmsgstr ".input {$n :number} {{{$n} souborů}}"\n');
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toContain("MessageFormat 2");
+    expect(i18n.lookup("cs", "{n} files")).toBe("{n} files");
+  });
   it("merges a second registration, the first translation winning", () => {
     i18n.registerCatalog("cs", 'msgid "A"\nmsgstr "one"\n');
     const problems = i18n.registerCatalog("CS", 'msgid "A"\nmsgstr "two"\nmsgid "B"\nmsgstr "bé"\n');

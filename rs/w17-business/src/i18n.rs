@@ -167,6 +167,21 @@ pub struct RegisterDirResult {
     pub problems: Vec<String>,
 }
 
+/// A catalog in the MF2 translations mode: its header says
+/// `X-W17-Translations: mf2`, its msgstrs are MessageFormat 2 messages.
+fn is_mf2_catalog(po: &str) -> bool {
+    po.lines().any(|l| {
+        let l = l.trim();
+        l.strip_prefix('"')
+            .and_then(|r| r.strip_suffix("\\n\""))
+            .and_then(|r| r.split_once(':'))
+            .is_some_and(|(k, v)| {
+                k.trim().eq_ignore_ascii_case("X-W17-Translations")
+                    && v.trim().eq_ignore_ascii_case("mf2")
+            })
+    })
+}
+
 /// Adds the translations of a `.po` file under `lang`. Problems — lines the
 /// reader does not understand, a msgid an earlier registration translates
 /// differently (that one is kept) — are returned; whatever parses is
@@ -174,6 +189,12 @@ pub struct RegisterDirResult {
 pub fn register_catalog(lang: &str, po: &str) -> Result<(), CatalogError> {
     if lang.is_empty() {
         return Ok(());
+    }
+    if is_mf2_catalog(po) {
+        return Err(CatalogError {
+            lang: lang.to_string(),
+            problems: vec!["a MessageFormat 2 catalog (X-W17-Translations: mf2); this runtime does not format MF2 yet, so it is not served and its msgids are used".to_string()],
+        });
     }
     let (entries, mut problems) = parse_po(po);
     let mut conflicts = Vec::new();

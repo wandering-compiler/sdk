@@ -22,7 +22,7 @@ func TestRegisterDir_LanguagesAndEveryProblem(t *testing.T) {
 	if len(got.Problems) != 1 || !strings.HasPrefix(got.Problems[0], "i18n/broken.po: ") {
 		t.Errorf("Problems = %q, want one naming the broken file", got.Problems)
 	}
-	if v := lookup("de", "Hello"); v != "Hallo" {
+	if v := lookup("de", "Hello").msg; v != "Hallo" {
 		t.Errorf("de Hello = %q", v)
 	}
 }

@@ -74,6 +74,16 @@ def test_register_merges_and_keeps_the_first_translation():
 # --- ErrorDetail ---------------------------------------------------------------
 
 
+def test_mf2_catalog_is_refused_rather_than_served():
+    i18n.reset()
+    try:
+        problems = i18n.register_catalog("cs", 'msgid ""\nmsgstr ""\n"Language: cs\\n"\n"X-W17-Translations: mf2\\n"\n\nmsgid "{n} files"\nmsgstr ".input {$n :number} {{{$n} souborů}}"\n')
+        assert len(problems) == 1 and "MessageFormat 2" in problems[0]
+        assert t(_ctx("cs"), "{n} files") == "{n} files"
+    finally:
+        i18n.reset()
+
+
 def test_user_error_detail_carries_the_msgid():
     e = user_error(Code.FAILED_PRECONDITION, "SUBSCRIPTION_INACTIVE", "This subscription is not active.", field="plan")
     d = e.detail

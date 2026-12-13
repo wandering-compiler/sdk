@@ -90,6 +90,13 @@ fn the_last_non_empty_language_wins() {
 }
 
 #[test]
+fn mf2_catalog_is_refused_rather_than_served() {
+    let err = i18n::register_catalog("x-mf2", "msgid \"\"\nmsgstr \"\"\n\"Language: cs\\n\"\n\"X-W17-Translations: mf2\\n\"\n\nmsgid \"{n} files\"\nmsgstr \".input {$n :number} {{{$n} souborů}}\"\n").unwrap_err();
+    assert_eq!(err.problems.len(), 1);
+    assert!(err.problems[0].contains("MessageFormat 2"));
+}
+
+#[test]
 fn po_reader() {
     let (entries, problems) = parse_po(concat!(
         "msgid \"\"\nmsgstr \"Language: cs\\n\"\n\n",
