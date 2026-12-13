@@ -110,13 +110,19 @@ func marshalPO(lang string, entries []POEntry, keep gotext.HeaderMap, comments m
 			// msgid so callers don't accidentally clobber it.
 			continue
 		}
-		d.Set(e.Msgid, e.Msgstr)
+		// gotext writes a string with its quotes and newlines escaped but
+		// its backslashes as they are, so a reader takes `\{` for an escape
+		// and the entry comes back mangled or empty. Doubling them here
+		// gives the `.po` spelling (`\\`); MessageFormat 2 translations
+		// carry backslashes as a matter of course (`\{`, `\}`).
+		id, str := poEscapeBackslash(e.Msgid), poEscapeBackslash(e.Msgstr)
+		d.Set(id, str)
 		var refs []string
 		if e.Reference != "" {
 			refs = append(refs, e.Reference)
 		}
 		if len(refs) > 0 {
-			d.SetRefs(e.Msgid, refs)
+			d.SetRefs(id, refs)
 		}
 		// ExtractedComment isn't surfaced by Domain's public
 		// API in this gotext version; the `#.` line would
@@ -560,3 +566,6 @@ func EmitDomainCatalogs(domain, languagesDir string, languages, msgids []string)
 	}
 	return out, nil
 }
+
+// poEscapeBackslash doubles every backslash (see marshalPO).
+func poEscapeBackslash(s string) string { return strings.ReplaceAll(s, `\`, `\\`) }
