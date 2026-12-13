@@ -81,16 +81,38 @@ func TestRender_MF2(t *testing.T) {
 		t.Errorf("MF2 JSON (%v):\n%s", err, js)
 	}
 
-	// w17client.js and the admin refuse MF2; a gettext catalog among MF2
-	// ones is refused; MF2_JSON needs one MF2 catalog.
+	// The JS bundle's statement holds the same table, indented.
+	jsv, err := Render(&codegenpb.CatalogBake{Shape: codegenpb.CatalogBake_SHAPE_JS_VAR}, []Catalog{cs, de})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "  var __W17_CATALOGS__ = " + strings.ReplaceAll(want, "\n", "\n  ") + ";\n\n"; string(jsv) != want {
+		t.Errorf("JS var:\n%s", jsv)
+	}
+
+	// The admin's: translations whose msgstr is the msgid are left out (the
+	// default language's baseline), and sources alone are no table.
+	en := Catalog{Path: "l/admin/en.po", Body: mf2po(t, "en",
+		i18n.POEntry{Msgid: "{n} rows", Msgstr: "{n} rows"}, i18n.POEntry{Msgid: "Save", Msgstr: "Save"})}
+	key, err := Render(&codegenpb.CatalogBake{Shape: codegenpb.CatalogBake_SHAPE_JSON_KEY, Admin: true}, []Catalog{en})
+	if err != nil || key != nil {
+		t.Errorf("an untranslated admin carries no catalogs member: %q, %v", key, err)
+	}
+	csAdmin := Catalog{Path: "l/admin/cs.po", Body: mf2po(t, "cs", i18n.POEntry{Msgid: "{n} rows", Msgstr: ".input {$n :number} .match $n one {{{$n} řádek}} few {{{$n} řádky}} * {{{$n} řádků}}"})}
+	key, err = Render(&codegenpb.CatalogBake{Shape: codegenpb.CatalogBake_SHAPE_JSON_KEY, Admin: true}, []Catalog{en, csAdmin})
+	if err != nil || !strings.HasPrefix(string(key), `"catalogs": {`) || !strings.Contains(string(key), `"cs": {`) ||
+		strings.Contains(string(key), `"en": {`) || !strings.Contains(string(key), `"": {`) {
+		t.Errorf("admin key (%v):\n%s", err, key)
+	}
+
+	// A gettext catalog among MF2 ones is refused; MF2_JSON needs one MF2
+	// catalog.
 	gettext := Catalog{Path: "l/app/fr.po", Body: po(t, "fr", i18n.POEntry{Msgid: "Hi", Msgstr: "Salut"})}
 	for _, c := range []struct {
 		bake *codegenpb.CatalogBake
 		cats []Catalog
 		want string
 	}{
-		{&codegenpb.CatalogBake{Shape: codegenpb.CatalogBake_SHAPE_JS_VAR}, []Catalog{cs}, "w17client.js bundle does not support MF2"},
-		{&codegenpb.CatalogBake{Shape: codegenpb.CatalogBake_SHAPE_JSON_KEY, Admin: true}, []Catalog{cs}, "admin does not support MF2"},
 		{&codegenpb.CatalogBake{Shape: codegenpb.CatalogBake_SHAPE_TS}, []Catalog{cs, gettext}, "mix MessageFormat 2 and gettext"},
 		{&codegenpb.CatalogBake{Shape: codegenpb.CatalogBake_SHAPE_MF2_JSON}, []Catalog{gettext}, "exactly one MessageFormat 2 catalog"},
 	} {

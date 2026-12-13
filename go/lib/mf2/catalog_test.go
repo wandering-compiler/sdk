@@ -51,6 +51,7 @@ func TestCheckTranslation(t *testing.T) {
 		{"Hi", ""},
 		{"Total {price}", "Celkem {$price :currency currency=CZK}"},
 		{"{n} files", ".local $m = {$n :integer} {{{$m} souborů}}"},
+		{"Field {field} is required", "Field {field} is required"}, // the baseline: the source itself
 	}
 	for _, c := range ok {
 		if p := CheckTranslation(c.id, c.str); p != nil {

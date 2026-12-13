@@ -225,7 +225,7 @@ func RegisterCatalog(lang string, poContents []byte) error {
 					broken = append(broken, fmt.Sprintf("%q: %s", id, strings.Join(msgs, "; ")))
 					continue
 				}
-				parsed[id], _ = mf2.Parse(s)
+				parsed[id], _ = mf2.Parse(mf2.TranslationSource(id, s))
 			}
 			entries[id] = s
 		}

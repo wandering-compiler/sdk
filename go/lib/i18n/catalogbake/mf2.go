@@ -94,6 +94,64 @@ func RenderMF2TS(table map[string]map[string]*mf2.Message) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
+// MF2AdminTable is the admin's MF2 table: MF2Table without the entries
+// whose msgstr is the msgid itself (AdminTable's rule; the msgid renders the
+// same), so the spec carries real translations only. Nil when nothing is
+// left.
+func MF2AdminTable(cats []Catalog) map[string]map[string]*mf2.Message {
+	table := MF2Table(cats)
+	for _, c := range cats {
+		lang := c.Lang()
+		for _, e := range i18n.EntriesFromPO(c.Body) {
+			if e.Msgstr == e.Msgid && table[lang] != nil {
+				delete(table[lang], e.Msgid)
+			}
+		}
+		if len(table[lang]) == 0 {
+			delete(table, lang)
+		}
+	}
+	// Sources alone translate nothing: an all-untranslated admin carries no
+	// catalogs member, as in gettext (its msgids then render by
+	// substitution, which for a plain {name} gives the same text).
+	if len(table) == 1 && table[MF2SourceKey] != nil {
+		return nil
+	}
+	if len(table) == 0 {
+		return nil
+	}
+	return table
+}
+
+// RenderMF2JSVar renders the MF2 table as the `var __W17_CATALOGS__ = …;`
+// statement of `w17client.js` (indented, one message per line, keys
+// sorted), with the blank line after it. No table renders `null`.
+func RenderMF2JSVar(table map[string]map[string]*mf2.Message) ([]byte, error) {
+	if len(table) == 0 {
+		return []byte("  var __W17_CATALOGS__ = null;\n\n"), nil
+	}
+	body, err := RenderMF2TS(table)
+	if err != nil {
+		return nil, err
+	}
+	body = bytes.ReplaceAll(body, []byte("\n"), []byte("\n  "))
+	return append(append([]byte("  var __W17_CATALOGS__ = "), body...), []byte(";\n\n")...), nil
+}
+
+// RenderMF2JSONKey renders the MF2 table as the `"catalogs": {…}` member of
+// an admin's `schema/admin.json`, as RenderJSONKey does a gettext one. No
+// table renders nothing (the member's line is removed).
+func RenderMF2JSONKey(table map[string]map[string]*mf2.Message) ([]byte, error) {
+	if len(table) == 0 {
+		return nil, nil
+	}
+	body, err := json.MarshalIndent(table, "  ", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append([]byte(`"catalogs": `), body...), nil
+}
+
 // RenderMF2JSON renders one MF2 catalog compiled (i18n.MF2Compiled), the
 // body of its `<lang>.mf2.json`: indented, keys sorted, a final newline.
 func RenderMF2JSON(po []byte) ([]byte, error) {

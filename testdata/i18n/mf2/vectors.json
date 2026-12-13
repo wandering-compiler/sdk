@@ -97,6 +97,30 @@
       "language": "",
       "msgid": "Not in any catalog",
       "want": "Not in any catalog"
+    },
+    {
+      "language": "en",
+      "msgid": "Field {field} is required",
+      "args": {
+        "field": "e-mail"
+      },
+      "want": "Field ⁨e-mail⁩ is required"
+    },
+    {
+      "language": "fr",
+      "msgid": "You have {count} new messages",
+      "args": {
+        "count": 1
+      },
+      "want": "You have 1 new message"
+    },
+    {
+      "language": "fr",
+      "msgid": "Field {field} is required",
+      "args": {
+        "field": "e-mail"
+      },
+      "want": "Field ⁨e-mail⁩ is required"
     }
   ],
   "default_language": "en"

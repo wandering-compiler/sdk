@@ -223,8 +223,9 @@ class Formatter {
       keys.every((k, i) => k.type === "*" || match(i, keyValue(k)));
     const selectorsCompare = (k1: Key[], k2: Key[]): boolean => {
       for (let i = 0; i < k1.length; i++) {
-        const a = k1[i] as Key;
-        const b = k2[i] as Key;
+        const a = k1[i];
+        const b = k2[i];
+        if (a === undefined || b === undefined) break;
         const aStar = a.type === "*";
         const bStar = b.type === "*";
         if (aStar && !bStar) return false;

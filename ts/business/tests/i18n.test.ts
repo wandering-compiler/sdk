@@ -309,7 +309,7 @@ describe("MF2 vectors", () => {
   it("reproduces the Go runtime", () => {
     const dir = join(TESTDATA, "i18n", "mf2");
     const res = i18n.registerDir(join(dir, "catalogs"));
-    expect(res.languages).toEqual(["cs", "de"]);
+    expect(res.languages).toEqual(["cs", "de", "en"]);
     expect(res.problems).toEqual([]);
     const v = JSON.parse(readFileSync(join(dir, "vectors.json"), "utf8")) as {
       default_language: string;
