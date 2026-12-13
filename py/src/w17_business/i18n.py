@@ -167,6 +167,11 @@ def _parse_po(text: str) -> tuple[dict[str, str], list[str]]:
 # --- registration -------------------------------------------------------------
 
 
+# The header of a catalog in the MF2 translations mode, whose msgstrs are
+# MessageFormat 2 messages.
+_MF2_HEADER = re.compile(r'^"X-W17-Translations:\s*mf2\\n"\s*$', re.MULTILINE | re.IGNORECASE)
+
+
 def register_catalog(lang: str, po: str | bytes) -> list[str]:
     """Adds a ``.po`` body's translations under ``lang`` and returns the
     problems: syntax errors (what parses is still registered) and msgids
@@ -176,6 +181,8 @@ def register_catalog(lang: str, po: str | bytes) -> list[str]:
         return []
     if isinstance(po, bytes):
         po = po.decode("utf-8", "replace")
+    if _MF2_HEADER.search(po):
+        return ["a MessageFormat 2 catalog (X-W17-Translations: mf2); this runtime does not format MF2 yet, so it is not served and its msgids are used"]
     entries, problems = _parse_po(po)
     conflicts: list[str] = []
     with _lock:
