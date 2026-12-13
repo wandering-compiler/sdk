@@ -257,6 +257,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       # src/dpop is a copy of ts/dpop/src; it must be the signer ts-dpop tests.
       - run: sh ../../tools/admin-dpop.sh check
+      # src/mf2 is a copy of ts/mf2/src (specifiers extensionless).
+      - run: sh ../../tools/admin-mf2.sh check
       - run: npm ci --no-audit --no-fund
       - run: npx tsc --noEmit -p .
       - run: npx eslint .
@@ -270,6 +272,22 @@ jobs:
     defaults:
       run:
         working-directory: ts/dpop
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: npm ci --no-audit --no-fund
+      - run: npx tsc --noEmit -p .
+      - run: npx eslint .
+      - run: npm test
+
+  # The MessageFormat 2 runtime (`@w17/mf2`): it must format every vector
+  # the Go runtime wrote (test/vectors.json, checked current in the go job)
+  # to the same bytes and errors.
+  ts-mf2:
+    runs-on: ubuntu-latest
+    container: node:22-alpine
+    defaults:
+      run:
+        working-directory: ts/mf2
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - run: npm ci --no-audit --no-fund
@@ -408,6 +426,10 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - run: make check-ts-descriptors check-conformance-ts-descriptors
+      # src/mf2 is a copy of ts/mf2/src; it must be the runtime ts-mf2 tests.
+      - run: make check-business-mf2
+      # The Python and Rust MF2 runtimes' data tables are copies of ts/mf2's.
+      - run: make check-mf2-data
       - run: make test-ts-business
       - run: make conformance-ts
 

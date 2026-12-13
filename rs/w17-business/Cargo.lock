@@ -3751,6 +3751,8 @@ dependencies = [
  "humantime",
  "hyper",
  "hyper-util",
+ "icu_normalizer",
+ "icu_properties",
  "opentelemetry",
  "opentelemetry-otlp",
  "opentelemetry_sdk",

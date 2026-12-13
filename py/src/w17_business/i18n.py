@@ -14,6 +14,16 @@ writers follow). ``t(ctx, msgid, params)`` resolves it, per message:
 then substitutes ``{name}`` tokens from ``params`` in one pass (an unknown name
 stays verbatim, a substituted value is never scanned again).
 
+A catalog in the MessageFormat 2 translations mode (its header says
+``X-W17-Translations: mf2``) is served from the file the w17 build compiles
+next to it, ``<lang>.mf2.json`` (``register_dir`` finds it;
+``register_compiled`` takes it directly): its entries are MessageFormat 2
+messages, formatted (``w17_business.mf2``) in the language of the catalog that
+answered, with ``params`` — or ``t_args``'s typed arguments: an int, a float, a
+date/time, a ``Money`` — as their arguments. Once an MF2 catalog is
+registered, a msgid no catalog translates formats as its compiled source
+message, when the build compiled one.
+
 Catalogs are gettext ``.po`` files, one per language, named after it
 (``cs.po``; ``pt_BR.po`` serves ``pt-BR``). The runtime loads every ``*.po``
 under ``<ENV_PREFIX>_I18N_DIR`` at boot (``register_dir``); with none, every
@@ -29,6 +39,7 @@ tags as written, case- and ``_``/``-``-insensitive.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
@@ -37,13 +48,17 @@ import warnings
 from collections.abc import Mapping
 from typing import Any, NamedTuple
 
+from . import mf2
+
 __all__ = [
     "LANGUAGE_METADATA_KEY",
     "DEFAULT_LANGUAGE",
     "t",
+    "t_args",
     "locale_from_context",
     "register",
     "register_catalog",
+    "register_compiled",
     "register_dir",
     "RegisterDirResult",
     "load_dir",
@@ -63,6 +78,12 @@ _MAX_LANGUAGE_VALUE = 512
 
 _lock = threading.RLock()
 _catalogs: dict[str, dict[str, str]] = {}
+# MF2 catalogs, compiled at build (<lang>.mf2.json), by normalised tag.
+_compiled: dict[str, dict[str, Mapping[str, Any]]] = {}
+# The msgids compiled as MF2 source messages, and whether an MF2 catalog was
+# registered (a msgid no catalog translates then formats as MF2).
+_sources: dict[str, Mapping[str, Any]] = {}
+_mf2_mode = False
 _default = DEFAULT_LANGUAGE
 _default_set = False
 
@@ -167,6 +188,11 @@ def _parse_po(text: str) -> tuple[dict[str, str], list[str]]:
 # --- registration -------------------------------------------------------------
 
 
+# The header of a catalog in the MF2 translations mode, whose msgstrs are
+# MessageFormat 2 messages.
+_MF2_HEADER = re.compile(r'^"X-W17-Translations:\s*mf2\\n"\s*$', re.MULTILINE | re.IGNORECASE)
+
+
 def register_catalog(lang: str, po: str | bytes) -> list[str]:
     """Adds a ``.po`` body's translations under ``lang`` and returns the
     problems: syntax errors (what parses is still registered) and msgids
@@ -176,6 +202,9 @@ def register_catalog(lang: str, po: str | bytes) -> list[str]:
         return []
     if isinstance(po, bytes):
         po = po.decode("utf-8", "replace")
+    if _MF2_HEADER.search(po):
+        return [f"a MessageFormat 2 catalog (X-W17-Translations: mf2) is served from its compiled {lang}.mf2.json "
+                "(register_compiled; register_dir finds it next to the .po)"]
     entries, problems = _parse_po(po)
     conflicts: list[str] = []
     with _lock:
@@ -190,6 +219,34 @@ def register_catalog(lang: str, po: str | bytes) -> list[str]:
         problems.append(f"{len(conflicts)} message(s) already registered with a different translation; "
                         f"the first registration is kept: {sorted(conflicts)!r}")
     return problems
+
+
+def register_compiled(lang: str, compiled: Mapping[str, Any]) -> list[str]:
+    """Registers an MF2 catalog compiled at build (``<lang>.mf2.json``, which
+    w17ctl writes next to its ``.po``: ``{"translations": {msgid: message},
+    "source": {msgid: message}}``, each message the MessageFormat 2 data
+    model) under ``lang`` and returns the problems. Registering a language
+    twice merges the two, the first translation of a msgid winning (a
+    different second one is reported). Empty ``lang`` is a no-op."""
+    global _mf2_mode
+    if not lang:
+        return []
+    conflicts: list[str] = []
+    with _lock:
+        _mf2_mode = True
+        cat = _compiled.setdefault(_normalize(lang), {})
+        for msgid, m in (compiled.get("translations") or {}).items():
+            prev = cat.get(msgid)
+            if prev is None:
+                cat[msgid] = m
+            elif prev != m:
+                conflicts.append(msgid)
+        for msgid, m in (compiled.get("source") or {}).items():
+            _sources.setdefault(msgid, m)
+    if conflicts:
+        return [f"{len(conflicts)} message(s) already registered with a different translation; "
+                f"the first registration is kept: {sorted(conflicts)!r}"]
+    return []
 
 
 def register(lang: str, po: str | bytes) -> None:
@@ -208,7 +265,8 @@ class RegisterDirResult(NamedTuple):
 
 def register_dir(path: str) -> RegisterDirResult:
     """Registers every ``*.po`` under ``path`` (any depth), each under its
-    base filename without ``.po`` (``i18n/pt_BR.po`` → ``pt_BR``), and returns
+    base filename without ``.po`` (``i18n/pt_BR.po`` → ``pt_BR``) — an MF2
+    catalog from its compiled sibling ``<lang>.mf2.json`` — and returns
     the languages registered and the problems found — a catalog that does not
     read, a problem ``register_catalog`` reports, a tree with no catalog at
     all. A problem with one file never stops the others: a boot serves what
@@ -229,7 +287,21 @@ def register_dir(path: str) -> RegisterDirResult:
             except OSError as e:
                 problems.append(f"{p}: {e}")
                 continue
-            problems.extend(f"{p}: {problem}" for problem in register_catalog(lang, body))
+            text = body.decode("utf-8", "replace")
+            if _MF2_HEADER.search(text):
+                cp = os.path.join(root, f"{lang}.mf2.json")
+                try:
+                    with open(cp, encoding="utf-8") as f:
+                        compiled = json.load(f)
+                    if not isinstance(compiled, dict):
+                        raise ValueError("not a JSON object")
+                except (OSError, ValueError) as e:
+                    problems.append(f"{p}: a MessageFormat 2 catalog whose compiled {lang}.mf2.json does not read "
+                                    f"({e}); regenerate — its msgids are used")
+                    continue
+                problems.extend(f"{cp}: {problem}" for problem in register_compiled(lang, compiled))
+            else:
+                problems.extend(f"{p}: {problem}" for problem in register_catalog(lang, text))
             langs.append(lang)
     if not langs:
         problems.append(f"i18n: no .po catalog under {path}; messages render untranslated")
@@ -268,9 +340,9 @@ def default_language() -> str:
 
 def reset() -> None:
     """Forgets every catalog and restores the default language (tests)."""
-    global _catalogs, _default, _default_set
+    global _catalogs, _compiled, _sources, _mf2_mode, _default, _default_set
     with _lock:
-        _catalogs = {}
+        _catalogs, _compiled, _sources, _mf2_mode = {}, {}, {}, False
         _default, _default_set = DEFAULT_LANGUAGE, False
 
 
@@ -293,35 +365,95 @@ def locale_from_context(ctx: Any) -> str:
 
 def t(ctx: Any, msgid: str, params: Mapping[str, str] | None = None) -> str:
     """``msgid`` in the caller's language (``ctx``'s ``w17-language``), its
-    ``{name}`` placeholders filled from ``params``. An empty msgid is ``""``."""
+    ``{name}`` placeholders filled from ``params`` (an MF2 entry formatted
+    with them as its arguments). An empty msgid is ``""``."""
     if not msgid:
         return ""
-    return _substitute(_lookup(locale_from_context(ctx), msgid), params)
+    r = _resolve(locale_from_context(ctx), msgid)
+    if r.m is not None:
+        return mf2.format(r.m, r.lang, dict(params or {}))[0]
+    return _substitute(r.msg, params)
 
 
-def _lookup(lang: str, msgid: str) -> str:
+def t_args(ctx: Any, msgid: str, args: Mapping[str, Any] | None = None) -> str:
+    """``t`` with typed arguments (Go's ``i18n.TArgs``): in an MF2 catalog an
+    int, a float, a ``decimal.Decimal``, a date/time or an MF2 value
+    (``mf2.Money``, …) is formatted and selected on as what it is. In a
+    gettext catalog each argument is substituted as its text."""
+    if not msgid:
+        return ""
+    r = _resolve(locale_from_context(ctx), msgid)
+    if r.m is not None:
+        return mf2.format(r.m, r.lang, dict(args or {}))[0]
+    return _substitute(r.msg, {k: _arg_text(v) for k, v in (args or {}).items()})
+
+
+def _arg_text(v: Any) -> str:
+    """An argument as gettext substitutes it (Go's ``fmt.Sprint``): a value's
+    own formatting, else its text."""
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, float):
+        return str(int(v)) if v.is_integer() and abs(v) < 1e21 else repr(v)
+    if isinstance(v, (str, int)):
+        return str(v)
+    fmt = getattr(v, "format_string", None)
+    if callable(fmt):
+        s = fmt(default_language())
+        return s if isinstance(s, str) else ""
+    return str(v)
+
+
+class _Resolved(NamedTuple):
+    msg: str
+    # The language the message is in: the catalog's, or the default language
+    # for the msgid.
+    lang: str
+    # The MF2 message, when it formats as one.
+    m: Mapping[str, Any] | None = None
+
+
+def _resolve(lang: str, msgid: str) -> _Resolved:
+    """The per-message chain: the negotiated catalog, the default language's,
+    the msgid (go/lib/i18n lookup)."""
     with _lock:
-        cat = _negotiate(lang)
-        if cat is not None and msgid in cat:
-            return cat[msgid]
-        cat = _catalogs.get(_normalize(_default))
-        if cat is not None and msgid in cat:
-            return cat[msgid]
-    return msgid
+        key = _negotiate(lang)
+        if key is not None:
+            r = _entry(key, msgid)
+            if r is not None:
+                return r
+        r = _entry(_normalize(_default), msgid)
+        if r is not None:
+            return r
+        src = _sources.get(msgid) if _mf2_mode else None
+        return _Resolved(msgid, _default, src)
 
 
-def _negotiate(lang: str) -> dict[str, str] | None:
+def _entry(key: str, msgid: str) -> _Resolved | None:
+    m = _compiled.get(key, {}).get(msgid)
+    if m is not None:
+        return _Resolved(msgid, key, m)
+    s = _catalogs.get(key, {}).get(msgid)
+    return _Resolved(s, key) if s is not None else None
+
+
+def _has_catalog(key: str) -> bool:
+    return key in _catalogs or key in _compiled
+
+
+def _negotiate(lang: str) -> str | None:
+    """The key of the catalog a language value negotiates to."""
     if len(lang.encode()) <= _MAX_LANGUAGE_VALUE:
-        cat = _catalogs.get(_normalize(lang))
-        if cat is not None:
-            return cat
+        k = _normalize(lang)
+        if _has_catalog(k):
+            return k
     for tag in _accept_language_tags(lang):
-        cat = _catalogs.get(_normalize(tag))
-        if cat is not None:
-            return cat
-        cat = _catalogs.get(_normalize(tag.replace("_", "-").split("-", 1)[0]))
-        if cat is not None:
-            return cat
+        k = _normalize(tag)
+        if _has_catalog(k):
+            return k
+        k = _normalize(tag.replace("_", "-").split("-", 1)[0])
+        if _has_catalog(k):
+            return k
     return None
 
 

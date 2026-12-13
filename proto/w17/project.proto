@@ -45,7 +45,8 @@ extend google.protobuf.FileOptions {
   Project project = 51030;
 }
 
-// Project carries the project-wide store registry.
+// Project carries the project-wide store registry and the translation
+// syntax.
 message Project {
   // Every store of the project. Names are unique project-wide after the
   // variable derivation (two names that become one `W17_STORE_<NAME>_DSN`
@@ -57,6 +58,24 @@ message Project {
   // its own: each is `writer: WRITER_SYSTEM` with a `feature`. A domain's
   // data namespaces are declared in its own `w17.proto`, not here.
   repeated StoreAlias aliases = 2;
+
+  // How the project's translations are written. GETTEXT (the default)
+  // keeps `{name}` placeholders substituted as given. MF2 makes every
+  // translation (msgstr) a Unicode MessageFormat 2 message — plurals,
+  // selection, number / currency / date formatting — compiled and checked
+  // at build; msgids keep their source spelling (`{name}` is read as
+  // `{$name}`). Removed once gettext is: MF2 only.
+  Translations translations = 3;
+}
+
+// Translations is the project's translation syntax.
+enum Translations {
+  // Gettext (the default while gettext is supported).
+  TRANSLATIONS_UNSPECIFIED = 0;
+  // Gettext, spelled out.
+  TRANSLATIONS_GETTEXT = 1;
+  // Unicode MessageFormat 2.
+  TRANSLATIONS_MF2 = 2;
 }
 
 // Store is one named storage.

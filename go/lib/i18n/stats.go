@@ -1,6 +1,7 @@
 package i18n
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/leonelquinteros/gotext"
@@ -56,6 +57,11 @@ func Stats(body []byte) CatalogStats {
 		case e.plural:
 			s.Problems = append(s.Problems, fmt.Errorf("line %d: entry %q has plural forms; plurals are not supported and the entry is not served", e.line, e.id))
 		}
+	}
+	// An MF2 catalog's translations that are not valid MessageFormat 2 (or
+	// read a variable their msgid does not pass) are not served either.
+	for _, p := range CheckMF2Catalog(body) {
+		s.Problems = append(s.Problems, errors.New(p))
 	}
 	return s
 }

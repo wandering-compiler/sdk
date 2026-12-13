@@ -1,4 +1,4 @@
-package i18n
+package i18nformat
 
 import (
 	"sort"
@@ -160,3 +160,7 @@ func spaceWordSymbol(shape, symbol string) string {
 	}
 	return shape
 }
+
+// SpaceWordSymbol is spaceWordSymbol for the MessageFormat 2 :currency
+// function (lib/mf2), which places a symbol into the same currency shapes.
+func SpaceWordSymbol(shape, symbol string) string { return spaceWordSymbol(shape, symbol) }

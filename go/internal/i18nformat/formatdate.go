@@ -1,4 +1,4 @@
-package i18n
+package i18nformat
 
 import (
 	"strconv"
@@ -194,3 +194,9 @@ func pad4(v int) string {
 	}
 	return s
 }
+
+// ParseTemporal reads a temporal value the way the date and time
+// formatters do (the forms above, converted to UTC). The MessageFormat 2
+// date/time functions (lib/mf2) read their operands with it, so a date
+// formats the same inside a message and outside one.
+func ParseTemporal(value string) (CivilTime, bool) { return parseTemporal(value) }

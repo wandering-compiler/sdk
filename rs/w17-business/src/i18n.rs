@@ -5,7 +5,8 @@
 //! the request's `w17-language` metadata (its LAST non-empty value, as Go's
 //! `LocaleFromContext`), picks that language's catalog, falls back to the
 //! default language's (`en`) per message, then to the msgid itself, and
-//! fills `{name}` placeholders from `params`.
+//! fills `{name}` placeholders from `params`. [`t_args`] takes typed
+//! arguments (numbers, [`Money`](crate::mf2::Money), dates, …).
 //!
 //! Catalogs are gettext `.po` files, one per language, named the way codegen
 //! names them (`cs.po`, `pt_BR.po` serves `pt-BR`). The runtime loads every
@@ -16,16 +17,26 @@
 //! msgstr (untranslated), a `#, fuzzy` entry, an obsolete `#~` one and any
 //! entry with a `msgctxt` (the runtime has no context yet).
 //!
+//! A catalog in the MessageFormat 2 mode (its header says
+//! `X-W17-Translations: mf2`) is served from the `<lang>.mf2.json` the build
+//! compiles next to it ([`register_compiled`]; [`register_dir`] finds it):
+//! its entries are formatted by [`crate::mf2`] in the language of the
+//! catalog that answered. Once an MF2 catalog is registered, a msgid no
+//! catalog translates formats as its compiled source message, if it has one.
+//!
 //! Catalogs are process-global: registering a language twice merges the two,
 //! the first translation of a msgid kept and the conflict reported.
 
 use std::{
     collections::HashMap,
     path::Path,
-    sync::{OnceLock, RwLock},
+    sync::{Arc, OnceLock, RwLock},
 };
 
-use crate::ctx::Ctx;
+use crate::{
+    ctx::Ctx,
+    mf2::{self, Arg, Bidi, Message},
+};
 
 /// The metadata key carrying the caller's language.
 pub const LANGUAGE_METADATA_KEY: &str = "w17-language";
@@ -40,19 +51,87 @@ static DEFAULT: RwLock<Option<String>> = RwLock::new(None);
 /// The part of a language value (an Accept-Language list) that is parsed.
 const MAX_LANGUAGE_VALUE: usize = 512;
 
-type Catalogs = HashMap<String, HashMap<String, String>>;
+/// Every registered catalog, by normalised tag.
+#[derive(Default)]
+struct Catalogs {
+    /// gettext catalogs: msgid → msgstr.
+    gettext: HashMap<String, HashMap<String, String>>,
+    /// MF2 catalogs, compiled at build (`<lang>.mf2.json`).
+    compiled: HashMap<String, HashMap<String, Arc<Message>>>,
+    /// The msgids compiled as MF2 source messages.
+    sources: HashMap<String, Arc<Message>>,
+    /// Whether an MF2 catalog was registered (a msgid no catalog
+    /// translates then formats as its source message).
+    mf2_mode: bool,
+}
+
+impl Catalogs {
+    fn has(&self, key: &str) -> bool {
+        self.gettext.contains_key(key) || self.compiled.contains_key(key)
+    }
+
+    /// The entry of the catalog `key` for `msgid`.
+    fn entry(&self, key: &str, msgid: &str) -> Option<Resolved> {
+        if let Some(m) = self.compiled.get(key).and_then(|c| c.get(msgid)) {
+            return Some(Resolved {
+                msg: msgid.to_string(),
+                lang: key.to_string(),
+                mf2: Some(m.clone()),
+            });
+        }
+        self.gettext
+            .get(key)
+            .and_then(|c| c.get(msgid))
+            .map(|s| Resolved {
+                msg: s.clone(),
+                lang: key.to_string(),
+                mf2: None,
+            })
+    }
+}
 
 fn catalogs() -> &'static RwLock<Catalogs> {
     static C: OnceLock<RwLock<Catalogs>> = OnceLock::new();
-    C.get_or_init(|| RwLock::new(HashMap::new()))
+    C.get_or_init(|| RwLock::new(Catalogs::default()))
 }
 
 /// `msgid` in the language of `ctx`'s caller, `{name}` placeholders filled
 /// from `params`. A language with no catalog, or a catalog that does not
 /// translate `msgid`, falls back to the default language's catalog, then to
 /// `msgid` itself. An empty msgid is `""` (never the catalog header).
+///
+/// An entry of an MF2 catalog is formatted with `params` as string
+/// arguments, in the language of the catalog that answered.
 pub fn t(ctx: &Ctx, msgid: &str, params: &[(&str, &str)]) -> String {
     t_in(&language(ctx), msgid, params)
+}
+
+/// [`t`] with typed arguments (Go's `i18n.TArgs`): in an MF2 catalog a
+/// number, a [`Money`](crate::mf2::Money), a date or any other
+/// [`mf2::Value`] is formatted and selected on as what it is
+/// (`("count", 3.into())`). In a gettext catalog each argument is
+/// substituted as text: a string as itself, a number in its plain decimal
+/// spelling, any other value as it formats in the default language.
+pub fn t_args(ctx: &Ctx, msgid: &str, args: &[(&str, Arg)]) -> String {
+    if msgid.is_empty() {
+        return String::new();
+    }
+    let r = resolve(&language(ctx), msgid);
+    if let Some(m) = &r.mf2 {
+        return mf2::format(m, &r.lang, args, Bidi::Default).0;
+    }
+    let texts: Vec<(&str, String)> = args.iter().map(|(k, v)| (*k, arg_text(v))).collect();
+    let params: Vec<(&str, &str)> = texts.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    substitute(&r.msg, &params)
+}
+
+/// An argument as gettext substitutes it.
+fn arg_text(v: &Arg) -> String {
+    match v {
+        mf2::Value::String(s) => s.s.clone(),
+        mf2::Value::Number(n) => n.value.to_plain_string(),
+        _ => v.format_string(&default_language()).unwrap_or_default(),
+    }
 }
 
 /// [`t`] for a language value given directly (a tag such as `cs`, or an
@@ -61,7 +140,12 @@ pub(crate) fn t_in(language: &str, msgid: &str, params: &[(&str, &str)]) -> Stri
     if msgid.is_empty() {
         return String::new();
     }
-    substitute(&lookup(language, msgid), params)
+    let r = resolve(language, msgid);
+    if let Some(m) = &r.mf2 {
+        let args: Vec<(&str, Arg)> = params.iter().map(|(k, v)| (*k, Arg::from(*v))).collect();
+        return mf2::format(m, &r.lang, &args, Bidi::Default).0;
+    }
+    substitute(&r.msg, params)
 }
 
 /// The caller's language: the last non-empty `w17-language` value of the
@@ -122,10 +206,7 @@ pub(crate) fn second_default(prev: Option<&str>, lang: &str) -> Option<String> {
 /// Forgets every catalog and restores the default language
 /// ([`DEFAULT_LANGUAGE`]). For tests.
 pub fn reset() {
-    catalogs()
-        .write()
-        .unwrap_or_else(|e| e.into_inner())
-        .clear();
+    *catalogs().write().unwrap_or_else(|e| e.into_inner()) = Catalogs::default();
     *DEFAULT.write().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
@@ -167,19 +248,46 @@ pub struct RegisterDirResult {
     pub problems: Vec<String>,
 }
 
+/// A catalog in the MF2 translations mode: its header says
+/// `X-W17-Translations: mf2`, its msgstrs are MessageFormat 2 messages.
+fn is_mf2_catalog(po: &str) -> bool {
+    po.lines().any(|l| {
+        let l = l.trim();
+        l.strip_prefix('"')
+            .and_then(|r| r.strip_suffix("\\n\""))
+            .and_then(|r| r.split_once(':'))
+            .is_some_and(|(k, v)| {
+                k.trim().eq_ignore_ascii_case("X-W17-Translations")
+                    && v.trim().eq_ignore_ascii_case("mf2")
+            })
+    })
+}
+
 /// Adds the translations of a `.po` file under `lang`. Problems — lines the
 /// reader does not understand, a msgid an earlier registration translates
 /// differently (that one is kept) — are returned; whatever parses is
 /// registered anyway. An empty `lang` is a no-op.
+///
+/// A catalog in the MessageFormat 2 mode is not read: it is served from its
+/// compiled `<lang>.mf2.json` ([`register_compiled`]), and registering the
+/// `.po` returns that as the problem.
 pub fn register_catalog(lang: &str, po: &str) -> Result<(), CatalogError> {
     if lang.is_empty() {
         return Ok(());
+    }
+    if is_mf2_catalog(po) {
+        return Err(CatalogError {
+            lang: lang.to_string(),
+            problems: vec![format!(
+                "a MessageFormat 2 catalog (X-W17-Translations: mf2) is served from its compiled {lang}.mf2.json (register_compiled; register_dir finds it next to the .po)"
+            )],
+        });
     }
     let (entries, mut problems) = parse_po(po);
     let mut conflicts = Vec::new();
     {
         let mut all = catalogs().write().unwrap_or_else(|e| e.into_inner());
-        let cat = all.entry(normalize_tag(lang)).or_default();
+        let cat = all.gettext.entry(normalize_tag(lang)).or_default();
         for (id, s) in entries {
             match cat.get(&id) {
                 Some(prev) if *prev != s => conflicts.push(id),
@@ -188,6 +296,77 @@ pub fn register_catalog(lang: &str, po: &str) -> Result<(), CatalogError> {
                     cat.insert(id, s);
                 }
             }
+        }
+    }
+    if !conflicts.is_empty() {
+        conflicts.sort();
+        problems.push(format!(
+            "{} message(s) already registered with a different translation; the first registration is kept: {conflicts:?}",
+            conflicts.len()
+        ));
+    }
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(CatalogError {
+            lang: lang.to_string(),
+            problems,
+        })
+    }
+}
+
+/// Registers an MF2 catalog compiled at build (`<lang>.mf2.json`, written
+/// by w17ctl next to its `.po`: `{"translations": {msgid: message},
+/// "source": {msgid: message}}`, each message the MessageFormat 2 data
+/// model) under `lang`. Registering a language twice merges the two, the
+/// first translation of a msgid kept and the conflict reported; a message
+/// that does not read is reported and not served. An empty `lang` is a
+/// no-op.
+pub fn register_compiled(lang: &str, compiled: &str) -> Result<(), CatalogError> {
+    if lang.is_empty() {
+        return Ok(());
+    }
+    let fail = |p: String| CatalogError {
+        lang: lang.to_string(),
+        problems: vec![p],
+    };
+    let v: serde_json::Value = serde_json::from_str(compiled)
+        .map_err(|e| fail(format!("the compiled MF2 catalog does not read: {e}")))?;
+    let mut problems = Vec::new();
+    let mut read = |field: &str| -> Vec<(String, Message)> {
+        let mut out = Vec::new();
+        match v.get(field) {
+            None | Some(serde_json::Value::Null) => {}
+            Some(serde_json::Value::Object(m)) => {
+                for (id, m) in m {
+                    match Message::from_json(m) {
+                        Ok(msg) => out.push((id.clone(), msg)),
+                        Err(e) => problems.push(format!("{field} {id:?} does not read: {e}")),
+                    }
+                }
+            }
+            Some(_) => problems.push(format!("{field} is not an object")),
+        }
+        out
+    };
+    let translations = read("translations");
+    let source = read("source");
+    let mut conflicts = Vec::new();
+    {
+        let mut all = catalogs().write().unwrap_or_else(|e| e.into_inner());
+        all.mf2_mode = true;
+        let cat = all.compiled.entry(normalize_tag(lang)).or_default();
+        for (id, m) in translations {
+            match cat.get(&id) {
+                Some(prev) if **prev != m => conflicts.push(id),
+                Some(_) => {}
+                None => {
+                    cat.insert(id, Arc::new(m));
+                }
+            }
+        }
+        for (id, m) in source {
+            all.sources.entry(id).or_insert_with(|| Arc::new(m));
         }
     }
     if !conflicts.is_empty() {
@@ -216,44 +395,62 @@ pub fn register(lang: &str, po: &str) {
 }
 
 /// Registers every `*.po` file under `dir`, at any depth, under the language
-/// its base name gives (`pt_BR.po` → `pt_BR`). Returns the languages
-/// registered and the problems found; a problem with one file never stops
-/// the others. The same in every SDK: Go's `i18n.RegisterDir`, Python's
+/// its base name gives (`pt_BR.po` → `pt_BR`). An MF2 catalog is served
+/// from its sibling `<lang>.mf2.json` ([`register_compiled`]). Returns the
+/// languages registered and the problems found; a problem with one file
+/// never stops the others. The same in every SDK: Go's `i18n.RegisterDir`, Python's
 /// `register_dir`, TypeScript's `registerDir`.
 pub fn register_dir(dir: &Path) -> RegisterDirResult {
     let mut langs = Vec::new();
     let mut problems = Vec::new();
+    // A depth-first walk in lexical order (Go's fs.WalkDir, TypeScript's
+    // registerDir): a directory's entries are pushed in reverse.
     let mut stack = vec![dir.to_path_buf()];
-    while let Some(d) = stack.pop() {
-        let rd = match std::fs::read_dir(&d) {
-            Ok(rd) => rd,
-            Err(e) => {
-                problems.push(format!("{}: {e}", d.display()));
-                continue;
-            }
-        };
-        let mut paths: Vec<_> = rd.filter_map(|e| e.ok().map(|e| e.path())).collect();
-        paths.sort();
-        for p in paths.into_iter().rev() {
-            if p.is_dir() {
-                stack.push(p);
-                continue;
-            }
-            if p.extension().and_then(|e| e.to_str()) != Some("po") {
-                continue;
-            }
-            let Some(lang) = p.file_stem().and_then(|s| s.to_str()).map(str::to_string) else {
-                continue;
-            };
-            match std::fs::read_to_string(&p) {
-                Ok(body) => {
-                    if let Err(e) = register_catalog(&lang, &body) {
-                        problems.push(format!("{}: {e}", p.display()));
-                    }
-                    langs.push(lang);
+    while let Some(p) = stack.pop() {
+        if p.is_dir() || p == dir {
+            let rd = match std::fs::read_dir(&p) {
+                Ok(rd) => rd,
+                Err(e) => {
+                    problems.push(format!("{}: {e}", p.display()));
+                    continue;
                 }
-                Err(e) => problems.push(format!("{}: {e}", p.display())),
+            };
+            let mut paths: Vec<_> = rd.filter_map(|e| e.ok().map(|e| e.path())).collect();
+            paths.sort();
+            stack.extend(paths.into_iter().rev());
+            continue;
+        }
+        if p.extension().and_then(|e| e.to_str()) != Some("po") {
+            continue;
+        }
+        let Some(lang) = p.file_stem().and_then(|s| s.to_str()).map(str::to_string) else {
+            continue;
+        };
+        match std::fs::read_to_string(&p) {
+            Ok(body) if is_mf2_catalog(&body) => {
+                let cp = p.with_file_name(format!("{lang}.mf2.json"));
+                let compiled = match std::fs::read_to_string(&cp) {
+                    Ok(c) => c,
+                    Err(e) => {
+                        problems.push(format!(
+                            "{}: a MessageFormat 2 catalog whose compiled {lang}.mf2.json does not read ({e}); regenerate — its msgids are used",
+                            p.display()
+                        ));
+                        continue;
+                    }
+                };
+                if let Err(e) = register_compiled(&lang, &compiled) {
+                    problems.push(format!("{}: {e}", cp.display()));
+                }
+                langs.push(lang);
             }
+            Ok(body) => {
+                if let Err(e) = register_catalog(&lang, &body) {
+                    problems.push(format!("{}: {e}", p.display()));
+                }
+                langs.push(lang);
+            }
+            Err(e) => problems.push(format!("{}: {e}", p.display())),
         }
     }
     if langs.is_empty() && problems.is_empty() {
@@ -288,40 +485,58 @@ pub(crate) fn load_from_env(env_prefix: &str, env: &crate::secrets::Env) {
     }
 }
 
-/// The per-message chain: the negotiated catalog, the default language's,
-/// the msgid.
-fn lookup(language: &str, msgid: &str) -> String {
-    let all = catalogs().read().unwrap_or_else(|e| e.into_inner());
-    if let Some(s) = negotiate(&all, language).and_then(|c| c.get(msgid)) {
-        return s.clone();
-    }
-    if let Some(s) = all
-        .get(&normalize_tag(&default_language()))
-        .and_then(|c| c.get(msgid))
-    {
-        return s.clone();
-    }
-    msgid.to_string()
+/// What the chain found: the message, the language it is in (the
+/// catalog's, or the default language for the msgid), and its MF2 form
+/// when it formats as one.
+struct Resolved {
+    msg: String,
+    lang: String,
+    mf2: Option<Arc<Message>>,
 }
 
-/// The catalog for a `w17-language` value: an exact (normalised) tag first,
-/// else the value read as an Accept-Language list in q order, each member
-/// matched by its tag, then by its base language.
-fn negotiate<'a>(all: &'a Catalogs, language: &str) -> Option<&'a HashMap<String, String>> {
-    if language.len() <= MAX_LANGUAGE_VALUE
-        && let Some(c) = all.get(&normalize_tag(language))
-    {
-        return Some(c);
+/// The per-message chain: the negotiated catalog, the default language's,
+/// the msgid (as its compiled MF2 source once an MF2 catalog is
+/// registered).
+fn resolve(language: &str, msgid: &str) -> Resolved {
+    let all = catalogs().read().unwrap_or_else(|e| e.into_inner());
+    if let Some(r) = negotiate(&all, language).and_then(|k| all.entry(&k, msgid)) {
+        return r;
+    }
+    let def = default_language();
+    if let Some(r) = all.entry(&normalize_tag(&def), msgid) {
+        return r;
+    }
+    let src = if all.mf2_mode {
+        all.sources.get(msgid).cloned()
+    } else {
+        None
+    };
+    Resolved {
+        msg: msgid.to_string(),
+        lang: def,
+        mf2: src,
+    }
+}
+
+/// The key of the catalog for a `w17-language` value: an exact
+/// (normalised) tag first, else the value read as an Accept-Language list
+/// in q order, each member matched by its tag, then by its base language.
+fn negotiate(all: &Catalogs, language: &str) -> Option<String> {
+    if language.len() <= MAX_LANGUAGE_VALUE {
+        let k = normalize_tag(language);
+        if all.has(&k) {
+            return Some(k);
+        }
     }
     for tag in accept_language_tags(language) {
-        if let Some(c) = all.get(&tag) {
-            return Some(c);
+        if all.has(&tag) {
+            return Some(tag);
         }
         if let Some(base) = tag.split('-').next()
             && base != "und"
-            && let Some(c) = all.get(base)
+            && all.has(base)
         {
-            return Some(c);
+            return Some(base.to_string());
         }
     }
     None

@@ -47,7 +47,9 @@ w17-business = "w17_business.__main__:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-w17_business = ["sdk_descriptors.binpb", "py.typed"]
+# mf2/*.json: the CLDR plural rules and the format table, kept equal to their
+# Go originals by tools/mf2-data.sh.
+w17_business = ["sdk_descriptors.binpb", "py.typed", "mf2/plurals.gen.json", "mf2/formats.json"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

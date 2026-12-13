@@ -23,10 +23,12 @@
 //     locale, then to the bare msgid (per message); substitutes `{name}`
 //     tokens from the supplied params map.
 //
-// Plurals, msgctxt context-keyed translations, and locale-
-// aware number / date formatting are not supported yet.
-// gotext supports them natively; the wiring is just absent
-// here.
+// A catalog whose header says `X-W17-Translations: mf2` (the MF2
+// translations mode, `(w17.project).translations: TRANSLATIONS_MF2`) holds
+// MessageFormat 2 translations — plurals, selection, number / currency /
+// date formatting — checked at registration (lib/mf2's CheckTranslation)
+// and formatted in the language of the catalog that answered. msgctxt
+// context-keyed translations are not supported yet.
 //
 // Catalogs and the default language are process-global: one
 // process carries one language policy, and the per-request
@@ -53,6 +55,7 @@ import (
 
 	"github.com/leonelquinteros/gotext"
 	"github.com/wandering-compiler/sdk/go/internal/placeholder"
+	"github.com/wandering-compiler/sdk/go/lib/mf2"
 	"golang.org/x/text/language"
 	"google.golang.org/grpc/metadata"
 )
@@ -79,7 +82,46 @@ var (
 	// second, different value can be reported as a conflict.
 	defaultLang = CompileTimeDefaultLanguage
 	defaultSet  bool
+	// compiled holds, per tag like catalogs, the parsed translations of
+	// MF2 catalogs: an entry here formats as MessageFormat 2.
+	compiled = map[string]map[string]*mf2.Message{}
+	// mf2Mode records that an MF2 catalog was registered: a msgid no
+	// catalog translates then formats as MessageFormat 2 too
+	// (mf2.FromGettext), so its arguments render the same way.
+	mf2Mode bool
 )
+
+// TranslationsHeader is the `.po` header naming a catalog's translation
+// syntax; [TranslationsMF2] makes its msgstrs MessageFormat 2. The
+// compiler writes it from `(w17.project).translations`.
+const (
+	TranslationsHeader = "X-W17-Translations"
+	TranslationsMF2    = "mf2"
+)
+
+// IsMF2Catalog reports a catalog whose header says
+// `X-W17-Translations: mf2`.
+func IsMF2Catalog(po []byte) bool {
+	return strings.EqualFold(headerValue(po, TranslationsHeader), TranslationsMF2)
+}
+
+// headerValue reads one field of a `.po` header (the msgstr of the empty
+// msgid).
+func headerValue(po []byte, field string) string {
+	p := gotext.NewPo()
+	p.Parse(po)
+	tr, ok := p.GetDomain().GetTranslations()[""]
+	if !ok {
+		return ""
+	}
+	for _, line := range strings.Split(rawMsgstr(tr), "\n") {
+		k, v, ok := strings.Cut(line, ":")
+		if ok && strings.EqualFold(strings.TrimSpace(k), field) {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
 
 // SetDefaultLanguage overrides the compile-time default ("en")
 // locale used when the request carries no `w17-language`
@@ -162,6 +204,9 @@ func RegisterCatalog(lang string, poContents []byte) error {
 	po := gotext.NewPo()
 	po.Parse(poContents)
 	entries := map[string]string{}
+	isMF2 := IsMF2Catalog(poContents)
+	parsed := map[string]*mf2.Message{}
+	var broken []string
 	for id, tr := range po.GetDomain().GetTranslations() {
 		// "" is the header entry; an empty msgstr is "untranslated" in
 		// gettext and must fall through like an absent entry. So is a
@@ -171,6 +216,17 @@ func RegisterCatalog(lang string, poContents []byte) error {
 			continue
 		}
 		if s := rawMsgstr(tr); s != "" {
+			if isMF2 {
+				if problems := mf2.CheckTranslation(id, s); len(problems) > 0 {
+					msgs := make([]string, len(problems))
+					for i, p := range problems {
+						msgs[i] = p.Message
+					}
+					broken = append(broken, fmt.Sprintf("%q: %s", id, strings.Join(msgs, "; ")))
+					continue
+				}
+				parsed[id], _ = mf2.Parse(mf2.TranslationSource(id, s))
+			}
 			entries[id] = s
 		}
 	}
@@ -187,11 +243,19 @@ func RegisterCatalog(lang string, poContents []byte) error {
 	}
 	var conflicts []string
 	catalogsMu.Lock()
+	if isMF2 {
+		mf2Mode = true
+	}
 	for i, key := range keys {
 		cat, ok := catalogs[key]
 		if !ok {
 			cat = make(map[string]string, len(entries))
 			catalogs[key] = cat
+		}
+		comp := compiled[key]
+		if comp == nil && len(parsed) > 0 {
+			comp = map[string]*mf2.Message{}
+			compiled[key] = comp
 		}
 		for id, s := range entries {
 			if prev, ok := cat[id]; ok {
@@ -201,6 +265,9 @@ func RegisterCatalog(lang string, poContents []byte) error {
 				continue
 			}
 			cat[id] = s
+			if m := parsed[id]; m != nil {
+				comp[id] = m
+			}
 		}
 	}
 	catalogsMu.Unlock()
@@ -208,6 +275,11 @@ func RegisterCatalog(lang string, poContents []byte) error {
 	var errs []error
 	if syntaxErr != nil {
 		errs = append(errs, fmt.Errorf("i18n: %s: catalog problems (registered what parses; fuzzy entries are not served): %w", lang, syntaxErr))
+	}
+	if len(broken) > 0 {
+		sort.Strings(broken)
+		errs = append(errs, fmt.Errorf("i18n: %s: %d translation(s) are not valid MessageFormat 2 and are not served: %s",
+			lang, len(broken), strings.Join(broken, "; ")))
 	}
 	if len(conflicts) > 0 {
 		sort.Strings(conflicts)
@@ -338,6 +410,8 @@ func Reset() {
 	catalogs = map[string]map[string]string{}
 	defaultLang = CompileTimeDefaultLanguage
 	defaultSet = false
+	compiled = map[string]map[string]*mf2.Message{}
+	mf2Mode = false
 	catalogsMu.Unlock()
 }
 
@@ -370,25 +444,92 @@ func T(ctx context.Context, msgid string, params map[string]string) string {
 	if msgid == "" {
 		return ""
 	}
-	return substitute(lookup(LocaleFromContext(ctx), msgid), params)
+	r := lookup(LocaleFromContext(ctx), msgid)
+	if r.mf2 != nil {
+		var args map[string]any
+		if len(params) > 0 {
+			args = make(map[string]any, len(params))
+			for k, v := range params {
+				args[k] = v
+			}
+		}
+		return formatMF2(r, args)
+	}
+	return substitute(r.msg, params)
+}
+
+// TArgs is [T] with typed arguments: in the MF2 mode a number, a
+// decimal, a money or a date argument is formatted (and selected on) as
+// what it is. In the gettext mode each argument is substituted as its
+// fmt.Sprint text.
+func TArgs(ctx context.Context, msgid string, args map[string]any) string {
+	if msgid == "" {
+		return ""
+	}
+	r := lookup(LocaleFromContext(ctx), msgid)
+	if r.mf2 != nil {
+		return formatMF2(r, args)
+	}
+	params := make(map[string]string, len(args))
+	for k, v := range args {
+		params[k] = fmt.Sprint(v)
+	}
+	return substitute(r.msg, params)
+}
+
+// formatMF2 formats a MessageFormat 2 lookup result in its language. A
+// format error leaves its placeholder as the specification's fallback
+// (`{$name}`) rather than failing the message.
+func formatMF2(r lookupResult, args map[string]any) string {
+	out, _ := mf2.Format(r.mf2, mf2.Options{Locale: r.lang, Args: args})
+	return out
+}
+
+// sourceMessages caches msgids parsed as MessageFormat 2 sources.
+var sourceMessages sync.Map // msgid → *mf2.Message
+
+func sourceMessage(msgid string) *mf2.Message {
+	if m, ok := sourceMessages.Load(msgid); ok {
+		return m.(*mf2.Message)
+	}
+	m, errs := mf2.Parse(mf2.FromGettext(msgid))
+	if errs != nil {
+		return nil
+	}
+	sourceMessages.Store(msgid, m)
+	return m
+}
+
+// lookupResult is what the chain found: the message, the language it is
+// in (the default language for the msgid: the source language), and its
+// MessageFormat 2 form when it formats as one.
+type lookupResult struct {
+	msg  string
+	lang string
+	mf2  *mf2.Message
 }
 
 // lookup walks the per-message chain: the negotiated catalog for `lang`,
 // then the default-language catalog, then the msgid itself.
-func lookup(lang, msgid string) string {
+func lookup(lang, msgid string) lookupResult {
 	catalogsMu.RLock()
 	defer catalogsMu.RUnlock()
-	if cat := negotiateCatalog(lang); cat != nil {
+	if tag, cat := negotiateCatalog(lang); cat != nil {
 		if s, ok := cat[msgid]; ok {
-			return s
+			return lookupResult{msg: s, lang: tag, mf2: compiled[tag][msgid]}
 		}
 	}
-	if cat := catalogs[normalizeTag(defaultLang)]; cat != nil {
+	def := normalizeTag(defaultLang)
+	if cat := catalogs[def]; cat != nil {
 		if s, ok := cat[msgid]; ok {
-			return s
+			return lookupResult{msg: s, lang: def, mf2: compiled[def][msgid]}
 		}
 	}
-	return msgid
+	r := lookupResult{msg: msgid, lang: defaultLang}
+	if mf2Mode {
+		r.mf2 = sourceMessage(msgid)
+	}
+	return r
 }
 
 // negotiateCatalog resolves the catalog for a `w17-language` value, or nil
@@ -406,23 +547,23 @@ func lookup(lang, msgid string) string {
 // registered from `pt_BR.po` serves `pt-BR` and `PT-br` alike.
 //
 // Caller holds catalogsMu (read).
-func negotiateCatalog(lang string) map[string]string {
+func negotiateCatalog(lang string) (string, map[string]string) {
 	if len(lang) <= maxLanguageValue {
 		if cat, ok := catalogs[normalizeTag(lang)]; ok {
-			return cat
+			return normalizeTag(lang), cat
 		}
 	}
 	for _, t := range acceptLanguageTags(lang) {
 		if cat, ok := catalogs[normalizeTag(t.String())]; ok {
-			return cat
+			return normalizeTag(t.String()), cat
 		}
 		if base, conf := t.Base(); conf != language.No {
 			if cat, ok := catalogs[normalizeTag(base.String())]; ok {
-				return cat
+				return normalizeTag(base.String()), cat
 			}
 		}
 	}
-	return nil
+	return "", nil
 }
 
 // maxLanguageValue bounds the part of a language value (an Accept-Language

@@ -2447,6 +2447,11 @@ message CatalogBake {
     // JSON_KEY is the `"catalogs": {…}` member of an admin's
     // `schema/admin.json`; no translations removes the member.
     SHAPE_JSON_KEY = 3;
+    // MF2_JSON is a whole `<lang>.mf2.json` file: one MessageFormat 2
+    // catalog (po_paths holds exactly it) compiled to the specification's
+    // data model, for the runtimes that format MF2 without a parser
+    // (catalogbake.RenderMF2JSON).
+    SHAPE_MF2_JSON = 4;
   }
   string placeholder = 1;
   Shape shape = 2;

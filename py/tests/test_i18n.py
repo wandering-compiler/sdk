@@ -74,6 +74,64 @@ def test_register_merges_and_keeps_the_first_translation():
 # --- ErrorDetail ---------------------------------------------------------------
 
 
+def test_mf2_po_is_served_from_its_compiled_file_not_its_body():
+    i18n.reset()
+    try:
+        problems = i18n.register_catalog("cs", 'msgid ""\nmsgstr ""\n"Language: cs\\n"\n"X-W17-Translations: mf2\\n"\n\nmsgid "{n} files"\nmsgstr ".input {$n :number} {{{$n} souborů}}"\n')
+        assert len(problems) == 1 and "MessageFormat 2" in problems[0] and "cs.mf2.json" in problems[0]
+        assert t(_ctx("cs"), "{n} files") == "{n} files"
+        compiled = json.loads((VECTORS / "mf2" / "catalogs" / "cs.mf2.json").read_text(encoding="utf-8"))
+        assert i18n.register_compiled("cs", compiled) == []
+        assert i18n.t_args(_ctx("cs"), "You have {count} new messages", {"count": 3}) == "Máte 3 nové zprávy"
+        # t's string params are MF2 arguments too.
+        assert t(_ctx("cs"), "You have {count} new messages", {"count": "5"}) == "Máte 5 nových zpráv"
+        # A second, different translation of a msgid is reported; the first is kept.
+        other = {"translations": {"Hello": {"type": "message", "declarations": [], "pattern": ["Nazdar"]}}}
+        problems = i18n.register_compiled("CS", other)
+        assert len(problems) == 1 and "'Hello'" in problems[0]
+        assert t(_ctx("cs"), "Hello") == "Ahoj"
+    finally:
+        i18n.reset()
+
+
+@pytest.fixture
+def mf2_catalogs():
+    i18n.reset()
+    v = json.loads((VECTORS / "mf2" / "vectors.json").read_text(encoding="utf-8"))
+    i18n.set_default_language(v["default_language"])
+    langs, problems = i18n.register_dir(str(VECTORS / "mf2" / "catalogs"))
+    assert (langs, problems) == (["cs", "de", "en"], [])
+    yield v
+    i18n.reset()
+
+
+def test_shared_mf2_vectors(mf2_catalogs):
+    failures = []
+    for c in mf2_catalogs["cases"]:
+        got = i18n.t_args(_ctx(c["language"]), c["msgid"], c.get("args"))
+        if got != c["want"]:
+            failures.append(f"t_args({c['language']!r}, {c['msgid']!r}, {c.get('args')!r}) = {got!r}, "
+                            f"want {c['want']!r}")
+    assert not failures, "\n".join(failures)
+
+
+def test_gettext_entries_substitute_typed_arguments(mf2_catalogs):
+    # de.po is a gettext catalog beside the MF2 ones: {name} substitution.
+    assert i18n.t_args(_ctx("de"), "Field {field} is required", {"field": 4.0}) == "Feld 4 ist Pflicht"
+    assert i18n.t_args(_ctx("de"), "Field {field} is required", {"field": True}) == "Feld true ist Pflicht"
+
+
+def test_mf2_compiled_file_that_does_not_read_is_a_problem(tmp_path):
+    (tmp_path / "cs.po").write_text('msgid ""\nmsgstr ""\n"X-W17-Translations: mf2\\n"\n', encoding="utf-8")
+    i18n.reset()
+    try:
+        langs, problems = i18n.register_dir(str(tmp_path))
+        assert langs == [] and len(problems) == 2
+        assert "cs.mf2.json does not read" in problems[0]
+    finally:
+        i18n.reset()
+
+
 def test_user_error_detail_carries_the_msgid():
     e = user_error(Code.FAILED_PRECONDITION, "SUBSCRIPTION_INACTIVE", "This subscription is not active.", field="plan")
     d = e.detail

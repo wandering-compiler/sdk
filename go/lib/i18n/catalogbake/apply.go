@@ -30,6 +30,11 @@ type ReadFunc func(rel string) (body []byte, ok bool, err error)
 //
 // Both marks are cleared once applied. The result is byte-identical to what
 // an engine that held the catalogs itself would have sent.
+//
+// A merged catalog in the MF2 translations mode (its header, which the
+// scaffold carries, says `X-W17-Translations: mf2`) is checked: a
+// translation that is not valid MessageFormat 2, or that reads a variable
+// its msgid does not pass, fails the run with every problem listed.
 func Apply(writes []*codegenpb.GeneratedFile, read ReadFunc) error {
 	run := map[string]*codegenpb.GeneratedFile{}
 	for _, w := range writes {
@@ -45,6 +50,18 @@ func Apply(writes []*codegenpb.GeneratedFile, read ReadFunc) error {
 		}
 		w.Contents = merged
 		w.PoMerge = false
+	}
+	var problems []string
+	for _, w := range writes {
+		if strings.HasSuffix(w.GetRelativePath(), ".po") {
+			for _, p := range i18n.CheckMF2Catalog(w.GetContents()) {
+				problems = append(problems, clean(w.GetRelativePath())+": "+p)
+			}
+		}
+	}
+	if len(problems) > 0 {
+		sort.Strings(problems)
+		return fmt.Errorf("catalogbake: %d MessageFormat 2 translation(s) to fix:\n  %s", len(problems), strings.Join(problems, "\n  "))
 	}
 	for _, w := range writes {
 		bake := w.GetCatalogBake()
@@ -82,6 +99,36 @@ func Apply(writes []*codegenpb.GeneratedFile, read ReadFunc) error {
 
 // Render builds the bake's table from cats and renders it in the bake's shape.
 func Render(bake *codegenpb.CatalogBake, cats []Catalog) ([]byte, error) {
+	mf2Cats := 0
+	for _, c := range cats {
+		if i18n.IsMF2Catalog(c.Body) {
+			mf2Cats++
+		}
+	}
+	switch shape := bake.GetShape(); {
+	case shape == codegenpb.CatalogBake_SHAPE_MF2_JSON:
+		if len(cats) != 1 || mf2Cats != 1 {
+			return nil, fmt.Errorf("an MF2 JSON catalog is baked from exactly one MessageFormat 2 catalog, got %d (%d MF2)", len(cats), mf2Cats)
+		}
+		return RenderMF2JSON(cats[0].Body)
+	case mf2Cats > 0:
+		if mf2Cats != len(cats) {
+			return nil, fmt.Errorf("the %s's catalogs mix MessageFormat 2 and gettext: regenerate so every catalog follows (w17.project).translations", shapeName(bake))
+		}
+		table := MF2Table(cats)
+		if bake.GetAdmin() {
+			table = MF2AdminTable(cats)
+		}
+		switch shape {
+		case codegenpb.CatalogBake_SHAPE_TS:
+			return RenderMF2TS(table)
+		case codegenpb.CatalogBake_SHAPE_JS_VAR:
+			return RenderMF2JSVar(table)
+		case codegenpb.CatalogBake_SHAPE_JSON_KEY:
+			return RenderMF2JSONKey(table)
+		}
+		return nil, fmt.Errorf("catalog shape %s is unknown to this client — update it", shape)
+	}
 	var table map[string]map[string]string
 	if bake.GetAdmin() {
 		table = AdminTables(cats)
@@ -98,6 +145,16 @@ func Render(bake *codegenpb.CatalogBake, cats []Catalog) ([]byte, error) {
 	default:
 		return nil, fmt.Errorf("catalog shape %s is unknown to this client — update it", bake.GetShape())
 	}
+}
+
+func shapeName(b *codegenpb.CatalogBake) string {
+	switch {
+	case b.GetAdmin():
+		return "admin"
+	case b.GetShape() == codegenpb.CatalogBake_SHAPE_JS_VAR:
+		return "w17client.js bundle"
+	}
+	return "generated client"
 }
 
 // mergeScaffold merges one scaffold into the catalog on disk.
@@ -121,7 +178,9 @@ func mergeScaffold(w *codegenpb.GeneratedFile, read ReadFunc) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("catalogbake: merge %s: %w", rel, err)
 	}
-	return merged, nil
+	// The scaffold carries the project's translation syntax; the catalog
+	// on disk follows it when the project switches.
+	return i18n.WithTranslationsHeader(merged, i18n.IsMF2Catalog(w.GetContents())), nil
 }
 
 func clean(rel string) string {

@@ -1,0 +1,127 @@
+{
+  "cases": [
+    {
+      "language": "cs",
+      "msgid": "You have {count} new messages",
+      "args": {
+        "count": 1
+      },
+      "want": "Máte 1 novou zprávu"
+    },
+    {
+      "language": "cs",
+      "msgid": "You have {count} new messages",
+      "args": {
+        "count": 3
+      },
+      "want": "Máte 3 nové zprávy"
+    },
+    {
+      "language": "cs",
+      "msgid": "You have {count} new messages",
+      "args": {
+        "count": 5
+      },
+      "want": "Máte 5 nových zpráv"
+    },
+    {
+      "language": "cs",
+      "msgid": "You have {count} new messages",
+      "args": {
+        "count": 1.5
+      },
+      "want": "Máte 1,5 nových zpráv"
+    },
+    {
+      "language": "cs",
+      "msgid": "You have {count} new messages",
+      "args": {
+        "count": "22"
+      },
+      "want": "Máte 22 nových zpráv"
+    },
+    {
+      "language": "cs-CZ",
+      "msgid": "Total {price}",
+      "args": {
+        "price": 1234.5
+      },
+      "want": "Celkem 1 234,50"
+    },
+    {
+      "language": "fr-FR,cs;q=0.8",
+      "msgid": "Field {field} is required",
+      "args": {
+        "field": "e-mail"
+      },
+      "want": "Pole ⁨e-mail⁩ je povinné"
+    },
+    {
+      "language": "de",
+      "msgid": "Field {field} is required",
+      "args": {
+        "field": "E-Mail"
+      },
+      "want": "Feld E-Mail ist Pflicht"
+    },
+    {
+      "language": "cs",
+      "msgid": "Broken {x}",
+      "args": {
+        "x": "a"
+      },
+      "want": "Broken ⁨a⁩"
+    },
+    {
+      "language": "cs",
+      "msgid": "Hello",
+      "want": "Ahoj"
+    },
+    {
+      "language": "cs",
+      "msgid": "Untranslated {name}",
+      "args": {
+        "name": "Jana"
+      },
+      "want": "Untranslated ⁨Jana⁩"
+    },
+    {
+      "language": "en",
+      "msgid": "Total {price}",
+      "args": {
+        "price": 1234.5
+      },
+      "want": "Total 1,234.5"
+    },
+    {
+      "language": "",
+      "msgid": "Not in any catalog",
+      "want": "Not in any catalog"
+    },
+    {
+      "language": "en",
+      "msgid": "Field {field} is required",
+      "args": {
+        "field": "e-mail"
+      },
+      "want": "Field ⁨e-mail⁩ is required"
+    },
+    {
+      "language": "fr",
+      "msgid": "You have {count} new messages",
+      "args": {
+        "count": 1
+      },
+      "want": "You have 1 new message"
+    },
+    {
+      "language": "fr",
+      "msgid": "Field {field} is required",
+      "args": {
+        "field": "e-mail"
+      },
+      "want": "Field ⁨e-mail⁩ is required"
+    }
+  ],
+  "default_language": "en"
+}

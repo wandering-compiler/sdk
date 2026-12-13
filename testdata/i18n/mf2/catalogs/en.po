@@ -1,0 +1,15 @@
+msgid ""
+msgstr ""
+"Language: en\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"X-W17-Translations: mf2\n"
+
+msgid "Field {field} is required"
+msgstr "Field {field} is required"
+
+msgid "You have {count} new messages"
+msgstr ""
+".input {$count :number}\n"
+".match $count\n"
+"one {{You have {$count} new message}}\n"
+"* {{You have {$count} new messages}}"

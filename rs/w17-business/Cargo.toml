@@ -43,6 +43,11 @@ rustls-native-certs = "0.8"
 x509-parser = "0.18"
 
 serde_json = "1"
+# The MessageFormat 2 runtime (src/mf2): NFC for names and keys, the Letter
+# category for a currency symbol. Both already come in through url → idna
+# (with the same features), so they add no crate to the build.
+icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
+icu_properties = { version = "2", default-features = false, features = ["compiled_data"] }
 url = "2"
 base64 = "0.22"
 sha2 = "0.10"
