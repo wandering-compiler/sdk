@@ -25,12 +25,21 @@ type Options struct {
 	Functions Functions
 }
 
+// The isolating controls of the Default Bidi Strategy (built from their
+// code points so no source line carries a raw bidi control).
+var (
+	isolateLTR         = string(rune(0x2066))
+	isolateRTL         = string(rune(0x2067))
+	isolateFirstStrong = string(rune(0x2068))
+	popIsolate         = string(rune(0x2069))
+)
+
 // fallbackValue is a value that failed to resolve; source is its
 // representation ("$x", "|lit|", ":fn").
 type fallbackValue struct{ source string }
 
 func (f *fallbackValue) FormatString(string) (string, *Error) { return "{" + f.source + "}", nil }
-func (f *fallbackValue) Direction(string) Direction             { return Unknown }
+func (f *fallbackValue) Direction(string) Direction           { return Unknown }
 
 type resolved struct {
 	v      Value
@@ -349,11 +358,11 @@ func (f *formatter) formatPattern(p Pattern) string {
 			case dir == LTR && msgDir == LTR && !isolate:
 				b.WriteString(s)
 			case dir == LTR:
-				b.WriteString("⁦" + s + "⁩")
+				b.WriteString(isolateLTR + s + popIsolate)
 			case dir == RTL:
-				b.WriteString("⁧" + s + "⁩")
+				b.WriteString(isolateRTL + s + popIsolate)
 			default:
-				b.WriteString("⁨" + s + "⁩")
+				b.WriteString(isolateFirstStrong + s + popIsolate)
 			}
 		}
 	}

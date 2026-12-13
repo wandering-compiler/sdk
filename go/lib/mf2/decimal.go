@@ -181,15 +181,15 @@ type RoundingMode string
 
 // The rounding modes.
 const (
-	RoundCeil      RoundingMode = "ceil"
-	RoundFloor     RoundingMode = "floor"
-	RoundExpand    RoundingMode = "expand"
-	RoundTrunc     RoundingMode = "trunc"
-	RoundHalfCeil  RoundingMode = "halfCeil"
-	RoundHalfFloor RoundingMode = "halfFloor"
+	RoundCeil       RoundingMode = "ceil"
+	RoundFloor      RoundingMode = "floor"
+	RoundExpand     RoundingMode = "expand"
+	RoundTrunc      RoundingMode = "trunc"
+	RoundHalfCeil   RoundingMode = "halfCeil"
+	RoundHalfFloor  RoundingMode = "halfFloor"
 	RoundHalfExpand RoundingMode = "halfExpand"
-	RoundHalfTrunc RoundingMode = "halfTrunc"
-	RoundHalfEven  RoundingMode = "halfEven"
+	RoundHalfTrunc  RoundingMode = "halfTrunc"
+	RoundHalfEven   RoundingMode = "halfEven"
 )
 
 // RoundAt rounds to a multiple of inc × 10^exp.
@@ -205,7 +205,7 @@ func (d Decimal) RoundAt(exp int, inc int64, mode RoundingMode) Decimal {
 	unit := new(big.Int).Mul(big.NewInt(inc), new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(exp-work.Exp)), nil))
 	q, r := new(big.Int).QuoRem(v, unit, new(big.Int))
 	if r.Sign() != 0 {
-		up := false
+		var up bool
 		twice := new(big.Int).Mul(r, big.NewInt(2))
 		half := twice.Cmp(unit) // <0 below half, 0 exactly, >0 above
 		neg := d.Neg

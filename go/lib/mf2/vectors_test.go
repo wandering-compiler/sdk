@@ -1,0 +1,119 @@
+package mf2
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"sort"
+	"testing"
+)
+
+// The TypeScript runtime (ts/mf2) is held to the Go runtime's output:
+// every formatting case of the conformance suite (and the extra cases
+// below), compiled to the data model, with the string and the error
+// types this package produces. MF2_UPDATE_VECTORS=1 rewrites the file;
+// otherwise the test fails when it is stale. The plural rules ts/mf2
+// ships must be this package's.
+
+type vectorArg struct {
+	Name  string `json:"name"`
+	Value any    `json:"value"`
+}
+
+type vector struct {
+	Src     string          `json:"src"`
+	Message json.RawMessage `json:"message"`
+	Locale  string          `json:"locale"`
+	Args    []vectorArg     `json:"args,omitempty"`
+	Bidi    string          `json:"bidi"`
+	Exp     string          `json:"exp"`
+	Errors  []string        `json:"errors"`
+}
+
+var extraVectors = []suiteCase{
+	{Src: ".input {$n :number}\n.match $n\none {{{$n} den}}\nfew {{{$n} dny}}\nmany {{{$n} dne}}\n* {{{$n} dní}}", Locale: "cs", Params: []suiteParam{{Name: "n", Value: 3.0}}},
+	{Src: ".input {$n :number}\n.match $n\none {{{$n} den}}\nfew {{{$n} dny}}\nmany {{{$n} dne}}\n* {{{$n} dní}}", Locale: "cs", Params: []suiteParam{{Name: "n", Value: 2.4}}},
+	{Src: ".input {$n :number select=ordinal}\n.match $n\none {{{$n}st}}\ntwo {{{$n}nd}}\nfew {{{$n}rd}}\n* {{{$n}th}}", Locale: "en", Params: []suiteParam{{Name: "n", Value: 23.0}}},
+	{Src: "{1234567.891 :number}", Locale: "en"},
+	{Src: "{2.5 :number maximumFractionDigits=0 roundingMode=halfEven}", Locale: "en"},
+	{Src: "{0.000123 :number maximumSignificantDigits=2}", Locale: "en"},
+	{Src: "{5 :number minimumSignificantDigits=3}", Locale: "en"},
+	{Src: "{-0.001 :number maximumFractionDigits=0}", Locale: "en"},
+	{Src: "{1.23 :number roundingIncrement=5 maximumFractionDigits=2}", Locale: "en"},
+	{Src: "{$x :number}", Locale: "en", Params: []suiteParam{{Name: "x", Value: 1e21}}},
+	{Src: "{$x :number maximumFractionDigits=20}", Locale: "en", Params: []suiteParam{{Name: "x", Value: 1e-7}}},
+	{Src: "{12345 :number useGrouping=min2}", Locale: "en"},
+	{Src: "مرحبا {$name}", Locale: "ar", BidiIsolation: "default", Params: []suiteParam{{Name: "name", Value: "Jiří"}}},
+}
+
+func buildVectors(t *testing.T) []vector {
+	files := []string{"syntax.json", "bidi.json", "fallback.json", "pattern-selection.json", "u-options.json",
+		"functions/number.json", "functions/integer.json", "functions/string.json", "functions/offset.json"}
+	var cases []suiteCase
+	for _, f := range files {
+		cases = append(cases, loadSuite(t, f)...)
+	}
+	cases = append(cases, extraVectors...)
+	var out []vector
+	for _, c := range cases {
+		skip := needsLocaleData[c.Src]
+		for _, tag := range c.Tags {
+			skip = skip || draftTags[tag]
+		}
+		m, perrs := Parse(c.Src)
+		if skip || len(perrs) > 0 {
+			continue
+		}
+		bidi := c.BidiIsolation
+		if bidi == "" {
+			bidi = "none"
+		}
+		args := suiteArgs(c.Params)
+		raw, err := json.Marshal(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Format the compiled form, as a runtime does.
+		var compiled Message
+		if err := json.Unmarshal(raw, &compiled); err != nil {
+			t.Fatal(err)
+		}
+		got, errs := Format(&compiled, Options{Locale: c.Locale, Args: args, Bidi: BidiStrategy(bidi), Functions: suiteFunctions()})
+		v := vector{Src: c.Src, Message: raw, Locale: c.Locale, Bidi: bidi, Exp: got, Errors: errorTypes(errs)}
+		for _, p := range c.Params {
+			v.Args = append(v.Args, vectorArg{Name: p.Name, Value: args[p.Name]})
+		}
+		sort.Slice(v.Args, func(i, j int) bool { return v.Args[i].Name < v.Args[j].Name })
+		out = append(out, v)
+	}
+	return out
+}
+
+func TestVectors_TypeScriptRuntimeIsCurrent(t *testing.T) {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", " ")
+	if err := enc.Encode(buildVectors(t)); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join("..", "..", "..", "ts", "mf2", "test", "vectors.json")
+	if os.Getenv("MF2_UPDATE_VECTORS") == "1" {
+		if err := os.WriteFile(path, b.Bytes(), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join("..", "..", "..", "ts", "mf2", "src", "plurals.gen.json"), pluralsData, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	have, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(have, b.Bytes()) {
+		t.Fatalf("ts/mf2/test/vectors.json is stale: run MF2_UPDATE_VECTORS=1 go test ./lib/mf2/")
+	}
+	plur, err := os.ReadFile(filepath.Join("..", "..", "..", "ts", "mf2", "src", "plurals.gen.json"))
+	if err != nil || !bytes.Equal(plur, pluralsData) {
+		t.Fatalf("ts/mf2/src/plurals.gen.json is not lib/mf2's: run MF2_UPDATE_VECTORS=1 go test ./lib/mf2/")
+	}
+}

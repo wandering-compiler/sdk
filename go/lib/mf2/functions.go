@@ -47,7 +47,7 @@ func stringFunction(c *Call) (Value, []*Error) {
 	if c.Operand == nil {
 		return nil, []*Error{bad(ErrBadOperand, ":string requires an operand")}
 	}
-	s := ""
+	var s string
 	switch v := c.Operand.(type) {
 	case *StringValue:
 		s = v.S
@@ -88,7 +88,7 @@ func numericOperand(c *Call) (*NumberValue, *Error) {
 
 // digitOption reads a digit size option (0..100).
 func digitOption(v Value) (int, bool) {
-	s := ""
+	var s string
 	switch x := v.(type) {
 	case *NumberValue:
 		if !x.Value.IsInteger() || x.Value.Neg {

@@ -384,10 +384,10 @@ func (p *parser) pattern(quoted bool) (Pattern, *Error) {
 	}
 	for !p.eof() {
 		r := p.peek()
-		switch {
-		case r == 0:
+		switch r {
+		case 0:
 			return nil, p.fail("NUL is not allowed")
-		case r == '\\':
+		case '\\':
 			if p.pos+1 >= len(p.src) {
 				return nil, p.fail("a lone backslash")
 			}
@@ -397,14 +397,14 @@ func (p *parser) pattern(quoted bool) (Pattern, *Error) {
 			}
 			text.WriteRune(n)
 			p.pos += 2
-		case r == '{':
+		case '{':
 			flush()
 			part, err := p.placeholder()
 			if err != nil {
 				return nil, err
 			}
 			pat = append(pat, part)
-		case r == '}':
+		case '}':
 			if quoted && p.at("}}") {
 				flush()
 				return pat, nil
@@ -453,15 +453,15 @@ func (p *parser) expression() (*Expression, *Error) {
 	p.pos++
 	p.o()
 	e := &Expression{}
-	switch c := p.peek(); {
-	case c == '$':
+	switch p.peek() {
+	case '$':
 		p.pos++
 		n, ok := p.name()
 		if !ok {
 			return nil, p.fail("a variable name")
 		}
 		e.Arg = &Operand{Variable: true, Value: n}
-	case c == ':':
+	case ':':
 		f, err := p.function()
 		if err != nil {
 			return nil, err
@@ -643,13 +643,13 @@ func (p *parser) literal() (string, bool, *Error) {
 				return "", false, p.fail("an unterminated quoted literal")
 			}
 			r := p.peek()
-			switch {
-			case r == '|':
+			switch r {
+			case '|':
 				p.pos++
 				return b.String(), true, nil
-			case r == 0:
+			case 0:
 				return "", false, p.fail("NUL is not allowed")
-			case r == '\\':
+			case '\\':
 				if p.pos+1 >= len(p.src) {
 					return "", false, p.fail("a lone backslash")
 				}

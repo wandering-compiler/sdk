@@ -41,7 +41,10 @@ func main() {
 		dir = os.Args[1]
 	}
 	o := out{Cardinal: map[string][]rule{}, Ordinal: map[string][]rule{}}
-	for _, k := range []struct{ file, key string; dst map[string][]rule }{
+	for _, k := range []struct {
+		file, key string
+		dst       map[string][]rule
+	}{
 		{"plurals.json", "plurals-type-cardinal", o.Cardinal},
 		{"ordinals.json", "plurals-type-ordinal", o.Ordinal},
 	} {
@@ -98,7 +101,7 @@ func parse(cond string) [][]relation {
 
 func parseRelation(s string) relation {
 	var r relation
-	op, rest := "", ""
+	var op, rest string
 	if i := strings.Index(s, "!="); i >= 0 {
 		op, rest, r.Negated = strings.TrimSpace(s[:i]), strings.TrimSpace(s[i+2:]), true
 	} else if i := strings.Index(s, "="); i >= 0 {
