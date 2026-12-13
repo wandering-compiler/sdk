@@ -52,7 +52,7 @@ const jsonInputGoldenPath = "testdata/json_input_golden.txt"
 var (
 	jsonInputFileOnce sync.Once
 	jsonInputFile     protoreflect.FileDescriptor
-	jsonInputFileErr  error
+	errJSONInputFile  error
 )
 
 // jsonInputReq builds the test file. Its jsoningolden.Req carries one field
@@ -178,10 +178,10 @@ func jsonInputReq(t *testing.T) protoreflect.FileDescriptor {
 				},
 			},
 		}
-		jsonInputFile, jsonInputFileErr = protodesc.NewFile(file, protoregistry.GlobalFiles)
+		jsonInputFile, errJSONInputFile = protodesc.NewFile(file, protoregistry.GlobalFiles)
 	})
-	if jsonInputFileErr != nil {
-		t.Fatalf("descriptor: %v", jsonInputFileErr)
+	if errJSONInputFile != nil {
+		t.Fatalf("descriptor: %v", errJSONInputFile)
 	}
 	return jsonInputFile
 }
