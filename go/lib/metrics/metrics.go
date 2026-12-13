@@ -401,9 +401,20 @@ func (h *Histogram) Record(v float64, attrs ...Attr) { h.With(attrs...).Record(v
 // Record records v. NaN is ignored.
 func (b *BoundHistogram) Record(v float64) { b.RecordN(v, 1) }
 
+// MaxMirrorRepeat caps how many times [BoundHistogram.RecordN] hands one
+// weighted value to a [Mirror]. A mirror's histogram takes one observation
+// per call (as OpenTelemetry's does — it has no count, and a value
+// multiplied by the weight would land in another bucket), so RecordN
+// repeats the call; a weight comes from the wire (SystemEvent.weight, a
+// uint32), and an uncapped repeat would let one event cost billions of
+// calls. Past the cap the mirror undercounts that value; the registry's own
+// series always record the full weight.
+const MaxMirrorRepeat = 128
+
 // RecordN records v as n observations of the same value: n lands in v's
 // bucket and in the count, n·v in the sum. A reader of sampled events
-// records each event with its weight. NaN and n == 0 are ignored.
+// records each event with its weight. NaN and n == 0 are ignored. A mirror
+// sees v min(n, [MaxMirrorRepeat]) times.
 func (b *BoundHistogram) RecordN(v float64, n uint64) {
 	if b == nil || n == 0 || math.IsNaN(v) {
 		return
@@ -421,7 +432,7 @@ func (b *BoundHistogram) RecordN(v float64, n uint64) {
 	}
 	b.count.Add(n)
 	if f := b.h.mirror.p.Load(); f != nil {
-		for range n {
+		for range min(n, MaxMirrorRepeat) {
 			(*f)(v, b.attrs)
 		}
 	}

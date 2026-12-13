@@ -59,7 +59,7 @@ var (
 // of every shape a request body can carry — scalars of each JSON kind, an enum, a repeated, a map, a
 // nested message, the well-known types, the w17.time values, a rest_alias
 // and a genuine oneof with bare and discriminated arms.
-func jsonInputReq(t *testing.T) protoreflect.FileDescriptor {
+func jsonInputReq(t testing.TB) protoreflect.FileDescriptor {
 	t.Helper()
 	jsonInputFileOnce.Do(func() {
 		opt := descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL.Enum()

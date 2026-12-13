@@ -23,9 +23,32 @@ func (e *JSONNameError) Error() string {
 	return fmt.Sprintf("unknown field %q: use %q", e.Key, e.Want)
 }
 
-// camelCache memoises whether a message tree can be named by a key that
-// is not a proto name (a field or genuine oneof whose JSON name differs).
-var camelCache sync.Map // protoreflect.FullName → bool
+// nameInfo is what [CheckProtoNames] needs to know about a message tree
+// before it reads a body: whether anything in it can be named by a key
+// that is not a proto name, and whether one of those names could be
+// written without an upper-case letter.
+type nameInfo struct {
+	// camel: a field (or genuine oneof) somewhere in the tree has a JSON
+	// name that differs from its proto name.
+	camel bool
+	// caseless: one of those JSON names has no A–Z byte — a digit after an
+	// underscore (field_2 → field2) or a custom json_name. Without one, a
+	// refusable key always carries an upper-case letter.
+	caseless bool
+}
+
+// camelCache memoises nameInfo per message descriptor.
+var camelCache sync.Map // protoreflect.MessageDescriptor → nameInfo
+
+func nameInfoOf(desc protoreflect.MessageDescriptor) nameInfo {
+	if v, ok := camelCache.Load(desc); ok {
+		return v.(nameInfo)
+	}
+	var info nameInfo
+	walkJSONNames(desc, map[protoreflect.MessageDescriptor]bool{}, &info)
+	camelCache.Store(desc, info)
+	return info
+}
 
 // HasAnyJSONName reports whether desc, or a message reachable from it,
 // has a field (or genuine oneof) whose lowerCamel JSON name differs from
@@ -35,32 +58,43 @@ func HasAnyJSONName(desc protoreflect.MessageDescriptor) bool {
 	if desc == nil {
 		return false
 	}
-	if v, ok := camelCache.Load(desc.FullName()); ok {
-		return v.(bool)
-	}
-	got := hasJSONName(desc, map[protoreflect.FullName]bool{})
-	camelCache.Store(desc.FullName(), got)
-	return got
+	return nameInfoOf(desc).camel
 }
 
-func hasJSONName(desc protoreflect.MessageDescriptor, seen map[protoreflect.FullName]bool) bool {
-	if seen[desc.FullName()] || isWKT(desc) {
-		return false
+func walkJSONNames(desc protoreflect.MessageDescriptor, seen map[protoreflect.MessageDescriptor]bool, info *nameInfo) {
+	if seen[desc] || isWKT(desc) {
+		return
 	}
-	seen[desc.FullName()] = true
+	seen[desc] = true
+	note := func(jsonName string) {
+		info.camel = true
+		if !hasUpper(jsonName) {
+			info.caseless = true
+		}
+	}
 	oneofs := desc.Oneofs()
 	for i := 0; i < oneofs.Len(); i++ {
-		if od := oneofs.Get(i); !od.IsSynthetic() && snakeToCamel(string(od.Name())) != string(od.Name()) {
-			return true
+		if od := oneofs.Get(i); !od.IsSynthetic() {
+			if camel := snakeToCamel(string(od.Name())); camel != string(od.Name()) {
+				note(camel)
+			}
 		}
 	}
 	fields := desc.Fields()
 	for i := 0; i < fields.Len(); i++ {
 		fd := fields.Get(i)
 		if fd.JSONName() != string(fd.Name()) {
-			return true
+			note(fd.JSONName())
 		}
-		if m := fieldMessage(fd); m != nil && hasJSONName(m, seen) {
+		if m := fieldMessage(fd); m != nil {
+			walkJSONNames(m, seen, info)
+		}
+	}
+}
+
+func hasUpper(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i]-'A' < 26 {
 			return true
 		}
 	}
@@ -89,14 +123,45 @@ func fieldMessage(fd protoreflect.FieldDescriptor) protoreflect.MessageDescripto
 // Well-known types are not walked: a Struct's keys are data.
 //
 // raw that is not a JSON object (or not JSON) passes: the decoder reports
-// it. Callers gate on [HasAnyJSONName] to skip the parse for a tree with
-// nothing to refuse.
+// it.
+//
+// It runs on nearly every JSON body, so the common answer — nothing to
+// refuse — costs one pass over the bytes and builds nothing: a body with no
+// upper-case letter (and no escape) is skipped outright when no name in the
+// tree could be written without one, and any other body is walked as a
+// stream of keys against the descriptor. Only a body the walk finds a
+// refusable key in is decoded into a tree, which names the first key in
+// key order and, for a body that turns out not to be JSON, refuses nothing.
 func CheckProtoNames(raw []byte, desc protoreflect.MessageDescriptor, aliasOf AliasFunc) error {
+	if desc == nil {
+		return nil
+	}
+	info := nameInfoOf(desc)
+	if !info.camel {
+		return nil
+	}
+	if !info.caseless && !mayNameCamel(raw) {
+		return nil
+	}
+	if !scanForJSONNames(raw, desc, aliasOf) {
+		return nil
+	}
 	node, err := DecodeTree(raw)
 	if err != nil {
 		return nil
 	}
 	return checkNames(node, desc, aliasOf)
+}
+
+// mayNameCamel reports whether raw could spell a key with an upper-case
+// letter: a literal A–Z byte, or an escape (`\u0049` is an `I`).
+func mayNameCamel(raw []byte) bool {
+	for _, c := range raw {
+		if c-'A' < 26 || c == '\\' {
+			return true
+		}
+	}
+	return false
 }
 
 func checkNames(node any, desc protoreflect.MessageDescriptor, aliasOf AliasFunc) error {
