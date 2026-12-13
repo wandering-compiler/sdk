@@ -47,3 +47,41 @@ func TestMiddleware_HandlerValueWins(t *testing.T) {
 		t.Errorf("nosniff dropped beside a handler's own headers: %q", got)
 	}
 }
+
+// The values are shared between responses: a handler that adds to one must
+// not change what the next response gets.
+func TestMiddleware_AddDoesNotLeakIntoTheNextResponse(t *testing.T) {
+	h := secheaders.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/add" {
+			w.Header().Add("X-Frame-Options", "SAMEORIGIN")
+		}
+	}))
+	first := httptest.NewRecorder()
+	h.ServeHTTP(first, httptest.NewRequest(http.MethodGet, "/add", nil))
+	if got := first.Header().Values("X-Frame-Options"); len(got) != 2 {
+		t.Fatalf("X-Frame-Options = %q, want the default and the handler's", got)
+	}
+	second := httptest.NewRecorder()
+	h.ServeHTTP(second, httptest.NewRequest(http.MethodGet, "/", nil))
+	if got := second.Header().Values("X-Frame-Options"); len(got) != 1 || got[0] != "DENY" {
+		t.Errorf("next response X-Frame-Options = %q, want exactly [DENY]", got)
+	}
+}
+
+func TestMiddleware_Allocations(t *testing.T) {
+	h := secheaders.Middleware(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	w := &headerOnly{h: http.Header{}}
+	if n := testing.AllocsPerRun(100, func() {
+		clear(w.h)
+		h.ServeHTTP(w, req)
+	}); n > 0 {
+		t.Errorf("%v allocations per response, want 0", n)
+	}
+}
+
+type headerOnly struct{ h http.Header }
+
+func (w *headerOnly) Header() http.Header         { return w.h }
+func (w *headerOnly) Write(b []byte) (int, error) { return len(b), nil }
+func (w *headerOnly) WriteHeader(int)             {}

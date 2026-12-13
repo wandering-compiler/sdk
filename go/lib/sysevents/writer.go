@@ -6,7 +6,6 @@ import (
 	"math"
 	"time"
 
-	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
@@ -31,6 +30,15 @@ func (r *Recorder) write(q *queue) {
 		timer   = time.NewTimer(time.Hour)
 		timerC  <-chan time.Time
 		waiters []chan error
+		// A sink that takes encoded events (StreamSink) gets each event
+		// marshalled once, here: its encoding gives the batch budget too,
+		// and the batch envelope is assembled from it instead of the whole
+		// tree being sized and marshalled again. raws is nil when an event
+		// did not encode — that batch is written as a message, as before,
+		// and fails the same way.
+		_, encodes = r.cfg.Sink.(encodedSink)
+		raws       [][]byte
+		rawsOK     = true
 	)
 	timer.Stop()
 	flush := func() {
@@ -38,12 +46,15 @@ func (r *Recorder) write(q *queue) {
 		timerC = nil
 		var err error
 		if len(batch) > 0 {
-			err = r.flush(batch)
+			if !encodes || !rawsOK {
+				raws = nil
+			}
+			err = r.flush(batch, raws)
 		}
 		for _, w := range waiters {
 			w <- err
 		}
-		batch, size, waiters = nil, 0, nil
+		batch, size, waiters, raws, rawsOK = nil, 0, nil, nil, true
 	}
 	for {
 		select {
@@ -59,7 +70,17 @@ func (r *Recorder) write(q *queue) {
 				timerC = timer.C
 			}
 			batch = append(batch, ev)
-			n := proto.Size(ev)
+			var n int
+			if encodes {
+				b, err := proto.Marshal(ev)
+				if err != nil {
+					rawsOK = false
+				}
+				raws = append(raws, b)
+				n = len(b)
+			} else {
+				n = proto.Size(ev)
+			}
 			size += protowire.SizeTag(3) + protowire.SizeBytes(n)
 			if p.done != nil {
 				// A sync call waits for its event to be stored: its batch
@@ -116,7 +137,7 @@ func (r *Recorder) event(p *pending) *syseventspb.SystemEvent {
 		// The very filter an event envelope passes: the verified principal,
 		// scopes, labels, locale and trace keys; never a credential or a
 		// transport-internal key (eventbus.ReservedMetadataKey).
-		ev.Metadata = eventbus.MetadataFromContext(metadata.NewIncomingContext(context.Background(), p.md))
+		ev.Metadata = eventbus.MetadataFromMD(p.md)
 	}
 	return ev
 }
@@ -140,7 +161,7 @@ func marshal(m any) []byte {
 // the previous batch ride on it. Once Close's ctx ended, the batch is
 // abandoned and its events count as dropped. It reports whether the sink
 // took the batch (nil) or it was abandoned.
-func (r *Recorder) flush(events []*syseventspb.SystemEvent) error {
+func (r *Recorder) flush(events []*syseventspb.SystemEvent, raws [][]byte) error {
 	if r.abortCtx.Err() != nil {
 		r.lost(len(events))
 		return errAbandoned
@@ -157,7 +178,12 @@ func (r *Recorder) flush(events []*syseventspb.SystemEvent) error {
 	backoff := r.cfg.RetryMin
 	for failures := 0; ; failures++ {
 		ctx, cancel := context.WithTimeout(r.abortCtx, writeTimeout)
-		err := r.cfg.Sink.Write(ctx, batch)
+		var err error
+		if es, ok := r.cfg.Sink.(encodedSink); ok && raws != nil {
+			err = es.writeEncoded(ctx, batch, raws)
+		} else {
+			err = r.cfg.Sink.Write(ctx, batch)
+		}
 		cancel()
 		if err == nil {
 			if failures > 0 {

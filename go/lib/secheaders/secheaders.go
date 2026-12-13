@@ -40,11 +40,25 @@ var Defaults = map[string]string{
 // handler that sets one of them itself (Header().Set) replaces it, and every
 // early return — a CORS preflight, a 404, a recovered panic — still carries
 // them. Wrap it outermost.
+//
+// The names are canonicalised and each value put in its own one-element
+// slice once, when the middleware is built, from [Defaults] as it is then;
+// every response then takes the same slices without allocating. A handler
+// that replaces one (Set) or adds to it (Add) gets a slice of its own
+// (append on a full one copies), so no response ever changes another's.
 func Middleware(next http.Handler) http.Handler {
+	type header struct {
+		name string
+		vals []string
+	}
+	fixed := make([]header, 0, len(Defaults))
+	for k, v := range Defaults {
+		fixed = append(fixed, header{http.CanonicalHeaderKey(k), []string{v}[:1:1]})
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
-		for k, v := range Defaults {
-			h.Set(k, v)
+		for _, f := range fixed {
+			h[f.name] = f.vals
 		}
 		next.ServeHTTP(w, r)
 	})

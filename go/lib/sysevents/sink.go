@@ -4,6 +4,9 @@ import (
 	"context"
 	"sync"
 
+	"google.golang.org/protobuf/encoding/protowire"
+	"google.golang.org/protobuf/proto"
+
 	"github.com/wandering-compiler/sdk/go/lib/eventbus"
 	syseventspb "github.com/wandering-compiler/sdk/go/pb/w17/sysevents"
 )
@@ -39,6 +42,45 @@ type StreamSink struct {
 // success.
 func (s StreamSink) Write(ctx context.Context, batch *syseventspb.SystemEvents) error {
 	return s.Dispatcher.Dispatch(ctx, Channel, Topic(batch.GetService()), batch)
+}
+
+// encodedSink is a sink that takes a batch with its events already encoded
+// (raws[i] is events[i] marshalled), so the writer marshals each event
+// once. Unexported: only the sinks of this package implement it.
+type encodedSink interface {
+	writeEncoded(ctx context.Context, batch *syseventspb.SystemEvents, raws [][]byte) error
+}
+
+// writeEncoded dispatches the batch as the bytes proto.Marshal(batch)
+// gives — the envelope's fields in field order, each event as encoded —
+// assembled from the encoded events instead of marshalling the whole tree
+// again. The message handed to the dispatcher carries those bytes as its
+// unknown fields, which every encoder writes back as they are.
+func (s StreamSink) writeEncoded(ctx context.Context, batch *syseventspb.SystemEvents, raws [][]byte) error {
+	return s.Dispatcher.Dispatch(ctx, Channel, Topic(batch.GetService()), encodedBatch(batch, raws))
+}
+
+// encodedBatch is batch, whose events are raws, as a message holding its
+// encoding.
+func encodedBatch(batch *syseventspb.SystemEvents, raws [][]byte) *syseventspb.SystemEvents {
+	head, _ := proto.Marshal(&syseventspb.SystemEvents{Service: batch.GetService(), Instance: batch.GetInstance()})
+	tail, _ := proto.Marshal(&syseventspb.SystemEvents{
+		Dropped: batch.GetDropped(), Environment: batch.GetEnvironment(), ServiceVersion: batch.GetServiceVersion(),
+	})
+	n := len(head) + len(tail)
+	for _, b := range raws {
+		n += protowire.SizeTag(3) + protowire.SizeBytes(len(b))
+	}
+	wire := make([]byte, 0, n)
+	wire = append(wire, head...)
+	for _, b := range raws {
+		wire = protowire.AppendTag(wire, 3, protowire.BytesType)
+		wire = protowire.AppendBytes(wire, b)
+	}
+	wire = append(wire, tail...)
+	env := &syseventspb.SystemEvents{}
+	env.ProtoReflect().SetUnknown(wire)
+	return env
 }
 
 // MemorySink hands each batch to in-process subscribers: a single binary

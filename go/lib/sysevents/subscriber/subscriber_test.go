@@ -462,7 +462,7 @@ func TestRun_RefusesABadConfiguration(t *testing.T) {
 func TestMethodTable(t *testing.T) {
 	setup(t)
 	m := methodTable(testFiles)
-	if len(m) != 2 || m[sysevents.TypeID(createMethod)].Name() != "Create" || m[sysevents.TypeID(watchMethod)].Name() != "Watch" {
+	if len(m) != 2 || m[sysevents.TypeID(createMethod)].desc.Name() != "Create" || m[sysevents.TypeID(watchMethod)].desc.Name() != "Watch" || m[sysevents.TypeID(createMethod)].name != createMethod {
 		t.Fatalf("table: %v", m)
 	}
 }

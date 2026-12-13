@@ -274,7 +274,7 @@ func (r *Recorder) UnaryServerInterceptor() grpc.UnaryServerInterceptor {
 		md, _ := metadata.FromIncomingContext(ctx)
 		t := callTrace(md)
 		chain := incomingChain(md)
-		resp, err := handler(withChain(withTrace(ctx, t), under(chain, r.origin)), req)
+		resp, err := handler(withTraceChain(ctx, t, under(chain, r.origin)), req)
 		p := &pending{typeID: id, kind: syseventspb.Kind_KIND_UNARY, req: req, md: md, start: start, dur: time.Since(start), err: err, trace: t, origin: r.origin, chain: chain}
 		if err == nil {
 			p.resp = resp
@@ -304,7 +304,7 @@ func (r *Recorder) StreamServerInterceptor() grpc.StreamServerInterceptor {
 		md, _ := metadata.FromIncomingContext(ctx)
 		t := callTrace(md)
 		chain := incomingChain(md)
-		ws := &countingStream{ServerStream: ss, ctx: withChain(withTrace(ctx, t), under(chain, r.origin))}
+		ws := &countingStream{ServerStream: ss, ctx: withTraceChain(ctx, t, under(chain, r.origin))}
 		err = handler(srv, ws)
 		r.enqueue(q, &pending{
 			typeID: id, kind: syseventspb.Kind_KIND_STREAM, md: md, start: start, dur: time.Since(start), err: err, trace: t,

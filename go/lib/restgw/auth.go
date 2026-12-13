@@ -95,6 +95,13 @@ func MakeAuthFunc(caller AuthCaller) AuthFunc {
 			}
 			headers[k] = v[0]
 		}
+		// The request id the gateway generated, as the header it would
+		// have been written into (withRequestID).
+		if h, id, ok := requestIDHeaderOverride(r.Context()); ok {
+			if k := strings.ToLower(h); headers[k] == "" {
+				headers[k] = id
+			}
+		}
 		resp, err := caller.CallAuth(ctx, headers)
 		if err != nil {
 			return nil, err
@@ -228,14 +235,13 @@ func SetUserMetadata(ctx context.Context, userData []byte) context.Context {
 	if len(userData) == 0 {
 		return ctx
 	}
-	encoded := base64.StdEncoding.EncodeToString(userData)
+	// FromOutgoingContext answers a copy of its own: setting on it leaves
+	// the caller's metadata as it was.
 	md, ok := metadata.FromOutgoingContext(ctx)
-	if ok {
-		md = md.Copy()
-	} else {
+	if !ok {
 		md = metadata.MD{}
 	}
-	md.Set(userMetadataKey, encoded)
+	md.Set(userMetadataKey, userMetadataValue(userData))
 	return metadata.NewOutgoingContext(ctx, md)
 }
 

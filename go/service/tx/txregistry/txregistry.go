@@ -195,11 +195,8 @@ func AdoptTx(ctx context.Context, reg Registry, connectionName string) (*sql.Tx,
 	if reg == nil {
 		return nil, false, noopRelease, nil
 	}
-	md, ok := metadata.FromIncomingContext(ctx)
-	if !ok {
-		return nil, false, noopRelease, nil
-	}
-	vals := md.Get(HeaderName)
+	// One key's values, not a copy of the whole incoming metadata.
+	vals := metadata.ValueFromIncomingContext(ctx, HeaderName)
 	if len(vals) == 0 || vals[0] == "" {
 		return nil, false, noopRelease, nil
 	}

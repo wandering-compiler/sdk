@@ -98,6 +98,41 @@ func MetadataFromContext(ctx context.Context) map[string]string {
 	if !ok {
 		return nil
 	}
+	return flattenMD(md)
+}
+
+// MetadataFromMD is [MetadataFromContext] for metadata already in hand —
+// what the call's incoming (or the handler's outgoing) metadata was — with
+// the same filter and the same choice of value per key, without the copy a
+// context lookup makes. md is only read. nil when md is empty, as
+// MetadataFromContext answers for a context without metadata.
+//
+// A context's metadata is read with its keys lower-cased; an md with an
+// upper-case key is read through exactly that path, so the answer is the
+// same whatever md holds.
+func MetadataFromMD(md metadata.MD) map[string]string {
+	if len(md) == 0 {
+		return nil
+	}
+	for k := range md {
+		if hasUpper(k) {
+			return MetadataFromContext(metadata.NewIncomingContext(context.Background(), md))
+		}
+	}
+	return flattenMD(md)
+}
+
+func hasUpper(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; c >= 'A' && c <= 'Z' {
+			return true
+		}
+	}
+	return false
+}
+
+// flattenMD is the envelope filter over lower-cased metadata.
+func flattenMD(md metadata.MD) map[string]string {
 	flat := make(map[string]string, len(md))
 	for k, vs := range md {
 		if len(vs) == 0 || ReservedMetadataKey(k) {
@@ -218,14 +253,27 @@ func isCredentialKey(k string) bool {
 	if principal.IsGatewayOwnedKey(k) {
 		return false
 	}
-	segs := strings.FieldsFunc(k, func(r rune) bool { return r == '-' || r == '_' || r == '.' })
-	for i, seg := range segs {
+	// The `-`/`_`/`.`-separated segments, walked in place (empty segments
+	// skipped, as strings.FieldsFunc skips them).
+	prev := ""
+	for rest := k; rest != ""; {
+		i := strings.IndexAny(rest, "-_.")
+		seg := rest
+		if i >= 0 {
+			seg, rest = rest[:i], rest[i+1:]
+		} else {
+			rest = ""
+		}
+		if seg == "" {
+			continue
+		}
 		if credentialNameSegments[seg] {
 			return true
 		}
-		if seg == "api" && i+1 < len(segs) && segs[i+1] == "key" {
+		if prev == "api" && seg == "key" {
 			return true
 		}
+		prev = seg
 	}
 	return false
 }
