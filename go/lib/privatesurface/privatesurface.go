@@ -244,7 +244,8 @@ func Caller(ctx context.Context, proxyID string) (Identity, error) {
 
 // ForwardedKeys are the facts a calling gateway states about the person's
 // request it serves, which the methods it calls on a private surface read:
-// the key a device proof was verified for, the client's address, the host
+// the key a device proof was verified for (a 0.3 caller's device, restated
+// as that key — see [Forwarded]), the client's address, the host
 // and surface it was asked on, the method, the organization selector rule,
 // the audience and its membership kinds, the MCP resource, and the product
 // asking. The private gateway passes these on from an admitted caller — a
@@ -284,6 +285,18 @@ func Forwarded(ctx context.Context, caller Identity) (metadata.MD, error) {
 			}
 		}
 		out[k] = append([]string(nil), vals...)
+	}
+	// A 0.3 gateway states a bound request's proof key once, as the device
+	// (principal.DeviceMetadataKey), no longer also as x-w17-dpop-jkt. The
+	// backend still needs that key (principal.ProofThumbprint — a per-device
+	// budget, a mint), so it crosses as the proof key: exactly what a
+	// pre-0.3 caller stated there for the same request. It never crosses as
+	// the device: principal.DeviceID answers only what THIS side's gateway
+	// verified, and an admitted caller may state a proof key, not a device.
+	if len(out.Get(principal.MintKeyMetadataKey)) == 0 {
+		if dev := in.Get(principal.DeviceMetadataKey); len(dev) > 0 && dev[0] != "" {
+			out.Set(principal.MintKeyMetadataKey, dev[0])
+		}
 	}
 	return out, nil
 }

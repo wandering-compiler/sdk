@@ -39,6 +39,10 @@
 // declared exception: [OverloadSlow] answers RESOURCE_EXHAUSTED when the
 // queue stays full for [Config.SlowWait]. It decides that before the
 // handler runs, so a refused call has done nothing.
+//
+// It is runtime support for generated code and carries no compatibility
+// promise: its API may change in any release, like grpcerr/gen.
+// Hand-written code does not import it.
 package sysevents
 
 import (
@@ -99,7 +103,7 @@ const (
 	EnvOverload      = "W17_SYSEVENTS_OVERLOAD"       // drop | slow
 	EnvHardMax       = "W17_SYSEVENTS_HARD_MAX"       // entries
 	EnvStartThrottle = "W17_SYSEVENTS_START_THROTTLE" // entries
-	EnvBatchBytes    = "W17_SYSEVENTS_BATCH_BYTES"    // bytes
+	EnvBatchBytes    = "W17_SYSEVENTS_BATCH_BYTES"    // encoded bytes, before any compression
 	EnvBatchWait     = "W17_SYSEVENTS_BATCH_WAIT"     // a Go duration (1s, 250ms)
 	// EnvSyncWait bounds how long a sync call (AUDIT_MODE_SYNC) waits for
 	// its event to be stored before it answers (a Go duration; default 2s).
@@ -144,8 +148,9 @@ type Config struct {
 	// SlowWait is how long OverloadSlow lets a call wait for room.
 	// 0 → DefaultSlowWait.
 	SlowWait time.Duration
-	// BatchBytes closes a batch at this many (encoded) bytes.
-	// 0 → DefaultBatchBytes.
+	// BatchBytes closes a batch at this many bytes of encoded events,
+	// counted BEFORE any compression: a transport that compresses a batch
+	// does not change where it closes. 0 → DefaultBatchBytes.
 	BatchBytes int
 	// BatchWait closes a batch this long after its first event.
 	// 0 → DefaultBatchWait.

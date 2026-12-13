@@ -12,7 +12,13 @@
  * - `x-w17-scope-<name>` — one per declared data scope;
  * - `w17-label-<name>` — broadcast labels;
  * - `x-w17-device`, `x-w17-dpop-jkt`, `x-w17-data-scope`, `x-w17-audience`,
- *   `x-w17-membership-kinds`, `x-w17-org-from`, `x-w17-host`.
+ *   `x-w17-membership-kinds`, `x-w17-org-from`, `x-w17-host` (since 0.3
+ *   `x-w17-dpop-jkt` is stamped only on a token mint; a bound request carries
+ *   its key once, as `x-w17-device`).
+ *
+ * The key names are a wire detail between the gateway and the SDKs, with no
+ * compatibility promise: read the principal through the functions below, never
+ * by the key.
  *
  * Trust boundary: the envelope is NOT signed. A tier believes it only because
  * the gateway strips these namespaces from client input and backend tiers are

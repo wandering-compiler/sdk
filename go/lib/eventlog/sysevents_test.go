@@ -60,9 +60,8 @@ func authResponse(user string, consent bool) string {
 var sysAuth = AuthFields{Scopes: 4, MembershipKind: 5, MarketingConsent: 7}
 
 func edgeEvent(origin string, span byte, user string, purposes ...syseventspb.Purpose) *subscriber.Event {
-	return &subscriber.Event{
-		Method: "/acme.Notes/Create",
-		Raw: &syseventspb.SystemEvent{
+	return subscriber.NewEvent(
+		&syseventspb.SystemEvent{
 			TypeId:        sysevents.TypeID("/acme.Notes/Create"),
 			Origin:        origin,
 			StartUnixNano: 1_700_000_000_000_000_000,
@@ -78,9 +77,10 @@ func edgeEvent(origin string, span byte, user string, purposes ...syseventspb.Pu
 				Client: &syseventspb.Client{Ip: "198.51.100.7", UserAgent: "ua", Utm: map[string]string{"utm_source": "news"}},
 			},
 		},
-		Request:  wrapperspb.String("in"),
-		Response: wrapperspb.String("out"),
-	}
+		"/acme.Notes/Create",
+		wrapperspb.String("in"),
+		wrapperspb.String("out"),
+	)
 }
 
 func TestSystemEvents_Marketing(t *testing.T) {
@@ -92,10 +92,10 @@ func TestSystemEvents_Marketing(t *testing.T) {
 	both := []syseventspb.Purpose{syseventspb.Purpose_PURPOSE_MARKETING, syseventspb.Purpose_PURPOSE_AUDIT}
 	batch := &subscriber.Batch{Events: []*subscriber.Event{
 		edgeEvent(sysevents.OriginREST, 1, "u-1", both...),
-		edgeEvent(sysevents.OriginREST, 2, "", both...),                                      // anonymous: not marketing
-		edgeEvent(sysevents.OriginREST, 3, "u-1", syseventspb.Purpose_PURPOSE_AUDIT),         // audit only
-		edgeEvent(sysevents.OriginMCP, 4, "u-1", both...),                                    // another subject
-		{Raw: &syseventspb.SystemEvent{Origin: sysevents.OriginStorage, TraceId: []byte{1}}}, // not an edge
+		edgeEvent(sysevents.OriginREST, 2, "", both...),                                                                  // anonymous: not marketing
+		edgeEvent(sysevents.OriginREST, 3, "u-1", syseventspb.Purpose_PURPOSE_AUDIT),                                     // audit only
+		edgeEvent(sysevents.OriginMCP, 4, "u-1", both...),                                                                // another subject
+		subscriber.NewEvent(&syseventspb.SystemEvent{Origin: sysevents.OriginStorage, TraceId: []byte{1}}, "", nil, nil), // not an edge
 	}}
 	if err := c.Consume(context.Background(), batch); err != nil {
 		t.Fatal(err)
@@ -144,8 +144,9 @@ func TestSystemEvents_AuditSubjectsAndErrors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	refused := edgeEvent(sysevents.OriginCLI, 5, "", syseventspb.Purpose_PURPOSE_AUDIT)
-	refused.Raw.Edge.Refused, refused.Raw.TypeId, refused.Method, refused.Request, refused.Response = true, 0, "", nil, nil
+	refusedRaw := edgeEvent(sysevents.OriginCLI, 5, "", syseventspb.Purpose_PURPOSE_AUDIT).Raw()
+	refusedRaw.Edge.Refused, refusedRaw.TypeId = true, 0
+	refused := subscriber.NewEvent(refusedRaw, "", nil, nil)
 	batch := &subscriber.Batch{Events: []*subscriber.Event{
 		edgeEvent(sysevents.OriginREST, 1, "u-1", syseventspb.Purpose_PURPOSE_AUDIT),
 		refused,
@@ -223,14 +224,14 @@ func (m *sourcedMarketing) SystemEventSources() string { return m.sources }
 
 // innerEvent is a call an inner node served under chain, signed in as user.
 func innerEvent(origin string, span byte, user string, chain ...string) *subscriber.Event {
-	return &subscriber.Event{
-		Method: "/acme.NotesStorage/InsertNote",
-		Raw: &syseventspb.SystemEvent{
+	return subscriber.NewEvent(
+		&syseventspb.SystemEvent{
 			Kind: syseventspb.Kind_KIND_UNARY, Origin: origin, Chain: chain,
 			TraceId: bytes.Repeat([]byte{0xab}, 16), SpanId: bytes.Repeat([]byte{span}, 8),
 			Metadata: map[string]string{"x-w17-user": authResponse(user, true)},
 		},
-	}
+		"/acme.NotesStorage/InsertNote", nil, nil,
+	)
 }
 
 // A consumer's Sources: the edge calls it names (still of its purpose) and

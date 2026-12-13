@@ -19,6 +19,13 @@
 // where i is the 0-based position of the column in the admin list's
 // sortable-column set. Keeping both sides on the same positional index
 // means neither needs to ship column names on the wire.
+//
+// # Compatibility
+//
+// This package is runtime support for generated code and carries no
+// compatibility promise: its API may change in any release, as
+// core/grpcerr/gen's does. Hand-written code does not import it; see
+// "What carries a compatibility promise" in the SDK's go/README.md.
 package listsort
 
 import (

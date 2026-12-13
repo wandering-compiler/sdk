@@ -92,25 +92,27 @@ func newDerived() *derivedMetrics {
 	}
 }
 
-// observe counts one call event's duration.
+// observe counts one call event's duration, as many times as the event's
+// weight says it stands for calls (SystemEvent.weight; absent is 1), so a
+// sampled stream still reports the true call rate and distribution.
 func (d *derivedMetrics) observe(service string, ev *subscriber.Event) {
-	raw := ev.Raw
+	raw := ev.Raw()
 	if raw.GetKind() != syseventspb.Kind_KIND_UNARY && raw.GetKind() != syseventspb.Kind_KIND_STREAM {
 		return
 	}
 	secs := float64(raw.GetDurationNanos()) / 1e9
-	d.series(service, ev).Record(secs)
+	d.series(service, ev).RecordN(secs, ev.Weight())
 }
 
 // series is the bound series of an event: looked up by what picks it, or
 // made once with the attributes observe always gave it.
 func (d *derivedMetrics) series(service string, ev *subscriber.Event) *metrics.BoundHistogram {
-	raw := ev.Raw
+	raw := ev.Raw()
 	var k derivedKey
 	if edge := raw.GetEdge(); edge != nil && (edge.GetRoute() != "" || edge.GetHttpStatus() != 0) {
 		k = derivedKey{http: true, service: service, code: edge.GetHttpStatus(), method: edge.GetHttpMethod(), route: edge.GetRoute()}
 	} else {
-		k = derivedKey{service: service, code: raw.GetCode(), method: ev.Method}
+		k = derivedKey{service: service, code: raw.GetCode(), method: ev.Method()}
 	}
 	if b, ok := d.bound[k]; ok {
 		return b
@@ -125,7 +127,7 @@ func (d *derivedMetrics) series(service string, ev *subscriber.Event) *metrics.B
 
 // bind is the series of an event, from its attributes.
 func (d *derivedMetrics) bind(service string, ev *subscriber.Event) *metrics.BoundHistogram {
-	raw := ev.Raw
+	raw := ev.Raw()
 	if edge := raw.GetEdge(); edge != nil && (edge.GetRoute() != "" || edge.GetHttpStatus() != 0) {
 		attrs := []metrics.Attr{
 			metrics.A(serviceAttr, service),
@@ -139,13 +141,13 @@ func (d *derivedMetrics) bind(service string, ev *subscriber.Event) *metrics.Bou
 		}
 		return d.http.With(attrs...)
 	}
-	svc, method := splitMethod(ev.Method)
+	svc, method := splitMethod(ev.Method())
 	attrs := []metrics.Attr{
 		metrics.A(serviceAttr, service),
 		metrics.A("rpc.system", "grpc"),
 		metrics.A("rpc.grpc.status_code", strconv.FormatUint(uint64(raw.GetCode()), 10)),
 	}
-	if ev.Method != "" {
+	if ev.Method() != "" {
 		attrs = append(attrs, metrics.A("rpc.service", svc), metrics.A("rpc.method", method))
 	}
 	return d.rpc.With(attrs...)

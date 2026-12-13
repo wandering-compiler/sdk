@@ -360,3 +360,16 @@ func assertBadArgument(t *testing.T, err error, field string) {
 	}
 	t.Fatalf("no detail naming %q in %v", field, st.Details())
 }
+
+// A paged tool decodes its arguments into a map to take its cursor and limit
+// out; a key given twice in the raw arguments is refused before that map
+// keeps only the last one.
+func TestCallPaged_ADuplicateKeyInTheRawArgumentsIsRefused(t *testing.T) {
+	f := newPagedFixture(t)
+	if _, err := f.callRaw("u1", `{"limit":2,"limit":3}`); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("a duplicate limit: %v, want INVALID_ARGUMENT", err)
+	}
+	if _, err := f.callRaw("u1", `{"limit":2}`); err != nil {
+		t.Fatalf("one limit: %v", err)
+	}
+}

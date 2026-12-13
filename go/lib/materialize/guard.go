@@ -21,6 +21,13 @@
 // The package is deliberately thin (conventions-global/go.md: no
 // heavyweight runtime). Batching itself is emitted as plain Go in the
 // generated body; this package only owns the safety counter.
+//
+// # Compatibility
+//
+// This package is runtime support for generated code and carries no
+// compatibility promise: its API may change in any release, as
+// core/grpcerr/gen's does. Hand-written code does not import it; see
+// "What carries a compatibility promise" in the SDK's go/README.md.
 package materialize
 
 import (

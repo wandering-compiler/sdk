@@ -146,31 +146,44 @@ class MethodImpl {
    * The Go emit wrapper: after success, publish — or, inside a transaction,
    * park until the root commits (dropped on rollback). The emit goes first,
    * the invalidates after it, as the Go helper orders them.
+   *
+   * The events are BUILT here, when the method returns, and only their
+   * publish waits: a handler owns its request and response until it returns
+   * and no longer, so nothing reads them at commit time — the payload is what
+   * they held at return.
    */
   async #emit(ctx: Context, req: Message, resp: Message): Promise<void> {
     const reg = this.registry;
     const { emit, builder, invalidates } = this;
     const path = this.info.path;
     const deferred = ctx.withoutCancel();
-    const publish = async (c: Context) => {
-      if (emit !== undefined && builder !== undefined) {
-        let payload: Uint8Array | undefined;
-        let dueMs: number | undefined;
-        try {
-          payload = builder.marshal(builder.build(c, req, resp));
-          // A delayed emit's due time (delay / deliver_at); undefined: at once.
-          dueMs = events.dueTime(reg.pool, emit.delivery, req, resp);
-        } catch (e) {
-          // an emit never fails the RPC
-          observability.reportError(c, new Error(`eventbus: build the ${path} event: ${observability.errorText(e)}`));
-          payload = undefined;
-        }
-        if (payload !== undefined) await events.fire(reg.dispatcher, c, emit.channel, emit.topic, payload, path, dueMs);
+    let payload: Uint8Array | undefined;
+    // A delayed emit's due time (delay / deliver_at): whatever it reads off
+    // the request or response is read now; a delay takes "now" when the write
+    // behind it has landed, as the Go helper does. undefined: at once.
+    let due: number | undefined;
+    let relative = false;
+    if (emit !== undefined && builder !== undefined) {
+      try {
+        payload = builder.marshal(builder.build(ctx, req, resp));
+        due = events.dueTime(reg.pool, emit.delivery, req, resp, 0);
+        relative = emit.delivery !== undefined && emit.delivery.kind === "delay";
+      } catch (e) {
+        // an emit never fails the RPC
+        observability.reportError(ctx, new Error(`eventbus: build the ${path} event: ${observability.errorText(e)}`));
+        payload = undefined;
       }
-      const schema = reg.pool.schema("w17.InvalidateEvent");
-      for (const inv of invalidates) {
-        for (const ev of events.invalidateEvents(reg.pool, inv, c)) {
-          await events.fire(reg.dispatcher, c, inv.channel, inv.topic, toBinary(schema, ev), path);
+    }
+    const schema = reg.pool.schema("w17.InvalidateEvent");
+    const invalidations = invalidates.map((inv) => ({ inv, payloads: events.invalidateEvents(reg.pool, inv, ctx).map((ev) => toBinary(schema, ev)) }));
+    const publish = async (c: Context) => {
+      if (emit !== undefined && payload !== undefined) {
+        const dueMs = due !== undefined && relative ? due + Date.now() : due;
+        await events.fire(reg.dispatcher, c, emit.channel, emit.topic, payload, path, dueMs);
+      }
+      for (const { inv, payloads } of invalidations) {
+        for (const p of payloads) {
+          await events.fire(reg.dispatcher, c, inv.channel, inv.topic, p, path);
         }
       }
     };

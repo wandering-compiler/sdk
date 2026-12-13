@@ -921,6 +921,11 @@ impl Served {
 /// request's `w17-tx-id`, and no scope here) is asked of its coordinator.
 /// The emit goes first, the invalidates after it, as the Go helper orders
 /// them.
+///
+/// The events are BUILT here, when the method returns, and only their
+/// publish waits: a handler owns its request and response until it returns
+/// and no longer, so nothing reads them at commit time — the payload is
+/// what they held at return.
 async fn emit(
     ctx: &Ctx,
     shared: &Arc<Shared>,
@@ -929,44 +934,44 @@ async fn emit(
     req: Bytes,
     resp: Bytes,
 ) {
-    let deferred = ctx.without_cancel();
-    let builder = method.builder.clone();
-    let invalidates = method.invalidates.clone();
     let dispatcher = shared.dispatcher.clone();
     let what = path.to_string();
     // A delay counts from when the RPC returned, not from the commit the
     // publish may wait for.
     let returned = std::time::SystemTime::now();
-    let publish: txscope::Hook = Box::pin(async move {
-        if let Some(b) = builder {
-            match b.build_at(&deferred, &req, &resp, returned) {
-                Ok((payload, due)) => {
-                    events::fire_at(
-                        dispatcher.as_deref(),
-                        &b.emit().channel,
-                        &b.emit().topic,
-                        payload,
-                        due,
-                        &what,
-                    )
-                    .await;
-                }
-                // an emit never fails the RPC
-                Err(e) => {
-                    observability::report_error(&format!("eventbus: build the {what} event: {e}"))
-                }
+    let built = method.builder.as_ref().and_then(|b| {
+        match b.build_at(ctx, &req, &resp, returned) {
+            Ok((payload, due)) => Some((
+                b.emit().channel.clone(),
+                b.emit().topic.clone(),
+                payload,
+                due,
+            )),
+            // an emit never fails the RPC
+            Err(e) => {
+                observability::report_error(&format!("eventbus: build the {what} event: {e}"));
+                None
             }
         }
-        for inv in &invalidates {
-            for payload in events::invalidate_events(inv, &deferred) {
-                events::fire(
-                    dispatcher.as_deref(),
-                    &inv.channel,
-                    &inv.topic,
-                    payload,
-                    &what,
-                )
-                .await;
+    });
+    let invalidations: Vec<(String, String, Vec<Vec<u8>>)> = method
+        .invalidates
+        .iter()
+        .map(|inv| {
+            (
+                inv.channel.clone(),
+                inv.topic.clone(),
+                events::invalidate_events(inv, ctx),
+            )
+        })
+        .collect();
+    let publish: txscope::Hook = Box::pin(async move {
+        if let Some((channel, topic, payload, due)) = built {
+            events::fire_at(dispatcher.as_deref(), &channel, &topic, payload, due, &what).await;
+        }
+        for (channel, topic, payloads) in invalidations {
+            for payload in payloads {
+                events::fire(dispatcher.as_deref(), &channel, &topic, payload, &what).await;
             }
         }
         Ok(())

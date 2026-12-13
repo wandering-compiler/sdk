@@ -7,6 +7,7 @@ import (
 	"github.com/wandering-compiler/sdk/go/lib/eventlog"
 	"github.com/wandering-compiler/sdk/go/lib/sysevents"
 	"log"
+	"maps"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -710,6 +711,19 @@ func (s *Server) CallUnary(
 	reqMsg proto.Message,
 	invoke func(ctx context.Context, reqMsg proto.Message) (proto.Message, error),
 ) (result *mcp.CallToolResult, callErr error) {
+	return s.callUnary(ctx, req, reqMsg, invoke)
+}
+
+// callUnary is CallUnary; toolArgs names the arguments the tool takes beside
+// the request's own fields (a paged tool's cursor and limit), which the
+// strict request decode must not see.
+func (s *Server) callUnary(
+	ctx context.Context,
+	req mcp.CallToolRequest,
+	reqMsg proto.Message,
+	invoke func(ctx context.Context, reqMsg proto.Message) (proto.Message, error),
+	toolArgs ...string,
+) (result *mcp.CallToolResult, callErr error) {
 	// One call, one scope: the permission gate and the auth translator
 	// share what they resolve through OncePerCall.
 	ctx = withCallMemo(ctx)
@@ -806,6 +820,32 @@ func (s *Server) CallUnary(
 
 	// Decode only after authz passes.
 	if raw := req.GetRawArguments(); raw != nil {
+		// The strict check needs the arguments as the client sent them. The
+		// transport captures them raw (exactArgumentHooks), and a raw capture
+		// keeps every key it was given. Arguments the MCP library decoded
+		// itself (a map: no capture for this call) have already lost a key
+		// given twice to the map, and nothing here can tell — the one rule
+		// the check cannot apply to them.
+		if b, ok := raw.(json.RawMessage); ok && len(toolArgs) > 0 {
+			// The paged path decodes into a map too: check the raw bytes for
+			// a duplicate before it does.
+			if err := protojsonx.CheckDuplicateKeys(b); err != nil {
+				return nil, refusal(ctx, codes.InvalidArgument, fmt.Errorf("decode arguments into %T: %w", reqMsg, err))
+			}
+		}
+		if len(toolArgs) > 0 {
+			args, err := argumentMap(raw)
+			if err != nil {
+				return nil, refusal(ctx, codes.InvalidArgument, fmt.Errorf("read arguments: %w", err))
+			}
+			// A copy: argumentMap may hand back the request's own map, which
+			// the tool reads its arguments from afterwards.
+			args = maps.Clone(args)
+			for _, k := range toolArgs {
+				delete(args, k)
+			}
+			raw = args
+		}
 		data, err := json.Marshal(raw)
 		if err != nil {
 			return nil, refusal(ctx, codes.InvalidArgument, fmt.Errorf("encode arguments: %w", err))
@@ -861,12 +901,20 @@ func marshalResult(respMsg proto.Message) ([]byte, error) {
 	return out, nil
 }
 
-// unmarshalProto wraps protojson with the gateway's standard
-// "discard unknown fields" stance so MCP clients adding
-// optional fields don't break tool calls.
+// unmarshalProto decodes tool arguments. They are strict JSON input, as on
+// every gateway surface (protojsonx.CheckInput): the proto field names the
+// tool's input schema advertises, and nothing else — a lowerCamel key is
+// refused naming the proto name, an unknown key, an enum string that names
+// no value, a collapsed oneof that is no single arm and a key given twice
+// are refused too, never dropped.
 func unmarshalProto(data []byte, msg proto.Message) error {
 	if len(data) == 0 {
 		return nil
+	}
+	if msg != nil {
+		if err := protojsonx.CheckInput(data, msg.ProtoReflect().Descriptor(), nil); err != nil {
+			return err
+		}
 	}
 	// Expand the collapsed-oneof dialect (the shape the tool's input
 	// schema advertises) back to protojson's flat form before decoding.

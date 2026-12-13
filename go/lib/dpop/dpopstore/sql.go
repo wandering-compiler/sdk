@@ -123,6 +123,10 @@ func WithSQLPruneEvery(n int) SQLOption {
 // NewSQLJTIStore returns a store over db in the given dialect. It does not
 // create the table; call [SQLJTIStore.EnsureSchema] or create it with your
 // migrations (the DDL is [SQLJTIStore.Schema]).
+//
+// Generated-code runtime: no compatibility promise (the SDK's go/README.md,
+// "What carries a compatibility promise"); its signature may change in any
+// release.
 func NewSQLJTIStore(db *sql.DB, dialect Dialect, opts ...SQLOption) (*SQLJTIStore, error) {
 	if db == nil {
 		return nil, errors.New("dpopstore: NewSQLJTIStore needs a database")

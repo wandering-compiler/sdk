@@ -104,24 +104,40 @@ class _Method:
         """The Go emit wrapper: after success, publish — or, inside a
         transaction, park until the root commits (dropped on rollback). The
         emit goes first, the invalidates after it, as the Go helper orders
-        them."""
+        them.
+
+        The events are BUILT here, when the method returns, and only their
+        publish waits: a handler owns its request and response until it
+        returns and no longer, so nothing reads them at commit time — the
+        payload is what they held at return."""
         reg, emit, builder = self.registry, self.emit, self.builder
         path = self.info.path
         deferred = ctx.without_cancel()
 
+        env: Any = None
+        due: int | None = None
+        relative = False
+        if emit is not None and builder is not None:
+            try:
+                env = builder.build(ctx, req, resp)
+                # A delayed emit's due time: whatever it reads off the
+                # request or response is read now; a due time relative to
+                # "now" (a delay) takes now when the write behind it has
+                # landed, as the Go helper does. None: at once.
+                delivery = emit.delivery
+                due = events.due_ns(delivery, req, resp, now_ns=0)
+                relative = delivery is not None and (not delivery.source or delivery.kind == "delay")
+            except Exception as e:  # noqa: BLE001 — an emit never fails the RPC
+                observability.report_error(ctx, RuntimeError(f"eventbus: build the {path} event: {e!r}"))
+                env = None
+        invalidations = [(inv, events.invalidate_events(reg.pool, inv, ctx)) for inv in self.invalidates]
+
         async def publish(c: Context) -> None:
-            if emit is not None and builder is not None:
-                try:
-                    env = builder.build(c, req, resp)
-                    # A delayed emit's due time, read when the write behind
-                    # it has landed (as the Go helper does); None: at once.
-                    at = events.due_ns(emit.delivery, req, resp)
-                except Exception as e:  # noqa: BLE001 — an emit never fails the RPC
-                    observability.report_error(c, RuntimeError(f"eventbus: build the {path} event: {e!r}"))
-                else:
-                    await events.fire(reg.dispatcher, c, emit.channel, emit.topic, env, path, at_ns=at)
-            for inv in self.invalidates:
-                for ev in events.invalidate_events(reg.pool, inv, c):
+            if env is not None and emit is not None:
+                at = due + time.time_ns() if due is not None and relative else due
+                await events.fire(reg.dispatcher, c, emit.channel, emit.topic, env, path, at_ns=at)
+            for inv, evs in invalidations:
+                for ev in evs:
                     await events.fire(reg.dispatcher, c, inv.channel, inv.topic, ev, path)
 
         out = txscope.after_commit(ctx, lambda: publish(deferred))

@@ -562,6 +562,32 @@ describe("registration", () => {
     await reg.self("NoteService").CreateNote(new Context(), msg("CreateNoteRequest")({ text: "served" }));
     expect(pub.published.length).toBe(1);
   });
+
+  it("the event is built from the response as it was at return", async () => {
+    // A handler owns its request and response until it returns: the event
+    // parked on the transaction is built then, so what the handler does with
+    // a response it kept (which the contract forbids) never reaches it.
+    class Local extends NoteService {
+      returned: AnyMessage | undefined;
+      override async CreateNote(_ctx: Context, req: AnyMessage) {
+        this.returned = msg("Note")({ id: 1n, text: req.text });
+        return this.returned;
+      }
+    }
+    const pub = new events.MemoryPublisher();
+    const reg = new Registry(pool(), { emits: [EMIT], dispatcher: pub });
+    const impl = new Local(reg, undefined, undefined);
+    reg.register("conformance.v1.NoteService", impl);
+    const [ctx, scope] = txscope.newScope(new Context());
+    await reg.self("NoteService").CreateNote(ctx, msg("CreateNoteRequest")({ text: "at-return" }));
+    expect(pub.published).toEqual([]);
+    expect(scope.pending()).toBe(1);
+    (impl.returned as AnyMessage).id = 99n; // the event's id is bound to the response's
+    expect(await scope.runCommitted()).toEqual([]);
+    expect(pub.published.length).toBe(1);
+    const env = Event().fromBinary(pub.published[0]![2]);
+    expect(env.payload.value.id).toBe(1n);
+  });
 });
 
 // --- streams: a service built for the test ------------------------------------

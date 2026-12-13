@@ -135,31 +135,26 @@ func span(id byte) []byte { return []byte{id, 0, 0, 0, 0, 0, 0, 1} }
 // A REST request, the storage call it made, and an outbound call of the
 // business tier: one trace, three nodes.
 func traceBatches() []*subscriber.Batch {
-	gw := &subscriber.Batch{Service: "app-gateway", Instance: "gw-1", Environment: "prod", ServiceVersion: "1.4.0", Events: []*subscriber.Event{{
-		Method: "/app.v1.Notes/Create",
-		Raw: &syseventspb.SystemEvent{
+	gw := &subscriber.Batch{Service: "app-gateway", Instance: "gw-1", Environment: "prod", ServiceVersion: "1.4.0", Events: []*subscriber.Event{subscriber.NewEvent(
+		&syseventspb.SystemEvent{
 			Kind: syseventspb.Kind_KIND_UNARY, TraceId: traceID, SpanId: span(1), StartUnixNano: t0, DurationNanos: int64(30 * time.Millisecond),
 			Origin: "rest", Code: uint32(codes.OK),
 			Edge: &syseventspb.Edge{Route: "/api/v1/notes", HttpStatus: 201, HttpMethod: "POST", RequestId: "req-1",
 				Client: &syseventspb.Client{Ip: "203.0.113.9", UserAgent: "curl/8", Referrer: "https://ref.example/?secret=1"}},
 			Metadata: map[string]string{"x-w17-user": "never exported"},
-		},
-	}}}
-	st := &subscriber.Batch{Service: "app-storage", Instance: "st-1", Events: []*subscriber.Event{{
-		Method: "/app.v1.NotesStore/Insert",
-		Raw: &syseventspb.SystemEvent{
+		}, "/app.v1.Notes/Create", nil, nil)}}
+	st := &subscriber.Batch{Service: "app-storage", Instance: "st-1", Events: []*subscriber.Event{subscriber.NewEvent(
+		&syseventspb.SystemEvent{
 			Kind: syseventspb.Kind_KIND_UNARY, TraceId: traceID, SpanId: span(2), ParentSpanId: span(1), StartUnixNano: t0 + 1e6,
 			DurationNanos: int64(5 * time.Millisecond), Origin: "storage", Code: uint32(codes.Unavailable), Error: "db down",
-		},
-	}, {
-		Raw: &syseventspb.SystemEvent{
+		}, "/app.v1.NotesStore/Insert", nil, nil), subscriber.NewEvent(
+		&syseventspb.SystemEvent{
 			Kind: syseventspb.Kind_KIND_CLIENT, TraceId: traceID, SpanId: span(3), ParentSpanId: span(2), StartUnixNano: t0 + 2e6,
 			DurationNanos: int64(time.Millisecond), Origin: "business", Code: uint32(codes.Unavailable), Error: "upstream unreachable",
 			Outbound: &syseventspb.Outbound{Peer: "payments", Method: "POST", UrlTemplate: "/v1/charges", ServerAddress: "pay.example",
 				HttpStatus: 503, Attempts: 3, Name: "payments POST /v1/charges", Attributes: map[string]string{"w17.mail.provider": "x"},
 				Notes: []*syseventspb.Note{{Name: "egress.retry", TimeUnixNano: t0 + 3e6, Attrs: map[string]string{"cause": "HTTP 503"}}}},
-		},
-	}}}
+		}, "", nil, nil)}}
 	return []*subscriber.Batch{gw, st}
 }
 
@@ -285,6 +280,51 @@ func TestTraces_DuplicateBatchIsSkipped(t *testing.T) {
 	}
 }
 
+// A call event counts as its weight calls in the derived durations: an
+// absent weight (0) is one call, weight 10 ten — in the count, the bucket
+// and the sum — so a sampled stream still reports the true rate.
+func TestMetrics_DerivedDurationsCountTheWeight(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		weights []uint32
+		want    uint64
+	}{
+		{"absent", []uint32{0}, 1},
+		{"one", []uint32{1}, 1},
+		{"ten", []uint32{10}, 10},
+		{"mixed", []uint32{0, 10, 1, 3}, 15},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := New(Options{Interval: time.Hour, FlushEvery: time.Hour})
+			var evs []*subscriber.Event
+			for i, w := range tc.weights {
+				evs = append(evs, subscriber.NewEvent(&syseventspb.SystemEvent{
+					Kind: syseventspb.Kind_KIND_UNARY, TraceId: traceID, SpanId: span(byte(40 + i)), StartUnixNano: t0,
+					DurationNanos: int64(30 * time.Millisecond), Origin: "storage", Weight: w,
+				}, "/app.v1.NotesStore/Insert", nil, nil))
+			}
+			_ = c.Consume(context.Background(), &subscriber.Batch{Service: "app-storage", Instance: "st-1", Events: evs})
+			h := findDerived(c, "rpc.server.call.duration").GetHistogram()
+			if h.GetCount() != tc.want {
+				t.Fatalf("count %d, want %d", h.GetCount(), tc.want)
+			}
+			// 30 ms lands in the (0.025, 0.05] bucket, every observation of it.
+			var inBucket uint64
+			for i, b := range h.GetBounds() {
+				if b == 0.05 {
+					inBucket = h.GetBucketCounts()[i]
+				}
+			}
+			if inBucket != tc.want {
+				t.Fatalf("bucket count %d, want %d (%v)", inBucket, tc.want, h.GetBucketCounts())
+			}
+			if got, want := h.GetSum(), 0.03*float64(tc.want); got < want-1e-9 || got > want+1e-9 {
+				t.Fatalf("sum %v, want %v", got, want)
+			}
+		})
+	}
+}
+
 func findDerived(c *Consumer, name string) *syseventspb.MetricSeries {
 	for _, s := range c.derived.reg.Snapshot().GetSeries() {
 		if s.GetName() == name {
@@ -296,7 +336,7 @@ func findDerived(c *Consumer, name string) *syseventspb.MetricSeries {
 
 // snapBatch is one process's metrics snapshot event.
 func snapBatch(service, instance string, start, at int64, enqueued int64, limit int64, waits []uint64) *subscriber.Batch {
-	return &subscriber.Batch{Service: service, Instance: instance, Events: []*subscriber.Event{{Raw: &syseventspb.SystemEvent{
+	return &subscriber.Batch{Service: service, Instance: instance, Events: []*subscriber.Event{subscriber.NewEvent(&syseventspb.SystemEvent{
 		Kind: syseventspb.Kind_KIND_METRICS, Origin: "storage",
 		Metrics: &syseventspb.MetricsSnapshot{StartUnixNano: start, TimeUnixNano: at, Series: []*syseventspb.MetricSeries{
 			{Name: "w17.sysevents.enqueued", Unit: "{event}", Description: "System events queued.", Kind: metrics.KindCounter,
@@ -306,7 +346,7 @@ func snapBatch(service, instance string, start, at int64, enqueued int64, limit 
 			{Name: "w17.batchwrite.wait", Unit: "s", Kind: metrics.KindHistogram, Attributes: map[string]string{"method": "M"},
 				Value: &syseventspb.MetricSeries_Histogram{Histogram: &syseventspb.HistogramData{Bounds: []float64{1}, BucketCounts: waits, Count: waits[0] + waits[1], Sum: float64(waits[0] + 2*waits[1])}}},
 		}},
-	}}}}
+	}, "", nil, nil)}}
 }
 
 // Snapshots merge per process: the latest cumulative value of each
@@ -435,7 +475,7 @@ func TestDrop_SlowReceiver(t *testing.T) {
 	start := time.Now()
 	for i := range 50 {
 		b := traceBatches()[0]
-		b.Events[0].Raw.SpanId = span(byte(10 + i))
+		b.Events[0].Raw().SpanId = span(byte(10 + i))
 		_ = c.Consume(context.Background(), b)
 	}
 	if d := time.Since(start); d > time.Second {

@@ -572,7 +572,7 @@ selector, deliberately outside the namespace.
 **Purpose.** Relays exactly the verified caller's set from incoming to outgoing
 metadata for the next gRPC hop: the principal (`x-w17-user`, `x-w17-scope-*`,
 `w17-label-*`), the device (`x-w17-device`), a token mint's verified key
-(`x-w17-dpop-jkt`), the data scope (`x-w17-data-scope`), and the audience context the
+(`x-w17-dpop-jkt`, stamped only on a mint since 0.3), the data scope (`x-w17-data-scope`), and the audience context the
 gateway stamps (`x-w17-audience`, `x-w17-membership-kinds`, `x-w17-org-from`,
 `x-w17-host`). It is installed on every
 inter-tier dial and on the in-process path. When the incoming side carries any of
@@ -593,6 +593,16 @@ previous principal back. The data scope, device and audience context are dropped
 them, which narrows a downstream call, never widens it. Who may act as whom is the
 caller's decision, made before it calls (a method behind a private surface, S23).
 
+`Without(ctx)` (`go/lib/principal/request.go`) is the same strip without a new
+principal: every relayed key leaves both sides, every other key (transaction routing,
+tracing, locale, paging) stays. The readers beside it (`ProofThumbprint`, `Host`,
+`Audience`, `OrgFrom`, `MembershipKinds`, `CallerDomain`, `EnvelopeBytes`, and
+`AuthHeaders` for an auth method's `AuthReq.headers`) are the supported way to read the
+rest of the gateway's stamps: the key names are a wire detail with no compatibility
+promise. `ProofThumbprint` answers the device on a bound request and the mint key on a
+mint — the value `x-w17-dpop-jkt` carried on both before a 0.3 gateway stopped stamping
+it beside `x-w17-device`.
+
 **Guarantees.**
 
 | ID | Guarantee | Test |
@@ -605,11 +615,12 @@ caller's decision, made before it calls (a method behind a private surface, S23)
 | I12.6 | A token mint's verified key (`x-w17-dpop-jkt`) MUST be relayed like the device id, with no principal on the request, so a facade over the auth plugin's mint hands it on; a stale outgoing copy MUST be dropped when the verified caller carries none. | `TestForwardToOutgoing_RelaysTheMintKey` |
 | I12.7 | The data scope and the audience context (`x-w17-audience`, `x-w17-membership-kinds`, `x-w17-org-from`, `x-w17-host`) MUST be relayed with the principal; I12.3's replacement applies to them as to every relayed key. | `TestForwardToOutgoing_RelaysTheAudienceContext`, `TestDataScope_RelayedAndGatewayOwned` |
 | I12.8 | `ActAs` MUST stamp exactly the named user and scopes and drop every relayed key on both sides; it MUST refuse an empty user id, an empty scope value, a scope name outside `[a-z0-9_]`, and a `user_id` scope that names another user than the envelope. | `TestActAs_TheCalleeSeesTheUserAndScopes`, `TestActAs_ReplacesEveryOtherPrincipal`, `TestActAs_RefusesAScopeThatDisagreesWithTheUserOrIsNotAName`, `go/lib/principal/actas_test.go` |
+| I12.9 | `Without` MUST remove every relayed key from both the incoming and the outgoing metadata and keep every other key, so neither the readers nor `ForwardToOutgoing` find a principal afterwards. | `TestWithout_DropsThePrincipalOnBothSidesAndKeepsTheRest` |
+| I12.10 | `ProofThumbprint` MUST answer the device when one is stamped and the mint key otherwise; `EnvelopeBytes` MUST tell an absent envelope from a present one it cannot read (several values, empty, not base64 → present + `ErrNoPrincipal`); the context readers and `AuthHeaders` MUST read the first value and answer ""/nil when nothing was stamped. | `TestProofThumbprint_DeviceOnABoundRequestMintKeyOnAMint`, `TestEnvelopeBytes_AbsentPresentAndBroken`, `TestRequestReaders_FirstValueAndParsedLists`, `TestAuthHeaders_ReadsTheGatewayEntriesInAnyCase`, `TestCallerDomainKey_IsWhatPrincipalReads`, `TestCredentialMetadataKey_IsWhatAuthHeadersReads` |
 
 **Deliberate limits.**
-- Calling a downstream tier as a different principal is an explicit act: drop the incoming
-  principal first (for example with `metadata.NewIncomingContext(ctx, nil)`) and stamp the
-  outgoing side directly.
+- Calling a downstream tier as a different principal is an explicit act: drop the
+  principal first with `Without` (or name the user with `ActAs`).
 - The relayed envelope is unsigned; the trust boundary is the one stated in I10.
 
 ---

@@ -22,7 +22,17 @@ const DeviceMetadataKey = "x-w17-device"
 // MintKeyMetadataKey carries the thumbprint of the key a token mint binds the
 // new token to: the gateway verifies the request's unbound DPoP proof on a
 // mint (the auth plugin's SignIn and the rest, or an endpoint declared
-// `dpop_mint`) and stamps its key here. The plugin's mint reads it.
+// `dpop_mint`) and stamps its key here. The plugin's mint reads it, through
+// [ProofThumbprint]. In AuthReq.headers the same name carries the key of the
+// request's proof to the auth method ([AuthHeaders.ProofThumbprint]).
+//
+// Since 0.3 a gateway on the 0.3 contract stamps it on the backend call ONLY
+// for a mint. A request with a bound token carries its key once, as
+// [DeviceMetadataKey]; before 0.3 it carried the same thumbprint under both
+// names. Read it through [ProofThumbprint], which answers either.
+//
+// Like every key constant of this package it is a wire detail, not an API:
+// see the note in request.go.
 //
 // Gateway-owned like [DeviceMetadataKey] (`x-w17-`: a client's copy never
 // survives the edge), and relayed by [ForwardToOutgoing], so a facade that

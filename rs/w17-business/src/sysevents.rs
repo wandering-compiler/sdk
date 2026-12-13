@@ -986,6 +986,8 @@ impl Core {
             metrics: None,
             outbound: None,
             chain: p.chain,
+            // One event, one call: senders do not sample in 0.3 (0 reads as 1).
+            weight: 0,
         }
     }
 

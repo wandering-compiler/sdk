@@ -263,21 +263,21 @@ func TestDecode_ByTypeIDAndRedacted(t *testing.T) {
 		t.Fatalf("batch: %+v", bs)
 	}
 	e := bs[0].Events[0]
-	if e.Method != createMethod || e.Raw.GetOrigin() != sysevents.OriginStorage {
+	if e.Method() != createMethod || e.Raw().GetOrigin() != sysevents.OriginStorage {
 		t.Fatalf("event: %+v", e)
 	}
-	if e.Raw.GetRequest() != nil || e.Raw.GetResponse() != nil {
+	if e.Raw().GetRequest() != nil || e.Raw().GetResponse() != nil {
 		t.Fatal("Raw still carries the unredacted bodies")
 	}
 	if e.TraceID() != [16]byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16} {
 		t.Fatalf("trace id %x", e.TraceID())
 	}
-	if str(e.Request, "title") != "t" || str(e.Request, "inner", "note") != "n" || str(e.Response, "id") != "id-1" {
-		t.Fatalf("decoded: %v / %v", e.Request, e.Response)
+	if str(e.Request(), "title") != "t" || str(e.Request(), "inner", "note") != "n" || str(e.Response(), "id") != "id-1" {
+		t.Fatalf("decoded: %v / %v", e.Request(), e.Response())
 	}
 	// A sensitive field, top-level or nested, is gone.
-	if str(e.Request, "password") != "" || str(e.Request, "inner", "token") != "" || str(e.Response, "secret") != "" {
-		t.Fatalf("a sensitive field reached the consumer: %v / %v", e.Request, e.Response)
+	if str(e.Request(), "password") != "" || str(e.Request(), "inner", "token") != "" || str(e.Response(), "secret") != "" {
+		t.Fatalf("a sensitive field reached the consumer: %v / %v", e.Request(), e.Response())
 	}
 }
 
@@ -297,16 +297,16 @@ func TestUnknownTypeID_RefusedAndStream_StillDelivered(t *testing.T) {
 	if len(evs) != 4 {
 		t.Fatalf("events: %d", len(evs))
 	}
-	if e := evs[0]; e.Method != "" || e.Request != nil || e.Response != nil || e.Raw.GetRequest() != nil {
+	if e := evs[0]; e.Method() != "" || e.Request() != nil || e.Response() != nil || e.Raw().GetRequest() != nil {
 		t.Fatalf("unknown: %+v", e)
 	}
-	if e := evs[1]; e.Method != "" || !e.Raw.GetEdge().GetRefused() {
+	if e := evs[1]; e.Method() != "" || !e.Raw().GetEdge().GetRefused() {
 		t.Fatalf("refused: %+v", e)
 	}
-	if e := evs[2]; e.Method != watchMethod || e.Request != nil || e.Response != nil || e.Raw.GetMessagesOut() != 3 {
+	if e := evs[2]; e.Method() != watchMethod || e.Request() != nil || e.Response() != nil || e.Raw().GetMessagesOut() != 3 {
 		t.Fatalf("stream: %+v", e)
 	}
-	if e := evs[3]; e.Method != createMethod || e.Request == nil || e.Response != nil {
+	if e := evs[3]; e.Method() != createMethod || e.Request() == nil || e.Response() != nil {
 		t.Fatalf("failed call: %+v", e)
 	}
 }
@@ -464,5 +464,20 @@ func TestMethodTable(t *testing.T) {
 	m := methodTable(testFiles)
 	if len(m) != 2 || m[sysevents.TypeID(createMethod)].desc.Name() != "Create" || m[sysevents.TypeID(watchMethod)].desc.Name() != "Watch" || m[sysevents.TypeID(createMethod)].name != createMethod {
 		t.Fatalf("table: %v", m)
+	}
+}
+
+// Weight reads SystemEvent.weight with an absent weight as one call, and
+// the accessors hand back what the event was built from.
+func TestEvent_WeightAndAccessors(t *testing.T) {
+	for w, want := range map[uint32]uint64{0: 1, 1: 1, 10: 10} {
+		if got := NewEvent(&syseventspb.SystemEvent{Weight: w}, "", nil, nil).Weight(); got != want {
+			t.Errorf("weight %d read as %d, want %d", w, got, want)
+		}
+	}
+	raw := &syseventspb.SystemEvent{Origin: "storage", Chain: []string{"rest"}, TraceId: []byte{1}}
+	e := NewEvent(raw, "/a.S/M", nil, nil)
+	if e.Raw() != raw || e.Method() != "/a.S/M" || e.Origin() != "storage" || len(e.Chain()) != 1 || e.TraceID()[0] != 1 || e.Request() != nil || e.Response() != nil {
+		t.Fatalf("accessors: %v %q %q %v", e.Raw(), e.Method(), e.Origin(), e.Chain())
 	}
 }

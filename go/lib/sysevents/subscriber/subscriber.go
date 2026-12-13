@@ -4,7 +4,7 @@
 // in one iteration, to every registered [Consumer] — marketing, audit,
 // telemetry, the project's own.
 //
-// Each consumer filters for itself: by origin (Raw.Origin), by method, or
+// Each consumer filters for itself: by origin ([Event.Origin]), by method, or
 // by a chain (the events of one trace, rest + storage, share
 // [Event.TraceID]). A consumer that wants none of a batch's events returns
 // at once; it is still handed every batch.
@@ -35,6 +35,12 @@
 // that result. A message type without a plan is left nil (deny by
 // default). [Event.Raw] is the event as written with its request and
 // response bytes CLEARED, so the unredacted bodies cannot be misused.
+//
+// It is runtime support for generated code (the generated wiring registers
+// the eventlog and telemetry consumers) and carries no compatibility
+// promise: its API may change in any release, like grpcerr/gen.
+// Hand-written code does not import it; a project reads requests through
+// lib/eventlog's consumer types.
 package subscriber
 
 import (
@@ -115,26 +121,71 @@ type Batch struct {
 	Events []*Event
 }
 
-// Event is one call, decoded and redacted.
+// Event is one call, decoded and redacted. Its parts are read through
+// methods, not fields, so a later release may decode them lazily (only what
+// a consumer asks for) without changing what a consumer writes.
 type Event struct {
-	// Raw is the event as written, with its request and response bytes
-	// CLEARED: they are unredacted, so they are not handed on. Read the
-	// bodies from Request and Response.
-	Raw *syseventspb.SystemEvent
-	// Method is the full method (`/pkg.Service/Method`); "" when the type
-	// id is not one of the subscriber's methods (or the event is a refused
-	// request, type id 0).
-	Method string
-	// Request and Response are the decoded and REDACTED messages; nil when
-	// the method is unknown, on a stream, when the call failed (Response),
-	// or when the message type has no redaction plan.
-	Request, Response proto.Message
+	raw               *syseventspb.SystemEvent
+	method            string
+	request, response proto.Message
+}
+
+// NewEvent is an Event of parts already decoded: raw as written (its
+// request and response bytes must already be cleared), the full method,
+// and the redacted request and response. The subscriber builds its events
+// itself; this is for a consumer's tests and for adapters that replay
+// events. It carries no compatibility promise, like the rest of the
+// package.
+func NewEvent(raw *syseventspb.SystemEvent, method string, request, response proto.Message) *Event {
+	return &Event{raw: raw, method: method, request: request, response: response}
+}
+
+// Raw is the event as written, with its request and response bytes
+// CLEARED: they are unredacted, so they are not handed on. Read the bodies
+// from [Event.Request] and [Event.Response]. Its metadata is empty when
+// every registered consumer omits [Metadata].
+//
+// Engine-coupled: the generated wire type is handed out as it is today,
+// and a later release may decode it lazily or partially. Prefer the
+// accessors below where one answers the question.
+func (e *Event) Raw() *syseventspb.SystemEvent { return e.raw }
+
+// Method is the full method (`/pkg.Service/Method`); "" when the type id
+// is not one of the subscriber's methods (or the event is a refused
+// request, type id 0).
+func (e *Event) Method() string { return e.method }
+
+// Request is the decoded and REDACTED request; nil when the method is
+// unknown, on a stream, when the message type has no redaction plan, or
+// when every registered consumer omits [Bodies].
+func (e *Event) Request() proto.Message { return e.request }
+
+// Response is the decoded and REDACTED response; nil as for
+// [Event.Request], and when the call failed.
+func (e *Event) Response() proto.Message { return e.response }
+
+// Origin is the surface or tier that recorded the event
+// (sysevents.Origin*).
+func (e *Event) Origin() string { return e.raw.GetOrigin() }
+
+// Chain is the origins of the calls this one was made under, the edge
+// first; nil on an edge.
+func (e *Event) Chain() []string { return e.raw.GetChain() }
+
+// Weight is how many calls the event stands for: SystemEvent.weight, with
+// an absent (0) weight read as 1. A consumer that counts calls counts
+// Weight of them, so a sampled stream still reports true rates.
+func (e *Event) Weight() uint64 {
+	if w := e.raw.GetWeight(); w > 1 {
+		return uint64(w)
+	}
+	return 1
 }
 
 // TraceID is the event's W3C trace id; zero when it carries none.
 func (e *Event) TraceID() [16]byte {
 	var id [16]byte
-	copy(id[:], e.Raw.GetTraceId())
+	copy(id[:], e.raw.GetTraceId())
 	return id
 }
 
@@ -161,9 +212,9 @@ type Registered struct {
 type Parts uint8
 
 const (
-	// Metadata is Event.Raw.Metadata: the call's verified metadata.
+	// Metadata is Event.Raw().Metadata: the call's verified metadata.
 	Metadata Parts = 1 << iota
-	// Bodies are Event.Request and Event.Response: the call's redacted
+	// Bodies are Event.Request() and Event.Response(): the call's redacted
 	// messages.
 	Bodies
 )
@@ -521,14 +572,14 @@ func (s *runner) decode(raw *syseventspb.SystemEvents) *Batch {
 }
 
 func (s *runner) event(ev *syseventspb.SystemEvent) *Event {
-	out := &Event{Raw: ev}
+	out := &Event{raw: ev}
 	req, resp := ev.GetRequest(), ev.GetResponse()
 	ev.Request, ev.Response = nil, nil
 	mt, ok := s.methods[ev.GetTypeId()]
 	if !ok || ev.GetTypeId() == 0 {
 		return out
 	}
-	out.Method = mt.name
+	out.method = mt.name
 	if ev.GetKind() == syseventspb.Kind_KIND_STREAM || s.skip&Bodies != 0 {
 		return out
 	}
@@ -538,10 +589,10 @@ func (s *runner) event(ev *syseventspb.SystemEvent) *Event {
 	// only what its handler handed over.
 	grpcCall := ev.GetEdge() == nil
 	if len(req) > 0 || grpcCall {
-		out.Request = s.redacted(m.Input(), req)
+		out.request = s.redacted(m.Input(), req)
 	}
 	if ev.GetCode() == 0 && (len(resp) > 0 || grpcCall) {
-		out.Response = s.redacted(m.Output(), resp)
+		out.response = s.redacted(m.Output(), resp)
 	}
 	return out
 }

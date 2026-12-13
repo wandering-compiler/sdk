@@ -61,12 +61,20 @@ type SystemEventsOptions struct {
 // MarketingSystemEvents is c as a system-event consumer: the edge events
 // recorded for marketing, signed-in ones only, on the subjects given (none:
 // every subject).
+//
+// Generated-code runtime: like the sysevents subscriber it registers on, it
+// carries no compatibility promise (the SDK's go/README.md, "What carries a
+// compatibility promise"); the consumer interfaces it takes do.
 func MarketingSystemEvents(c MarketingConsumer, opts SystemEventsOptions, subjects ...string) (subscriber.Consumer, error) {
 	return SystemEventsConsumer(w17pb.RequestPurpose_REQUEST_PURPOSE_MARKETING, c.ConsumeMarketing, opts, subjects...)
 }
 
 // AuditSystemEvents is c as a system-event consumer: the edge events
 // recorded for audit, refused ones included.
+//
+// Generated-code runtime: like the sysevents subscriber it registers on, it
+// carries no compatibility promise (the SDK's go/README.md, "What carries a
+// compatibility promise"); the consumer interfaces it takes do.
 func AuditSystemEvents(c AuditConsumer, opts SystemEventsOptions, subjects ...string) (subscriber.Consumer, error) {
 	return SystemEventsConsumer(w17pb.RequestPurpose_REQUEST_PURPOSE_AUDIT, c.ConsumeAudit, opts, subjects...)
 }
@@ -77,6 +85,10 @@ func AuditSystemEvents(c AuditConsumer, opts SystemEventsOptions, subjects ...st
 // calls) whose purposes include purpose. Marketing keeps the signed-in
 // calls only, as the request stream did. A batch with nothing of the
 // purpose calls nothing.
+//
+// Generated-code runtime: like the sysevents subscriber it registers on, it
+// carries no compatibility promise (the SDK's go/README.md, "What carries a
+// compatibility promise"); the consumer interfaces it takes do.
 func SystemEventsConsumer(purpose w17pb.RequestPurpose, consume func(context.Context, *ConsumedBatch) error, opts SystemEventsOptions, subjects ...string) (subscriber.Consumer, error) {
 	if purpose == w17pb.RequestPurpose_REQUEST_PURPOSE_UNSPECIFIED {
 		return nil, errors.New("eventlog: a system-event consumer needs a purpose")
@@ -100,6 +112,10 @@ func SystemEventsConsumer(purpose w17pb.RequestPurpose, consume func(context.Con
 // subscriber hands subscriber.Run. Each is a Slow consumer: its failure
 // fails the delivery, which is redelivered, as the request stream offered a
 // failed batch again.
+//
+// Generated-code runtime: like the sysevents subscriber it registers on, it
+// carries no compatibility promise (the SDK's go/README.md, "What carries a
+// compatibility promise"); the consumer interfaces it takes do.
 func (cs *Consumers) SystemEvents(opts SystemEventsOptions) ([]subscriber.Registered, error) {
 	cs.mu.Lock()
 	list := append([]registered(nil), cs.list...)
@@ -184,7 +200,7 @@ func apiOf(origin string) w17pb.RequestApi {
 // record is ev as the request stream recorded it, and its subject; false
 // when it is not an edge event of the consumer's purpose and subjects.
 func (c *sysConsumer) record(ev *subscriber.Event) (ConsumedRecord, string, bool) {
-	raw := ev.Raw
+	raw := ev.Raw()
 	edge := raw.GetEdge()
 	var api w17pb.RequestApi
 	if c.opts.Sources.IsZero() {
@@ -210,7 +226,7 @@ func (c *sysConsumer) record(ev *subscriber.Event) (ConsumedRecord, string, bool
 		Id:               recordID(raw.GetTraceId(), raw.GetSpanId()),
 		Api:              api,
 		Domain:           c.opts.Domain,
-		Method:           ev.Method,
+		Method:           ev.Method(),
 		Route:            edge.GetRoute(),
 		HttpStatus:       int32(edge.GetHttpStatus()), //nolint:gosec // G115: an HTTP status is small.
 		GrpcCode:         int32(raw.GetCode()),        //nolint:gosec // G115: a gRPC code is small.
@@ -245,12 +261,12 @@ func (c *sysConsumer) record(ev *subscriber.Event) (ConsumedRecord, string, bool
 	if !hasPurpose(meta, c.purpose) {
 		return ConsumedRecord{}, "", false
 	}
-	rec := ConsumedRecord{Meta: meta, Request: ev.Request, Response: ev.Response}
-	if ev.Request != nil {
-		rec.RequestRaw, _ = proto.Marshal(ev.Request)
+	rec := ConsumedRecord{Meta: meta, Request: ev.Request(), Response: ev.Response()}
+	if ev.Request() != nil {
+		rec.RequestRaw, _ = proto.Marshal(ev.Request())
 	}
-	if ev.Response != nil {
-		rec.ResponseRaw, _ = proto.Marshal(ev.Response)
+	if ev.Response() != nil {
+		rec.ResponseRaw, _ = proto.Marshal(ev.Response())
 	}
 	return rec, subject, true
 }
