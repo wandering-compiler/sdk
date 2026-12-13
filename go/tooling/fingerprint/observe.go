@@ -73,7 +73,8 @@ type ObservedTable struct {
 	// taken for a table that has none.
 	Uniques     []ObservedUnique
 	UniquesRead bool
-	// Checks are the table's CHECK constraints, by name.
+	// Checks are the table's CHECK constraints, by name, and its EXCLUDE
+	// constraints (their CheckDefs entry starts with "EXCLUDE").
 	Checks []string
 	// CheckMembers is the MEMBER SET of every membership check, by constraint
 	// name — the numbers or strings a `CHECK col IN (…)` admits.
@@ -487,7 +488,7 @@ func pgObserveConstraints(ctx context.Context, conn PgxQuerier, schema, table st
 		  JOIN pg_namespace n ON n.oid = tc.relnamespace
 		  LEFT JOIN pg_class ft ON ft.oid = c.confrelid
 		  LEFT JOIN pg_namespace fn ON fn.oid = ft.relnamespace
-		 WHERE n.nspname = $1 AND tc.relname = $2 AND c.contype IN ('f', 'c')
+		 WHERE n.nspname = $1 AND tc.relname = $2 AND c.contype IN ('f', 'c', 'x')
 		   AND c.conislocal AND c.conparentid = 0
 		 ORDER BY c.conname`,
 		schema, table)
@@ -526,6 +527,12 @@ func pgObserveConstraints(ctx context.Context, conn PgxQuerier, schema, table st
 			if m, ok := CheckMembersFromDef(def); ok {
 				members[name] = m
 			}
+		case 'x':
+			// An exclusion constraint ((w17.db.table).no_overlap) is a
+			// named table constraint like a check: reported among them,
+			// its definition "EXCLUDE USING gist (…)".
+			checks = append(checks, name)
+			defs[name] = def
 		}
 	}
 	return fks, checks, members, defs, rows.Err()
