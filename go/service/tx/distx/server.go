@@ -84,6 +84,10 @@ func WithDefaultTxTimeout(d time.Duration) Option {
 // Applies [DefaultOrphanTimeout] to every Begin
 // whose `tx_timeout_ms` is 0; tune via
 // [WithDefaultTxTimeout]. Audit closed 2026-05-05.
+//
+// Generated-code runtime: no compatibility promise (the SDK's go/README.md,
+// "What carries a compatibility promise"); its signature may change in any
+// release.
 func NewServer(reg *txregistry.Memory, opts ...Option) *Server {
 	if reg == nil {
 		panic("distx.NewServer: registry is required")

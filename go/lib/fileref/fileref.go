@@ -99,6 +99,10 @@ func Readable(ctx context.Context, conn grpc.ClientConnInterface, key string) (b
 }
 
 // Querier is what a [Ref] reads through: a *sql.DB.
+//
+// Generated-code runtime: no compatibility promise (the SDK's go/README.md,
+// "What carries a compatibility promise"); its signature may change in any
+// release.
 type Querier interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }

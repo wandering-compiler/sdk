@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -74,7 +75,33 @@ type CompactRedisJTIStore struct {
 	redisConfig
 	// total is the last reading of the store's total counter.
 	total atomic.Pointer[compactTotal]
+	// width holds the key names that depend only on the bucket width and
+	// the current bucket; tags the per-thumbprint ones. Both are what every
+	// Record of a device repeats (compactKeyNames).
+	width   atomic.Pointer[compactWidth]
+	tagsMu  sync.RWMutex
+	tags    map[string]compactTag
+	scratch sync.Pool // *[]byte, for hashing a Record key
 }
+
+// compactWidth is the cached names of one bucket width and bucket.
+type compactWidth struct {
+	prefix        string
+	w, idx        int64
+	ws, totalBase string // ":<w>", <prefix>{t}:<w>:
+	total0        string // the current bucket's total counter
+}
+
+// compactTag is the cached names of one thumbprint.
+type compactTag struct {
+	prefix           string
+	w                int64
+	tagged, counters string // <prefix>{<tag>}, and with :<w>
+}
+
+// maxCompactTags bounds the per-thumbprint name cache; past it, the cache
+// starts over.
+const maxCompactTags = 65536
 
 // NewCompactRedisJTIStore returns a store over rdb (a *redis.Client,
 // *redis.ClusterClient or any redis.UniversalClient). The options are
@@ -133,6 +160,7 @@ return {1}
 type compactKeys struct {
 	entry, counters string // the script's keys
 	totalBase       string // the store's counters, without the bucket
+	total0          string // total(0), the current bucket's counter
 	w, idx          int64
 	ctrTTL          int64 // ms the current bucket's counters must live
 }
@@ -144,14 +172,20 @@ func (s *CompactRedisJTIStore) keys(key string, rec dpop.JTIRecord, ttl time.Dur
 	if now < 0 && now%w != 0 {
 		idx--
 	}
-	tp := sha256.Sum256([]byte(rec.Thumbprint))
-	id := sha256.Sum256([]byte(key))
-	tagged := s.prefix + "{" + base64.RawURLEncoding.EncodeToString(tp[:9]) + "}"
-	ws := ":" + strconv.FormatInt(w, 36)
+	wd := s.widthNames(w, idx)
+	tag := s.tagNames(rec.Thumbprint, wd)
+	id := s.keyHash(key)
+	var b strings.Builder
+	b.Grow(len(tag.tagged) + 22)
+	b.WriteString(tag.tagged)
+	var enc [22]byte
+	base64.RawURLEncoding.Encode(enc[:], id[:16])
+	b.Write(enc[:])
 	return compactKeys{
-		entry:     tagged + base64.RawURLEncoding.EncodeToString(id[:16]),
-		counters:  tagged + ws,
-		totalBase: s.prefix + "{t}" + ws + ":",
+		entry:     b.String(),
+		counters:  tag.counters,
+		totalBase: wd.totalBase,
+		total0:    wd.total0,
 		w:         w,
 		idx:       idx,
 		// Bucket idx is counted until bucket idx+CompactBuckets ends; one
@@ -160,8 +194,58 @@ func (s *CompactRedisJTIStore) keys(key string, rec dpop.JTIRecord, ttl time.Dur
 	}
 }
 
+// widthNames are the names of bucket width w and bucket idx, made once
+// per bucket.
+func (s *CompactRedisJTIStore) widthNames(w, idx int64) *compactWidth {
+	if c := s.width.Load(); c != nil && c.w == w && c.idx == idx && c.prefix == s.prefix {
+		return c
+	}
+	ws := ":" + strconv.FormatInt(w, 36)
+	c := &compactWidth{prefix: s.prefix, w: w, idx: idx, ws: ws, totalBase: s.prefix + "{t}" + ws + ":"}
+	c.total0 = c.totalBase + strconv.FormatInt(idx, 36)
+	s.width.Store(c)
+	return c
+}
+
+// tagNames are the names of a thumbprint's keys: the hash tag (12
+// base64url characters of its SHA-256) and its counters' hash, made once
+// per device.
+func (s *CompactRedisJTIStore) tagNames(thumbprint string, wd *compactWidth) compactTag {
+	s.tagsMu.RLock()
+	t, ok := s.tags[thumbprint]
+	s.tagsMu.RUnlock()
+	if ok && t.w == wd.w && t.prefix == wd.prefix {
+		return t
+	}
+	tp := sha256.Sum256([]byte(thumbprint))
+	tagged := s.prefix + "{" + base64.RawURLEncoding.EncodeToString(tp[:9]) + "}"
+	t = compactTag{prefix: wd.prefix, w: wd.w, tagged: tagged, counters: tagged + wd.ws}
+	s.tagsMu.Lock()
+	if s.tags == nil || len(s.tags) >= maxCompactTags {
+		s.tags = make(map[string]compactTag)
+	}
+	s.tags[thumbprint] = t
+	s.tagsMu.Unlock()
+	return t
+}
+
+// keyHash is the SHA-256 of a Record key, hashed from a pooled buffer.
+func (s *CompactRedisJTIStore) keyHash(key string) [sha256.Size]byte {
+	bp, _ := s.scratch.Get().(*[]byte)
+	if bp == nil {
+		bp = new([]byte)
+	}
+	*bp = append((*bp)[:0], key...)
+	sum := sha256.Sum256(*bp)
+	s.scratch.Put(bp)
+	return sum
+}
+
 // total is the store's counter of bucket idx-j.
 func (k compactKeys) total(j int64) string {
+	if j == 0 && k.total0 != "" {
+		return k.total0
+	}
 	return k.totalBase + strconv.FormatInt(k.idx-j, 36)
 }
 
@@ -378,14 +462,37 @@ const (
 // encodeCompact is an entry's value: FirstSeen in unix ms (8 bytes, big
 // endian), a kind byte, the proof hash.
 func encodeCompact(rec dpop.JTIRecord) string {
-	b := make([]byte, 9, 9+len(rec.ProofHash))
-	binary.BigEndian.PutUint64(b, uint64(rec.FirstSeen.UnixMilli()))
-	if raw, err := hex.DecodeString(rec.ProofHash); err == nil && len(raw) == sha256.Size && hex.EncodeToString(raw) == rec.ProofHash {
-		b[8] = compactHex
-		return string(append(b, raw...))
+	var head [9]byte
+	binary.BigEndian.PutUint64(head[:8], uint64(rec.FirstSeen.UnixMilli()))
+	var b strings.Builder
+	if lowerHex(rec.ProofHash, 2*sha256.Size) {
+		var raw [sha256.Size]byte
+		_, _ = hex.Decode(raw[:], []byte(rec.ProofHash))
+		head[8] = compactHex
+		b.Grow(len(head) + len(raw))
+		b.Write(head[:])
+		b.Write(raw[:])
+		return b.String()
 	}
-	b[8] = compactRaw
-	return string(append(b, rec.ProofHash...))
+	head[8] = compactRaw
+	b.Grow(len(head) + len(rec.ProofHash))
+	b.Write(head[:])
+	b.WriteString(rec.ProofHash)
+	return b.String()
+}
+
+// lowerHex reports whether s is n lowercase hex digits: the hashes that
+// hex.EncodeToString(hex.DecodeString(s)) gives back unchanged.
+func lowerHex(s string, n int) bool {
+	if len(s) != n {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 // decodeCompact reads a stored value: the repeat answer of Record. The key

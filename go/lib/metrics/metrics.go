@@ -17,6 +17,13 @@
 // A binary that still exports through OpenTelemetry (code generated for
 // w17 0.2 and older) mirrors every measurement onto the OTel meter through
 // [Registry.SetMirror]; the bridge lives with the OTel setup, never here.
+//
+// # Compatibility
+//
+// This package is runtime support for generated code and carries no
+// compatibility promise: its API may change in any release, as
+// core/grpcerr/gen's does. Hand-written code does not import it; see
+// "What carries a compatibility promise" in the SDK's go/README.md.
 package metrics
 
 import (
@@ -392,23 +399,42 @@ func (h *Histogram) With(attrs ...Attr) *BoundHistogram {
 func (h *Histogram) Record(v float64, attrs ...Attr) { h.With(attrs...).Record(v) }
 
 // Record records v. NaN is ignored.
-func (b *BoundHistogram) Record(v float64) {
-	if b == nil || math.IsNaN(v) {
+func (b *BoundHistogram) Record(v float64) { b.RecordN(v, 1) }
+
+// MaxMirrorRepeat caps how many times [BoundHistogram.RecordN] hands one
+// weighted value to a [Mirror]. A mirror's histogram takes one observation
+// per call (as OpenTelemetry's does — it has no count, and a value
+// multiplied by the weight would land in another bucket), so RecordN
+// repeats the call; a weight comes from the wire (SystemEvent.weight, a
+// uint32), and an uncapped repeat would let one event cost billions of
+// calls. Past the cap the mirror undercounts that value; the registry's own
+// series always record the full weight.
+const MaxMirrorRepeat = 128
+
+// RecordN records v as n observations of the same value: n lands in v's
+// bucket and in the count, n·v in the sum. A reader of sampled events
+// records each event with its weight. NaN and n == 0 are ignored. A mirror
+// sees v min(n, [MaxMirrorRepeat]) times.
+func (b *BoundHistogram) RecordN(v float64, n uint64) {
+	if b == nil || n == 0 || math.IsNaN(v) {
 		return
 	}
 	// The first bucket whose upper bound is ≥ v (Prometheus' and OTel's
 	// "le" buckets).
 	i := sort.SearchFloat64s(b.h.d.Bounds, v)
-	b.buckets[i].Add(1)
+	b.buckets[i].Add(n)
+	add := v * float64(n)
 	for {
 		old := b.sumBits.Load()
-		if b.sumBits.CompareAndSwap(old, math.Float64bits(math.Float64frombits(old)+v)) {
+		if b.sumBits.CompareAndSwap(old, math.Float64bits(math.Float64frombits(old)+add)) {
 			break
 		}
 	}
-	b.count.Add(1)
+	b.count.Add(n)
 	if f := b.h.mirror.p.Load(); f != nil {
-		(*f)(v, b.attrs)
+		for range min(n, MaxMirrorRepeat) {
+			(*f)(v, b.attrs)
+		}
 	}
 }
 

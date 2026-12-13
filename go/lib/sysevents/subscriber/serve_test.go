@@ -81,13 +81,13 @@ func TestOpenAndServe_Redis(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	for _, e := range got {
-		if e.Raw.GetKind() == syseventspb.Kind_KIND_METRICS {
+		if e.Raw().GetKind() == syseventspb.Kind_KIND_METRICS {
 			// The process's metrics snapshot (W17_SYSEVENTS_METRICS_INTERVAL,
 			// and one at close): not a call.
 			continue
 		}
-		if e.Raw.GetOrigin() != sysevents.OriginBusiness || e.Method != createMethod {
-			t.Fatalf("event: %v", e.Raw)
+		if e.Raw().GetOrigin() != sysevents.OriginBusiness || e.Method() != createMethod {
+			t.Fatalf("event: %v", e.Raw())
 		}
 	}
 }

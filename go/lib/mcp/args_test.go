@@ -106,7 +106,7 @@ func TestHandleMessage_ScopedContextKeepsSixtyFourBitNumbers(t *testing.T) {
 
 	ctx := withArgScope(context.Background())
 	resp := s.Inner().HandleMessage(ctx, json.RawMessage(
-		`{"jsonrpc":"2.0","id":"call-1","method":"tools/call","params":{"name":"oneof","arguments":{"id":9007199254740993,"pick":9007199254740995}}}`))
+		`{"jsonrpc":"2.0","id":"call-1","method":"tools/call","params":{"name":"oneof","arguments":{"id":9007199254740993,"pick":"x"}}}`))
 	b, _ := json.Marshal(resp)
 	if !strings.Contains(string(b), `"result"`) {
 		t.Fatalf("tool call failed: %s", b)

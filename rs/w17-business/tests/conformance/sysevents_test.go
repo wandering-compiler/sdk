@@ -144,7 +144,7 @@ func (c *sysCollector) findDecoded(t *testing.T, span []byte) (*subscriber.Batch
 		c.mu.Lock()
 		for _, b := range c.decoded {
 			for _, ev := range b.Events {
-				if bytes.Equal(ev.Raw.GetSpanId(), span) {
+				if bytes.Equal(ev.Raw().GetSpanId(), span) {
 					c.mu.Unlock()
 					return b, ev
 				}
@@ -259,8 +259,8 @@ func TestSystemEventUnaryTraced(t *testing.T) {
 
 	// sdk/go's subscriber reads the same event and names its method.
 	db, dev := c.findDecoded(t, ev.GetSpanId())
-	if db.Service != syseventsService || dev.Method != "/conformance.v1.NoteService/Inspect" || dev.Raw.GetOrigin() != sysevents.OriginBusiness {
-		t.Errorf("subscriber read service %q method %q origin %q", db.Service, dev.Method, dev.Raw.GetOrigin())
+	if db.Service != syseventsService || dev.Method() != "/conformance.v1.NoteService/Inspect" || dev.Raw().GetOrigin() != sysevents.OriginBusiness {
+		t.Errorf("subscriber read service %q method %q origin %q", db.Service, dev.Method(), dev.Raw().GetOrigin())
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"github.com/wandering-compiler/sdk/go/lib/eventlog"
 	"github.com/wandering-compiler/sdk/go/lib/sysevents"
 	"log"
+	"maps"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -710,6 +711,19 @@ func (s *Server) CallUnary(
 	reqMsg proto.Message,
 	invoke func(ctx context.Context, reqMsg proto.Message) (proto.Message, error),
 ) (result *mcp.CallToolResult, callErr error) {
+	return s.callUnary(ctx, req, reqMsg, invoke)
+}
+
+// callUnary is CallUnary; toolArgs names the arguments the tool takes beside
+// the request's own fields (a paged tool's cursor and limit), which the
+// strict request decode must not see.
+func (s *Server) callUnary(
+	ctx context.Context,
+	req mcp.CallToolRequest,
+	reqMsg proto.Message,
+	invoke func(ctx context.Context, reqMsg proto.Message) (proto.Message, error),
+	toolArgs ...string,
+) (result *mcp.CallToolResult, callErr error) {
 	// One call, one scope: the permission gate and the auth translator
 	// share what they resolve through OncePerCall.
 	ctx = withCallMemo(ctx)
@@ -806,6 +820,32 @@ func (s *Server) CallUnary(
 
 	// Decode only after authz passes.
 	if raw := req.GetRawArguments(); raw != nil {
+		// The strict check needs the arguments as the client sent them. The
+		// transport captures them raw (exactArgumentHooks), and a raw capture
+		// keeps every key it was given. Arguments the MCP library decoded
+		// itself (a map: no capture for this call) have already lost a key
+		// given twice to the map, and nothing here can tell — the one rule
+		// the check cannot apply to them.
+		if b, ok := raw.(json.RawMessage); ok && len(toolArgs) > 0 {
+			// The paged path decodes into a map too: check the raw bytes for
+			// a duplicate before it does.
+			if err := protojsonx.CheckDuplicateKeys(b); err != nil {
+				return nil, refusal(ctx, codes.InvalidArgument, fmt.Errorf("decode arguments into %T: %w", reqMsg, err))
+			}
+		}
+		if len(toolArgs) > 0 {
+			args, err := argumentMap(raw)
+			if err != nil {
+				return nil, refusal(ctx, codes.InvalidArgument, fmt.Errorf("read arguments: %w", err))
+			}
+			// A copy: argumentMap may hand back the request's own map, which
+			// the tool reads its arguments from afterwards.
+			args = maps.Clone(args)
+			for _, k := range toolArgs {
+				delete(args, k)
+			}
+			raw = args
+		}
 		data, err := json.Marshal(raw)
 		if err != nil {
 			return nil, refusal(ctx, codes.InvalidArgument, fmt.Errorf("encode arguments: %w", err))
@@ -823,43 +863,78 @@ func (s *Server) CallUnary(
 	}
 	respRecorded = respMsg
 
-	// UseEnumNumbers mirrors restgw: enum values are INTEGERS on every w17
-	// JSON surface, MCP included. This site emitted NAMES while the comment below claimed
-	// the result matches "the tool's registered schema … and every other
-	// JSON surface" — and the registered schema advertises integers, so a
-	// client validating a result against the schema it was given saw a type
-	// mismatch on every enum field.
-	out, err := protojson.MarshalOptions{UseProtoNames: true, UseEnumNumbers: true}.Marshal(respMsg)
+	out, err := marshalResult(respMsg)
 	if err != nil {
-		return nil, refusal(ctx, codes.Internal, fmt.Errorf("marshal response: %w", err))
-	}
-	// Route through the w17 JSON dialect so an MCP tool result carries the
-	// FE-friendly collapsed oneof — matching the tool's registered schema
-	// (gateway/schema emits the discriminator) and every other JSON
-	// surface. No alias rewrite on MCP, so the resolver is nil.
-	if desc := respMsg.ProtoReflect().Descriptor(); protojsonx.HasAnyOneof(desc) {
-		out, err = protojsonx.CollapseOneofs(out, desc, nil)
-		if err != nil {
-			return nil, refusal(ctx, codes.Internal, fmt.Errorf("collapse oneof: %w", err))
-		}
+		return nil, refusal(ctx, codes.Internal, err)
 	}
 	return mcp.NewToolResultText(string(out)), nil
 }
 
-// unmarshalProto wraps protojson with the gateway's standard
-// "discard unknown fields" stance so MCP clients adding
-// optional fields don't break tool calls.
+// marshalResult encodes a tool result in the w17 JSON dialect, in the order
+// restgw.MarshalProtoReflective applies it: protojson, the w17.time values
+// as their strings, then the collapsed oneofs — matching the tool's
+// registered schema (gateway/schema advertises both shapes) and every
+// other JSON surface. No alias rewrite on MCP, so the oneof resolver is nil.
+func marshalResult(respMsg proto.Message) ([]byte, error) {
+	// UseEnumNumbers mirrors restgw: enum values are INTEGERS on every w17
+	// JSON surface, MCP included — the registered schema advertises
+	// integers, so names failed a client validating against it.
+	out, err := protojson.MarshalOptions{UseProtoNames: true, UseEnumNumbers: true}.Marshal(respMsg)
+	if err != nil {
+		return nil, fmt.Errorf("marshal response: %w", err)
+	}
+	desc := respMsg.ProtoReflect().Descriptor()
+	// A w17.time value leaves as its string ("2026-12-13"), as the schema
+	// advertises; protojson writes the message's object.
+	if protojsonx.HasAnyTemporal(desc) {
+		out, err = protojsonx.TemporalOut(out, desc)
+		if err != nil {
+			return nil, fmt.Errorf("temporal response: %w", err)
+		}
+	}
+	if protojsonx.HasAnyOneof(desc) {
+		out, err = protojsonx.CollapseOneofs(out, desc, nil)
+		if err != nil {
+			return nil, fmt.Errorf("collapse oneof: %w", err)
+		}
+	}
+	return out, nil
+}
+
+// unmarshalProto decodes tool arguments. They are strict JSON input, as on
+// every gateway surface (protojsonx.CheckInput): the proto field names the
+// tool's input schema advertises, and nothing else — a lowerCamel key is
+// refused naming the proto name, an unknown key, an enum string that names
+// no value, a collapsed oneof that is no single arm and a key given twice
+// are refused too, never dropped.
 func unmarshalProto(data []byte, msg proto.Message) error {
 	if len(data) == 0 {
 		return nil
 	}
+	if msg != nil {
+		if err := protojsonx.CheckInput(data, msg.ProtoReflect().Descriptor(), nil); err != nil {
+			return err
+		}
+	}
 	// Expand the collapsed-oneof dialect (the shape the tool's input
 	// schema advertises) back to protojson's flat form before decoding.
 	if msg != nil {
-		if desc := msg.ProtoReflect().Descriptor(); protojsonx.HasAnyOneof(desc) {
+		desc := msg.ProtoReflect().Descriptor()
+		if protojsonx.HasAnyOneof(desc) {
 			if expanded, err := protojsonx.ExpandOneofs(data, desc, nil); err == nil {
 				data = expanded
 			}
+		}
+		// A w17.time value arrives as its string ("2026-12-13"), the shape
+		// the input schema advertises; protojson decodes the message's
+		// object. Same step, same place as restgw.UnmarshalProto: after
+		// the oneof expansion, so a temporal oneof arm is reached too.
+		if protojsonx.HasAnyTemporal(desc) {
+			converted, err := protojsonx.TemporalIn(data, desc)
+			if err != nil {
+				return err
+			}
+			data = converted
 		}
 	}
 	return protojson.UnmarshalOptions{DiscardUnknown: true}.Unmarshal(data, msg)

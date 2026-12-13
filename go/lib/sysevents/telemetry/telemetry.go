@@ -45,6 +45,16 @@
 // the origin, message counts and an outbound call's peer, template, host,
 // status, attempts and notes. Never a URL path, a body, or the call's
 // metadata.
+//
+// # Sampling weight
+//
+// A call event counts as SystemEvent.weight calls (absent: 1) in the
+// derived durations, so a sampled stream reports the true rate. Spans are
+// exported one per event as recorded.
+//
+// It is runtime support for generated code and carries no compatibility
+// promise: its API may change in any release, like grpcerr/gen.
+// Hand-written code does not import it.
 package telemetry
 
 import (
@@ -187,7 +197,10 @@ func New(o Options) *Consumer {
 // Registered is the consumer as the subscriber registers it: named
 // [Name], with the Drop strategy.
 func (c *Consumer) Registered() subscriber.Registered {
-	return subscriber.Registered{Name: Name, Strategy: subscriber.Drop, DropBuffer: c.o.DropBuffer, Consumer: c}
+	// It reads neither an event's metadata nor its bodies (see the package
+	// documentation: they never leave), so the subscriber need not decode
+	// them for it.
+	return subscriber.Registered{Name: Name, Strategy: subscriber.Drop, DropBuffer: c.o.DropBuffer, Consumer: c, Omits: subscriber.Metadata | subscriber.Bodies}
 }
 
 // Consume takes one batch: its call events become spans (and derived
@@ -202,7 +215,7 @@ func (c *Consumer) Consume(_ context.Context, b *subscriber.Batch) error {
 	defer c.mu.Unlock()
 	queued := false
 	for _, ev := range b.Events {
-		raw := ev.Raw
+		raw := ev.Raw()
 		switch raw.GetKind() {
 		case syseventspb.Kind_KIND_METRICS:
 			c.takeSnapshot(b, raw, now)

@@ -1,7 +1,6 @@
 package dpop
 
 import (
-	"bytes"
 	"container/heap"
 	"context"
 	"crypto/ecdsa"
@@ -11,10 +10,8 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"strings"
 	"sync"
 	"time"
@@ -222,6 +219,16 @@ type Request struct {
 	// not verify never costs the lookup (typically a call to the auth
 	// backend). Its error is returned as it is.
 	BindingLookup func(ctx context.Context) (string, error)
+	// BindingFromProof, when Binding is empty, takes the binding from the
+	// proof itself: the RFC 7638 thumbprint of the `jwk` its header names,
+	// computed from the members as the header writes them. The verifier
+	// still compares it with the thumbprint of the key the signature is
+	// checked with, so it asks only whether the proof is good and signed by
+	// the key it names — the possession check of an edge that learns the
+	// token's binding later, from the auth method. Result.Thumbprint is
+	// then that thumbprint; a header with no usable key gives no binding,
+	// which refuses a request with an AccessToken as Binding "" does.
+	BindingFromProof bool
 }
 
 // Verifier checks DPoP proofs. It is safe for concurrent use.
@@ -339,6 +346,13 @@ func (v *Verifier) Nonce(thumbprint string) (string, error) {
 type claimsIn struct {
 	JTI, HTM, HTU, ATH, Nonce *string
 	IAT                       *int64
+	// The values the pointers point at: one allocation for the claims.
+	strs [5]string
+	iat  int64
+	// headerThumb is the proof header's own thumbprint of its jwk
+	// (Request.BindingFromProof), once headerThumbDone.
+	headerThumb     string
+	headerThumbDone bool
 }
 
 // privateJWKMembers are the JWK members that only a private or symmetric key
@@ -378,7 +392,15 @@ func (v *Verifier) verify(ctx context.Context, req Request) (string, bool, error
 		if err := v.fresh(e.claims, e.thumb, now); err != nil {
 			return "", false, err
 		}
-		return v.bindAndRecord(ctx, req, e.thumb, e.hash, e.claims, now, true)
+		c := e.claims
+		if req.BindingFromProof && req.Binding == "" && !c.headerThumbDone {
+			// The entry was made without it: read it from the header (the
+			// entry's claims are shared, so a copy carries it).
+			cc := *c
+			cc.headerThumb, cc.headerThumbDone = proofHeaderThumbprint(req.Proofs[0]), true
+			c = &cc
+		}
+		return v.bindAndRecord(ctx, req, e.thumb, e.hash, c, now, true)
 	}
 	if fullCheckHook != nil {
 		fullCheckHook()
@@ -410,7 +432,7 @@ func (v *Verifier) checkProof(req Request, now time.Time) (thumb, hash string, c
 	if len(proof) > MaxProofBytes {
 		return "", "", nil, false, fmt.Errorf("%w: proof longer than %d bytes", ErrMalformed, MaxProofBytes)
 	}
-	alg, err := checkHeader(proof)
+	alg, headerThumb, err := checkHeaderThumb(proof, req.BindingFromProof && req.Binding == "")
 	if err != nil {
 		return "", "", nil, false, err
 	}
@@ -453,6 +475,9 @@ func (v *Verifier) checkProof(req Request, now time.Time) (thumb, hash string, c
 	c, err = parseClaims(payload)
 	if err != nil {
 		return "", "", nil, false, err
+	}
+	if req.BindingFromProof && req.Binding == "" {
+		c.headerThumb, c.headerThumbDone = headerThumb, true
 	}
 
 	// 3. Nonce, or iat when nonces are off.
@@ -510,8 +535,12 @@ func (v *Verifier) fresh(c *claimsIn, thumb string, now time.Time) error {
 // reports that the signature verdict is already in the reuse cache.
 func (v *Verifier) bindAndRecord(ctx context.Context, req Request, thumb, hash string, c *claimsIn, now time.Time, verified bool) (string, bool, error) {
 	var err error
-	// 6. Binding: given, or looked up now that the proof verified.
+	// 6. Binding: given, taken from the proof, or looked up now that the
+	// proof verified.
 	binding := req.Binding
+	if binding == "" && req.BindingFromProof {
+		binding = c.headerThumb
+	}
 	if binding == "" && req.AccessToken != "" && req.BindingLookup != nil {
 		if binding, err = req.BindingLookup(ctx); err != nil {
 			return "", false, err
@@ -562,111 +591,59 @@ func (v *Verifier) bindAndRecord(ctx context.Context, req Request, thumb, hash s
 // dpop+jwt, and a jwk with private members. The JWS itself is parsed and
 // verified by go-jose.
 func checkHeader(proof string) (jose.SignatureAlgorithm, error) {
+	alg, _, err := checkHeaderThumb(proof, false)
+	return alg, err
+}
+
+// checkHeaderThumb is checkHeader that, when thumb is true, also answers
+// the header's own thumbprint of its jwk ([headerThumbprint]).
+func checkHeaderThumb(proof string, thumb bool) (jose.SignatureAlgorithm, string, error) {
 	seg, _, ok := strings.Cut(proof, ".")
 	if !ok {
-		return "", fmt.Errorf("%w: not a compact JWS", ErrMalformed)
+		return "", "", fmt.Errorf("%w: not a compact JWS", ErrMalformed)
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(seg)
 	if err != nil {
-		return "", fmt.Errorf("%w: header: %w", ErrMalformed, err)
+		return "", "", fmt.Errorf("%w: header: %w", ErrMalformed, err)
 	}
 	h, err := strictObject(raw)
 	if err != nil {
-		return "", fmt.Errorf("%w: header: %w", ErrMalformed, err)
+		return "", "", fmt.Errorf("%w: header: %w", ErrMalformed, err)
 	}
 	algName, err := optString(h, "alg")
 	if err != nil {
-		return "", fmt.Errorf("%w: header: %w", ErrMalformed, err)
+		return "", "", fmt.Errorf("%w: header: %w", ErrMalformed, err)
 	}
 	alg := jose.SignatureAlgorithm(algName)
 	if alg != jose.ES256 && alg != jose.EdDSA {
-		return "", fmt.Errorf("%w: %q", ErrBadAlg, algName)
+		return "", "", fmt.Errorf("%w: %q", ErrBadAlg, algName)
 	}
 	typ, err := optString(h, "typ")
 	if err != nil {
-		return "", fmt.Errorf("%w: header: %w", ErrMalformed, err)
+		return "", "", fmt.Errorf("%w: header: %w", ErrMalformed, err)
 	}
 	if !strings.EqualFold(typ, ProofType) {
-		return "", fmt.Errorf("%w: %q", ErrBadType, typ)
+		return "", "", fmt.Errorf("%w: %q", ErrBadType, typ)
 	}
-	rawJWK, ok := h["jwk"]
+	rawJWK, ok := h.get("jwk")
 	if !ok {
-		return "", fmt.Errorf("%w: no jwk", ErrBadKey)
+		return "", "", fmt.Errorf("%w: no jwk", ErrBadKey)
 	}
-	jwk, err := strictObject(rawJWK)
+	jwk, err := strictObject([]byte(rawJWK))
 	if err != nil {
-		return "", fmt.Errorf("%w: jwk: %w", ErrBadKey, err)
+		return "", "", fmt.Errorf("%w: jwk: %w", ErrBadKey, err)
 	}
-	for member := range jwk {
+	for _, member := range jwk {
 		for _, m := range privateJWKMembers {
-			if strings.EqualFold(member, m) {
-				return "", fmt.Errorf("%w: jwk carries private member %q", ErrBadKey, member)
+			if strings.EqualFold(member.name, m) {
+				return "", "", fmt.Errorf("%w: jwk carries private member %q", ErrBadKey, member.name)
 			}
 		}
 	}
-	return alg, nil
-}
-
-// strictObject decodes one JSON object with exact, case-sensitive keys. It
-// refuses duplicate keys (which encoding/json would resolve silently, last
-// one winning) and anything after the object.
-func strictObject(raw []byte) (map[string]json.RawMessage, error) {
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	tok, err := dec.Token()
-	if err != nil {
-		return nil, err
+	if thumb {
+		return alg, headerThumbprint(h, jwk, raw), nil
 	}
-	if d, ok := tok.(json.Delim); !ok || d != '{' {
-		return nil, errors.New("not a JSON object")
-	}
-	out := make(map[string]json.RawMessage)
-	for dec.More() {
-		tok, err := dec.Token()
-		if err != nil {
-			return nil, err
-		}
-		key, ok := tok.(string)
-		if !ok {
-			return nil, errors.New("object key is not a string")
-		}
-		if _, dup := out[key]; dup {
-			return nil, fmt.Errorf("duplicate key %q", key)
-		}
-		var val json.RawMessage
-		if err := dec.Decode(&val); err != nil {
-			return nil, err
-		}
-		out[key] = val
-	}
-	if _, err := dec.Token(); err != nil { // the closing brace
-		return nil, err
-	}
-	if _, err := dec.Token(); err != io.EOF {
-		return nil, errors.New("data after the JSON object")
-	}
-	return out, nil
-}
-
-// optString reads an optional string member; absent gives "", any other JSON
-// type an error.
-func optString(m map[string]json.RawMessage, key string) (string, error) {
-	p, err := optStringPtr(m, key)
-	if err != nil || p == nil {
-		return "", err
-	}
-	return *p, nil
-}
-
-func optStringPtr(m map[string]json.RawMessage, key string) (*string, error) {
-	raw, ok := m[key]
-	if !ok {
-		return nil, nil
-	}
-	var s string
-	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) || json.Unmarshal(raw, &s) != nil {
-		return nil, fmt.Errorf("%s is not a string", key)
-	}
-	return &s, nil
+	return alg, "", nil
 }
 
 func keyFitsAlg(key any, alg jose.SignatureAlgorithm) bool {
@@ -684,18 +661,27 @@ func parseClaims(payload []byte) (*claimsIn, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: claims: %w", ErrMalformed, err)
 	}
-	var c claimsIn
-	for key, dst := range map[string]**string{"jti": &c.JTI, "htm": &c.HTM, "htu": &c.HTU, "ath": &c.ATH, "nonce": &c.Nonce} {
-		if *dst, err = optStringPtr(m, key); err != nil {
+	c := &claimsIn{}
+	for i, f := range [...]struct {
+		key string
+		dst **string
+	}{{"jti", &c.JTI}, {"htm", &c.HTM}, {"htu", &c.HTU}, {"ath", &c.ATH}, {"nonce", &c.Nonce}} {
+		v, ok, err := optStringOK(m, f.key)
+		if err != nil {
 			return nil, fmt.Errorf("%w: claims: %w", ErrMalformed, err)
 		}
+		if ok {
+			c.strs[i] = v
+			*f.dst = &c.strs[i]
+		}
 	}
-	if raw, ok := m["iat"]; ok {
-		var iat int64
-		if err := json.Unmarshal(raw, &iat); err != nil {
+	if raw, ok := m.get("iat"); ok {
+		iat, err := int64Member(raw)
+		if err != nil {
 			return nil, fmt.Errorf("%w: claims: iat is not an integer", ErrMalformed)
 		}
-		c.IAT = &iat
+		c.iat = iat
+		c.IAT = &c.iat
 	}
 	switch {
 	case c.JTI == nil || *c.JTI == "":
@@ -709,7 +695,7 @@ func parseClaims(payload []byte) (*claimsIn, error) {
 	case c.IAT == nil:
 		return nil, fmt.Errorf("%w: no iat", ErrMalformed)
 	}
-	return &c, nil
+	return c, nil
 }
 
 // cached reports whether a proof with this hash verified inside its reuse

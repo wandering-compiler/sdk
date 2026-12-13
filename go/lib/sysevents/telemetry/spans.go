@@ -53,7 +53,7 @@ type pendingSpan struct {
 
 // spanOf is the OTLP span of a call or outbound event.
 func spanOf(ev *subscriber.Event) *tracepb.Span {
-	raw := ev.Raw
+	raw := ev.Raw()
 	start := uint64(max(raw.GetStartUnixNano(), 0))       //nolint:gosec // G115: clamped at 0.
 	end := start + uint64(max(raw.GetDurationNanos(), 0)) //nolint:gosec // G115: clamped at 0.
 	s := &tracepb.Span{
@@ -105,8 +105,8 @@ func spanOf(ev *subscriber.Event) *tracepb.Span {
 	}
 
 	edge := raw.GetEdge()
-	service, method := splitMethod(ev.Method)
-	if ev.Method != "" {
+	service, method := splitMethod(ev.Method())
+	if ev.Method() != "" {
 		s.Attributes = append(s.Attributes,
 			str("rpc.system", "grpc"),
 			str("rpc.service", service),
@@ -139,7 +139,7 @@ func spanOf(ev *subscriber.Event) *tracepb.Span {
 			s.Status = &tracepb.Status{Code: tracepb.Status_STATUS_CODE_ERROR, Message: raw.GetError()}
 		}
 	default:
-		s.Name = strings.TrimPrefix(ev.Method, "/")
+		s.Name = strings.TrimPrefix(ev.Method(), "/")
 		if s.GetName() == "" {
 			s.Name = "rpc"
 		}

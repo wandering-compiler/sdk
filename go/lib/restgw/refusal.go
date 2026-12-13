@@ -2,6 +2,7 @@ package restgw
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/wandering-compiler/sdk/go/core/grpcerr"
 	"github.com/wandering-compiler/sdk/go/lib/acllock"
 	"github.com/wandering-compiler/sdk/go/lib/i18n"
+	"github.com/wandering-compiler/sdk/go/lib/protojsonx"
 )
 
 // The gateway's OWN refusals, with the two audiences separated the way
@@ -126,6 +128,55 @@ func WriteBadInput(ctx context.Context, w http.ResponseWriter, where, field stri
 // needs no `codes` import for it.
 func WriteInvalidRequest(ctx context.Context, w http.ResponseWriter, operator string) {
 	WriteRefusal(ctx, w, codes.InvalidArgument, operator)
+}
+
+// CodeUseProtoName is the `details[].code` of a request key that named a
+// field by its lowerCamel JSON name: w17 JSON input takes proto field names
+// only. The detail's `field` is the key the caller sent and
+// `params.proto_name` the name to send instead.
+const CodeUseProtoName = "USE_PROTO_NAME"
+
+// The other `details[].code`s of a JSON body the strict input refuses
+// (protojsonx.CheckInput): a key that names nothing (`field` the key), a
+// value the field cannot take — an enum string that names no value
+// (`params.enum`), a collapsed oneof that is no single arm
+// (`params.oneof`) — and a key given twice (`field` the field, and
+// `params.map_key` for a map key).
+const (
+	CodeUnknownField   = protojsonx.CodeUnknownField
+	CodeInvalidValue   = protojsonx.CodeInvalidValue
+	CodeDuplicateField = protojsonx.CodeDuplicateField
+)
+
+// WriteDecodeError answers a request body [DecodeRequest] refused. A body
+// the strict JSON input refuses ([protojsonx.JSONNameError],
+// [protojsonx.InputError]) is answered as the input it is —
+// INVALID_ARGUMENT with one `details` entry naming the key, its code and
+// what to send instead — since the caller can act on that. Anything else is
+// [WriteInvalidRequest]: the parser's words go to the operator only.
+func WriteDecodeError(ctx context.Context, w http.ResponseWriter, err error) {
+	var detail FieldError
+	var nameErr *protojsonx.JSONNameError
+	var inputErr *protojsonx.InputError
+	switch {
+	case errors.As(err, &nameErr):
+		detail = FieldError{Field: nameErr.Key, Code: CodeUseProtoName, Params: map[string]string{"proto_name": nameErr.Want}}
+	case errors.As(err, &inputErr):
+		detail = FieldError{Field: inputErr.Field, Code: inputErr.Code, Params: inputErr.Params}
+	default:
+		msg := "invalid request body"
+		if err != nil {
+			msg = err.Error()
+		}
+		WriteInvalidRequest(ctx, w, msg)
+		return
+	}
+	detail.Message = i18n.T(ctx, MsgidMalformedValue, nil)
+	detail.Msgid = MsgidMalformedValue
+	reportByCode(ctx, codes.InvalidArgument, status.Error(codes.InvalidArgument, err.Error()))
+	WriteErrorWithDetails(w, http.StatusBadRequest, "INVALID_ARGUMENT",
+		i18n.T(ctx, grpcerr.UserMsgid(codes.InvalidArgument), nil),
+		[]FieldError{detail})
 }
 
 // WriteInternal is WriteRefusal for the gateway's own failure. Same reason for

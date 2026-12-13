@@ -4,7 +4,7 @@
 // in one iteration, to every registered [Consumer] — marketing, audit,
 // telemetry, the project's own.
 //
-// Each consumer filters for itself: by origin (Raw.Origin), by method, or
+// Each consumer filters for itself: by origin ([Event.Origin]), by method, or
 // by a chain (the events of one trace, rest + storage, share
 // [Event.TraceID]). A consumer that wants none of a batch's events returns
 // at once; it is still handed every batch.
@@ -35,6 +35,12 @@
 // that result. A message type without a plan is left nil (deny by
 // default). [Event.Raw] is the event as written with its request and
 // response bytes CLEARED, so the unredacted bodies cannot be misused.
+//
+// It is runtime support for generated code (the generated wiring registers
+// the eventlog and telemetry consumers) and carries no compatibility
+// promise: its API may change in any release, like grpcerr/gen.
+// Hand-written code does not import it; a project reads requests through
+// lib/eventlog's consumer types.
 package subscriber
 
 import (
@@ -47,6 +53,7 @@ import (
 	"strings"
 	"time"
 
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/reflect/protoregistry"
@@ -114,26 +121,71 @@ type Batch struct {
 	Events []*Event
 }
 
-// Event is one call, decoded and redacted.
+// Event is one call, decoded and redacted. Its parts are read through
+// methods, not fields, so a later release may decode them lazily (only what
+// a consumer asks for) without changing what a consumer writes.
 type Event struct {
-	// Raw is the event as written, with its request and response bytes
-	// CLEARED: they are unredacted, so they are not handed on. Read the
-	// bodies from Request and Response.
-	Raw *syseventspb.SystemEvent
-	// Method is the full method (`/pkg.Service/Method`); "" when the type
-	// id is not one of the subscriber's methods (or the event is a refused
-	// request, type id 0).
-	Method string
-	// Request and Response are the decoded and REDACTED messages; nil when
-	// the method is unknown, on a stream, when the call failed (Response),
-	// or when the message type has no redaction plan.
-	Request, Response proto.Message
+	raw               *syseventspb.SystemEvent
+	method            string
+	request, response proto.Message
+}
+
+// NewEvent is an Event of parts already decoded: raw as written (its
+// request and response bytes must already be cleared), the full method,
+// and the redacted request and response. The subscriber builds its events
+// itself; this is for a consumer's tests and for adapters that replay
+// events. It carries no compatibility promise, like the rest of the
+// package.
+func NewEvent(raw *syseventspb.SystemEvent, method string, request, response proto.Message) *Event {
+	return &Event{raw: raw, method: method, request: request, response: response}
+}
+
+// Raw is the event as written, with its request and response bytes
+// CLEARED: they are unredacted, so they are not handed on. Read the bodies
+// from [Event.Request] and [Event.Response]. Its metadata is empty when
+// every registered consumer omits [Metadata].
+//
+// Engine-coupled: the generated wire type is handed out as it is today,
+// and a later release may decode it lazily or partially. Prefer the
+// accessors below where one answers the question.
+func (e *Event) Raw() *syseventspb.SystemEvent { return e.raw }
+
+// Method is the full method (`/pkg.Service/Method`); "" when the type id
+// is not one of the subscriber's methods (or the event is a refused
+// request, type id 0).
+func (e *Event) Method() string { return e.method }
+
+// Request is the decoded and REDACTED request; nil when the method is
+// unknown, on a stream, when the message type has no redaction plan, or
+// when every registered consumer omits [Bodies].
+func (e *Event) Request() proto.Message { return e.request }
+
+// Response is the decoded and REDACTED response; nil as for
+// [Event.Request], and when the call failed.
+func (e *Event) Response() proto.Message { return e.response }
+
+// Origin is the surface or tier that recorded the event
+// (sysevents.Origin*).
+func (e *Event) Origin() string { return e.raw.GetOrigin() }
+
+// Chain is the origins of the calls this one was made under, the edge
+// first; nil on an edge.
+func (e *Event) Chain() []string { return e.raw.GetChain() }
+
+// Weight is how many calls the event stands for: SystemEvent.weight, with
+// an absent (0) weight read as 1. A consumer that counts calls counts
+// Weight of them, so a sampled stream still reports true rates.
+func (e *Event) Weight() uint64 {
+	if w := e.raw.GetWeight(); w > 1 {
+		return uint64(w)
+	}
+	return 1
 }
 
 // TraceID is the event's W3C trace id; zero when it carries none.
 func (e *Event) TraceID() [16]byte {
 	var id [16]byte
-	copy(id[:], e.Raw.GetTraceId())
+	copy(id[:], e.raw.GetTraceId())
 	return id
 }
 
@@ -148,7 +200,24 @@ type Registered struct {
 	DropBuffer int
 	// Consumer takes the batches.
 	Consumer Consumer
+	// Omits names the parts of an event this consumer never reads. Zero
+	// (the default): it reads everything. A part every registered consumer
+	// omits is not decoded at all — the telemetry consumer, which reads
+	// neither the metadata nor the bodies, then costs no decoding of them.
+	// A consumer that omits a part must not read it: it is left empty.
+	Omits Parts
 }
+
+// Parts are parts of an event, for [Registered.Omits].
+type Parts uint8
+
+const (
+	// Metadata is Event.Raw().Metadata: the call's verified metadata.
+	Metadata Parts = 1 << iota
+	// Bodies are Event.Request() and Event.Response(): the call's redacted
+	// messages.
+	Bodies
+)
 
 // Options configure [Run].
 type Options struct {
@@ -240,7 +309,9 @@ func Serve(ctx context.Context, stream sysevents.StreamOptions, opts Options) er
 
 // runner is one Run: the type table, the consumers and their buffers.
 type runner struct {
-	methods   map[uint64]protoreflect.MethodDescriptor
+	methods map[uint64]method
+	// skip are the parts every consumer omits: not decoded.
+	skip      Parts
 	types     *protoregistry.Types
 	consumers []*consumer
 	sem       chan struct{}
@@ -270,9 +341,10 @@ func newRunner(opts Options) (*runner, error) {
 	if conc < 1 {
 		conc = 1
 	}
-	s := &runner{methods: methodTable(files), types: types, sem: make(chan struct{}, conc)}
+	s := &runner{methods: methodTable(files), types: types, sem: make(chan struct{}, conc), skip: Metadata | Bodies}
 	seen := map[string]bool{}
 	for i, reg := range opts.Consumers {
+		s.skip &= reg.Omits
 		if reg.Consumer == nil {
 			return nil, fmt.Errorf("subscriber: consumer %d (%q) has no Consumer", i, reg.Name)
 		}
@@ -297,10 +369,16 @@ func newRunner(opts Options) (*runner, error) {
 	return s, nil
 }
 
+// method is one entry of the type-id table: the method and its full name.
+type method struct {
+	desc protoreflect.MethodDescriptor
+	name string // `/pkg.Service/Method`
+}
+
 // methodTable is the type-id table of files: TypeID(`/pkg.Service/Method`) →
 // the method, for every method of every service.
-func methodTable(files *protoregistry.Files) map[uint64]protoreflect.MethodDescriptor {
-	out := map[uint64]protoreflect.MethodDescriptor{}
+func methodTable(files *protoregistry.Files) map[uint64]method {
+	out := map[uint64]method{}
 	files.RangeFiles(func(fd protoreflect.FileDescriptor) bool {
 		svcs := fd.Services()
 		for i := 0; i < svcs.Len(); i++ {
@@ -308,7 +386,8 @@ func methodTable(files *protoregistry.Files) map[uint64]protoreflect.MethodDescr
 			ms := svc.Methods()
 			for j := 0; j < ms.Len(); j++ {
 				m := ms.Get(j)
-				out[sysevents.TypeID("/"+string(svc.FullName())+"/"+string(m.Name()))] = m
+				name := "/" + string(svc.FullName()) + "/" + string(m.Name())
+				out[sysevents.TypeID(name)] = method{desc: m, name: name}
 			}
 		}
 		return true
@@ -380,7 +459,7 @@ func (s *runner) handle(ctx context.Context, _ string, envelope []byte) error {
 		return ctx.Err()
 	}
 	var raw syseventspb.SystemEvents
-	if err := proto.Unmarshal(envelope, &raw); err != nil {
+	if err := proto.Unmarshal(withoutParts(envelope, s.skip), &raw); err != nil {
 		// No retry decodes it: dead-letter it at once.
 		return eventbus.Permanent(fmt.Errorf("subscriber: not a SystemEvents batch: %w", err))
 	}
@@ -407,6 +486,78 @@ func (s *runner) handle(ctx context.Context, _ string, envelope []byte) error {
 	return nil
 }
 
+// The SystemEvents fields withoutParts reads: the envelope's events, and
+// in each event the bodies and the metadata.
+const (
+	fieldEvents   = 3
+	fieldRequest  = 2
+	fieldResponse = 3
+	fieldMetadata = 10
+)
+
+// withoutParts is envelope with the parts in skip removed from every
+// event, so decoding it builds none of them: the metadata map decodes
+// reflectively, entry by entry, and the bodies are copied, for consumers
+// that read neither. Every other byte is kept as it is. An envelope that
+// does not parse is answered unchanged, for proto.Unmarshal to refuse.
+func withoutParts(envelope []byte, skip Parts) []byte {
+	if skip == 0 {
+		return envelope
+	}
+	out := make([]byte, 0, len(envelope))
+	for b := envelope; len(b) > 0; {
+		num, typ, n := protowire.ConsumeTag(b)
+		if n < 0 {
+			return envelope
+		}
+		m := protowire.ConsumeFieldValue(num, typ, b[n:])
+		if m < 0 {
+			return envelope
+		}
+		field := b[:n+m]
+		b = b[n+m:]
+		if num != fieldEvents || typ != protowire.BytesType {
+			out = append(out, field...)
+			continue
+		}
+		ev, k := protowire.ConsumeBytes(field[n:])
+		if k < 0 {
+			return envelope
+		}
+		kept, ok := eventWithout(ev, skip)
+		if !ok {
+			return envelope
+		}
+		out = protowire.AppendTag(out, fieldEvents, protowire.BytesType)
+		out = protowire.AppendBytes(out, kept)
+	}
+	return out
+}
+
+// eventWithout is one encoded SystemEvent without the skipped parts.
+func eventWithout(ev []byte, skip Parts) ([]byte, bool) {
+	out := make([]byte, 0, len(ev))
+	for b := ev; len(b) > 0; {
+		num, typ, n := protowire.ConsumeTag(b)
+		if n < 0 {
+			return nil, false
+		}
+		m := protowire.ConsumeFieldValue(num, typ, b[n:])
+		if m < 0 {
+			return nil, false
+		}
+		field := b[:n+m]
+		b = b[n+m:]
+		switch {
+		case num == fieldMetadata && skip&Metadata != 0,
+			(num == fieldRequest || num == fieldResponse) && skip&Bodies != 0:
+			continue
+		}
+		out = append(out, field...)
+	}
+	return out, true
+}
+
 // decode turns a written batch into the consumers' one.
 func (s *runner) decode(raw *syseventspb.SystemEvents) *Batch {
 	b := &Batch{
@@ -421,26 +572,27 @@ func (s *runner) decode(raw *syseventspb.SystemEvents) *Batch {
 }
 
 func (s *runner) event(ev *syseventspb.SystemEvent) *Event {
-	out := &Event{Raw: ev}
+	out := &Event{raw: ev}
 	req, resp := ev.GetRequest(), ev.GetResponse()
 	ev.Request, ev.Response = nil, nil
-	m, ok := s.methods[ev.GetTypeId()]
+	mt, ok := s.methods[ev.GetTypeId()]
 	if !ok || ev.GetTypeId() == 0 {
 		return out
 	}
-	out.Method = "/" + string(m.Parent().FullName()) + "/" + string(m.Name())
-	if ev.GetKind() == syseventspb.Kind_KIND_STREAM {
+	out.method = mt.name
+	if ev.GetKind() == syseventspb.Kind_KIND_STREAM || s.skip&Bodies != 0 {
 		return out
 	}
+	m := mt.desc
 	// A gRPC call always carries its request, and its response unless it
 	// failed (an empty message encodes to no bytes); an HTTP edge carries
 	// only what its handler handed over.
 	grpcCall := ev.GetEdge() == nil
 	if len(req) > 0 || grpcCall {
-		out.Request = s.redacted(m.Input(), req)
+		out.request = s.redacted(m.Input(), req)
 	}
 	if ev.GetCode() == 0 && (len(resp) > 0 || grpcCall) {
-		out.Response = s.redacted(m.Output(), resp)
+		out.response = s.redacted(m.Output(), resp)
 	}
 	return out
 }

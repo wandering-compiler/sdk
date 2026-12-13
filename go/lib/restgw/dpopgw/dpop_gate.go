@@ -29,6 +29,13 @@
 //   - [WatchStreamBinding] is the stream watchdog for a DPoP stream: it asks
 //     a binding-only question (token live, not revoked, device not revoked)
 //     instead of replaying a proof that can be presented only once.
+//
+// # Compatibility
+//
+// This package is runtime support for generated code and carries no
+// compatibility promise: its API may change in any release, as
+// core/grpcerr/gen's does. Hand-written code does not import it; see
+// "What carries a compatibility promise" in the SDK's go/README.md.
 package dpopgw
 
 import (
@@ -277,14 +284,21 @@ func (e *Error) GRPCStatus() *status.Status {
 // a key a client just generated never becomes a device. Pass what the gate
 // verified for this request ([FromContext], [WSAuth.Verified]).
 func SetDeviceMetadata(ctx context.Context, v Verified) context.Context {
+	// FromOutgoingContext answers a copy of its own: setting on it leaves
+	// the caller's metadata as it was.
 	md, ok := metadata.FromOutgoingContext(ctx)
-	if ok {
-		md = md.Copy()
-	} else {
+	if !ok {
 		md = metadata.MD{}
 	}
-	principal.SetDeviceID(md, v.DeviceID())
+	StampDeviceMetadata(md, v)
 	return metadata.NewOutgoingContext(ctx, md)
+}
+
+// StampDeviceMetadata is [SetDeviceMetadata] on an outgoing metadata the
+// caller is building: it sets (or removes) principal.DeviceMetadataKey on
+// md, for a handler that attaches the call's metadata once.
+func StampDeviceMetadata(md metadata.MD, v Verified) {
+	principal.SetDeviceID(md, v.DeviceID())
 }
 
 // VerifyOnce gives every request a [dpop.WithVerifyOnce] slot, so a proof

@@ -22,6 +22,13 @@
 // The Registry implementation lives per-domain. Memory dispatches
 // Begin / LookupTx by connection_name so multi-dialect domains
 // route correctly.
+//
+// # Compatibility
+//
+// This package is runtime support for generated code and carries no
+// compatibility promise: its API may change in any release, as
+// core/grpcerr/gen's does. Hand-written code does not import it; see
+// "What carries a compatibility promise" in the SDK's go/README.md.
 package txregistry
 
 import (
@@ -195,11 +202,8 @@ func AdoptTx(ctx context.Context, reg Registry, connectionName string) (*sql.Tx,
 	if reg == nil {
 		return nil, false, noopRelease, nil
 	}
-	md, ok := metadata.FromIncomingContext(ctx)
-	if !ok {
-		return nil, false, noopRelease, nil
-	}
-	vals := md.Get(HeaderName)
+	// One key's values, not a copy of the whole incoming metadata.
+	vals := metadata.ValueFromIncomingContext(ctx, HeaderName)
 	if len(vals) == 0 || vals[0] == "" {
 		return nil, false, noopRelease, nil
 	}

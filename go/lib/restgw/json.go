@@ -13,6 +13,13 @@
 // every cross-cutting runtime concern shared by every
 // gateway handler lives here, not duplicated in the emit
 // templates.
+//
+// # Compatibility
+//
+// This package is runtime support for generated code and carries no
+// compatibility promise: its API may change in any release, as
+// core/grpcerr/gen's does. Hand-written code does not import it; see
+// "What carries a compatibility promise" in the SDK's go/README.md.
 package restgw
 
 import (
@@ -90,8 +97,10 @@ var (
 //     names (snake_case), not Go-style camelCase.
 //   - UseEnumNumbers: true       — an enum field carries its
 //     INTEGER value, not the value name (see below).
-//   - DiscardUnknown: true       — unknown JSON fields don't
-//     fail the request (forward-compat for evolving APIs).
+//   - DiscardUnknown: true       — on the decoder only: a request
+//     never reaches it with an unknown key, which the strict input
+//     check in [UnmarshalProto] refuses first (an HTML form's
+//     unknown fields excepted, which it drops).
 //
 // UseEnumNumbers is a deliberate departure from protojson's default
 // and from proto3's canonical JSON mapping: the w17 JSON wire carries
@@ -187,15 +196,23 @@ func DecodeRequestRewrite(r *http.Request, msg proto.Message, rewriteJSON func([
 		}
 		return nil
 	}
-	if isFormMedia(mediaType(r.Header.Get("Content-Type"))) {
+	form := isFormMedia(mediaType(r.Header.Get("Content-Type")))
+	if form {
 		if body, err = formToJSON(body); err != nil {
 			return err
 		}
 	}
 	if rewriteJSON != nil && len(bytes.TrimSpace(body)) > 0 {
+		// A rewrite decodes the body into a Go map, which keeps the last of a
+		// key given twice: the strict check after it would never see the
+		// duplicate, so the raw body is checked for one first. (The rest of
+		// the check runs after the rewrite, on the keys it renamed.)
+		if err := protojsonx.CheckDuplicateKeys(body); err != nil {
+			return fmt.Errorf("invalid JSON: %w", err)
+		}
 		body = rewriteJSON(body)
 	}
-	return UnmarshalProto(body, msg)
+	return unmarshalProto(body, msg, form)
 }
 
 // isFormMedia reports an HTML form's encoding.
@@ -236,7 +253,25 @@ func formToJSON(body []byte) ([]byte, error) {
 // wire — alias keys get rewritten back to proto names before
 // the protojson decode. Messages without aliases bypass the
 // rewrite path entirely.
+//
+// The input is strict (protojsonx.CheckInput, on what the client
+// sent): keys are proto field names (snake_case), rest_aliases or a
+// collapsed oneof's name. A field's lowerCamel JSON name is refused
+// with a [*protojsonx.JSONNameError] naming the proto name (`unknown
+// field "checkInDay": use "check_in_day"`); any other unknown key, an
+// enum string that names no value, a collapsed oneof that is no single
+// arm and a key given twice with a [*protojsonx.InputError]. The
+// handlers answer both 400 / INVALID_ARGUMENT with a details entry
+// ([WriteDecodeError]). testdata/json_input_golden.txt pins every
+// accepted and refused form.
 func UnmarshalProto(data []byte, msg proto.Message) error {
+	return unmarshalProto(data, msg, false)
+}
+
+// unmarshalProto is UnmarshalProto; form says data is an HTML form's POST
+// turned into JSON, whose unknown keys are dropped rather than refused
+// (protojsonx.CheckFormInput).
+func unmarshalProto(data []byte, msg proto.Message, form bool) error {
 	trimmed := bytes.TrimSpace(data)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
 		return nil
@@ -244,6 +279,17 @@ func UnmarshalProto(data []byte, msg proto.Message) error {
 	payload := data
 	if msg != nil {
 		desc := msg.ProtoReflect().Descriptor()
+		// Strict input (0.3): proto names only, no unknown key, no enum
+		// string that names no value, no collapsed oneof that is no single
+		// arm, no key twice — refused, never dropped. Checked on what the
+		// client sent, before any rewrite below normalises it.
+		check := protojsonx.CheckInput
+		if form {
+			check = protojsonx.CheckFormInput
+		}
+		if err := check(payload, desc, aliasFor); err != nil {
+			return fmt.Errorf("invalid JSON: %w", err)
+		}
 		// Expand the collapsed-oneof dialect back to protojson's
 		// flat shape BEFORE the alias restore (so inner variant
 		// fields, still possibly aliased, are normalised next).

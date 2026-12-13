@@ -193,6 +193,29 @@ func TestMirror(t *testing.T) {
 	}
 }
 
+// RecordN hands a weighted value to the mirror once per observation, up to
+// MaxMirrorRepeat: a wire weight of 2^32-1 costs the mirror 128 calls, not
+// four billion, while the registry's series keep the full weight.
+func TestHistogram_RecordNMirrorCapped(t *testing.T) {
+	r := NewRegistry()
+	m := &recMirror{}
+	r.SetMirror(m)
+	b := r.Histogram("w17.test.mirror", "s", "", []float64{1}).With()
+	b.RecordN(0.5, 3)
+	if len(m.seen) != 3 {
+		t.Fatalf("mirror saw %d observations of weight 3, want 3", len(m.seen))
+	}
+	m.seen = nil
+	const weight = 1<<32 - 1
+	b.RecordN(0.5, weight)
+	if len(m.seen) != MaxMirrorRepeat {
+		t.Fatalf("mirror saw %d observations of weight %d, want %d", len(m.seen), weight, MaxMirrorRepeat)
+	}
+	if got := series(t, r, "w17.test.mirror", nil).GetHistogram().GetCount(); got != 3+weight {
+		t.Fatalf("registry count %d, want %d", got, 3+weight)
+	}
+}
+
 func TestPromName(t *testing.T) {
 	for _, tc := range []struct {
 		name, unit string
@@ -284,4 +307,22 @@ func BenchmarkBoundHistogram(b *testing.B) {
 			h.Record(0.3)
 		}
 	})
+}
+
+// RecordN is n observations of one value: n in its bucket and the count,
+// n·v in the sum; n == 0 and NaN record nothing.
+func TestHistogram_RecordN(t *testing.T) {
+	r := NewRegistry()
+	b := r.Histogram("w17.test.n", "s", "", []float64{0.1, 1}).With()
+	b.RecordN(0.5, 10)
+	b.RecordN(5, 0)
+	b.RecordN(math.NaN(), 3)
+	b.Record(0.05)
+	hd := series(t, r, "w17.test.n", nil).GetHistogram()
+	if got, want := hd.GetBucketCounts(), []uint64{1, 10, 0}; !equalU(got, want) {
+		t.Fatalf("buckets %v, want %v", got, want)
+	}
+	if hd.GetCount() != 11 || math.Abs(hd.GetSum()-5.05) > 1e-9 {
+		t.Fatalf("count %d sum %v", hd.GetCount(), hd.GetSum())
+	}
 }

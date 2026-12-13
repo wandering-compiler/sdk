@@ -52,3 +52,50 @@ func TestForwardedKeys_IsExactlyTheStatedFacts(t *testing.T) {
 		t.Errorf("Forwarded dropped x-w17-host: %v", md)
 	}
 }
+
+// A 0.3 gateway states a bound request's key only as the device. It crosses
+// as the proof key, so the identity side's ProofThumbprint answers it (as it
+// did when the caller repeated it as x-w17-dpop-jkt), and never as the
+// device, so DeviceID there still answers only its own gateway's
+// verification. A caller that stated the proof key keeps its value.
+func TestForwarded_DeviceCrossesAsTheProofKey(t *testing.T) {
+	alpha := privatesurface.Identity{Domain: "alpha", Bundle: "alpha-admin"}
+	for _, tc := range []struct {
+		name    string
+		in      metadata.MD
+		wantJKT string
+	}{
+		{"0.3 bound request", metadata.Pairs(principal.DeviceMetadataKey, "dev-1"), "dev-1"},
+		{"pre-0.3 bound request", metadata.Pairs(principal.DeviceMetadataKey, "dev-1", principal.MintKeyMetadataKey, "dev-1"), "dev-1"},
+		{"mint", metadata.Pairs(principal.MintKeyMetadataKey, "mint-1"), "mint-1"},
+		{"empty device", metadata.Pairs(principal.DeviceMetadataKey, ""), ""},
+		{"no proof", metadata.Pairs("x-w17-host", "app.example"), ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			md, err := privatesurface.Forwarded(metadata.NewIncomingContext(context.Background(), tc.in), alpha)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := md.Get(principal.DeviceMetadataKey); len(got) > 0 {
+				t.Errorf("the device crossed as %v; a caller cannot state it", got)
+			}
+			var gotJKT string
+			if v := md.Get(principal.MintKeyMetadataKey); len(v) > 0 {
+				gotJKT = v[0]
+			}
+			if gotJKT != tc.wantJKT {
+				t.Errorf("proof key %q, want %q", gotJKT, tc.wantJKT)
+			}
+			// What the backend reads behind the private gateway.
+			out := privatesurface.ToBackend(context.Background(), alpha, md)
+			omd, _ := metadata.FromOutgoingContext(out)
+			backend := metadata.NewIncomingContext(context.Background(), omd)
+			if got := principal.ProofThumbprint(backend); got != tc.wantJKT {
+				t.Errorf("backend ProofThumbprint %q, want %q", got, tc.wantJKT)
+			}
+			if dev, ok := principal.DeviceID(backend); ok {
+				t.Errorf("backend DeviceID %q: only its own gateway states a device", dev)
+			}
+		})
+	}
+}

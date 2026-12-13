@@ -294,9 +294,8 @@ func ScopeKey(name string) string {
 // other outgoing key (paging, tracing, locale, tx routing) is kept as is.
 //
 // Calling a downstream tier as a DIFFERENT principal is therefore an explicit
-// act: drop the incoming principal first (e.g. build the call context from
-// `metadata.NewIncomingContext(ctx, nil)` and stamp the outgoing side
-// yourself). When ctx carries no incoming principal (an unauthenticated /
+// act: drop the principal first with [Without] (or name the user with
+// [ActAs]). When ctx carries no incoming principal (an unauthenticated /
 // gateway-bypassed call, or the gateway itself, which stamps the outgoing side
 // directly) the context is returned unchanged, so downstream scope guards
 // still fail closed and the gateway's own stamps travel as written.

@@ -38,6 +38,10 @@ var registerWait = 10 * time.Second
 // Delivery is at-most-once, as everywhere after a commit: a process that stops
 // while it waits, or a coordinator that cannot say how the transaction ended,
 // loses the work, and that is reported through observx.
+//
+// Generated-code runtime: no compatibility promise (the SDK's go/README.md,
+// "What carries a compatibility promise"); its signature may change in any
+// release.
 type RemoteCommits struct {
 	client distxpb.W17TransactionOutcomeClient
 }
