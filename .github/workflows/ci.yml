@@ -277,6 +277,22 @@ jobs:
       - run: npx eslint .
       - run: npm test
 
+  # The MessageFormat 2 runtime (`@w17/mf2`): it must format every vector
+  # the Go runtime wrote (test/vectors.json, checked current in the go job)
+  # to the same bytes and errors.
+  ts-mf2:
+    runs-on: ubuntu-latest
+    container: node:22-alpine
+    defaults:
+      run:
+        working-directory: ts/mf2
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: npm ci --no-audit --no-fund
+      - run: npx tsc --noEmit -p .
+      - run: npx eslint .
+      - run: npm test
+
   # The server-rendering package (`@w17/ssr`): the render contract, hostFetch
   # (a render sends no credential), the engine polyfills and the Vite plugin.
   ts-ssr:
