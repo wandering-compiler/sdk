@@ -203,6 +203,13 @@ func DecodeRequestRewrite(r *http.Request, msg proto.Message, rewriteJSON func([
 		}
 	}
 	if rewriteJSON != nil && len(bytes.TrimSpace(body)) > 0 {
+		// A rewrite decodes the body into a Go map, which keeps the last of a
+		// key given twice: the strict check after it would never see the
+		// duplicate, so the raw body is checked for one first. (The rest of
+		// the check runs after the rewrite, on the keys it renamed.)
+		if err := protojsonx.CheckDuplicateKeys(body); err != nil {
+			return fmt.Errorf("invalid JSON: %w", err)
+		}
 		body = rewriteJSON(body)
 	}
 	return unmarshalProto(body, msg, form)

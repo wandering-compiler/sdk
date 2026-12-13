@@ -614,3 +614,22 @@ func TestCheckInput_NoAllocs(t *testing.T) {
 		t.Errorf("CheckInput allocates %v times per body, want 0", n)
 	}
 }
+
+// CheckDuplicateKeys is the one rule for a body a Go map sees first.
+func TestCheckDuplicateKeys(t *testing.T) {
+	for body, dup := range map[string]bool{
+		`{"username":"a","username":"b"}`: true,
+		`{"a":{"x":1,"x":2}}`:             true,
+		`[{"k":1},{"k":1,"k":2}]`:         true,
+		`{"username":"a","password":"b"}`: false,
+		`{"a":[{"x":1},{"x":2}]}`:         false,
+		`{"a":1,"a":2`:                    false, // not JSON: the decoder's
+		``:                                false,
+	} {
+		err := CheckDuplicateKeys([]byte(body))
+		var ie *InputError
+		if got := errors.As(err, &ie) && ie.Code == CodeDuplicateField; got != dup {
+			t.Errorf("%s: %v, want duplicate=%v", body, err, dup)
+		}
+	}
+}

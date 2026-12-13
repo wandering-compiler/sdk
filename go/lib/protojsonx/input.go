@@ -78,6 +78,25 @@ func checkInput(raw []byte, desc protoreflect.MessageDescriptor, aliasOf AliasFu
 	return s.err
 }
 
+// CheckDuplicateKeys refuses a JSON document that gives a key twice in any
+// object (DUPLICATE_FIELD, as CheckInput does). It is for a body that is
+// decoded into a Go map before CheckInput sees it — a rewrite hook, a
+// tool's own arguments — where the map keeps the last value and the
+// duplicate is gone by the time the strict check runs. A document that is
+// not JSON passes, for the decoder to report.
+func CheckDuplicateKeys(raw []byte) error {
+	s := inputScan{buf: raw}
+	s.ws()
+	if s.pos >= len(s.buf) {
+		return nil
+	}
+	s.data()
+	if s.err == nil || !json.Valid(raw) {
+		return nil
+	}
+	return s.err
+}
+
 // maxScanDepth is encoding/json's nesting limit: a body nested deeper is
 // not JSON to the decoder either, so the walk stops there.
 const maxScanDepth = 10000

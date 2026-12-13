@@ -820,6 +820,19 @@ func (s *Server) callUnary(
 
 	// Decode only after authz passes.
 	if raw := req.GetRawArguments(); raw != nil {
+		// The strict check needs the arguments as the client sent them. The
+		// transport captures them raw (exactArgumentHooks), and a raw capture
+		// keeps every key it was given. Arguments the MCP library decoded
+		// itself (a map: no capture for this call) have already lost a key
+		// given twice to the map, and nothing here can tell — the one rule
+		// the check cannot apply to them.
+		if b, ok := raw.(json.RawMessage); ok && len(toolArgs) > 0 {
+			// The paged path decodes into a map too: check the raw bytes for
+			// a duplicate before it does.
+			if err := protojsonx.CheckDuplicateKeys(b); err != nil {
+				return nil, refusal(ctx, codes.InvalidArgument, fmt.Errorf("decode arguments into %T: %w", reqMsg, err))
+			}
+		}
 		if len(toolArgs) > 0 {
 			args, err := argumentMap(raw)
 			if err != nil {

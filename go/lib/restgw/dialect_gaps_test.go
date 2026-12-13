@@ -132,3 +132,15 @@ func TestFastPathEncoders_MatchTheReflectivePath(t *testing.T) {
 		})
 	}
 }
+
+// A rewrite hook decodes the body into a map, which keeps the last of a
+// key given twice: the raw body is checked for a duplicate before it runs.
+func TestDecodeRequestRewrite_RefusesADuplicateTheRewriteWouldHide(t *testing.T) {
+	req := httptest.NewRequest(http.MethodPost, "/x", strings.NewReader(`{"username":"a","username":"b"}`))
+	rewrite := func(b []byte) []byte { return []byte(`{"name":"b"}`) }
+	err := restgw.DecodeRequestRewrite(req, &descriptorpb.FileDescriptorProto{}, rewrite)
+	var ie *protojsonx.InputError
+	if !errors.As(err, &ie) || ie.Code != protojsonx.CodeDuplicateField || ie.Field != "username" {
+		t.Fatalf("DecodeRequestRewrite = %v, want DUPLICATE_FIELD username", err)
+	}
+}
