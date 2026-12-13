@@ -55,6 +55,59 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// Translations is the project's translation syntax.
+type Translations int32
+
+const (
+	// Gettext (the default while gettext is supported).
+	Translations_TRANSLATIONS_UNSPECIFIED Translations = 0
+	// Gettext, spelled out.
+	Translations_TRANSLATIONS_GETTEXT Translations = 1
+	// Unicode MessageFormat 2.
+	Translations_TRANSLATIONS_MF2 Translations = 2
+)
+
+// Enum value maps for Translations.
+var (
+	Translations_name = map[int32]string{
+		0: "TRANSLATIONS_UNSPECIFIED",
+		1: "TRANSLATIONS_GETTEXT",
+		2: "TRANSLATIONS_MF2",
+	}
+	Translations_value = map[string]int32{
+		"TRANSLATIONS_UNSPECIFIED": 0,
+		"TRANSLATIONS_GETTEXT":     1,
+		"TRANSLATIONS_MF2":         2,
+	}
+)
+
+func (x Translations) Enum() *Translations {
+	p := new(Translations)
+	*p = x
+	return p
+}
+
+func (x Translations) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (Translations) Descriptor() protoreflect.EnumDescriptor {
+	return file_w17_project_proto_enumTypes[0].Descriptor()
+}
+
+func (Translations) Type() protoreflect.EnumType {
+	return &file_w17_project_proto_enumTypes[0]
+}
+
+func (x Translations) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use Translations.Descriptor instead.
+func (Translations) EnumDescriptor() ([]byte, []int) {
+	return file_w17_project_proto_rawDescGZIP(), []int{0}
+}
+
 // Kind is what a store holds and which drivers can serve it.
 type Store_Kind int32
 
@@ -94,11 +147,11 @@ func (x Store_Kind) String() string {
 }
 
 func (Store_Kind) Descriptor() protoreflect.EnumDescriptor {
-	return file_w17_project_proto_enumTypes[0].Descriptor()
+	return file_w17_project_proto_enumTypes[1].Descriptor()
 }
 
 func (Store_Kind) Type() protoreflect.EnumType {
-	return &file_w17_project_proto_enumTypes[0]
+	return &file_w17_project_proto_enumTypes[1]
 }
 
 func (x Store_Kind) Number() protoreflect.EnumNumber {
@@ -147,11 +200,11 @@ func (x Store_Eviction) String() string {
 }
 
 func (Store_Eviction) Descriptor() protoreflect.EnumDescriptor {
-	return file_w17_project_proto_enumTypes[1].Descriptor()
+	return file_w17_project_proto_enumTypes[2].Descriptor()
 }
 
 func (Store_Eviction) Type() protoreflect.EnumType {
-	return &file_w17_project_proto_enumTypes[1]
+	return &file_w17_project_proto_enumTypes[2]
 }
 
 func (x Store_Eviction) Number() protoreflect.EnumNumber {
@@ -210,11 +263,11 @@ func (x StoreAlias_Writer) String() string {
 }
 
 func (StoreAlias_Writer) Descriptor() protoreflect.EnumDescriptor {
-	return file_w17_project_proto_enumTypes[2].Descriptor()
+	return file_w17_project_proto_enumTypes[3].Descriptor()
 }
 
 func (StoreAlias_Writer) Type() protoreflect.EnumType {
-	return &file_w17_project_proto_enumTypes[2]
+	return &file_w17_project_proto_enumTypes[3]
 }
 
 func (x StoreAlias_Writer) Number() protoreflect.EnumNumber {
@@ -268,11 +321,11 @@ func (x StoreAlias_Feature) String() string {
 }
 
 func (StoreAlias_Feature) Descriptor() protoreflect.EnumDescriptor {
-	return file_w17_project_proto_enumTypes[3].Descriptor()
+	return file_w17_project_proto_enumTypes[4].Descriptor()
 }
 
 func (StoreAlias_Feature) Type() protoreflect.EnumType {
-	return &file_w17_project_proto_enumTypes[3]
+	return &file_w17_project_proto_enumTypes[4]
 }
 
 func (x StoreAlias_Feature) Number() protoreflect.EnumNumber {
@@ -284,7 +337,8 @@ func (StoreAlias_Feature) EnumDescriptor() ([]byte, []int) {
 	return file_w17_project_proto_rawDescGZIP(), []int{2, 1}
 }
 
-// Project carries the project-wide store registry.
+// Project carries the project-wide store registry and the translation
+// syntax.
 type Project struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Every store of the project. Names are unique project-wide after the
@@ -295,7 +349,14 @@ type Project struct {
 	// Aliases of system features that serve every domain declaring none of
 	// its own: each is `writer: WRITER_SYSTEM` with a `feature`. A domain's
 	// data namespaces are declared in its own `w17.proto`, not here.
-	Aliases       []*StoreAlias `protobuf:"bytes,2,rep,name=aliases,proto3" json:"aliases,omitempty"`
+	Aliases []*StoreAlias `protobuf:"bytes,2,rep,name=aliases,proto3" json:"aliases,omitempty"`
+	// How the project's translations are written. GETTEXT (the default)
+	// keeps `{name}` placeholders substituted as given. MF2 makes every
+	// translation (msgstr) a Unicode MessageFormat 2 message — plurals,
+	// selection, number / currency / date formatting — compiled and checked
+	// at build; msgids keep their source spelling (`{name}` is read as
+	// `{$name}`). Removed once gettext is: MF2 only.
+	Translations  Translations `protobuf:"varint,3,opt,name=translations,proto3,enum=w17.Translations" json:"translations,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -342,6 +403,13 @@ func (x *Project) GetAliases() []*StoreAlias {
 		return x.Aliases
 	}
 	return nil
+}
+
+func (x *Project) GetTranslations() Translations {
+	if x != nil {
+		return x.Translations
+	}
+	return Translations_TRANSLATIONS_UNSPECIFIED
 }
 
 // Store is one named storage.
@@ -587,11 +655,12 @@ var File_w17_project_proto protoreflect.FileDescriptor
 
 const file_w17_project_proto_rawDesc = "" +
 	"\n" +
-	"\x11w17/project.proto\x12\x03w17\x1a google/protobuf/descriptor.proto\"X\n" +
+	"\x11w17/project.proto\x12\x03w17\x1a google/protobuf/descriptor.proto\"\x8f\x01\n" +
 	"\aProject\x12\"\n" +
 	"\x06stores\x18\x01 \x03(\v2\n" +
 	".w17.StoreR\x06stores\x12)\n" +
-	"\aaliases\x18\x02 \x03(\v2\x0f.w17.StoreAliasR\aaliases\"\xe2\x01\n" +
+	"\aaliases\x18\x02 \x03(\v2\x0f.w17.StoreAliasR\aaliases\x125\n" +
+	"\ftranslations\x18\x03 \x01(\x0e2\x11.w17.TranslationsR\ftranslations\"\xe2\x01\n" +
 	"\x05Store\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12#\n" +
 	"\x04kind\x18\x02 \x01(\x0e2\x0f.w17.Store.KindR\x04kind\x12/\n" +
@@ -624,7 +693,11 @@ const file_w17_project_proto_rawDesc = "" +
 	"\rFEATURE_GEOIP\x10\x03\",\n" +
 	"\tKvOptions\x12\x1f\n" +
 	"\vdefault_ttl\x18\x01 \x01(\tR\n" +
-	"defaultTtl:F\n" +
+	"defaultTtl*\\\n" +
+	"\fTranslations\x12\x1c\n" +
+	"\x18TRANSLATIONS_UNSPECIFIED\x10\x00\x12\x18\n" +
+	"\x14TRANSLATIONS_GETTEXT\x10\x01\x12\x14\n" +
+	"\x10TRANSLATIONS_MF2\x10\x02:F\n" +
 	"\aproject\x12\x1c.google.protobuf.FileOptions\x18֎\x03 \x01(\v2\f.w17.ProjectR\aprojectB3Z1github.com/wandering-compiler/sdk/go/pb/w17;w17pbb\x06proto3"
 
 var (
@@ -639,34 +712,36 @@ func file_w17_project_proto_rawDescGZIP() []byte {
 	return file_w17_project_proto_rawDescData
 }
 
-var file_w17_project_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
+var file_w17_project_proto_enumTypes = make([]protoimpl.EnumInfo, 5)
 var file_w17_project_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
 var file_w17_project_proto_goTypes = []any{
-	(Store_Kind)(0),                  // 0: w17.Store.Kind
-	(Store_Eviction)(0),              // 1: w17.Store.Eviction
-	(StoreAlias_Writer)(0),           // 2: w17.StoreAlias.Writer
-	(StoreAlias_Feature)(0),          // 3: w17.StoreAlias.Feature
-	(*Project)(nil),                  // 4: w17.Project
-	(*Store)(nil),                    // 5: w17.Store
-	(*StoreAlias)(nil),               // 6: w17.StoreAlias
-	(*KvOptions)(nil),                // 7: w17.KvOptions
-	(*descriptorpb.FileOptions)(nil), // 8: google.protobuf.FileOptions
+	(Translations)(0),                // 0: w17.Translations
+	(Store_Kind)(0),                  // 1: w17.Store.Kind
+	(Store_Eviction)(0),              // 2: w17.Store.Eviction
+	(StoreAlias_Writer)(0),           // 3: w17.StoreAlias.Writer
+	(StoreAlias_Feature)(0),          // 4: w17.StoreAlias.Feature
+	(*Project)(nil),                  // 5: w17.Project
+	(*Store)(nil),                    // 6: w17.Store
+	(*StoreAlias)(nil),               // 7: w17.StoreAlias
+	(*KvOptions)(nil),                // 8: w17.KvOptions
+	(*descriptorpb.FileOptions)(nil), // 9: google.protobuf.FileOptions
 }
 var file_w17_project_proto_depIdxs = []int32{
-	5, // 0: w17.Project.stores:type_name -> w17.Store
-	6, // 1: w17.Project.aliases:type_name -> w17.StoreAlias
-	0, // 2: w17.Store.kind:type_name -> w17.Store.Kind
-	1, // 3: w17.Store.eviction:type_name -> w17.Store.Eviction
-	2, // 4: w17.StoreAlias.writer:type_name -> w17.StoreAlias.Writer
-	3, // 5: w17.StoreAlias.feature:type_name -> w17.StoreAlias.Feature
-	7, // 6: w17.StoreAlias.kv:type_name -> w17.KvOptions
-	8, // 7: w17.project:extendee -> google.protobuf.FileOptions
-	4, // 8: w17.project:type_name -> w17.Project
-	9, // [9:9] is the sub-list for method output_type
-	9, // [9:9] is the sub-list for method input_type
-	8, // [8:9] is the sub-list for extension type_name
-	7, // [7:8] is the sub-list for extension extendee
-	0, // [0:7] is the sub-list for field type_name
+	6,  // 0: w17.Project.stores:type_name -> w17.Store
+	7,  // 1: w17.Project.aliases:type_name -> w17.StoreAlias
+	0,  // 2: w17.Project.translations:type_name -> w17.Translations
+	1,  // 3: w17.Store.kind:type_name -> w17.Store.Kind
+	2,  // 4: w17.Store.eviction:type_name -> w17.Store.Eviction
+	3,  // 5: w17.StoreAlias.writer:type_name -> w17.StoreAlias.Writer
+	4,  // 6: w17.StoreAlias.feature:type_name -> w17.StoreAlias.Feature
+	8,  // 7: w17.StoreAlias.kv:type_name -> w17.KvOptions
+	9,  // 8: w17.project:extendee -> google.protobuf.FileOptions
+	5,  // 9: w17.project:type_name -> w17.Project
+	10, // [10:10] is the sub-list for method output_type
+	10, // [10:10] is the sub-list for method input_type
+	9,  // [9:10] is the sub-list for extension type_name
+	8,  // [8:9] is the sub-list for extension extendee
+	0,  // [0:8] is the sub-list for field type_name
 }
 
 func init() { file_w17_project_proto_init() }
@@ -679,7 +754,7 @@ func file_w17_project_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_w17_project_proto_rawDesc), len(file_w17_project_proto_rawDesc)),
-			NumEnums:      4,
+			NumEnums:      5,
 			NumMessages:   4,
 			NumExtensions: 1,
 			NumServices:   0,

@@ -3,7 +3,7 @@ package mf2
 import (
 	"strings"
 
-	"github.com/wandering-compiler/sdk/go/lib/i18n"
+	"github.com/wandering-compiler/sdk/go/internal/i18nformat"
 )
 
 // NumberOptions are the resolved options of a number function. A digit
@@ -47,7 +47,7 @@ type NumberSymbols struct {
 // message reads as the same number formatted outside one. The sign is
 // ASCII, as there.
 func symbolsFor(locale string) NumberSymbols {
-	f := i18n.ResolveFormats(locale)
+	f := i18nformat.ResolveFormats(locale)
 	return NumberSymbols{Decimal: f.DecimalSeparator, Group: f.ThousandSeparator, Minus: "-", Plus: "+",
 		Grouping: f.Grouping, Secondary: f.Grouping, MinGrouping: 1}
 }

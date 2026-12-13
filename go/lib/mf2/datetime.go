@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/wandering-compiler/sdk/go/lib/i18n"
+	"github.com/wandering-compiler/sdk/go/internal/i18nformat"
 	timepb "github.com/wandering-compiler/sdk/go/pb/w17/time"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -21,7 +21,7 @@ import (
 
 // DateTimeValue is a resolved date/time value.
 type DateTimeValue struct {
-	At      i18n.CivilTime
+	At      i18nformat.CivilTime
 	HasDate bool
 	HasTime bool
 	// Kind is the function that made it: date, time or datetime.
@@ -46,7 +46,7 @@ func temporalOperand(op Value) (*DateTimeValue, bool) {
 		if !dateLiteral.MatchString(v.S) {
 			return nil, false
 		}
-		c, ok := i18n.ParseTemporal(v.S)
+		c, ok := i18nformat.ParseTemporal(v.S)
 		if !ok {
 			return nil, false
 		}
@@ -58,8 +58,8 @@ func temporalOperand(op Value) (*DateTimeValue, bool) {
 	return nil, false
 }
 
-func civil(t time.Time) i18n.CivilTime {
-	return i18n.CivilTime{Year: t.Year(), Month: int(t.Month()), Day: t.Day(), Hour: t.Hour(), Minute: t.Minute(), Second: t.Second()}
+func civil(t time.Time) i18nformat.CivilTime {
+	return i18nformat.CivilTime{Year: t.Year(), Month: int(t.Month()), Day: t.Day(), Hour: t.Hour(), Minute: t.Minute(), Second: t.Second()}
 }
 
 // TimeValue is a time.Time argument (an instant).
@@ -83,11 +83,11 @@ func temporalArg(a any) (Value, bool) {
 	case *timestamppb.Timestamp:
 		return TimeValue(x.AsTime()), true
 	case *timepb.Date:
-		return &DateTimeValue{At: i18n.CivilTime{Year: int(x.GetYear()), Month: int(x.GetMonth()), Day: int(x.GetDay())}, HasDate: true, Kind: "date"}, true
+		return &DateTimeValue{At: i18nformat.CivilTime{Year: int(x.GetYear()), Month: int(x.GetMonth()), Day: int(x.GetDay())}, HasDate: true, Kind: "date"}, true
 	case *timepb.TimeOfDay:
-		return &DateTimeValue{At: i18n.CivilTime{Hour: int(x.GetHours()), Minute: int(x.GetMinutes()), Second: int(x.GetSeconds())}, HasTime: true, Kind: "time"}, true
+		return &DateTimeValue{At: i18nformat.CivilTime{Hour: int(x.GetHours()), Minute: int(x.GetMinutes()), Second: int(x.GetSeconds())}, HasTime: true, Kind: "time"}, true
 	case *timepb.PlainDateTime:
-		return &DateTimeValue{At: i18n.CivilTime{Year: int(x.GetYear()), Month: int(x.GetMonth()), Day: int(x.GetDay()),
+		return &DateTimeValue{At: i18nformat.CivilTime{Year: int(x.GetYear()), Month: int(x.GetMonth()), Day: int(x.GetDay()),
 			Hour: int(x.GetHours()), Minute: int(x.GetMinutes()), Second: int(x.GetSeconds())}, HasDate: true, HasTime: true, Kind: "datetime"}, true
 	case *timepb.ZonedDateTime:
 		return TimeValue(x.GetInstant().AsTime()), true
@@ -97,7 +97,7 @@ func temporalArg(a any) (Value, bool) {
 
 // FormatString implements Value.
 func (d *DateTimeValue) FormatString(locale string) (string, *Error) {
-	f := i18n.ResolveFormats(locale)
+	f := i18nformat.ResolveFormats(locale)
 	date := f.DateFormat
 	if d.Length == "short" {
 		date = f.ShortDateFormat
@@ -105,16 +105,16 @@ func (d *DateTimeValue) FormatString(locale string) (string, *Error) {
 	tm := timePattern(f.TimeFormat, d.Precision, d.Hour12)
 	switch d.Kind {
 	case "date":
-		return i18n.RenderTimePattern(date, d.At), nil
+		return i18nformat.RenderTimePattern(date, d.At), nil
 	case "time":
-		return i18n.RenderTimePattern(tm, d.At), nil
+		return i18nformat.RenderTimePattern(tm, d.At), nil
 	}
 	shape := f.DateTimeFormat
 	if shape == "" {
 		shape = "{date} {time}"
 	}
-	out := strings.ReplaceAll(shape, "{date}", i18n.RenderTimePattern(date, d.At))
-	return strings.ReplaceAll(out, "{time}", i18n.RenderTimePattern(tm, d.At)), nil
+	out := strings.ReplaceAll(shape, "{date}", i18nformat.RenderTimePattern(date, d.At))
+	return strings.ReplaceAll(out, "{time}", i18nformat.RenderTimePattern(tm, d.At)), nil
 }
 
 // Direction implements Value.
