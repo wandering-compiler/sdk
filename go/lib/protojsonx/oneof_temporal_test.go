@@ -123,3 +123,35 @@ func TestTemporalOneofArmRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+// A bare object that is not {start, end}-shaped (e.g. a message arm sent
+// without its discriminator) must not become an empty — unbounded — range.
+func TestTemporalOneofRangeArmRefusesForeignObject(t *testing.T) {
+	desc := temporalOneofDesc(t)
+	for _, typ := range temporalRangeTypes {
+		for _, v := range []string{`{"name":"x"}`, `{"start":"2026-01-01","name":"x"}`} {
+			collapsed := `{"pick_` + typ + `":` + v + `}`
+			expanded, err := protojsonx.ExpandOneofs([]byte(collapsed), desc, nil)
+			if err != nil {
+				t.Fatalf("%s: expand: %v", typ, err)
+			}
+			msg := dynamicpb.NewMessage(desc)
+			_ = (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(expanded, msg)
+			if msg.Has(desc.Fields().ByName(protoreflect.Name("t_" + typ))) {
+				t.Errorf("%s: %s routed to the range arm", typ, collapsed)
+			}
+		}
+	}
+	// An empty object is still an unbounded range.
+	expanded, err := protojsonx.ExpandOneofs([]byte(`{"pick_DateRange":{}}`), desc, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg := dynamicpb.NewMessage(desc)
+	if err := (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(expanded, msg); err != nil {
+		t.Fatal(err)
+	}
+	if !msg.Has(desc.Fields().ByName("t_DateRange")) {
+		t.Errorf("empty object: not routed to the range arm (%s)", expanded)
+	}
+}

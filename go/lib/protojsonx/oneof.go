@@ -502,9 +502,43 @@ func resolveArm(od protoreflect.OneofDescriptor, v any) (protoreflect.FieldDescr
 		}
 	}
 	if objArm != nil {
+		if isRangeArm(objArm) && !isRangeShaped(v) {
+			// A range takes only {"start", "end"}; any other bare object
+			// (e.g. a message arm sent without its discriminator) must not
+			// become an empty — i.e. unbounded — range.
+			return nil, nil
+		}
 		return objArm, v
 	}
 	return nil, nil
+}
+
+// isRangeArm reports whether fd is a w17.time range message.
+func isRangeArm(fd protoreflect.FieldDescriptor) bool {
+	if fd.Kind() != protoreflect.MessageKind && fd.Kind() != protoreflect.GroupKind {
+		return false
+	}
+	switch fd.Message().FullName() {
+	case "w17.time.DateRange", "w17.time.InstantRange", "w17.time.PlainDateTimeRange",
+		"w17.time.Int32Range", "w17.time.Int64Range", "w17.time.DecimalRange":
+		return true
+	}
+	return false
+}
+
+// isRangeShaped reports whether v is a JSON object whose keys are all
+// "start" or "end" (an empty object is an unbounded range).
+func isRangeShaped(v any) bool {
+	obj, ok := v.(map[string]any)
+	if !ok {
+		return false
+	}
+	for k := range obj {
+		if k != "start" && k != "end" {
+			return false
+		}
+	}
+	return true
 }
 
 func expandChild(v any, fd protoreflect.FieldDescriptor, aliasOf AliasFunc) any {
