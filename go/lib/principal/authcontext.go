@@ -4,6 +4,10 @@ package principal
 // own headers, under keys it owns: client copies are stripped at every edge
 // (they are `x-w17-*`, so [IsEdgeReservedKey] refuses them), so what the auth
 // method reads under these names the gateway wrote.
+//
+// The names are a wire detail for the generated gateway and the SDK, with no
+// compatibility promise; an auth method reads them through [AuthHeaders], a
+// handler through the context readers in request.go.
 const (
 	// ClientAddrKey is the client's address: the immediate peer, or — when
 	// the peer is a configured trusted proxy — the right-most

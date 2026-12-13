@@ -285,3 +285,21 @@ func BenchmarkBoundHistogram(b *testing.B) {
 		}
 	})
 }
+
+// RecordN is n observations of one value: n in its bucket and the count,
+// n·v in the sum; n == 0 and NaN record nothing.
+func TestHistogram_RecordN(t *testing.T) {
+	r := NewRegistry()
+	b := r.Histogram("w17.test.n", "s", "", []float64{0.1, 1}).With()
+	b.RecordN(0.5, 10)
+	b.RecordN(5, 0)
+	b.RecordN(math.NaN(), 3)
+	b.Record(0.05)
+	hd := series(t, r, "w17.test.n", nil).GetHistogram()
+	if got, want := hd.GetBucketCounts(), []uint64{1, 10, 0}; !equalU(got, want) {
+		t.Fatalf("buckets %v, want %v", got, want)
+	}
+	if hd.GetCount() != 11 || math.Abs(hd.GetSum()-5.05) > 1e-9 {
+		t.Fatalf("count %d sum %v", hd.GetCount(), hd.GetSum())
+	}
+}

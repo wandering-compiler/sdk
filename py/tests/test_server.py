@@ -458,6 +458,33 @@ async def test_a_delayed_emit_is_held_until_its_time(pool, msg):
     assert env.v1_note_created.text == "later"
 
 
+async def test_the_event_is_built_from_the_response_as_it_was_at_return(pool, msg):
+    # A handler owns its request and response until it returns: the event
+    # parked on the transaction is built then, so a caller that changes the
+    # response before the commit does not change what the event says.
+    from w17_business import _txscope as txscope
+
+    class Local(NoteService):
+        async def CreateNote(self, ctx, req):
+            # Keeps the response it returned, which the contract forbids it
+            # to touch again: what it does with it later must not reach the
+            # event.
+            self.returned = msg("Note")(id=1, text=req.text)
+            return self.returned
+
+    pub = events._MemoryPublisher()
+    reg = Registry(pool, (EMIT,), pub)
+    impl = Local(reg, None, None)
+    reg.register("conformance.v1.NoteService", impl)
+    ctx, scope = txscope.new(Context())
+    await reg.self("NoteService").CreateNote(ctx, msg("CreateNoteRequest")(text="at-return"))
+    assert pub.published == [] and scope.pending() == 1
+    impl.returned.id = 99  # the event's id is bound to the response's
+    assert await scope.run_committed() == []
+    [(_, _, raw)] = pub.published
+    assert pool.message("conformance.events.Event").FromString(raw).v1_note_created.id == 1
+
+
 async def test_draining_refuses_new_calls(stack, msg):
     stack.registry.draining = True
     with pytest.raises(GRPCError) as ei:

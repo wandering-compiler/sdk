@@ -848,10 +848,20 @@ func (s *Server) CallUnary(
 
 // unmarshalProto wraps protojson with the gateway's standard
 // "discard unknown fields" stance so MCP clients adding
-// optional fields don't break tool calls.
+// optional fields don't break tool calls. Arguments take proto field
+// names, as the tool's input schema advertises them: a key that is a
+// field's lowerCamel JSON name is refused, naming the proto name
+// (protojsonx.CheckProtoNames), never accepted or dropped.
 func unmarshalProto(data []byte, msg proto.Message) error {
 	if len(data) == 0 {
 		return nil
+	}
+	if msg != nil {
+		if desc := msg.ProtoReflect().Descriptor(); protojsonx.HasAnyJSONName(desc) {
+			if err := protojsonx.CheckProtoNames(data, desc, nil); err != nil {
+				return err
+			}
+		}
 	}
 	// Expand the collapsed-oneof dialect (the shape the tool's input
 	// schema advertises) back to protojson's flat form before decoding.

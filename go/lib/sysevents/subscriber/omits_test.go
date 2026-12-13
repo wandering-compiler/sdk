@@ -32,11 +32,11 @@ func TestOmits_OnlyWhenEveryConsumerOmits(t *testing.T) {
 		t.Fatal(err)
 	}
 	e := full.all()[0].Events[0]
-	if e.Raw.GetMetadata()["x-w17-user"] != "u" || len(e.Raw.GetMetadata()) != 2 {
-		t.Fatalf("metadata: %v", e.Raw.GetMetadata())
+	if e.Raw().GetMetadata()["x-w17-user"] != "u" || len(e.Raw().GetMetadata()) != 2 {
+		t.Fatalf("metadata: %v", e.Raw().GetMetadata())
 	}
-	if str(e.Request, "title") != "t" || str(e.Response, "id") != "id-1" || str(e.Request, "password") != "" {
-		t.Fatalf("bodies: %v / %v", e.Request, e.Response)
+	if str(e.Request(), "title") != "t" || str(e.Response(), "id") != "id-1" || str(e.Request(), "password") != "" {
+		t.Fatalf("bodies: %v / %v", e.Request(), e.Response())
 	}
 }
 
@@ -57,13 +57,13 @@ func TestOmits_AllConsumersOmit(t *testing.T) {
 		t.Fatalf("batch: %+v", b)
 	}
 	e := b.Events[0]
-	if e.Raw.GetMetadata() != nil || e.Request != nil || e.Response != nil {
-		t.Fatalf("omitted parts decoded: %v %v %v", e.Raw.GetMetadata(), e.Request, e.Response)
+	if e.Raw().GetMetadata() != nil || e.Request() != nil || e.Response() != nil {
+		t.Fatalf("omitted parts decoded: %v %v %v", e.Raw().GetMetadata(), e.Request(), e.Response())
 	}
 	want := proto.Clone(ev).(*syseventspb.SystemEvent)
 	want.Metadata, want.Request, want.Response = nil, nil, nil
-	if !proto.Equal(e.Raw, want) || e.Method != createMethod {
-		t.Fatalf("raw %v, want %v", e.Raw, want)
+	if !proto.Equal(e.Raw(), want) || e.Method() != createMethod {
+		t.Fatalf("raw %v, want %v", e.Raw(), want)
 	}
 }
 

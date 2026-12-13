@@ -121,12 +121,12 @@ func TestEndToEnd_EmbeddedNATS(t *testing.T) {
 	for _, s := range []*seen{audit, telemetry} {
 		s.mu.Lock()
 		for _, e := range s.events {
-			if e.Method != createMethod || e.Raw.GetOrigin() != sysevents.OriginStorage || e.Raw.GetRequest() != nil {
+			if e.Method() != createMethod || e.Raw().GetOrigin() != sysevents.OriginStorage || e.Raw().GetRequest() != nil {
 				t.Fatalf("event: %+v", e)
 			}
-			if str(e.Request, "title") != "title" || str(e.Request, "password") != "" || str(e.Request, "inner", "token") != "" ||
-				str(e.Response, "id") != "id" || str(e.Response, "secret") != "" {
-				t.Fatalf("not decoded and redacted: %v / %v", e.Request, e.Response)
+			if str(e.Request(), "title") != "title" || str(e.Request(), "password") != "" || str(e.Request(), "inner", "token") != "" ||
+				str(e.Response(), "id") != "id" || str(e.Response(), "secret") != "" {
+				t.Fatalf("not decoded and redacted: %v / %v", e.Request(), e.Response())
 			}
 		}
 		s.mu.Unlock()

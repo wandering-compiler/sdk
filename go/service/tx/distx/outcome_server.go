@@ -25,6 +25,10 @@ type OutcomeServer struct {
 }
 
 // NewOutcomeServer wraps reg. Panics on nil, like [NewServer].
+//
+// Generated-code runtime: no compatibility promise (the SDK's go/README.md,
+// "What carries a compatibility promise"); its signature may change in any
+// release.
 func NewOutcomeServer(reg *txregistry.Memory) *OutcomeServer {
 	if reg == nil {
 		panic("distx.NewOutcomeServer: registry is required")

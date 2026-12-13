@@ -50,6 +50,13 @@
 // internal mesh is a trusted network the infra secures, so
 // plaintext between services is a legitimate default, not an
 // accident.
+//
+// # Compatibility
+//
+// This package is runtime support for generated code and carries no
+// compatibility promise: its API may change in any release, as
+// core/grpcerr/gen's does. Hand-written code does not import it; see
+// "What carries a compatibility promise" in the SDK's go/README.md.
 package grpcclient
 
 import (

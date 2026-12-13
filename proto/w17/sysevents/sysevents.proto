@@ -112,6 +112,13 @@ message SystemEvent {
   // (`rest+storage`: the REST calls and the storage calls they made)
   // without joining events across batches.
   repeated string chain = 19;
+
+  // weight — how many calls this event stands for. 0 (absent) means 1.
+  // Senders leave it unset; a sender that samples its events (0.4) sets
+  // the sampling factor here. A reader MUST count an event as
+  // max(weight, 1) calls — in call and error counts and in duration
+  // histograms — so a sampled stream still reports true rates.
+  uint32 weight = 20;
 }
 
 // MetricsSnapshot is a process's metrics at one instant: every series'

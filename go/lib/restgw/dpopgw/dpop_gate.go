@@ -29,6 +29,13 @@
 //   - [WatchStreamBinding] is the stream watchdog for a DPoP stream: it asks
 //     a binding-only question (token live, not revoked, device not revoked)
 //     instead of replaying a proof that can be presented only once.
+//
+// # Compatibility
+//
+// This package is runtime support for generated code and carries no
+// compatibility promise: its API may change in any release, as
+// core/grpcerr/gen's does. Hand-written code does not import it; see
+// "What carries a compatibility promise" in the SDK's go/README.md.
 package dpopgw
 
 import (

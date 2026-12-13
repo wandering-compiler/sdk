@@ -285,7 +285,7 @@ through the secrets chain, on a connection of the recorder's own. The service na
 manifest's optional `system_events.service`, else its `bundle`. The environment is Go's
 `ConfigFromEnv`: `W17_SYSEVENTS` (`on`/`off`, default on), `W17_SYSEVENTS_OVERLOAD`
 (`drop`/`slow`, default drop), `W17_SYSEVENTS_HARD_MAX` (65536), `W17_SYSEVENTS_START_THROTTLE`
-(half the hard max), `W17_SYSEVENTS_BATCH_BYTES` (256 KiB), `W17_SYSEVENTS_BATCH_WAIT` (a Go
+(half the hard max), `W17_SYSEVENTS_BATCH_BYTES` (256 KiB of encoded events, counted before any compression), `W17_SYSEVENTS_BATCH_WAIT` (a Go
 duration, `1s`), `W17_SYSEVENTS_QUEUES` (1), `W17_SYSEVENTS_METRICS_INTERVAL` (a Go duration,
 `15s`; `off` writes no snapshot), and `W17_ENV` / `W17_SERVICE_VERSION` stamped on every batch.
 

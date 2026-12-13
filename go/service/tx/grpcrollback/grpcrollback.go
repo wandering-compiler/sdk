@@ -49,6 +49,13 @@
 //   - Doesn't mask the original handler error. A Rollback
 //     error is reported to the operator, never returned; the
 //     handler's error propagates to the caller verbatim.
+//
+// # Compatibility
+//
+// This package is runtime support for generated code and carries no
+// compatibility promise: its API may change in any release, as
+// core/grpcerr/gen's does. Hand-written code does not import it; see
+// "What carries a compatibility promise" in the SDK's go/README.md.
 package grpcrollback
 
 import (

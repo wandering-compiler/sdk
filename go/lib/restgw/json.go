@@ -13,6 +13,13 @@
 // every cross-cutting runtime concern shared by every
 // gateway handler lives here, not duplicated in the emit
 // templates.
+//
+// # Compatibility
+//
+// This package is runtime support for generated code and carries no
+// compatibility promise: its API may change in any release, as
+// core/grpcerr/gen's does. Hand-written code does not import it; see
+// "What carries a compatibility promise" in the SDK's go/README.md.
 package restgw
 
 import (
@@ -91,7 +98,10 @@ var (
 //   - UseEnumNumbers: true       — an enum field carries its
 //     INTEGER value, not the value name (see below).
 //   - DiscardUnknown: true       — unknown JSON fields don't
-//     fail the request (forward-compat for evolving APIs).
+//     fail the request (forward-compat for evolving APIs). A key
+//     that is a field's lowerCamel JSON name is not "unknown": it
+//     is refused by [UnmarshalProto] (the input takes proto names
+//     only, as the output writes them).
 //
 // UseEnumNumbers is a deliberate departure from protojson's default
 // and from proto3's canonical JSON mapping: the w17 JSON wire carries
@@ -236,6 +246,14 @@ func formToJSON(body []byte) ([]byte, error) {
 // wire — alias keys get rewritten back to proto names before
 // the protojson decode. Messages without aliases bypass the
 // rewrite path entirely.
+//
+// Keys are proto field names (snake_case) or rest_aliases. A key
+// that is a field's lowerCamel JSON name — at any depth — is
+// refused with a [*protojsonx.JSONNameError] naming the proto
+// name (`unknown field "checkInDay": use "check_in_day"`); the
+// handlers answer it 400 / INVALID_ARGUMENT. Any other unknown key
+// is discarded. testdata/json_input_golden.txt pins every accepted
+// and refused form.
 func UnmarshalProto(data []byte, msg proto.Message) error {
 	trimmed := bytes.TrimSpace(data)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
@@ -244,6 +262,17 @@ func UnmarshalProto(data []byte, msg proto.Message) error {
 	payload := data
 	if msg != nil {
 		desc := msg.ProtoReflect().Descriptor()
+		// Proto names only (0.3): a key that names a field by its
+		// lowerCamel JSON name is refused, naming the proto name to use —
+		// never accepted (protojson takes both) and never dropped as an
+		// unknown field. Checked on what the client sent, before any
+		// rewrite below normalises it. A key that names nothing is still
+		// discarded by the decoder.
+		if protojsonx.HasAnyJSONName(desc) {
+			if err := protojsonx.CheckProtoNames(payload, desc, aliasFor); err != nil {
+				return fmt.Errorf("invalid JSON: %w", err)
+			}
+		}
 		// Expand the collapsed-oneof dialect back to protojson's
 		// flat shape BEFORE the alias restore (so inner variant
 		// fields, still possibly aliased, are normalised next).

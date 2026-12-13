@@ -10,6 +10,13 @@
 // and bind the slice itself, which pgx sends as an array. The dispatch happens in
 // the storage codegen based on the
 // per-method dialect.
+//
+// # Compatibility
+//
+// This package is runtime support for generated code and carries no
+// compatibility promise: its API may change in any release, as
+// core/grpcerr/gen's does. Hand-written code does not import it; see
+// "What carries a compatibility promise" in the SDK's go/README.md.
 package dqlbind
 
 import (

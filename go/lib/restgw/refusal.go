@@ -2,6 +2,7 @@ package restgw
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/wandering-compiler/sdk/go/core/grpcerr"
 	"github.com/wandering-compiler/sdk/go/lib/acllock"
 	"github.com/wandering-compiler/sdk/go/lib/i18n"
+	"github.com/wandering-compiler/sdk/go/lib/protojsonx"
 )
 
 // The gateway's OWN refusals, with the two audiences separated the way
@@ -126,6 +128,40 @@ func WriteBadInput(ctx context.Context, w http.ResponseWriter, where, field stri
 // needs no `codes` import for it.
 func WriteInvalidRequest(ctx context.Context, w http.ResponseWriter, operator string) {
 	WriteRefusal(ctx, w, codes.InvalidArgument, operator)
+}
+
+// CodeUseProtoName is the `details[].code` of a request key that named a
+// field by its lowerCamel JSON name: w17 JSON input takes proto field names
+// only. The detail's `field` is the key the caller sent and
+// `params.proto_name` the name to send instead.
+const CodeUseProtoName = "USE_PROTO_NAME"
+
+// WriteDecodeError answers a request body [DecodeRequest] refused. A key
+// that named a field by its lowerCamel JSON name ([protojsonx.JSONNameError])
+// is answered as the input it is — INVALID_ARGUMENT with a `details` entry
+// naming the key and, in `params.proto_name`, the proto name to use — since
+// the caller can act on that. Anything else is [WriteInvalidRequest]: the
+// parser's words go to the operator only.
+func WriteDecodeError(ctx context.Context, w http.ResponseWriter, err error) {
+	var nameErr *protojsonx.JSONNameError
+	if !errors.As(err, &nameErr) {
+		msg := "invalid request body"
+		if err != nil {
+			msg = err.Error()
+		}
+		WriteInvalidRequest(ctx, w, msg)
+		return
+	}
+	reportByCode(ctx, codes.InvalidArgument, status.Error(codes.InvalidArgument, err.Error()))
+	WriteErrorWithDetails(w, http.StatusBadRequest, "INVALID_ARGUMENT",
+		i18n.T(ctx, grpcerr.UserMsgid(codes.InvalidArgument), nil),
+		[]FieldError{{
+			Field:   nameErr.Key,
+			Code:    CodeUseProtoName,
+			Message: i18n.T(ctx, MsgidMalformedValue, nil),
+			Msgid:   MsgidMalformedValue,
+			Params:  map[string]string{"proto_name": nameErr.Want},
+		}})
 }
 
 // WriteInternal is WriteRefusal for the gateway's own failure. Same reason for
