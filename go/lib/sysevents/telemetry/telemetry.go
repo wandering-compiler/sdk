@@ -187,7 +187,10 @@ func New(o Options) *Consumer {
 // Registered is the consumer as the subscriber registers it: named
 // [Name], with the Drop strategy.
 func (c *Consumer) Registered() subscriber.Registered {
-	return subscriber.Registered{Name: Name, Strategy: subscriber.Drop, DropBuffer: c.o.DropBuffer, Consumer: c}
+	// It reads neither an event's metadata nor its bodies (see the package
+	// documentation: they never leave), so the subscriber need not decode
+	// them for it.
+	return subscriber.Registered{Name: Name, Strategy: subscriber.Drop, DropBuffer: c.o.DropBuffer, Consumer: c, Omits: subscriber.Metadata | subscriber.Bodies}
 }
 
 // Consume takes one batch: its call events become spans (and derived

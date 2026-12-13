@@ -2,6 +2,7 @@ package sysevents
 
 import (
 	"context"
+	"strings"
 
 	"google.golang.org/grpc/metadata"
 
@@ -52,4 +53,22 @@ func withTrace(ctx context.Context, t Trace) context.Context {
 		return metadata.NewOutgoingContext(ctx, out)
 	}
 	return metadata.NewOutgoingContext(ctx, metadata.MD{TraceparentKey: []string{tp}})
+}
+
+// withTraceChain is withChain(withTrace(ctx, t), chain) in one step: the
+// call's trace and chain on ctx, and its outgoing metadata copied once with
+// `traceparent` and (for a non-empty chain) `w17-origins` set — the same
+// context values and the same outgoing metadata, one copy and one
+// NewOutgoingContext instead of two.
+func withTraceChain(ctx context.Context, t Trace, chain []string) context.Context {
+	ctx = context.WithValue(tracectx.NewContext(ctx, t), chainKey{}, chain)
+	out, ok := metadata.FromOutgoingContext(ctx)
+	if !ok {
+		out = make(metadata.MD, 2)
+	}
+	out[TraceparentKey] = []string{t.Traceparent()}
+	if len(chain) > 0 {
+		out[OriginsKey] = []string{strings.Join(chain, ",")}
+	}
+	return metadata.NewOutgoingContext(ctx, out)
 }

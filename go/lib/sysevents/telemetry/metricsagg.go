@@ -60,7 +60,24 @@ func (c *Consumer) evictStale(now time.Time) {
 type derivedMetrics struct {
 	reg       *metrics.Registry
 	rpc, http *metrics.Histogram
+	// bound holds the series an event lands in, by what picks it: an
+	// observation of a series seen before builds no attribute list and no
+	// series key. Read and written under the consumer's lock (Consume).
+	bound map[derivedKey]*metrics.BoundHistogram
 }
+
+// derivedKey is what picks a derived series: the HTTP edge's status,
+// method and route, or the RPC's code and method.
+type derivedKey struct {
+	http          bool
+	service       string
+	code          uint32
+	method, route string
+}
+
+// maxDerivedSeries bounds derivedMetrics.bound; past it, the map starts
+// over (the series themselves stay in the registry).
+const maxDerivedSeries = 4096
 
 // The attribute the derived series carry their service under (the batch's
 // service), taken out again on export.
@@ -82,6 +99,33 @@ func (d *derivedMetrics) observe(service string, ev *subscriber.Event) {
 		return
 	}
 	secs := float64(raw.GetDurationNanos()) / 1e9
+	d.series(service, ev).Record(secs)
+}
+
+// series is the bound series of an event: looked up by what picks it, or
+// made once with the attributes observe always gave it.
+func (d *derivedMetrics) series(service string, ev *subscriber.Event) *metrics.BoundHistogram {
+	raw := ev.Raw
+	var k derivedKey
+	if edge := raw.GetEdge(); edge != nil && (edge.GetRoute() != "" || edge.GetHttpStatus() != 0) {
+		k = derivedKey{http: true, service: service, code: edge.GetHttpStatus(), method: edge.GetHttpMethod(), route: edge.GetRoute()}
+	} else {
+		k = derivedKey{service: service, code: raw.GetCode(), method: ev.Method}
+	}
+	if b, ok := d.bound[k]; ok {
+		return b
+	}
+	b := d.bind(service, ev)
+	if d.bound == nil || len(d.bound) >= maxDerivedSeries {
+		d.bound = make(map[derivedKey]*metrics.BoundHistogram)
+	}
+	d.bound[k] = b
+	return b
+}
+
+// bind is the series of an event, from its attributes.
+func (d *derivedMetrics) bind(service string, ev *subscriber.Event) *metrics.BoundHistogram {
+	raw := ev.Raw
 	if edge := raw.GetEdge(); edge != nil && (edge.GetRoute() != "" || edge.GetHttpStatus() != 0) {
 		attrs := []metrics.Attr{
 			metrics.A(serviceAttr, service),
@@ -93,8 +137,7 @@ func (d *derivedMetrics) observe(service string, ev *subscriber.Event) {
 		if edge.GetRoute() != "" {
 			attrs = append(attrs, metrics.A("http.route", edge.GetRoute()))
 		}
-		d.http.Record(secs, attrs...)
-		return
+		return d.http.With(attrs...)
 	}
 	svc, method := splitMethod(ev.Method)
 	attrs := []metrics.Attr{
@@ -105,7 +148,7 @@ func (d *derivedMetrics) observe(service string, ev *subscriber.Event) {
 	if ev.Method != "" {
 		attrs = append(attrs, metrics.A("rpc.service", svc), metrics.A("rpc.method", method))
 	}
-	d.rpc.Record(secs, attrs...)
+	return d.rpc.With(attrs...)
 }
 
 // metricsRequest is the ExportMetricsServiceRequest of every process's

@@ -293,7 +293,7 @@ func (r *Recorder) StartEdge(ctx context.Context, s EdgeStart) (context.Context,
 	}
 	// An edge starts the chain: whatever `w17-origins` a client sent is
 	// not read.
-	return context.WithValue(withChain(withTrace(ctx, t), under(nil, origin)), callKey{}, c), end, nil
+	return context.WithValue(withTraceChain(ctx, t, under(nil, origin)), callKey{}, c), end, nil
 }
 
 // GRPCClient is the client of a gRPC call as an edge reads it: the peer's
