@@ -181,6 +181,13 @@ func wktScalarJSONKind(name protoreflect.FullName) string {
 		return "number"
 	case "google.protobuf.BoolValue":
 		return "boolean"
+	case "w17.time.Date", "w17.time.TimeOfDay", "w17.time.PlainDateTime",
+		"w17.time.YearMonth", "w17.time.MonthDay", "w17.time.Period",
+		"w17.time.ZonedDateTime":
+		// The w17.time values travel as their strings (temporal.go), and
+		// the generated codec and the schema generators treat them as
+		// WKTs: a bare string arm, like Timestamp.
+		return "string"
 	default:
 		return ""
 	}
@@ -216,7 +223,7 @@ func BareArmJSONKind(fd protoreflect.FieldDescriptor) string {
 }
 
 // isObjectWKTArm reports whether a oneof arm field is an object-shaped WKT
-// (Struct/Value/ListValue/Any) — these collapse to a bare object/array
+// (Struct/Value/ListValue/Any, and the w17.time ranges) — these collapse to a bare object/array
 // with no discriminator, so they are matched as the unique object arm.
 func isObjectWKTArm(fd protoreflect.FieldDescriptor) bool {
 	if fd.Kind() != protoreflect.MessageKind && fd.Kind() != protoreflect.GroupKind {
@@ -225,6 +232,11 @@ func isObjectWKTArm(fd protoreflect.FieldDescriptor) bool {
 	switch fd.Message().FullName() {
 	case "google.protobuf.Struct", "google.protobuf.Value",
 		"google.protobuf.ListValue", "google.protobuf.Any":
+		return true
+	case "w17.time.DateRange", "w17.time.InstantRange", "w17.time.PlainDateTimeRange",
+		"w17.time.Int32Range", "w17.time.Int64Range", "w17.time.DecimalRange":
+		// A w17.time range is a WKT to the generated codec and the schema
+		// generators: its {"start", "end"} object, bare, no discriminator.
 		return true
 	}
 	return false
@@ -490,9 +502,43 @@ func resolveArm(od protoreflect.OneofDescriptor, v any) (protoreflect.FieldDescr
 		}
 	}
 	if objArm != nil {
+		if isRangeArm(objArm) && !isRangeShaped(v) {
+			// A range takes only {"start", "end"}; any other bare object
+			// (e.g. a message arm sent without its discriminator) must not
+			// become an empty — i.e. unbounded — range.
+			return nil, nil
+		}
 		return objArm, v
 	}
 	return nil, nil
+}
+
+// isRangeArm reports whether fd is a w17.time range message.
+func isRangeArm(fd protoreflect.FieldDescriptor) bool {
+	if fd.Kind() != protoreflect.MessageKind && fd.Kind() != protoreflect.GroupKind {
+		return false
+	}
+	switch fd.Message().FullName() {
+	case "w17.time.DateRange", "w17.time.InstantRange", "w17.time.PlainDateTimeRange",
+		"w17.time.Int32Range", "w17.time.Int64Range", "w17.time.DecimalRange":
+		return true
+	}
+	return false
+}
+
+// isRangeShaped reports whether v is a JSON object whose keys are all
+// "start" or "end" (an empty object is an unbounded range).
+func isRangeShaped(v any) bool {
+	obj, ok := v.(map[string]any)
+	if !ok {
+		return false
+	}
+	for k := range obj {
+		if k != "start" && k != "end" {
+			return false
+		}
+	}
+	return true
 }
 
 func expandChild(v any, fd protoreflect.FieldDescriptor, aliasOf AliasFunc) any {
