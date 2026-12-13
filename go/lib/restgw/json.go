@@ -97,11 +97,10 @@ var (
 //     names (snake_case), not Go-style camelCase.
 //   - UseEnumNumbers: true       — an enum field carries its
 //     INTEGER value, not the value name (see below).
-//   - DiscardUnknown: true       — unknown JSON fields don't
-//     fail the request (forward-compat for evolving APIs). A key
-//     that is a field's lowerCamel JSON name is not "unknown": it
-//     is refused by [UnmarshalProto] (the input takes proto names
-//     only, as the output writes them).
+//   - DiscardUnknown: true       — on the decoder only: a request
+//     never reaches it with an unknown key, which the strict input
+//     check in [UnmarshalProto] refuses first (an HTML form's
+//     unknown fields excepted, which it drops).
 //
 // UseEnumNumbers is a deliberate departure from protojson's default
 // and from proto3's canonical JSON mapping: the w17 JSON wire carries
