@@ -68,7 +68,7 @@ pub struct Harvest {
 fn msgid_arg(name: &str) -> Option<(usize, bool)> {
     match name {
         "user_error" | "for_user" | "for_user_dev" | "for_user_with" => Some((2, true)),
-        "t" => Some((1, false)),
+        "t" | "t_args" => Some((1, false)),
         _ => None,
     }
 }
@@ -239,6 +239,7 @@ impl Imports {
                         "for_user_dev",
                         "for_user_with",
                         "t",
+                        "t_args",
                     ] {
                         self.functions.insert(f.to_string(), f.to_string());
                     }

@@ -24,6 +24,8 @@ import {
   isZero,
   optionString,
   parseDecimal,
+  parseDecimalLoose,
+  decimalFromNumber,
   roundAt,
   stripTrailingZeros,
   withFraction,
@@ -167,4 +169,15 @@ describe("the Go runtime's vectors", () => {
       expect(r.errors.map((e) => e.type).sort()).toEqual(v.errors);
     });
   }
+});
+
+describe("the Go runtime's spelling of numbers", () => {
+  it("keeps the sign of -0, as Go's shortest float spelling does", () => {
+    expect(decimalFromNumber(-0)).toEqual({ neg: true, digits: "0", exp: 0 });
+    expect(decimalFromNumber(0)).toEqual({ neg: false, digits: "0", exp: 0 });
+  });
+  it("reads an exponent only when it is a whole integer", () => {
+    expect(parseDecimalLoose("15e2")).toEqual({ neg: false, digits: "15", exp: 2 });
+    expect(parseDecimalLoose("1e5x")).toBeUndefined();
+  });
 });

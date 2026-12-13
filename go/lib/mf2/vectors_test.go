@@ -47,6 +47,8 @@ var extraVectors = []suiteCase{
 	{Src: "{$x :number maximumFractionDigits=20}", Locale: "en", Params: []suiteParam{{Name: "x", Value: 1e-7}}},
 	{Src: "{12345 :number useGrouping=min2}", Locale: "en"},
 	{Src: "{1234567.5 :number}", Locale: "cs"},
+	{Src: "{$p :currency}", Locale: "en", Params: []suiteParam{{Name: "p", Value: map[string]any{"money": map[string]any{"units": "1e5x", "scale": 0.0, "currency": "EUR"}}}}},
+	{Src: "{$p :currency}", Locale: "en", Params: []suiteParam{{Name: "p", Value: map[string]any{"money": map[string]any{"units": "15e2", "scale": 2.0, "currency": "EUR"}}}}},
 	{Src: ".input {$n :number} .match $n one {{one}} few {{few}} * {{other}}", Locale: "CS-cz", Params: []suiteParam{{Name: "n", Value: 3.0}}},
 	{Src: "{1234.5 :number}", Locale: "pt_BR"},
 	{Src: "{0.42 :percent}", Locale: "cs"},
@@ -127,8 +129,16 @@ func TestVectors_TypeScriptRuntimeIsCurrent(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := filepath.Join("..", "..", "..", "ts", "mf2", "test", "vectors.json")
+	// The same vectors for every other runtime (Python, Rust).
+	shared := filepath.Join("..", "..", "..", "testdata", "mf2", "vectors.json")
 	if os.Getenv("MF2_UPDATE_VECTORS") == "1" {
 		if err := os.WriteFile(path, b.Bytes(), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Dir(shared), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(shared, b.Bytes(), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(filepath.Join("..", "..", "..", "ts", "mf2", "src", "plurals.gen.json"), pluralsData, 0o644); err != nil {
@@ -139,9 +149,11 @@ func TestVectors_TypeScriptRuntimeIsCurrent(t *testing.T) {
 		}
 		return
 	}
-	have, err := os.ReadFile(path)
-	if err != nil || !bytes.Equal(have, b.Bytes()) {
-		t.Fatalf("ts/mf2/test/vectors.json is stale: run MF2_UPDATE_VECTORS=1 go test ./lib/mf2/")
+	for _, p := range []string{path, shared} {
+		have, err := os.ReadFile(p)
+		if err != nil || !bytes.Equal(have, b.Bytes()) {
+			t.Fatalf("%s is stale: run MF2_UPDATE_VECTORS=1 go test ./lib/mf2/", p)
+		}
 	}
 	table, err := os.ReadFile(filepath.Join("..", "..", "..", "ts", "mf2", "src", "formats.json"))
 	if err != nil || !bytes.Equal(table, i18nformat.FormatTableJSON()) {

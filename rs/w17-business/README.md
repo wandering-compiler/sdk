@@ -198,6 +198,15 @@ untranslated entries are not served. `i18n::register_dir(dir)` (returning
 problems a `CatalogError`), `register`, `set_default_language`,
 `default_language` and `reset` are the same calls as in the other SDKs.
 
+In the MF2 translations mode (`(w17.project).translations:
+TRANSLATIONS_MF2`) the translations are MessageFormat 2 messages: plurals,
+selection, number / currency / date formatting. Each such `.po` has a
+compiled `<lang>.mf2.json` beside it (w17ctl writes it), which `register_dir`
+serves in its place (`i18n::register_compiled`); the `mf2` module formats it,
+byte for byte as the Go and TypeScript runtimes do. `i18n::t_args(&ctx,
+msgid, &[("count", Arg::from(3))])` takes typed arguments, formatted and
+selected on as what they are.
+
 The sentences reach the catalogs through the extractor, which runs on your
 machine (`w17ctl` runs it; the `extract` feature of this crate builds it)
 and prints a `w17-i18n-extract/1` catalog, the shape every w17 SDK's

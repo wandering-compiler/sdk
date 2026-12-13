@@ -153,6 +153,15 @@ params filled in; the runtime prefixes it with the method being served.
   boot (`i18n.register_dir(path)` → `RegisterDirResult(languages, problems)`).
   Without it every sentence renders as its msgid. Fuzzy, obsolete and empty
   entries are not served; a catalog's problems are logged, not fatal.
+- In the MF2 translations mode (`(w17.project).translations:
+  TRANSLATIONS_MF2`) the catalogs' translations are MessageFormat 2 messages:
+  plurals, selection, number / currency / date formatting. Each such `.po`
+  has a compiled `<lang>.mf2.json` beside it (w17ctl writes it), which
+  `register_dir` serves in its place (`i18n.register_compiled(lang, data)`);
+  `w17_business.mf2` formats it, byte for byte as the Go and TypeScript
+  runtimes do. `i18n.t_args(ctx, msgid, args)` takes typed arguments (`int`,
+  `float`, `Decimal`, `datetime`, `mf2.Money`), formatted and selected on as
+  what they are.
 - `python -m w17_business extract --root . handlers/` prints the sentences the
   code raises as a `w17-i18n-extract/1` catalog (the shape every w17 SDK's
   extractor writes, locations relative to `--root`) and warns on stderr about

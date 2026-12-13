@@ -7,6 +7,7 @@ mod distx;
 mod events;
 mod i18n;
 mod manifest;
+mod mf2;
 mod misc;
 mod otlp;
 mod remote_emit;

@@ -75,13 +75,20 @@ func (t TimeValue) FormatString(locale string) (string, *Error) {
 // Direction implements Value.
 func (t TimeValue) Direction(locale string) Direction { return localeDirection(locale) }
 
+// instantValue is an instant as a date/time value in UTC (formatted as
+// :datetime, an ISO 8601 option string) — what the TypeScript, Python and
+// Rust runtimes make of their own instants.
+func instantValue(t time.Time) *DateTimeValue {
+	return &DateTimeValue{At: civil(t.UTC()), HasDate: true, HasTime: true, Kind: "datetime"}
+}
+
 // temporalArg turns a time.Time or a w17.time value into a value.
 func temporalArg(a any) (Value, bool) {
 	switch x := a.(type) {
 	case time.Time:
-		return TimeValue(x), true
+		return instantValue(x), true
 	case *timestamppb.Timestamp:
-		return TimeValue(x.AsTime()), true
+		return instantValue(x.AsTime()), true
 	case *timepb.Date:
 		return &DateTimeValue{At: i18nformat.CivilTime{Year: int(x.GetYear()), Month: int(x.GetMonth()), Day: int(x.GetDay())}, HasDate: true, Kind: "date"}, true
 	case *timepb.TimeOfDay:
@@ -90,7 +97,7 @@ func temporalArg(a any) (Value, bool) {
 		return &DateTimeValue{At: i18nformat.CivilTime{Year: int(x.GetYear()), Month: int(x.GetMonth()), Day: int(x.GetDay()),
 			Hour: int(x.GetHours()), Minute: int(x.GetMinutes()), Second: int(x.GetSeconds())}, HasDate: true, HasTime: true, Kind: "datetime"}, true
 	case *timepb.ZonedDateTime:
-		return TimeValue(x.GetInstant().AsTime()), true
+		return instantValue(x.GetInstant().AsTime()), true
 	}
 	return nil, false
 }

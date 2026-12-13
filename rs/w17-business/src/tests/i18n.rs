@@ -90,10 +90,71 @@ fn the_last_non_empty_language_wins() {
 }
 
 #[test]
-fn mf2_catalog_is_refused_rather_than_served() {
+fn an_mf2_po_is_served_from_its_compiled_file_not_read() {
     let err = i18n::register_catalog("x-mf2", "msgid \"\"\nmsgstr \"\"\n\"Language: cs\\n\"\n\"X-W17-Translations: mf2\\n\"\n\nmsgid \"{n} files\"\nmsgstr \".input {$n :number} {{{$n} souborů}}\"\n").unwrap_err();
     assert_eq!(err.problems.len(), 1);
-    assert!(err.problems[0].contains("MessageFormat 2"));
+    assert!(err.problems[0].contains("MessageFormat 2"), "{err}");
+    assert!(err.problems[0].contains("x-mf2.mf2.json"), "{err}");
+    assert_eq!(
+        i18n::t(&ctx_with_language("x-mf2"), "{n} files", &[("n", "3")]),
+        "3 files",
+        "the .po body is not served"
+    );
+}
+
+#[test]
+fn a_compiled_catalog_that_does_not_read_is_a_problem() {
+    let e = i18n::register_compiled("x-mf2-broken", "{").unwrap_err();
+    assert_eq!(e.problems.len(), 1);
+    let e = i18n::register_compiled(
+        "x-mf2-broken",
+        r#"{"translations": {"A": {"type": "nonsense"}, "B": {"type": "message", "declarations": [], "pattern": ["Bé"]}}}"#,
+    )
+    .unwrap_err();
+    assert_eq!(e.problems.len(), 1, "{e}");
+    assert_eq!(i18n::t(&ctx_with_language("x-mf2-broken"), "B", &[]), "Bé");
+}
+
+/// The MF2 vectors (testdata/i18n/mf2): the Go runtime's T / TArgs output,
+/// reproduced from the compiled catalogs. Catalogs are process-global; these
+/// msgids are disjoint from the shared fixture's, so the two sets coexist.
+#[test]
+fn mf2_vectors() {
+    let dir = testdata().join("i18n/mf2");
+    let r = i18n::register_dir(&dir.join("catalogs"));
+    assert_eq!(r.languages, ["cs", "de", "en"]);
+    assert!(r.problems.is_empty(), "{:?}", r.problems);
+    let raw = std::fs::read_to_string(dir.join("vectors.json")).unwrap();
+    let v: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(v["default_language"], i18n::DEFAULT_LANGUAGE);
+    let cases = v["cases"].as_array().unwrap();
+    assert!(!cases.is_empty());
+    for c in cases {
+        let args: Vec<(String, crate::mf2::Arg)> = c["args"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .map(|(k, v)| {
+                let a: crate::mf2::Arg = match v {
+                    serde_json::Value::String(s) => s.as_str().into(),
+                    serde_json::Value::Number(n) => match n.as_i64() {
+                        Some(i) => i.into(),
+                        None => n.as_f64().unwrap().into(),
+                    },
+                    other => panic!("unexpected argument {other}"),
+                };
+                (k.clone(), a)
+            })
+            .collect();
+        let args: Vec<(&str, crate::mf2::Arg)> =
+            args.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
+        let got = i18n::t_args(
+            &ctx_with_language(c["language"].as_str().unwrap()),
+            c["msgid"].as_str().unwrap(),
+            &args,
+        );
+        assert_eq!(got, c["want"].as_str().unwrap(), "{c}");
+    }
 }
 
 #[test]

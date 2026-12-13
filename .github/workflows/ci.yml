@@ -428,6 +428,8 @@ jobs:
       - run: make check-ts-descriptors check-conformance-ts-descriptors
       # src/mf2 is a copy of ts/mf2/src; it must be the runtime ts-mf2 tests.
       - run: make check-business-mf2
+      # The Python and Rust MF2 runtimes' data tables are copies of ts/mf2's.
+      - run: make check-mf2-data
       - run: make test-ts-business
       - run: make conformance-ts
 
