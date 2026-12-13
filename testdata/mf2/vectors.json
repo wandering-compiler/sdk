@@ -11685,6 +11685,80 @@
   "errors": []
  },
  {
+  "src": "{$p :currency}",
+  "message": {
+   "type": "message",
+   "declarations": [],
+   "pattern": [
+    {
+     "type": "expression",
+     "arg": {
+      "type": "variable",
+      "name": "p"
+     },
+     "function": {
+      "type": "function",
+      "name": "currency"
+     }
+    }
+   ]
+  },
+  "locale": "en",
+  "args": [
+   {
+    "name": "p",
+    "value": {
+     "money": {
+      "currency": "EUR",
+      "scale": 0,
+      "units": "1e5x"
+     }
+    }
+   }
+  ],
+  "bidi": "none",
+  "exp": "{$p}",
+  "errors": [
+   "bad-operand"
+  ]
+ },
+ {
+  "src": "{$p :currency}",
+  "message": {
+   "type": "message",
+   "declarations": [],
+   "pattern": [
+    {
+     "type": "expression",
+     "arg": {
+      "type": "variable",
+      "name": "p"
+     },
+     "function": {
+      "type": "function",
+      "name": "currency"
+     }
+    }
+   ]
+  },
+  "locale": "en",
+  "args": [
+   {
+    "name": "p",
+    "value": {
+     "money": {
+      "currency": "EUR",
+      "scale": 2,
+      "units": "15e2"
+     }
+    }
+   }
+  ],
+  "bidi": "none",
+  "exp": "€15.00",
+  "errors": []
+ },
+ {
   "src": ".input {$n :number} .match $n one {{one}} few {{few}} * {{other}}",
   "message": {
    "type": "select",

@@ -31,8 +31,10 @@ export function parseDecimalLoose(input: string): Decimal | undefined {
   let exp = 0;
   const e = s.search(/[eE]/);
   if (e >= 0) {
+    // The exponent is a whole integer, as Go's strconv.Atoi reads it
+    // (parseInt alone would take "5x" as 5).
+    if (!/^[+-]?[0-9]+$/.test(s.slice(e + 1))) return undefined;
     const n = Number.parseInt(s.slice(e + 1), 10);
-    if (Number.isNaN(n)) return undefined;
     exp = n;
     s = s.slice(0, e);
   }
@@ -51,6 +53,9 @@ export function parseDecimalLoose(input: string): Decimal | undefined {
 }
 
 export function decimalFromNumber(n: number): Decimal {
+  // -0 keeps its sign, as the Go runtime's shortest float spelling does
+  // (String(-0) is "0").
+  if (Object.is(n, -0)) return { neg: true, digits: "0", exp: 0 };
   return parseDecimalLoose(String(n)) ?? { neg: false, digits: "0", exp: 0 };
 }
 

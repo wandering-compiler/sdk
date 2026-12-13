@@ -47,6 +47,8 @@ var extraVectors = []suiteCase{
 	{Src: "{$x :number maximumFractionDigits=20}", Locale: "en", Params: []suiteParam{{Name: "x", Value: 1e-7}}},
 	{Src: "{12345 :number useGrouping=min2}", Locale: "en"},
 	{Src: "{1234567.5 :number}", Locale: "cs"},
+	{Src: "{$p :currency}", Locale: "en", Params: []suiteParam{{Name: "p", Value: map[string]any{"money": map[string]any{"units": "1e5x", "scale": 0.0, "currency": "EUR"}}}}},
+	{Src: "{$p :currency}", Locale: "en", Params: []suiteParam{{Name: "p", Value: map[string]any{"money": map[string]any{"units": "15e2", "scale": 2.0, "currency": "EUR"}}}}},
 	{Src: ".input {$n :number} .match $n one {{one}} few {{few}} * {{other}}", Locale: "CS-cz", Params: []suiteParam{{Name: "n", Value: 3.0}}},
 	{Src: "{1234.5 :number}", Locale: "pt_BR"},
 	{Src: "{0.42 :percent}", Locale: "cs"},
