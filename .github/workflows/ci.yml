@@ -46,6 +46,13 @@ jobs:
         options: >-
           --health-cmd "redis-cli ping"
           --health-interval 2s --health-timeout 5s --health-retries 30
+      # Filled to its maxmemory by the DPoP replay store's OOM test, so it
+      # is no other test's.
+      redis-oom:
+        image: redis:8
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 2s --health-timeout 5s --health-retries 30
     env:
       GOFLAGS: -buildvcs=false
       W17_PG_DSN: postgres://postgres:pw@postgres:5432/w17?sslmode=disable
@@ -53,6 +60,8 @@ jobs:
       W17_REQUIRE_LIVE_MIGRATOR: "1"
       W17_REDIS_ADDR: redis:6379
       W17_REQUIRE_LIVE_REDIS: "1"
+      W17_DPOP_REDIS_OOM_ADDR: redis-oom:6379
+      W17_REQUIRE_LIVE_REDIS_OOM: "1"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: gofmt
@@ -148,9 +157,9 @@ jobs:
               for i in $(seq 1 60); do wget -q -O /dev/null http://azurite:10000/devstoreaccount1?comp=list 2>/dev/null; [ $? -ne 4 ] && break; sleep 1; done
               go test -race -count=1 ./lib/storage/... ./lib/ssr/'
 
-  # The Redis bus, the request stream, lib/redisdsn and lib/storage's
-  # per-master eviction check against a live 3-shard Redis Cluster: what a
-  # cluster-mode ElastiCache / MemoryDB is. The
+  # The Redis bus, the request stream, lib/redisdsn, lib/storage's
+  # per-master eviction check and the DPoP replay store against a live
+  # 3-shard Redis Cluster: what a cluster-mode ElastiCache / MemoryDB is. The
   # cluster announces 127.0.0.1, so the tests share its network namespace.
   redis-cluster:
     runs-on: ubuntu-latest
@@ -167,7 +176,7 @@ jobs:
             -e GOFLAGS=-buildvcs=false -e W17_REQUIRE_LIVE_REDIS_CLUSTER=1 \
             -e W17_TEST_REDIS_CLUSTER_DSN='redis://127.0.0.1:7000?cluster=true' \
             -v "$PWD/go:/w" -w /w golang:1.27 \
-            go test -race -count=1 -run Cluster ./lib/eventbus/ ./lib/eventlog/ ./lib/redisdsn/ ./lib/storage/
+            go test -race -count=1 -run Cluster ./lib/eventbus/ ./lib/eventlog/ ./lib/redisdsn/ ./lib/storage/ ./lib/dpop/dpopstore/
 
   # The event bus and the request stream on Azure Service Bus, against the
   # official emulator (its entities from lib/eventbus/testdata/servicebus-emulator.json;
