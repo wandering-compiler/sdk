@@ -151,3 +151,107 @@ func TestGCMTokenRefused(t *testing.T) {
 		t.Fatalf("put error = %v, want the token refusal", err)
 	}
 }
+
+// fakeGCMEnv answers a labelled list: two environments of one project, each
+// with its own load series, and an AlloyDB-style watch in percent.
+type fakeGCMEnv struct {
+	t       *testing.T
+	mu      sync.Mutex
+	posted  []gcmSeries
+	filters []string
+}
+
+func (f *fakeGCMEnv) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if r.URL.Path == "/token" {
+		fmt.Fprint(w, `{"access_token":"tok","expires_in":3600}`)
+		return
+	}
+	if r.Method == http.MethodPost {
+		var body struct {
+			TimeSeries []gcmSeries `json:"timeSeries"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			f.t.Fatal(err)
+		}
+		f.posted = append(f.posted, body.TimeSeries...)
+		_, _ = w.Write([]byte(`{}`))
+		return
+	}
+	filter := r.URL.Query().Get("filter")
+	f.filters = append(f.filters, filter)
+	mk := func(typ, env, service string, v float64, res map[string]string) gcmSeries {
+		ts := gcmSeries{Metric: gcmMetric{Type: typ, Labels: map[string]string{"service": service, "instance": "i1"}}, Resource: gcmResource{Labels: res}}
+		if env != "" {
+			ts.Metric.Labels["env"] = env
+		}
+		p := gcmPoint{}
+		p.Interval.EndTime = time.Now().Add(-time.Minute)
+		p.Value.DoubleValue = &v
+		ts.Points = []gcmPoint{p}
+		return ts
+	}
+	var out []gcmSeries
+	switch {
+	case strings.HasPrefix(filter, `metric.type = starts_with("custom.googleapis.com/w17/load/")`):
+		// The fake applies the env filter as Cloud Monitoring would.
+		for _, ts := range []gcmSeries{
+			mk(GCMMetricPrefix+"cpu", "prod", "app-server", 0.2, nil),
+			mk(GCMMetricPrefix+"cpu", "staging", "app-server", 0.95, nil),
+		} {
+			if !strings.Contains(filter, "metric.labels.env") || strings.Contains(filter, `metric.labels.env = "`+ts.Metric.Labels["env"]+`"`) {
+				out = append(out, ts)
+			}
+		}
+	case strings.HasPrefix(filter, `metric.type = "alloydb.googleapis.com/instance/cpu/average_utilization"`):
+		out = []gcmSeries{mk("alloydb.googleapis.com/instance/cpu/average_utilization", "", "", 73, map[string]string{"cluster_id": "w17-prod", "instance_id": "w17-prod-primary"})}
+	default:
+		f.t.Errorf("unexpected filter %q", filter)
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{"timeSeries": out})
+}
+
+// env labels every series a store writes and filters every read: two
+// environments in one project see only their own load. unit.<service>=percent
+// turns a 0..100 watch (AlloyDB CPU) into the fraction a limit compares.
+func TestGCMEnvironmentIsolationAndPercentWatch(t *testing.T) {
+	f := &fakeGCMEnv{t: t}
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	store, err := loadstat.Open(context.Background(), "gcm://proj-1?env=prod&put_every=0s&read_every=0s&endpoint="+srv.URL+"&token_url="+srv.URL+"/token"+
+		"&watch.app-postgres=alloydb.googleapis.com/instance/cpu/average_utilization:resource.labels.cluster_id=%22w17-prod%22&unit.app-postgres=percent", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+	if err := store.Put(context.Background(), loadstat.Sample{Service: "app-server", Instance: "i9", CPU: 0.5, Memory: -1, Disk: -1, At: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.posted) == 0 || f.posted[0].Metric.Labels["env"] != "prod" {
+		t.Fatalf("written series not labelled env=prod: %+v", f.posted)
+	}
+	got, err := store.All(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cpu := map[string]float64{}
+	for _, s := range got {
+		cpu[s.Service] = s.CPU
+	}
+	if cpu["app-server"] != 0.2 {
+		t.Errorf("app-server CPU %v, want prod's 0.2 (staging's 0.95 must not be read): %+v", cpu["app-server"], got)
+	}
+	if v := cpu["app-postgres"]; v < 0.729 || v > 0.731 {
+		t.Errorf("app-postgres CPU %v, want 73%% as 0.73", v)
+	}
+	if !strings.Contains(f.filters[0], `AND metric.labels.env = "prod"`) {
+		t.Errorf("load read filter %q lacks the env", f.filters[0])
+	}
+
+	for _, bad := range []string{"&unit.app-postgres=percent", "&watch.x=m&unit.x=kelvin", `&env=a%22b`} {
+		if _, err := loadstat.Open(context.Background(), "gcm://proj-1?endpoint="+srv.URL+bad, time.Second); err == nil {
+			t.Errorf("%s: want a refusal", bad)
+		}
+	}
+}

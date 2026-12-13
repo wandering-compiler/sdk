@@ -38,7 +38,9 @@
 //	cloudwatch: watch.app-postgres=AWS/RDS:CPUUtilization:DBInstanceIdentifier=mydb
 //	            (namespace:metric:dim=value[,dim=value]; percent)
 //	gcm:        watch.app-postgres=cloudsql.googleapis.com/database/cpu/utilization:resource.labels.database_id="proj:db"
-//	            (metric type:filter; already a fraction)
+//	            (metric type:filter; a fraction, or a percent with
+//	            unit.app-postgres=percent, as AlloyDB's
+//	            alloydb.googleapis.com/instance/cpu/average_utilization)
 //	azmon:      watch.app-postgres=<ARM resource id of the server>:cpu_percent
 //	            (resource:metric; percent)
 //

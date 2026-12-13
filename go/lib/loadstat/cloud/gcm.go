@@ -36,8 +36,20 @@ const (
 // series written more often than every 5 s; put_every (default 30 s) keeps
 // well clear of it.
 //
-// DSN: gcm://<project>[?endpoint=<url>][&token_url=<url>][&put_every=…][&read_every=…][&watch.<service>=…]
-// — the token comes from the metadata server (the workload's service
+// DSN: gcm://<project>[?env=<name>][&endpoint=<url>][&token_url=<url>][&put_every=…][&read_every=…][&watch.<service>=…][&unit.<service>=percent]
+//
+// env isolates one environment from the others of the project: every series
+// it writes carries the metric label env=<name>, and All reads only the
+// series labelled with it. Without env the store writes no such label and
+// reads every load series of the project — two environments in one project
+// would then hold back each other's limits.
+//
+// A watched metric is read as a fraction (Cloud SQL's
+// database/cpu/utilization is one); unit.<service>=percent divides that
+// watch's points by 100, for a metric Google reports from 0 to 100
+// (AlloyDB's instance/cpu/average_utilization, unit 10^2.%).
+//
+// The token comes from the metadata server (the workload's service
 // account; it needs roles/monitoring.metricWriter and monitoring.viewer),
 // cached until it expires.
 type GCMStore struct {
@@ -46,6 +58,7 @@ type GCMStore struct {
 	endpoint string
 	tokenURL string
 	hc       *http.Client
+	env      string
 	watched  []gcmWatch
 
 	mu      sync.Mutex
@@ -53,8 +66,15 @@ type GCMStore struct {
 	expires time.Time
 }
 
-// gcmWatch is one watch.<service>: a metric type and a filter, a fraction.
-type gcmWatch struct{ service, metric, filter string }
+// gcmWatch is one watch.<service>: a metric type and a filter, and the
+// factor that makes its points a fraction (1, or 0.01 for a percent).
+type gcmWatch struct {
+	service, metric, filter string
+	scale                   float64
+}
+
+// gcmEnvLabel is the metric label naming the environment a series is of.
+const gcmEnvLabel = "env"
 
 func openGCM(_ context.Context, u *url.URL, ttl time.Duration) (loadstat.Store, error) {
 	b, err := newBase(u, ttl)
@@ -69,6 +89,7 @@ func openGCM(_ context.Context, u *url.URL, ttl time.Duration) (loadstat.Store, 
 		project:  u.Host,
 		endpoint: strings.TrimRight(b.q.Get("endpoint"), "/"),
 		tokenURL: b.q.Get("token_url"),
+		env:      b.q.Get("env"),
 		hc:       &http.Client{Timeout: 30 * time.Second},
 	}
 	if s.endpoint == "" {
@@ -77,12 +98,31 @@ func openGCM(_ context.Context, u *url.URL, ttl time.Duration) (loadstat.Store, 
 	if s.tokenURL == "" {
 		s.tokenURL = gcmTokenURL
 	}
+	if strings.ContainsAny(s.env, `"\`) {
+		return nil, fmt.Errorf("loadstat/cloud: gcm env=%q may hold no quote or backslash", s.env)
+	}
+	for k, vs := range b.q {
+		service, ok := strings.CutPrefix(k, "unit.")
+		if !ok {
+			continue
+		}
+		if _, watched := b.watches[service]; !watched {
+			return nil, fmt.Errorf("loadstat/cloud: gcm %s names no watch.%s", k, service)
+		}
+		if len(vs) == 0 || (vs[0] != "percent" && vs[0] != "fraction") {
+			return nil, fmt.Errorf("loadstat/cloud: gcm %s=%q is not percent or fraction", k, strings.Join(vs, ","))
+		}
+	}
 	for service, spec := range b.watches {
 		metric, filter, _ := strings.Cut(spec, ":")
 		if metric == "" {
 			return nil, fmt.Errorf("loadstat/cloud: gcm watch.%s=%q is not <metric type>[:<filter>]", service, spec)
 		}
-		s.watched = append(s.watched, gcmWatch{service, metric, filter})
+		scale := 1.0
+		if b.q.Get("unit."+service) == "percent" {
+			scale = 0.01
+		}
+		s.watched = append(s.watched, gcmWatch{service, metric, filter, scale})
 	}
 	return s, nil
 }
@@ -198,7 +238,7 @@ func (s *GCMStore) Put(ctx context.Context, smp loadstat.Sample) error {
 	var series []gcmSeries
 	for kind, v := range shares(smp) {
 		ts := gcmSeries{
-			Metric:     gcmMetric{Type: GCMMetricPrefix + kind, Labels: map[string]string{"service": smp.Service, "instance": smp.Instance}},
+			Metric:     gcmMetric{Type: GCMMetricPrefix + kind, Labels: s.labels(smp)},
 			Resource:   gcmResource{Type: "global", Labels: map[string]string{"project_id": s.project}},
 			MetricKind: "GAUGE",
 			ValueType:  "DOUBLE",
@@ -215,6 +255,16 @@ func (s *GCMStore) Put(ctx context.Context, smp loadstat.Sample) error {
 	return s.do(ctx, "gcm put", http.MethodPost, u, map[string]any{"timeSeries": series}, nil)
 }
 
+// labels are a series' metric labels: the service, the instance and, with
+// env, the environment.
+func (s *GCMStore) labels(smp loadstat.Sample) map[string]string {
+	l := map[string]string{"service": smp.Service, "instance": smp.Instance}
+	if s.env != "" {
+		l[gcmEnvLabel] = s.env
+	}
+	return l
+}
+
 // All reads the latest point of every load series, and of every watch,
 // within the store's lifetime.
 func (s *GCMStore) All(ctx context.Context) ([]loadstat.Sample, error) {
@@ -223,7 +273,11 @@ func (s *GCMStore) All(ctx context.Context) ([]loadstat.Sample, error) {
 
 func (s *GCMStore) fetch(ctx context.Context, cutoff time.Time) ([]loadstat.Sample, error) {
 	var points []point
-	all, err := s.list(ctx, `metric.type = starts_with("`+GCMMetricPrefix+`")`, cutoff)
+	filter := `metric.type = starts_with("` + GCMMetricPrefix + `")`
+	if s.env != "" {
+		filter += ` AND metric.labels.` + gcmEnvLabel + ` = "` + s.env + `"`
+	}
+	all, err := s.list(ctx, filter, cutoff)
 	if err != nil {
 		return nil, err
 	}
@@ -247,7 +301,7 @@ func (s *GCMStore) fetch(ctx context.Context, cutoff time.Time) ([]loadstat.Samp
 		for _, ts := range got {
 			for _, p := range ts.Points {
 				if v, ok := p.value(); ok {
-					points = append(points, point{w.service, watchInstance(ts.Resource.Labels), kindCPU, v, p.Interval.EndTime})
+					points = append(points, point{w.service, watchInstance(ts.Resource.Labels), kindCPU, v * w.scale, p.Interval.EndTime})
 				}
 			}
 		}
