@@ -127,8 +127,16 @@ func TestVectors_TypeScriptRuntimeIsCurrent(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := filepath.Join("..", "..", "..", "ts", "mf2", "test", "vectors.json")
+	// The same vectors for every other runtime (Python, Rust).
+	shared := filepath.Join("..", "..", "..", "testdata", "mf2", "vectors.json")
 	if os.Getenv("MF2_UPDATE_VECTORS") == "1" {
 		if err := os.WriteFile(path, b.Bytes(), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Dir(shared), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(shared, b.Bytes(), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(filepath.Join("..", "..", "..", "ts", "mf2", "src", "plurals.gen.json"), pluralsData, 0o644); err != nil {
@@ -139,9 +147,11 @@ func TestVectors_TypeScriptRuntimeIsCurrent(t *testing.T) {
 		}
 		return
 	}
-	have, err := os.ReadFile(path)
-	if err != nil || !bytes.Equal(have, b.Bytes()) {
-		t.Fatalf("ts/mf2/test/vectors.json is stale: run MF2_UPDATE_VECTORS=1 go test ./lib/mf2/")
+	for _, p := range []string{path, shared} {
+		have, err := os.ReadFile(p)
+		if err != nil || !bytes.Equal(have, b.Bytes()) {
+			t.Fatalf("%s is stale: run MF2_UPDATE_VECTORS=1 go test ./lib/mf2/", p)
+		}
 	}
 	table, err := os.ReadFile(filepath.Join("..", "..", "..", "ts", "mf2", "src", "formats.json"))
 	if err != nil || !bytes.Equal(table, i18nformat.FormatTableJSON()) {

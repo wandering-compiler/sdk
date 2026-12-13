@@ -52,6 +52,13 @@ check-pb: pb
 	fi
 	@echo "check-pb ok: go/pb matches proto"
 
+.PHONY: sync-mf2-data check-mf2-data
+sync-mf2-data:
+	@sh tools/mf2-data.sh sync
+
+check-mf2-data:
+	@sh tools/mf2-data.sh check
+
 .PHONY: sync-admin-mf2 check-admin-mf2
 sync-admin-mf2:
 	@sh tools/admin-mf2.sh sync
