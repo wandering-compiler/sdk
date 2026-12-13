@@ -7,6 +7,8 @@ import (
 	"sync"
 
 	"google.golang.org/protobuf/proto"
+
+	"github.com/wandering-compiler/sdk/go/lib/protojsonx"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -260,4 +262,10 @@ func AppendJSONBytes(dst []byte, b []byte) []byte {
 	dst = dst[:start+n]
 	base64.StdEncoding.Encode(dst[start:], b)
 	return append(dst, '"')
+}
+
+// AppendTemporalJSON appends a w17.time value's JSON: its string, a
+// range's object of bound strings (protojsonx.AppendTemporalJSON).
+func AppendTemporalJSON(dst []byte, msg proto.Message) []byte {
+	return protojsonx.AppendTemporalJSON(dst, msg)
 }

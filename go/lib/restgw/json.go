@@ -275,6 +275,15 @@ func UnmarshalProto(data []byte, msg proto.Message) error {
 				payload = coerced
 			}
 		}
+		// A w17.time value arrives as its string ("2026-12-13"); protojson
+		// decodes the message's object.
+		if protojsonx.HasAnyTemporal(desc) {
+			converted, err := protojsonx.TemporalIn(payload, desc)
+			if err != nil {
+				return fmt.Errorf("invalid JSON: %w", err)
+			}
+			payload = converted
+		}
 	}
 	if err := Unmarshaller.Unmarshal(payload, msg); err != nil {
 		return fmt.Errorf("invalid JSON: %w", err)
@@ -364,6 +373,13 @@ func MarshalProtoReflective(dst []byte, msg proto.Message) ([]byte, error) {
 	raw, err := Marshaller.Marshal(msg)
 	if err != nil {
 		return dst, err
+	}
+	// The w17.time values as their strings, before the keys are renamed.
+	if protojsonx.HasAnyTemporal(desc) {
+		raw, err = protojsonx.TemporalOut(raw, desc)
+		if err != nil {
+			return dst, err
+		}
 	}
 	if hasAnyAlias(desc) {
 		raw, err = rewriteAliasesOnResponseJSON(raw, desc)

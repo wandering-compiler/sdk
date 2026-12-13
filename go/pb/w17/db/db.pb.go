@@ -2301,7 +2301,24 @@ type Table struct {
 	// message another one already names. A table that
 	// moves to another connection at the same time is a move, with the
 	// move's decision.
-	RenamedFrom   string `protobuf:"bytes,13,opt,name=renamed_from,json=renamedFrom,proto3" json:"renamed_from,omitempty"`
+	RenamedFrom string `protobuf:"bytes,13,opt,name=renamed_from,json=renamedFrom,proto3" json:"renamed_from,omitempty"`
+	// Rows whose RANGE field overlaps never coexist within one `per` key:
+	// bookings of one room, prices of one product. The database enforces it.
+	//
+	//   message Booking {
+	//     option (w17.db.table) = {
+	//       no_overlap: [{ range: "period", per: ["room_id"] }]
+	//     };
+	//     int64 room_id = 2;
+	//     w17.time.InstantRange period = 3;
+	//   }
+	//
+	// PG only: `EXCLUDE USING gist (room_id WITH =, period WITH &&)`, with
+	// the btree_gist extension when `per` is not empty. Refused on MySQL and
+	// SQLite, which cannot enforce it, and on a field that is not a RANGE.
+	// A violation is the constraint's error like a unique one
+	// (validation_messages names it by the constraint name).
+	NoOverlap     []*NoOverlap `protobuf:"bytes,14,rep,name=no_overlap,json=noOverlap,proto3" json:"no_overlap,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2427,6 +2444,79 @@ func (x *Table) GetRenamedFrom() string {
 	return ""
 }
 
+func (x *Table) GetNoOverlap() []*NoOverlap {
+	if x != nil {
+		return x.NoOverlap
+	}
+	return nil
+}
+
+// NoOverlap — see (w17.db.table).no_overlap.
+type NoOverlap struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The constraint's name. Empty = `<table>_<range>_no_overlap`. Shares
+	// the namespace of every other constraint and index name.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// The RANGE field (proto name) whose values must not overlap.
+	Range string `protobuf:"bytes,2,opt,name=range,proto3" json:"range,omitempty"`
+	// The fields (proto names) whose equal values form one group; empty =
+	// no two rows of the table overlap.
+	Per           []string `protobuf:"bytes,3,rep,name=per,proto3" json:"per,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *NoOverlap) Reset() {
+	*x = NoOverlap{}
+	mi := &file_w17_db_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *NoOverlap) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*NoOverlap) ProtoMessage() {}
+
+func (x *NoOverlap) ProtoReflect() protoreflect.Message {
+	mi := &file_w17_db_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use NoOverlap.ProtoReflect.Descriptor instead.
+func (*NoOverlap) Descriptor() ([]byte, []int) {
+	return file_w17_db_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *NoOverlap) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *NoOverlap) GetRange() string {
+	if x != nil {
+		return x.Range
+	}
+	return ""
+}
+
+func (x *NoOverlap) GetPer() []string {
+	if x != nil {
+		return x.Per
+	}
+	return nil
+}
+
 // TableValidationMessage — table-level validation override.
 // See (w17.db.table).validation_messages
 // docstring.
@@ -2448,7 +2538,7 @@ type TableValidationMessage struct {
 
 func (x *TableValidationMessage) Reset() {
 	*x = TableValidationMessage{}
-	mi := &file_w17_db_proto_msgTypes[12]
+	mi := &file_w17_db_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2460,7 +2550,7 @@ func (x *TableValidationMessage) String() string {
 func (*TableValidationMessage) ProtoMessage() {}
 
 func (x *TableValidationMessage) ProtoReflect() protoreflect.Message {
-	mi := &file_w17_db_proto_msgTypes[12]
+	mi := &file_w17_db_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2473,7 +2563,7 @@ func (x *TableValidationMessage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TableValidationMessage.ProtoReflect.Descriptor instead.
 func (*TableValidationMessage) Descriptor() ([]byte, []int) {
-	return file_w17_db_proto_rawDescGZIP(), []int{12}
+	return file_w17_db_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *TableValidationMessage) GetConstraint() string {
@@ -2678,7 +2768,7 @@ type Index struct {
 
 func (x *Index) Reset() {
 	*x = Index{}
-	mi := &file_w17_db_proto_msgTypes[13]
+	mi := &file_w17_db_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2690,7 +2780,7 @@ func (x *Index) String() string {
 func (*Index) ProtoMessage() {}
 
 func (x *Index) ProtoReflect() protoreflect.Message {
-	mi := &file_w17_db_proto_msgTypes[13]
+	mi := &file_w17_db_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2703,7 +2793,7 @@ func (x *Index) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Index.ProtoReflect.Descriptor instead.
 func (*Index) Descriptor() ([]byte, []int) {
-	return file_w17_db_proto_rawDescGZIP(), []int{13}
+	return file_w17_db_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *Index) GetFields() []*IndexField {
@@ -2826,7 +2916,7 @@ type IndexField struct {
 
 func (x *IndexField) Reset() {
 	*x = IndexField{}
-	mi := &file_w17_db_proto_msgTypes[14]
+	mi := &file_w17_db_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2838,7 +2928,7 @@ func (x *IndexField) String() string {
 func (*IndexField) ProtoMessage() {}
 
 func (x *IndexField) ProtoReflect() protoreflect.Message {
-	mi := &file_w17_db_proto_msgTypes[14]
+	mi := &file_w17_db_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2851,7 +2941,7 @@ func (x *IndexField) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IndexField.ProtoReflect.Descriptor instead.
 func (*IndexField) Descriptor() ([]byte, []int) {
-	return file_w17_db_proto_rawDescGZIP(), []int{14}
+	return file_w17_db_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *IndexField) GetName() string {
@@ -2910,7 +3000,7 @@ type RawCheck struct {
 
 func (x *RawCheck) Reset() {
 	*x = RawCheck{}
-	mi := &file_w17_db_proto_msgTypes[15]
+	mi := &file_w17_db_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2922,7 +3012,7 @@ func (x *RawCheck) String() string {
 func (*RawCheck) ProtoMessage() {}
 
 func (x *RawCheck) ProtoReflect() protoreflect.Message {
-	mi := &file_w17_db_proto_msgTypes[15]
+	mi := &file_w17_db_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2935,7 +3025,7 @@ func (x *RawCheck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RawCheck.ProtoReflect.Descriptor instead.
 func (*RawCheck) Descriptor() ([]byte, []int) {
-	return file_w17_db_proto_rawDescGZIP(), []int{15}
+	return file_w17_db_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *RawCheck) GetName() string {
@@ -2983,7 +3073,7 @@ type TableCheck struct {
 
 func (x *TableCheck) Reset() {
 	*x = TableCheck{}
-	mi := &file_w17_db_proto_msgTypes[16]
+	mi := &file_w17_db_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2995,7 +3085,7 @@ func (x *TableCheck) String() string {
 func (*TableCheck) ProtoMessage() {}
 
 func (x *TableCheck) ProtoReflect() protoreflect.Message {
-	mi := &file_w17_db_proto_msgTypes[16]
+	mi := &file_w17_db_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3008,7 +3098,7 @@ func (x *TableCheck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TableCheck.ProtoReflect.Descriptor instead.
 func (*TableCheck) Descriptor() ([]byte, []int) {
-	return file_w17_db_proto_rawDescGZIP(), []int{16}
+	return file_w17_db_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *TableCheck) GetName() string {
@@ -3056,7 +3146,7 @@ type RawIndex struct {
 
 func (x *RawIndex) Reset() {
 	*x = RawIndex{}
-	mi := &file_w17_db_proto_msgTypes[17]
+	mi := &file_w17_db_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3068,7 +3158,7 @@ func (x *RawIndex) String() string {
 func (*RawIndex) ProtoMessage() {}
 
 func (x *RawIndex) ProtoReflect() protoreflect.Message {
-	mi := &file_w17_db_proto_msgTypes[17]
+	mi := &file_w17_db_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3081,7 +3171,7 @@ func (x *RawIndex) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RawIndex.ProtoReflect.Descriptor instead.
 func (*RawIndex) Descriptor() ([]byte, []int) {
-	return file_w17_db_proto_rawDescGZIP(), []int{17}
+	return file_w17_db_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *RawIndex) GetName() string {
@@ -3248,7 +3338,7 @@ type Column struct {
 
 func (x *Column) Reset() {
 	*x = Column{}
-	mi := &file_w17_db_proto_msgTypes[18]
+	mi := &file_w17_db_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3260,7 +3350,7 @@ func (x *Column) String() string {
 func (*Column) ProtoMessage() {}
 
 func (x *Column) ProtoReflect() protoreflect.Message {
-	mi := &file_w17_db_proto_msgTypes[18]
+	mi := &file_w17_db_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3273,7 +3363,7 @@ func (x *Column) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Column.ProtoReflect.Descriptor instead.
 func (*Column) Descriptor() ([]byte, []int) {
-	return file_w17_db_proto_rawDescGZIP(), []int{18}
+	return file_w17_db_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *Column) GetIndex() bool {
@@ -3369,7 +3459,7 @@ type EnumValueColumn struct {
 
 func (x *EnumValueColumn) Reset() {
 	*x = EnumValueColumn{}
-	mi := &file_w17_db_proto_msgTypes[19]
+	mi := &file_w17_db_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3381,7 +3471,7 @@ func (x *EnumValueColumn) String() string {
 func (*EnumValueColumn) ProtoMessage() {}
 
 func (x *EnumValueColumn) ProtoReflect() protoreflect.Message {
-	mi := &file_w17_db_proto_msgTypes[19]
+	mi := &file_w17_db_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3394,7 +3484,7 @@ func (x *EnumValueColumn) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EnumValueColumn.ProtoReflect.Descriptor instead.
 func (*EnumValueColumn) Descriptor() ([]byte, []int) {
-	return file_w17_db_proto_rawDescGZIP(), []int{19}
+	return file_w17_db_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *EnumValueColumn) GetSortSql() string {
@@ -3857,7 +3947,7 @@ const file_w17_db_proto_rawDesc = "" +
 	"\n" +
 	"error_code\x18\x02 \x01(\tR\terrorCode\x12\x18\n" +
 	"\amessage\x18\x03 \x01(\tR\amessage\x12\x14\n" +
-	"\x05field\x18\x04 \x01(\tR\x05field\"\xba\x04\n" +
+	"\x05field\x18\x04 \x01(\tR\x05field\"\xec\x04\n" +
 	"\x05Table\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12'\n" +
 	"\aindexes\x18\x02 \x03(\v2\r.w17.db.IndexR\aindexes\x12/\n" +
@@ -3876,8 +3966,14 @@ const file_w17_db_proto_rawDesc = "" +
 	" \x01(\x04R\x11estimatedRowCount\x12&\n" +
 	"\x0fredis_bucket_by\x18\v \x01(\tR\rredisBucketBy\x12*\n" +
 	"\x06checks\x18\f \x03(\v2\x12.w17.db.TableCheckR\x06checks\x12!\n" +
-	"\frenamed_from\x18\r \x01(\tR\vrenamedFromB\t\n" +
-	"\a_prefix\"R\n" +
+	"\frenamed_from\x18\r \x01(\tR\vrenamedFrom\x120\n" +
+	"\n" +
+	"no_overlap\x18\x0e \x03(\v2\x11.w17.db.NoOverlapR\tnoOverlapB\t\n" +
+	"\a_prefix\"G\n" +
+	"\tNoOverlap\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
+	"\x05range\x18\x02 \x01(\tR\x05range\x12\x10\n" +
+	"\x03per\x18\x03 \x03(\tR\x03per\"R\n" +
 	"\x16TableValidationMessage\x12\x1e\n" +
 	"\n" +
 	"constraint\x18\x01 \x01(\tR\n" +
@@ -4051,7 +4147,7 @@ func file_w17_db_proto_rawDescGZIP() []byte {
 }
 
 var file_w17_db_proto_enumTypes = make([]protoimpl.EnumInfo, 12)
-var file_w17_db_proto_msgTypes = make([]protoimpl.MessageInfo, 21)
+var file_w17_db_proto_msgTypes = make([]protoimpl.MessageInfo, 22)
 var file_w17_db_proto_goTypes = []any{
 	(ScopeAxis)(0),                        // 0: w17.db.ScopeAxis
 	(LockKind)(0),                         // 1: w17.db.LockKind
@@ -4077,20 +4173,21 @@ var file_w17_db_proto_goTypes = []any{
 	(*OnPresent)(nil),                     // 21: w17.db.OnPresent
 	(*OnEmpty)(nil),                       // 22: w17.db.OnEmpty
 	(*Table)(nil),                         // 23: w17.db.Table
-	(*TableValidationMessage)(nil),        // 24: w17.db.TableValidationMessage
-	(*Index)(nil),                         // 25: w17.db.Index
-	(*IndexField)(nil),                    // 26: w17.db.IndexField
-	(*RawCheck)(nil),                      // 27: w17.db.RawCheck
-	(*TableCheck)(nil),                    // 28: w17.db.TableCheck
-	(*RawIndex)(nil),                      // 29: w17.db.RawIndex
-	(*Column)(nil),                        // 30: w17.db.Column
-	(*EnumValueColumn)(nil),               // 31: w17.db.EnumValueColumn
-	nil,                                   // 32: w17.db.Index.StorageEntry
-	(*descriptorpb.MessageOptions)(nil),   // 33: google.protobuf.MessageOptions
-	(*descriptorpb.FieldOptions)(nil),     // 34: google.protobuf.FieldOptions
-	(*descriptorpb.MethodOptions)(nil),    // 35: google.protobuf.MethodOptions
-	(*descriptorpb.EnumValueOptions)(nil), // 36: google.protobuf.EnumValueOptions
-	(*descriptorpb.ServiceOptions)(nil),   // 37: google.protobuf.ServiceOptions
+	(*NoOverlap)(nil),                     // 24: w17.db.NoOverlap
+	(*TableValidationMessage)(nil),        // 25: w17.db.TableValidationMessage
+	(*Index)(nil),                         // 26: w17.db.Index
+	(*IndexField)(nil),                    // 27: w17.db.IndexField
+	(*RawCheck)(nil),                      // 28: w17.db.RawCheck
+	(*TableCheck)(nil),                    // 29: w17.db.TableCheck
+	(*RawIndex)(nil),                      // 30: w17.db.RawIndex
+	(*Column)(nil),                        // 31: w17.db.Column
+	(*EnumValueColumn)(nil),               // 32: w17.db.EnumValueColumn
+	nil,                                   // 33: w17.db.Index.StorageEntry
+	(*descriptorpb.MessageOptions)(nil),   // 34: google.protobuf.MessageOptions
+	(*descriptorpb.FieldOptions)(nil),     // 35: google.protobuf.FieldOptions
+	(*descriptorpb.MethodOptions)(nil),    // 36: google.protobuf.MethodOptions
+	(*descriptorpb.EnumValueOptions)(nil), // 37: google.protobuf.EnumValueOptions
+	(*descriptorpb.ServiceOptions)(nil),   // 38: google.protobuf.ServiceOptions
 }
 var file_w17_db_proto_depIdxs = []int32{
 	13, // 0: w17.db.Scope.entries:type_name -> w17.db.ScopeEntry
@@ -4108,37 +4205,38 @@ var file_w17_db_proto_depIdxs = []int32{
 	21, // 12: w17.db.Operation.on_present:type_name -> w17.db.OnPresent
 	3,  // 13: w17.db.OnPresent.code:type_name -> w17.db.OnPresentCode
 	4,  // 14: w17.db.OnEmpty.code:type_name -> w17.db.OnEmptyCode
-	25, // 15: w17.db.Table.indexes:type_name -> w17.db.Index
-	27, // 16: w17.db.Table.raw_checks:type_name -> w17.db.RawCheck
-	29, // 17: w17.db.Table.raw_indexes:type_name -> w17.db.RawIndex
+	26, // 15: w17.db.Table.indexes:type_name -> w17.db.Index
+	28, // 16: w17.db.Table.raw_checks:type_name -> w17.db.RawCheck
+	30, // 17: w17.db.Table.raw_indexes:type_name -> w17.db.RawIndex
 	5,  // 18: w17.db.Table.redis_layout:type_name -> w17.db.RedisLayout
-	24, // 19: w17.db.Table.validation_messages:type_name -> w17.db.TableValidationMessage
-	28, // 20: w17.db.Table.checks:type_name -> w17.db.TableCheck
-	26, // 21: w17.db.Index.fields:type_name -> w17.db.IndexField
-	6,  // 22: w17.db.Index.method:type_name -> w17.db.IndexMethod
-	32, // 23: w17.db.Index.storage:type_name -> w17.db.Index.StorageEntry
-	7,  // 24: w17.db.IndexField.nulls:type_name -> w17.db.NullsOrder
-	9,  // 25: w17.db.Column.deletion_rule:type_name -> w17.db.DeletionRule
-	8,  // 26: w17.db.Column.db_type:type_name -> w17.db.DbType
-	33, // 27: w17.db.table:extendee -> google.protobuf.MessageOptions
-	34, // 28: w17.db.column:extendee -> google.protobuf.FieldOptions
-	35, // 29: w17.db.method:extendee -> google.protobuf.MethodOptions
-	35, // 30: w17.db.lock:extendee -> google.protobuf.MethodOptions
-	36, // 31: w17.db.enum_value:extendee -> google.protobuf.EnumValueOptions
-	33, // 32: w17.db.scope:extendee -> google.protobuf.MessageOptions
-	35, // 33: w17.db.bypass_scope:extendee -> google.protobuf.MethodOptions
-	37, // 34: w17.db.bypass_scope_service:extendee -> google.protobuf.ServiceOptions
-	23, // 35: w17.db.table:type_name -> w17.db.Table
-	30, // 36: w17.db.column:type_name -> w17.db.Column
-	16, // 37: w17.db.method:type_name -> w17.db.Method
-	14, // 38: w17.db.lock:type_name -> w17.db.Lock
-	31, // 39: w17.db.enum_value:type_name -> w17.db.EnumValueColumn
-	12, // 40: w17.db.scope:type_name -> w17.db.Scope
-	41, // [41:41] is the sub-list for method output_type
-	41, // [41:41] is the sub-list for method input_type
-	35, // [35:41] is the sub-list for extension type_name
-	27, // [27:35] is the sub-list for extension extendee
-	0,  // [0:27] is the sub-list for field type_name
+	25, // 19: w17.db.Table.validation_messages:type_name -> w17.db.TableValidationMessage
+	29, // 20: w17.db.Table.checks:type_name -> w17.db.TableCheck
+	24, // 21: w17.db.Table.no_overlap:type_name -> w17.db.NoOverlap
+	27, // 22: w17.db.Index.fields:type_name -> w17.db.IndexField
+	6,  // 23: w17.db.Index.method:type_name -> w17.db.IndexMethod
+	33, // 24: w17.db.Index.storage:type_name -> w17.db.Index.StorageEntry
+	7,  // 25: w17.db.IndexField.nulls:type_name -> w17.db.NullsOrder
+	9,  // 26: w17.db.Column.deletion_rule:type_name -> w17.db.DeletionRule
+	8,  // 27: w17.db.Column.db_type:type_name -> w17.db.DbType
+	34, // 28: w17.db.table:extendee -> google.protobuf.MessageOptions
+	35, // 29: w17.db.column:extendee -> google.protobuf.FieldOptions
+	36, // 30: w17.db.method:extendee -> google.protobuf.MethodOptions
+	36, // 31: w17.db.lock:extendee -> google.protobuf.MethodOptions
+	37, // 32: w17.db.enum_value:extendee -> google.protobuf.EnumValueOptions
+	34, // 33: w17.db.scope:extendee -> google.protobuf.MessageOptions
+	36, // 34: w17.db.bypass_scope:extendee -> google.protobuf.MethodOptions
+	38, // 35: w17.db.bypass_scope_service:extendee -> google.protobuf.ServiceOptions
+	23, // 36: w17.db.table:type_name -> w17.db.Table
+	31, // 37: w17.db.column:type_name -> w17.db.Column
+	16, // 38: w17.db.method:type_name -> w17.db.Method
+	14, // 39: w17.db.lock:type_name -> w17.db.Lock
+	32, // 40: w17.db.enum_value:type_name -> w17.db.EnumValueColumn
+	12, // 41: w17.db.scope:type_name -> w17.db.Scope
+	42, // [42:42] is the sub-list for method output_type
+	42, // [42:42] is the sub-list for method input_type
+	36, // [36:42] is the sub-list for extension type_name
+	28, // [28:36] is the sub-list for extension extendee
+	0,  // [0:28] is the sub-list for field type_name
 }
 
 func init() { file_w17_db_proto_init() }
@@ -4147,14 +4245,14 @@ func file_w17_db_proto_init() {
 		return
 	}
 	file_w17_db_proto_msgTypes[11].OneofWrappers = []any{}
-	file_w17_db_proto_msgTypes[13].OneofWrappers = []any{}
+	file_w17_db_proto_msgTypes[14].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_w17_db_proto_rawDesc), len(file_w17_db_proto_rawDesc)),
 			NumEnums:      12,
-			NumMessages:   21,
+			NumMessages:   22,
 			NumExtensions: 8,
 			NumServices:   0,
 		},

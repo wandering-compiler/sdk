@@ -1,0 +1,143 @@
+syntax = "proto3";
+
+package w17.time;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/wandering-compiler/sdk/go/pb/w17/time;timepb";
+
+// The temporal value messages a w17 field carries. One message per
+// meaning, so a field's type follows from its carrier:
+//
+//   w17.time.Date           → DATE
+//   w17.time.TimeOfDay      → TIME
+//   w17.time.PlainDateTime  → PLAIN_DATETIME
+//   w17.time.YearMonth      → YEAR_MONTH
+//   w17.time.MonthDay       → MONTH_DAY
+//   w17.time.Period         → PERIOD
+//   w17.time.ZonedDateTime  → ZONED_DATETIME
+//   w17.time.*Range         → RANGE
+//
+// An instant stays google.protobuf.Timestamp (DATETIME) and an exact
+// length google.protobuf.Duration (INTERVAL). Only the ISO calendar.
+//
+// On JSON every one of them is a string (a range an object of two),
+// written in the comment of each message — the REST gateway, the MCP
+// schemas and the clients use that form, never the object protojson
+// would write.
+//
+// Date, TimeOfDay and PlainDateTime use the field numbers of
+// google.type.Date, google.type.TimeOfDay and google.type.DateTime
+// (without its zone): the same bytes decode as those types.
+
+// Date — a calendar date with no time and no zone: a birthday, a due
+// date. JSON "2026-12-13". year 1..9999, month 1..12, day valid for the
+// month.
+message Date {
+  int32 year = 1;
+  int32 month = 2;
+  int32 day = 3;
+}
+
+// TimeOfDay — a time on the clock with no date and no zone: an opening
+// hour. JSON "09:30:00" (fractional seconds when nanos is set,
+// "09:30:00.25"). hours 0..23, minutes 0..59, seconds 0..59, nanos
+// 0..999 999 999.
+message TimeOfDay {
+  int32 hours = 1;
+  int32 minutes = 2;
+  int32 seconds = 3;
+  int32 nanos = 4;
+}
+
+// PlainDateTime — a date and a time with no zone: what a wall clock
+// shows, not an instant. JSON "2026-12-13T10:00:00".
+message PlainDateTime {
+  int32 year = 1;
+  int32 month = 2;
+  int32 day = 3;
+  int32 hours = 4;
+  int32 minutes = 5;
+  int32 seconds = 6;
+  int32 nanos = 7;
+}
+
+// YearMonth — a month of a year: a billing period, a card's expiry.
+// JSON "2026-12". Stored as the month's first day.
+message YearMonth {
+  int32 year = 1;
+  int32 month = 2;
+}
+
+// MonthDay — a day of the year without the year: an anniversary, a
+// holiday. JSON "--12-24" (ISO 8601). February 29 is valid.
+message MonthDay {
+  int32 month = 2;
+  int32 day = 3;
+}
+
+// Period — a calendar offset: "in 3 months", "a year's subscription".
+// Its length depends on the date it is added to (one month from
+// January 31 is the end of February), so it is not a Duration and never
+// mixes with one. JSON ISO 8601 "P1Y2M3W4D" ("P0D" when empty). Every
+// part has the same sign.
+message Period {
+  int32 years = 1;
+  int32 months = 2;
+  int32 weeks = 3;
+  int32 days = 4;
+}
+
+// ZonedDateTime — an exact instant and the IANA zone it is seen in:
+// "a meeting at 9:00 Prague time" once it is fixed. It orders and
+// compares as its instant; the zone says how to show it and how to do
+// calendar arithmetic on it. JSON RFC 9557
+// "2026-12-13T10:00:00+01:00[Europe/Prague]".
+message ZonedDateTime {
+  google.protobuf.Timestamp instant = 1;
+  // An IANA zone identifier ("Europe/Prague"), checked against the
+  // zone database the binary carries.
+  string time_zone = 2;
+}
+
+// The ranges: half-open [start, end), the start belongs to the range,
+// the end does not, so adjacent ranges meet without overlapping. An
+// absent bound is unbounded. JSON {"start": …, "end": …}, an absent
+// bound left out.
+
+// DateRange — a range of dates.
+message DateRange {
+  Date start = 1;
+  Date end = 2;
+}
+
+// InstantRange — a range of instants.
+message InstantRange {
+  google.protobuf.Timestamp start = 1;
+  google.protobuf.Timestamp end = 2;
+}
+
+// PlainDateTimeRange — a range of zone-less date-times.
+message PlainDateTimeRange {
+  PlainDateTime start = 1;
+  PlainDateTime end = 2;
+}
+
+// Int32Range — a range of 32-bit integers.
+message Int32Range {
+  optional int32 start = 1;
+  optional int32 end = 2;
+}
+
+// Int64Range — a range of 64-bit integers.
+message Int64Range {
+  optional int64 start = 1;
+  optional int64 end = 2;
+}
+
+// DecimalRange — a range of decimals, each bound a decimal string
+// ("12.50"), as DECIMAL carries one.
+message DecimalRange {
+  optional string start = 1;
+  optional string end = 2;
+}

@@ -1,6 +1,8 @@
 package restgw
 
 import (
+	"github.com/wandering-compiler/sdk/go/lib/protojsonx"
+
 	"fmt"
 	"math"
 	"math/big"
@@ -37,6 +39,16 @@ func SetEnumField(msg proto.Message, field, raw string) error {
 	fd := m.Descriptor().Fields().ByName(protoreflect.Name(field))
 	if fd == nil {
 		return fmt.Errorf("set enum %q: no such field on %s", field, m.Descriptor().FullName())
+	}
+	// A w17.time value (a date, a time of day, …) is the other field the
+	// gateway sets from its URL form reflectively: its JSON string.
+	if fd.Kind() == protoreflect.MessageKind && protojsonx.IsTemporal(fd.Message()) {
+		v, err := protojsonx.ParseTemporal(fd.Message().FullName(), raw)
+		if err != nil {
+			return fmt.Errorf("query param %s: %w", field, err)
+		}
+		m.Set(fd, protoreflect.ValueOfMessage(v.ProtoReflect()))
+		return nil
 	}
 	if fd.Kind() != protoreflect.EnumKind {
 		return fmt.Errorf("set enum %q: field is %s, not an enum", field, fd.Kind())

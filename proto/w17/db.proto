@@ -1201,6 +1201,36 @@ message Table {
   // moves to another connection at the same time is a move, with the
   // move's decision.
   string renamed_from = 13;
+
+  // Rows whose RANGE field overlaps never coexist within one `per` key:
+  // bookings of one room, prices of one product. The database enforces it.
+  //
+  //   message Booking {
+  //     option (w17.db.table) = {
+  //       no_overlap: [{ range: "period", per: ["room_id"] }]
+  //     };
+  //     int64 room_id = 2;
+  //     w17.time.InstantRange period = 3;
+  //   }
+  //
+  // PG only: `EXCLUDE USING gist (room_id WITH =, period WITH &&)`, with
+  // the btree_gist extension when `per` is not empty. Refused on MySQL and
+  // SQLite, which cannot enforce it, and on a field that is not a RANGE.
+  // A violation is the constraint's error like a unique one
+  // (validation_messages names it by the constraint name).
+  repeated NoOverlap no_overlap = 14;
+}
+
+// NoOverlap — see (w17.db.table).no_overlap.
+message NoOverlap {
+  // The constraint's name. Empty = `<table>_<range>_no_overlap`. Shares
+  // the namespace of every other constraint and index name.
+  string name = 1;
+  // The RANGE field (proto name) whose values must not overlap.
+  string range = 2;
+  // The fields (proto names) whose equal values form one group; empty =
+  // no two rows of the table overlap.
+  repeated string per = 3;
 }
 
 // TableValidationMessage — table-level validation override.

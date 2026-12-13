@@ -288,6 +288,9 @@ the registry dooms the transaction before waiting (D5.12).
 | `EnumFieldOrNull` | Unset optional enum at any depth, including an absent parent message → NULL; set → `int32`. |
 | `TimestampOrNull` | nil Timestamp → NULL, never year 1. |
 | `DedupKeys` | Deduplicates KV multi-fetch keys, first occurrence wins; no allocation without duplicates. |
+| `DateOrNull`, `TimeOfDayOrNull`, `PlainDateTimeOrNull`, `YearMonthOrNull`, `MonthDayOrNull`, `PeriodOrNull` | Bind a `w17.time` value (w17/time/time.proto): a date / plain date-time / month as the `time.Time` DATE and TIMESTAMP take (a month as its first day), a time of day as `"09:30:00"`, a day of the year as `"MM-DD"`, a period as its canonical ISO 8601 text. nil → NULL. |
+| `ScanDate`, `ScanTimeOfDay`, `ScanPlainDateTime`, `ScanYearMonth`, `ScanMonthDay`, `ScanPeriod` | Scan straight into the `w17.time` field, every driver shape `ScanTime` takes; NULL leaves the field nil. |
+| `ZonedScan`, `*RangeScan` | A ZONED_DATETIME and a RANGE are two SQL values (the instant and the zone; the start and end — PostgreSQL's `lower()` / `upper()`): a pair of scanners filling one field. A NULL instant leaves a zoned date-time nil; a NULL bound is unbounded. |
 | `ScanTime`, `ScanNullTime` | Scan a temporal column into `time.Time` / `sql.NullTime` whatever shape the driver hands back: `time.Time`, or the text / bytes form (pgx returns PostgreSQL TIME and TIMETZ as text, MySQL sends TIME as bytes, SQLite stores it as text). A time of day is dated 0000-01-01. `ScanTime` refuses NULL; `ScanNullTime` leaves `Valid` false. |
 
 **Guarantees.**
@@ -305,6 +308,7 @@ the registry dooms the transaction before waiting (D5.12).
 | D8.6 | `Arr` and `Bytes` MUST NOT bind NULL into NOT NULL array or bytea columns. | `TestArr_EmptyBindsTheEmptyArrayNotNull`, `TestBytes_EmptyIsStoredInANotNullColumn` |
 | D8.7 | `EnumFieldOrNull` MUST bind NULL for an unset enum under an absent parent message. | `TestEnumFieldOrNull_AbsentParentAndUnsetFieldAreNull` |
 | D8.8 | Expanded SQL MUST execute correctly on MySQL. | `TestExpandedSQL_RunsOnMySQL_Live` |
+| D8.13 | The `w17.time` binders MUST bind NULL for nil, and a value MUST read back equal through its scanner on PostgreSQL, MySQL and SQLite (a period keeps its weeks). | `TestTemporalBinds_NilIsNull`, `TestTemporalScans_EveryDriverShape`, `TestZonedAndRangeScans`; the live round trip is the platform's |
 | D8.12 | `ScanTime` and `ScanNullTime` MUST accept a temporal value as `time.Time`, text or bytes, and MUST refuse a MySQL TIME outside a day (negative or past 24 h) rather than wrap it. | `TestScanTime_DriverShapes`, `TestScanTime_Refusals` |
 
 **Deliberate limits.**
