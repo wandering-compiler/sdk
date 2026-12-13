@@ -349,6 +349,7 @@ func isRelayedKey(key string) bool {
 		key == MembershipKindsKey ||
 		key == OrgFromKey ||
 		key == HostKey ||
+		key == RestPrefixKey ||
 		key == KindKey ||
 		strings.HasPrefix(key, scopeKeyPrefix) ||
 		strings.HasPrefix(key, LabelKeyPrefix)

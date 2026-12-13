@@ -26,6 +26,7 @@ func TestForwardedKeys_IsExactlyTheStatedFacts(t *testing.T) {
 		"x-w17-method",
 		"x-w17-org-from",
 		"x-w17-product",
+		"x-w17-rest-prefix",
 		"x-w17-surface",
 	}
 	got := slices.Sorted(slices.Values(privatesurface.ForwardedKeys))

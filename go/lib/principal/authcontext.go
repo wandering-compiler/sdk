@@ -43,6 +43,12 @@ const (
 	// port: the Host header, or X-Forwarded-Host when the peer is a trusted
 	// proxy. Written on REST; absent where a transport has no host.
 	HostKey = "x-w17-host"
+	// RestPrefixKey is the URL prefix of the REST surface the request came
+	// in on (`rest_api.prefix`, e.g. "/api/v1"), written by a 0.3 gateway
+	// whose surface has one (as one of its default metadata stamps). A handler that builds a URL back to one of its
+	// own routes — the auth plugin's OAuth callback — puts it in front of
+	// the route's path. Absent when the surface has no prefix.
+	RestPrefixKey = "x-w17-rest-prefix"
 	// ProductKey names the product domain whose gateway asks — set by a
 	// product's gateway authenticating against its identity domain
 	// ((w17.domain).identity). The identity answers the role keys the caller
