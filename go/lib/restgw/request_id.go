@@ -66,14 +66,6 @@ func RequestIDConfigFromEnv(prefix string, lookup func(string) string) RequestID
 
 type requestIDCtxKey struct{}
 
-// requestID is the id the middleware chose and the header it travels in.
-// header is set only when the request handed on does NOT carry the id in
-// that header (the client sent none): readers of the forwarded headers
-// ([requestIDHeaderOverride]) then take the id from here.
-type requestID struct {
-	id, header string
-}
-
 // RequestIDFromContext returns the request ID attached by
 // [RequestIDMiddleware], or empty string when the middleware
 // didn't run on this request.
@@ -81,25 +73,8 @@ func RequestIDFromContext(ctx context.Context) string {
 	if ctx == nil {
 		return ""
 	}
-	v, _ := ctx.Value(requestIDCtxKey{}).(*requestID)
-	if v == nil {
-		return ""
-	}
-	return v.id
-}
-
-// requestIDHeaderOverride is the request-id header and the id it carries
-// for this request when the request's own header map does not hold it (see
-// [withRequestID]); ok is false otherwise. Whatever forwards the request's
-// headers — header propagation, the auth call — consults it, so the backend
-// receives the gateway's id exactly as if it had been written into the
-// header.
-func requestIDHeaderOverride(ctx context.Context) (header, id string, ok bool) {
-	v, _ := ctx.Value(requestIDCtxKey{}).(*requestID)
-	if v == nil || v.header == "" {
-		return "", "", false
-	}
-	return v.header, v.id, true
+	id, _ := ctx.Value(requestIDCtxKey{}).(string)
+	return id
 }
 
 // RequestIDMiddleware threads a request ID through every
@@ -145,21 +120,13 @@ func RequestIDMiddleware(cfg RequestIDConfig, next http.Handler) http.Handler {
 // exists to keep out of logs, or nothing when the gateway generated the id —
 // while the gateway logged and echoed another. The caller's header map is
 // never modified; a copy is made only when the value has to change.
-//
-// When the client sent no request-id header at all — the common case, and
-// the one where the id is generated — the header map is not copied either:
-// the context names the header beside the id, and the readers that forward
-// the request's headers ([MetadataPropagationMiddleware], [MakeAuthFunc])
-// take it from there. A header the client did send with another value is
-// still replaced in a copy, so its value never travels past this point.
 func withRequestID(r *http.Request, header, id string) *http.Request {
-	vals := r.Header.Values(header)
-	if len(vals) == 0 {
-		return r.WithContext(context.WithValue(r.Context(), requestIDCtxKey{}, &requestID{id: id, header: header}))
-	}
-	r = r.WithContext(context.WithValue(r.Context(), requestIDCtxKey{}, &requestID{id: id}))
-	if len(vals) != 1 || vals[0] != id {
+	r = r.WithContext(context.WithValue(r.Context(), requestIDCtxKey{}, id))
+	if vals := r.Header.Values(header); len(vals) != 1 || vals[0] != id {
 		h := r.Header.Clone()
+		if h == nil {
+			h = http.Header{}
+		}
 		h.Set(header, id)
 		r.Header = h
 	}

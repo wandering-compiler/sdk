@@ -33,6 +33,9 @@ const MinNonceKeyBytes = 32
 // nonceMACBytes is the length of the HMAC-SHA-256 tag a nonce carries.
 const nonceMACBytes = sha256.Size
 
+// nonceEncodedLen is the length of every nonce [HMACNonces.Issue] returns.
+var nonceEncodedLen = base64.RawURLEncoding.EncodedLen(8 + nonceMACBytes)
+
 // HMACNonces is the stateless [NonceSource]: a nonce is the bucket number and
 // HMAC-SHA-256(key, label ‖ bucket ‖ thumbprint). Every replica configured
 // with the same key and bucket issues and accepts the same nonces, with no
@@ -156,22 +159,34 @@ func (n *HMACNonces) Issue(thumbprint string) (string, error) {
 // Valid reports whether nonce was issued for thumbprint in the current or the
 // previous bucket.
 func (n *HMACNonces) Valid(nonce, thumbprint string) bool {
-	if base64.RawURLEncoding.DecodedLen(len(nonce)) != 8+nonceMACBytes {
-		return false
-	}
 	m := n.getMAC()
 	defer n.macs.Put(m)
-	m.enc = append(m.enc[:0], nonce...)
-	k, err := base64.RawURLEncoding.Decode(m.raw[:], m.enc)
-	if err != nil || k != 8+nonceMACBytes {
-		return false
+	var raw []byte
+	if len(nonce) == nonceEncodedLen {
+		// The length every issued nonce has: decoded into the pooled
+		// scratch, without an allocation.
+		m.enc = append(m.enc[:0], nonce...)
+		k, err := base64.RawURLEncoding.Decode(m.raw[:], m.enc)
+		if err != nil || k != 8+nonceMACBytes {
+			return false
+		}
+		raw = m.raw[:]
+	} else {
+		// Any other length takes the path Valid always took, so the
+		// verdict stays the same for every input — DecodeString skips
+		// CR and LF, so a nonce with a line break in it still decodes.
+		var err error
+		raw, err = base64.RawURLEncoding.DecodeString(nonce)
+		if err != nil || len(raw) != 8+nonceMACBytes {
+			return false
+		}
 	}
-	bucket := binary.BigEndian.Uint64(m.raw[:8])
+	bucket := binary.BigEndian.Uint64(raw[:8])
 	cur := n.current()
 	if bucket != cur && bucket+1 != cur {
 		return false
 	}
-	return hmac.Equal(m.raw[8:], m.mac(bucket, thumbprint))
+	return hmac.Equal(raw[8:], m.mac(bucket, thumbprint))
 }
 
 // Lifetime is two buckets: a nonce issued at the start of a bucket stays

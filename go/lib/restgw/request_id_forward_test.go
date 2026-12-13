@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"reflect"
 	"testing"
 
 	"google.golang.org/grpc/metadata"
@@ -16,14 +15,14 @@ import (
 
 // The id the gateway generates for a request that came without one reaches
 // the backend through header propagation and the auth method through its
-// headers, exactly as the header carrying it did — and the request's own
-// header map is not copied for it.
-func TestRequestID_GeneratedIDIsForwardedWithoutCopyingTheHeaders(t *testing.T) {
+// headers — it is written into the request's header (a copy of it), and the
+// caller's header map is left as it was.
+func TestRequestID_GeneratedIDIsForwarded(t *testing.T) {
 	var (
 		seenID   string
+		hdrID    string
 		outgoing metadata.MD
 		authHdrs map[string]string
-		sameMap  bool
 	)
 	req := httptest.NewRequest(http.MethodGet, "/x", nil)
 	req.Header.Set("Accept", "application/json")
@@ -33,8 +32,8 @@ func TestRequestID_GeneratedIDIsForwardedWithoutCopyingTheHeaders(t *testing.T) 
 	}))
 	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seenID = restgw.RequestIDFromContext(r.Context())
+		hdrID = r.Header.Get("X-Request-Id")
 		outgoing, _ = metadata.FromOutgoingContext(r.Context())
-		sameMap = reflect.ValueOf(r.Header).Pointer() == reflect.ValueOf(req.Header).Pointer()
 		if _, err := auth(r.Context(), r); err != nil {
 			t.Fatal(err)
 		}
@@ -45,14 +44,52 @@ func TestRequestID_GeneratedIDIsForwardedWithoutCopyingTheHeaders(t *testing.T) 
 	if seenID == "" {
 		t.Fatal("no id generated")
 	}
+	if hdrID != seenID {
+		t.Errorf("request header X-Request-Id = %q, want %q", hdrID, seenID)
+	}
 	if got := outgoing.Get("x-request-id"); len(got) != 1 || got[0] != seenID {
 		t.Errorf("propagated x-request-id = %q, want [%q]", got, seenID)
 	}
 	if got := authHdrs["x-request-id"]; got != seenID {
 		t.Errorf("auth header x-request-id = %q, want %q", got, seenID)
 	}
-	if !sameMap {
-		t.Error("the request's header map was copied for a generated id")
+	if got := req.Header.Values("X-Request-Id"); len(got) != 0 {
+		t.Errorf("the caller's header map was modified: %q", got)
+	}
+}
+
+// Everything downstream of the observability middleware that reads the
+// request's headers directly — a rename rule, a hand-written handler, the
+// generated gateway's auth closure — sees the id the gateway generated when
+// the client sent none.
+func TestRequestID_GeneratedIDIsInTheHeaderForRenameAndHandler(t *testing.T) {
+	var (
+		seenID   string
+		hdrID    string
+		outgoing metadata.MD
+	)
+	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seenID = restgw.RequestIDFromContext(r.Context())
+		hdrID = r.Header.Get("X-Request-Id")
+		outgoing, _ = metadata.FromOutgoingContext(r.Context())
+	})
+	rename := restgw.MetadataRenameMiddleware([]restgw.HeaderRenameRule{{HTTP: "X-Request-Id", Metadata: "w17-req"}}, inner)
+	h := restgw.ObservabilityMiddleware(rename, "test", restgw.RequestIDConfig{})
+	req := httptest.NewRequest(http.MethodGet, "/x", nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+
+	if seenID == "" {
+		t.Fatal("no id generated")
+	}
+	if got := rec.Header().Get("X-Request-Id"); got != seenID {
+		t.Errorf("echoed X-Request-Id = %q, want %q", got, seenID)
+	}
+	if hdrID != seenID {
+		t.Errorf("handler's r.Header X-Request-Id = %q, want %q", hdrID, seenID)
+	}
+	if got := outgoing.Get("w17-req"); len(got) != 1 || got[0] != seenID {
+		t.Errorf("renamed w17-req = %q, want [%q]", got, seenID)
 	}
 	if got := req.Header.Values("X-Request-Id"); len(got) != 0 {
 		t.Errorf("the caller's header map was modified: %q", got)

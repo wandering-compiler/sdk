@@ -135,15 +135,7 @@ func headerValue(r *http.Request, header string) string {
 		}
 		return ""
 	}
-	if v := r.Header.Get(header); v != "" {
-		return v
-	}
-	// The request id the gateway generated travels in the context, not in
-	// the request's header map (withRequestID).
-	if h, id, ok := requestIDHeaderOverride(r.Context()); ok && strings.EqualFold(h, header) {
-		return id
-	}
-	return ""
+	return r.Header.Get(header)
 }
 
 // withoutReservedHeaders drops the propagation entries whose metadata key

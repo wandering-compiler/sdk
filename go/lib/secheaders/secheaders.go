@@ -28,6 +28,10 @@ package secheaders
 import "net/http"
 
 // Defaults are the headers [Middleware] sets, by name.
+//
+// [Middleware] reads Defaults once, when it is built: a change made to the
+// map afterwards reaches only a middleware built after it, never one that
+// is already serving.
 var Defaults = map[string]string{
 	"Strict-Transport-Security": "max-age=31536000; includeSubDomains",
 	"X-Content-Type-Options":    "nosniff",
@@ -46,6 +50,11 @@ var Defaults = map[string]string{
 // every response then takes the same slices without allocating. A handler
 // that replaces one (Set) or adds to it (Add) gets a slice of its own
 // (append on a full one copies), so no response ever changes another's.
+//
+// The value slices are shared by every response: a handler changes one of
+// these headers only through Header().Set / Add / Del, never by writing
+// into the slice it reads (`w.Header()[name][0] = …`), which would change
+// the value every later response sends.
 func Middleware(next http.Handler) http.Handler {
 	type header struct {
 		name string

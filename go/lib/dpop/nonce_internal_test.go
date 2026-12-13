@@ -67,10 +67,18 @@ func TestHMACNonces_SameAsBefore(t *testing.T) {
 				oldIssue(key, cur, tp), oldIssue(key, cur-1, tp), oldIssue(key, cur-2, tp), oldIssue(key, cur+1, tp),
 				oldIssue(key, cur, tp+"x"), oldIssue(key, cur, tp)[1:], oldIssue(key, cur, tp) + "A", "", "!!!!",
 				base64.RawURLEncoding.EncodeToString(make([]byte, 40)), base64.StdEncoding.EncodeToString(make([]byte, 40)),
+				// DecodeString skips CR and LF: a line break inside an
+				// otherwise valid nonce did not change the old verdict.
+				oldIssue(key, cur, tp)[:20] + "\n" + oldIssue(key, cur, tp)[20:],
+				oldIssue(key, cur, tp)[:20] + "\r\n" + oldIssue(key, cur, tp)[20:],
+				oldIssue(key, cur, tp)[:19] + "\n" + oldIssue(key, cur, tp)[20:],
 			} {
 				if got, want := n.Valid(nonce, tp), oldValid(key, cur, nonce, tp); got != want {
 					t.Fatalf("Valid(%q, %q) = %v, want %v", nonce, tp, got, want)
 				}
+			}
+			if good := oldIssue(key, cur, tp); !n.Valid(good[:20]+"\r\n"+good[20:], tp) {
+				t.Fatalf("Valid refused a current nonce with an embedded CR LF (the old path accepted it)")
 			}
 		}
 		now = now.Add(DefaultNonceBucket)
