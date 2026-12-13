@@ -666,8 +666,8 @@ const (
 	// DecimalRange); an absent bound is unbounded. JSON
 	// {"start": …, "end": …}. PG a native range type (daterange,
 	// tstzrange, tsrange, int4range, int8range, numrange); MySQL / SQLite
-	// two columns `<name>_start` and `<name>_end`, so it cannot be nullable
-	// there. DQL overlaps(a, b) and contains(range, x);
+	// two columns, the start in `<name>` and the end in `<name>_end`, so it
+	// cannot be nullable there. DQL overlaps(a, b) and contains(range, x);
 	// (w17.db.table).no_overlap on PG.
 	Type_RANGE Type = 28
 	// Duration — INTERVAL is an exact length (google.protobuf.Duration;
@@ -1750,9 +1750,8 @@ type Field struct {
 	// money (scale + currency from the field), DECIMAL → decimal:<scale>,
 	// PERCENTAGE → percent,
 	// RATIO → number, DATE → date, TIME → time, DATETIME → datetime,
-	// PLAIN_DATETIME → datetime (no zone conversion), ZONED_DATETIME →
-	// datetime in its own zone, YEAR_MONTH → year_month, MONTH_DAY →
-	// month_day,
+	// PLAIN_DATETIME / ZONED_DATETIME / YEAR_MONTH / MONTH_DAY / PERIOD render
+	// as their JSON string (no preset yet),
 	// NUMBER / COUNTER / SMALL_INTEGER → number. ID is deliberately
 	// unformatted — grouping the digits of a row id ("1,234") reads as
 	// a quantity it is not.
