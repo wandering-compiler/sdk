@@ -1,0 +1,28 @@
+msgid ""
+msgstr ""
+"Language: cs\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"X-W17-Translations: mf2\n"
+
+msgid "You have {count} new messages"
+msgstr ""
+".input {$count :number}\n"
+".match $count\n"
+"one {{Máte {$count} novou zprávu}}\n"
+"few {{Máte {$count} nové zprávy}}\n"
+"* {{Máte {$count} nových zpráv}}"
+
+msgid "Total {price}"
+msgstr "Celkem {$price :number minimumFractionDigits=2}"
+
+msgid "Field {field} is required"
+msgstr "Pole {$field} je povinné"
+
+msgid "Broken {x}"
+msgstr "Rozbité {$y}"
+
+msgid "Hello"
+msgstr "Ahoj"
+
+msgid "Untranslated {name}"
+msgstr ""

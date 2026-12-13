@@ -10,8 +10,8 @@ import {
   roundAt,
   stripTrailingZeros,
   withFraction,
-} from "./decimal";
-import { resolveFormats } from "./w17format";
+} from "./decimal.js";
+import { resolveFormats } from "./w17format.js";
 
 /** Resolved number options; a digit option of -1 is unset. */
 export interface NumberOptions {

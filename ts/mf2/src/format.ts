@@ -1,9 +1,9 @@
 // The formatter — go/lib/mf2/format.go, mirrored. It formats a message in
 // its compiled form (the specification's data model, written by the w17
 // build); nothing is parsed here.
-import { dateArg } from "./datetime";
-import { type Call, type Functions, builtins, optionString } from "./functions";
-import type { Expression, Key, Message, Option, Pattern } from "./model";
+import { dateArg } from "./datetime.js";
+import { type Call, type Functions, builtins, optionString } from "./functions.js";
+import type { Expression, Key, Message, Option, Pattern } from "./model.js";
 import {
   type Arg,
   type Direction,
@@ -15,7 +15,7 @@ import {
   isError,
   localeDirection,
   valueFromArg,
-} from "./values";
+} from "./values.js";
 
 export type BidiStrategy = "default" | "none";
 
@@ -55,13 +55,21 @@ class Formatter {
   private readonly visiting = new Set<string>();
   private readonly args: Map<string, Arg>;
 
+  private readonly m: Message;
+  private readonly locale: string;
+  private readonly functions: Functions;
+  private readonly bidi: BidiStrategy;
   constructor(
-    private readonly m: Message,
-    private readonly locale: string,
+    m: Message,
+    locale: string,
     args: Record<string, Arg>,
-    private readonly functions: Functions,
-    private readonly bidi: BidiStrategy,
+    functions: Functions,
+    bidi: BidiStrategy,
   ) {
+    this.m = m;
+    this.locale = locale;
+    this.functions = functions;
+    this.bidi = bidi;
     this.args = new Map(Object.entries(args).map(([k, v]) => [k.normalize("NFC"), v]));
     for (const d of m.declarations)
       this.decl.set(d.name, { local: d.type === "local", value: d.value });

@@ -1,5 +1,5 @@
 // :percent, :currency and MONEY values — go/lib/mf2/money.go, mirrored.
-import { type Decimal, isZero, parseDecimalLoose, roundAt, withFraction } from "./decimal";
+import { type Decimal, isZero, parseDecimalLoose, roundAt, withFraction } from "./decimal.js";
 import {
   type Call,
   digitOption,
@@ -7,8 +7,8 @@ import {
   numberFunction,
   numericOperand,
   optionString,
-} from "./functions";
-import { type NumberOptions, defaultNumberOptions, formatNumber, roundNumber } from "./numfmt";
+} from "./functions.js";
+import { type NumberOptions, defaultNumberOptions, formatNumber, roundNumber } from "./numfmt.js";
 import {
   type Direction,
   type MF2Error,
@@ -16,13 +16,13 @@ import {
   NumberValue,
   bad,
   localeDirection,
-} from "./values";
+} from "./values.js";
 import {
   lookupCurrency,
   normalizeCurrencyCode,
   resolveFormats,
   spaceWordSymbol,
-} from "./w17format";
+} from "./w17format.js";
 
 function replaceShape(shape: string, value: string, symbol: string): string {
   return shape.replace(/\{value\}|\{symbol\}/g, (tok) => (tok === "{value}" ? value : symbol));
@@ -30,11 +30,14 @@ function replaceShape(shape: string, value: string, symbol: string): string {
 
 /** A w17 MONEY value: minor units at a scale, in a currency. */
 export class Money implements Value {
-  constructor(
-    readonly units: string,
-    readonly scale: number,
-    readonly currency: string,
-  ) {}
+  readonly units: string;
+  readonly scale: number;
+  readonly currency: string;
+  constructor(units: string, scale: number, currency: string) {
+    this.units = units;
+    this.scale = scale;
+    this.currency = currency;
+  }
   decimal(): Decimal | undefined {
     const d = parseDecimalLoose(this.units);
     return d ? { ...d, exp: d.exp - this.scale } : undefined;
@@ -93,13 +96,24 @@ function signFor(display: string, neg: boolean, zero: boolean): string {
 }
 
 export class CurrencyValue implements Value {
+  value: Decimal;
+  currency: string;
+  opts: NumberOptions;
+  display: string;
+  fraction: number;
   constructor(
-    public value: Decimal,
-    public currency: string,
-    public opts: NumberOptions = defaultNumberOptions(),
-    public display = "symbol",
-    public fraction = -1,
-  ) {}
+    value: Decimal,
+    currency: string,
+    opts: NumberOptions = defaultNumberOptions(),
+    display = "symbol",
+    fraction = -1,
+  ) {
+    this.value = value;
+    this.currency = currency;
+    this.opts = opts;
+    this.display = display;
+    this.fraction = fraction;
+  }
   formatString(locale: string): string {
     const f = resolveFormats(locale);
     const code = normalizeCurrencyCode(this.currency);

@@ -3,7 +3,7 @@
 // specification's data model; no parser ships here) with the CLDR plural
 // rules w17 pins, byte-identical to the Go runtime (go/lib/mf2): the two
 // are held to one set of vectors.
-export { format, type BidiStrategy, type FormatOptions } from "./format";
+export { format, type BidiStrategy, type FormatOptions } from "./format.js";
 export {
   builtins,
   digitOption,
@@ -11,9 +11,9 @@ export {
   type Call,
   type Functions,
   type Handler,
-} from "./functions";
-export type * from "./model";
-export { cldrVersion, pluralCategory } from "./plural";
+} from "./functions.js";
+export type * from "./model.js";
+export { cldrVersion, pluralCategory } from "./plural.js";
 export {
   FallbackValue,
   NumberValue,
@@ -25,7 +25,7 @@ export {
   type ErrorType,
   type MF2Error,
   type Value,
-} from "./values";
-export * from "./decimal";
-export { CurrencyValue, Money, PercentValue } from "./money";
-export { DateTimeValue } from "./datetime";
+} from "./values.js";
+export * from "./decimal.js";
+export { CurrencyValue, Money, PercentValue } from "./money.js";
+export { DateTimeValue } from "./datetime.js";

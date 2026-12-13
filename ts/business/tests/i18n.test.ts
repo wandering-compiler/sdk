@@ -97,10 +97,10 @@ describe("catalog problems", () => {
     expect(i18n.lookup("cs", "A")).toBe("Á");
     expect(i18n.lookup("cs", "B")).toBe("B");
   });
-  it("refuses a MessageFormat 2 catalog rather than serve its source", () => {
+  it("serves a MessageFormat 2 catalog from its compiled .mf2.json, not the .po", () => {
     const problems = i18n.registerCatalog("cs", 'msgid ""\nmsgstr ""\n"Language: cs\\n"\n"X-W17-Translations: mf2\\n"\n\nmsgid "{n} files"\nmsgstr ".input {$n :number} {{{$n} souborů}}"\n');
     expect(problems).toHaveLength(1);
-    expect(problems[0]).toContain("MessageFormat 2");
+    expect(problems[0]).toContain("mf2.json");
     expect(i18n.lookup("cs", "{n} files")).toBe("{n} files");
   });
   it("merges a second registration, the first translation winning", () => {
@@ -299,5 +299,25 @@ describe("extractor", () => {
       { msgid: "Plain.", locations: ["f.ts:2"] },
     ]);
     expect(res.warnings.map((w) => w.split(":").slice(0, 2).join(":"))).toEqual(["e.ts:4"]);
+  });
+});
+
+// The MF2 vectors (testdata/i18n/mf2): the Go runtime's T / TArgs output,
+// which this runtime reproduces byte for byte from the compiled catalog.
+describe("MF2 vectors", () => {
+  afterEach(() => i18n.reset());
+  it("reproduces the Go runtime", () => {
+    const dir = join(TESTDATA, "i18n", "mf2");
+    const res = i18n.registerDir(join(dir, "catalogs"));
+    expect(res.languages).toEqual(["cs", "de"]);
+    expect(res.problems).toEqual([]);
+    const v = JSON.parse(readFileSync(join(dir, "vectors.json"), "utf8")) as {
+      default_language: string;
+      cases: { language: string; msgid: string; args?: Record<string, string | number>; want: string }[];
+    };
+    expect(v.default_language).toBe(i18n.COMPILE_TIME_DEFAULT_LANGUAGE);
+    for (const c of v.cases) {
+      expect(i18n.tArgs(ctxWith(c.language), c.msgid, c.args), JSON.stringify(c)).toBe(c.want);
+    }
   });
 });

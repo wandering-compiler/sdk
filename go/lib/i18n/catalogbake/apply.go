@@ -99,13 +99,28 @@ func Apply(writes []*codegenpb.GeneratedFile, read ReadFunc) error {
 
 // Render builds the bake's table from cats and renders it in the bake's shape.
 func Render(bake *codegenpb.CatalogBake, cats []Catalog) ([]byte, error) {
+	mf2Cats := 0
 	for _, c := range cats {
 		if i18n.IsMF2Catalog(c.Body) {
-			// The web clients and the admin format MessageFormat 2 from a
-			// compiled table; until they do, refuse rather than show a
-			// translation's source text.
-			return nil, fmt.Errorf("%s is a MessageFormat 2 catalog: the web client and admin translations do not support MF2 yet", c.Path)
+			mf2Cats++
 		}
+	}
+	switch shape := bake.GetShape(); {
+	case shape == codegenpb.CatalogBake_SHAPE_MF2_JSON:
+		if len(cats) != 1 || mf2Cats != 1 {
+			return nil, fmt.Errorf("an MF2 JSON catalog is baked from exactly one MessageFormat 2 catalog, got %d (%d MF2)", len(cats), mf2Cats)
+		}
+		return RenderMF2JSON(cats[0].Body)
+	case mf2Cats > 0 && shape == codegenpb.CatalogBake_SHAPE_TS && !bake.GetAdmin():
+		if mf2Cats != len(cats) {
+			return nil, fmt.Errorf("the client's catalogs mix MessageFormat 2 and gettext: regenerate so every catalog follows (w17.project).translations")
+		}
+		return RenderMF2TS(MF2Table(cats))
+	case mf2Cats > 0:
+		// w17client.js and the admin format MessageFormat 2 in a later
+		// round; until then, refuse rather than show a translation's
+		// source text.
+		return nil, fmt.Errorf("%d MessageFormat 2 catalog(s): the %s does not support MF2 yet", mf2Cats, shapeName(bake))
 	}
 	var table map[string]map[string]string
 	if bake.GetAdmin() {
@@ -123,6 +138,16 @@ func Render(bake *codegenpb.CatalogBake, cats []Catalog) ([]byte, error) {
 	default:
 		return nil, fmt.Errorf("catalog shape %s is unknown to this client — update it", bake.GetShape())
 	}
+}
+
+func shapeName(b *codegenpb.CatalogBake) string {
+	switch {
+	case b.GetAdmin():
+		return "admin"
+	case b.GetShape() == codegenpb.CatalogBake_SHAPE_JS_VAR:
+		return "w17client.js bundle"
+	}
+	return "generated client"
 }
 
 // mergeScaffold merges one scaffold into the catalog on disk.

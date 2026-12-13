@@ -29,7 +29,7 @@ import {
   withFraction,
   type Decimal,
   Money,
-} from "../src/index";
+} from "../src/index.js";
 
 interface Vector {
   src: string;
@@ -50,10 +50,12 @@ class TestValue implements Value {
   decimalPlaces = 0;
   failsFormat = false;
   failsSelect = false;
-  constructor(
-    readonly canFormat: boolean,
-    readonly canSelect: boolean,
-  ) {}
+  readonly canFormat: boolean;
+  readonly canSelect: boolean;
+  constructor(canFormat: boolean, canSelect: boolean) {
+    this.canFormat = canFormat;
+    this.canSelect = canSelect;
+  }
   formatString(): string | MF2Error {
     if (!this.canFormat || this.failsFormat)
       return bad("bad-option", "test:function fails to format");

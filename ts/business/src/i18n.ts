@@ -24,6 +24,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { Context } from "./context.js";
 import { logger } from "./observability.js";
+import { format as formatMF2, type Arg, type Message } from "./mf2/index.js";
 
 /** The request metadata key carrying the caller's language. */
 export const LANGUAGE_METADATA_KEY = "w17-language";
@@ -39,6 +40,12 @@ const MF2_HEADER = /^"X-W17-Translations:\s*mf2\\n"\s*$/im;
 const MAX_LANGUAGE_VALUE = 512;
 
 let catalogs = new Map<string, Map<string, string>>();
+// MF2 catalogs, compiled at build (<lang>.mf2.json), by normalised tag.
+let compiled = new Map<string, Map<string, Message>>();
+// The msgids compiled as MF2 source messages, and whether an MF2 catalog
+// was registered (a msgid no catalog translates then formats as MF2).
+let sources = new Map<string, Message>();
+let mf2Mode = false;
 let defaultLang = COMPILE_TIME_DEFAULT_LANGUAGE;
 let defaultSet = false;
 
@@ -67,6 +74,9 @@ export function defaultLanguage(): string {
 /** Forget every catalog and restore the default language ("en"). For tests. */
 export function reset(): void {
   catalogs = new Map();
+  compiled = new Map();
+  sources = new Map();
+  mf2Mode = false;
   defaultLang = COMPILE_TIME_DEFAULT_LANGUAGE;
   defaultSet = false;
 }
@@ -239,7 +249,10 @@ export function parsePo(body: string): PoFile {
 export function registerCatalog(lang: string, body: string | Uint8Array): string[] {
   if (lang === "") return [];
   const text = typeof body === "string" ? body : Buffer.from(body).toString("utf8");
-  if (MF2_HEADER.test(text)) return [`${lang}: a MessageFormat 2 catalog (X-W17-Translations: mf2); this runtime does not format MF2 yet, so it is not served and its msgids are used`];
+  if (MF2_HEADER.test(text))
+    return [
+      `${lang}: a MessageFormat 2 catalog (X-W17-Translations: mf2) is served from its compiled ${lang}.mf2.json (registerCompiled; registerDir finds it next to the .po)`,
+    ];
   const po = parsePo(text);
   const problems = po.problems.map((p) => `${lang}: ${p}`);
   const entries = new Map<string, string>();
@@ -288,6 +301,46 @@ export function register(lang: string, body: string | Uint8Array): void {
   for (const p of registerCatalog(lang, body)) logger.warn(`i18n: ${p}`);
 }
 
+/**
+ * An MF2 catalog compiled at build (`<lang>.mf2.json`, written by w17ctl
+ * next to its `.po`): the served translations and the msgids that format as
+ * MF2 sources, each as the MessageFormat 2 data model.
+ */
+export interface MF2Compiled {
+  translations: Record<string, Message>;
+  source: Record<string, Message>;
+}
+
+/**
+ * Register a compiled MF2 catalog under `lang`. Registering a language twice
+ * merges the two, the first translation of a msgid winning (a different
+ * second one is reported).
+ */
+export function registerCompiled(lang: string, c: MF2Compiled): string[] {
+  if (lang === "") return [];
+  mf2Mode = true;
+  const key = normalizeTag(lang);
+  let cat = compiled.get(key);
+  if (cat === undefined) {
+    cat = new Map();
+    compiled.set(key, cat);
+  }
+  const conflicts: string[] = [];
+  for (const [id, m] of Object.entries(c.translations ?? {})) {
+    const prev = cat.get(id);
+    if (prev === undefined) cat.set(id, m);
+    else if (JSON.stringify(prev) !== JSON.stringify(m)) conflicts.push(id);
+  }
+  for (const [id, m] of Object.entries(c.source ?? {})) if (!sources.has(id)) sources.set(id, m);
+  if (conflicts.length) {
+    conflicts.sort();
+    return [
+      `${lang}: ${conflicts.length} message(s) already registered with a different translation; the first registration is kept: ${JSON.stringify(conflicts)}`,
+    ];
+  }
+  return [];
+}
+
 /** What {@link registerDir} registered: the languages, and the problems found. */
 export interface RegisterDirResult {
   languages: string[];
@@ -309,7 +362,20 @@ export function registerDir(dir: string): RegisterDirResult {
       if (e.isDirectory()) walk(p);
       else if (e.name.endsWith(".po")) {
         const lang = basename(e.name, ".po");
-        for (const pr of registerCatalog(lang, readFileSync(p))) problems.push(`${p}: ${pr}`);
+        const body = readFileSync(p, "utf8");
+        if (MF2_HEADER.test(body)) {
+          const cp = join(d, `${lang}.mf2.json`);
+          let comp: MF2Compiled;
+          try {
+            comp = JSON.parse(readFileSync(cp, "utf8")) as MF2Compiled;
+          } catch (err) {
+            problems.push(`${p}: a MessageFormat 2 catalog whose compiled ${lang}.mf2.json does not read (${String(err)}); regenerate — its msgids are used`);
+            continue;
+          }
+          for (const pr of registerCompiled(lang, comp)) problems.push(`${cp}: ${pr}`);
+        } else {
+          for (const pr of registerCatalog(lang, body)) problems.push(`${p}: ${pr}`);
+        }
         languages.push(lang);
       }
     }
@@ -345,30 +411,88 @@ export function localeFromContext(ctx: Context | undefined): string {
  */
 export function t(ctx: Context | undefined, msgid: string, params?: Readonly<Record<string, string>>): string {
   if (msgid === "") return "";
-  return substitute(lookup(localeFromContext(ctx), msgid), params);
+  const r = resolve(localeFromContext(ctx), msgid);
+  if (r.m !== undefined) return formatMF2(r.m, { locale: r.lang, args: { ...params } }).text;
+  return substitute(r.msg, params);
 }
 
-/** `msgid` in language `lang` (a tag or an Accept-Language list), unsubstituted. */
+/**
+ * {@link t} with typed arguments (Go's `i18n.TArgs`): in an MF2 catalog a
+ * number, a bigint, a Date or an MF2 value (`Money`, …) is formatted and
+ * selected on as what it is. In a gettext catalog each argument is
+ * substituted as its `String()`.
+ */
+export function tArgs(ctx: Context | undefined, msgid: string, args?: Readonly<Record<string, Arg>>): string {
+  if (msgid === "") return "";
+  const r = resolve(localeFromContext(ctx), msgid);
+  if (r.m !== undefined) return formatMF2(r.m, { locale: r.lang, args: { ...args } }).text;
+  const params: Record<string, string> = {};
+  for (const [k, v] of Object.entries(args ?? {})) params[k] = argText(v);
+  return substitute(r.msg, params);
+}
+
+// An argument as gettext substitutes it: a value's own formatting, else its
+// string form.
+function argText(v: Arg): string {
+  if (typeof v === "object" && !(v instanceof Date)) {
+    const s = v.formatString(defaultLang);
+    return typeof s === "string" ? s : "";
+  }
+  return String(v);
+}
+
+/** `msgid` in language `lang` (a tag or an Accept-Language list), unsubstituted (an MF2 message formatted with no arguments). */
 export function lookup(lang: string, msgid: string): string {
-  const cat = negotiateCatalog(lang);
-  const s = cat?.get(msgid);
-  if (s !== undefined) return s;
-  const d = catalogs.get(normalizeTag(defaultLang))?.get(msgid);
-  return d ?? msgid;
+  const r = resolve(lang, msgid);
+  return r.m !== undefined ? formatMF2(r.m, { locale: r.lang }).text : r.msg;
 }
 
-function negotiateCatalog(lang: string): Map<string, string> | undefined {
+interface Resolved {
+  msg: string;
+  /** The language the message is in: the catalog's, or the default language for the msgid. */
+  lang: string;
+  /** The MF2 message, when it formats as one. */
+  m?: Message;
+}
+
+// The per-message chain: the negotiated catalog, the default language's,
+// the msgid (go/lib/i18n lookup).
+function resolve(lang: string, msgid: string): Resolved {
+  const key = negotiateCatalog(lang);
+  if (key !== undefined) {
+    const r = entry(key, msgid);
+    if (r !== undefined) return r;
+  }
+  const def = normalizeTag(defaultLang);
+  const d = entry(def, msgid);
+  if (d !== undefined) return d;
+  const src = mf2Mode ? sources.get(msgid) : undefined;
+  return src !== undefined ? { msg: msgid, lang: defaultLang, m: src } : { msg: msgid, lang: defaultLang };
+}
+
+function entry(key: string, msgid: string): Resolved | undefined {
+  const m = compiled.get(key)?.get(msgid);
+  if (m !== undefined) return { msg: msgid, lang: key, m };
+  const s = catalogs.get(key)?.get(msgid);
+  return s !== undefined ? { msg: s, lang: key } : undefined;
+}
+
+function hasCatalog(key: string): boolean {
+  return catalogs.has(key) || compiled.has(key);
+}
+
+// The key of the catalog a language value negotiates to.
+function negotiateCatalog(lang: string): string | undefined {
   if (Buffer.byteLength(lang, "utf8") <= MAX_LANGUAGE_VALUE) {
-    const c = catalogs.get(normalizeTag(lang));
-    if (c !== undefined) return c;
+    const k = normalizeTag(lang);
+    if (hasCatalog(k)) return k;
   }
   for (const tag of acceptLanguageTags(lang)) {
-    const c = catalogs.get(normalizeTag(tag));
-    if (c !== undefined) return c;
+    const k = normalizeTag(tag);
+    if (hasCatalog(k)) return k;
     const base = tag.split("-")[0]!;
     if (base !== tag && base !== "und") {
-      const b = catalogs.get(base);
-      if (b !== undefined) return b;
+      if (hasCatalog(base)) return base;
     }
   }
   return undefined;

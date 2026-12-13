@@ -2,7 +2,7 @@
 // (go/lib/mf2/internal/genplurals) from the CLDR release w17 pins; the
 // file is that package's own copy (a Go test fails when they differ).
 import data from "./plurals.gen.json" with { type: "json" };
-import { type Decimal, fracCount, intFrac } from "./decimal";
+import { type Decimal, fracCount, intFrac } from "./decimal.js";
 
 interface Relation {
   o: string;
@@ -22,14 +22,18 @@ interface Plurals {
   ordinal: Record<string, Rule[]>;
 }
 
-const plurals = data as unknown as Plurals;
+const raw = data as unknown as Plurals;
+// Keyed by lowercase tag: lookup lowercases (as the Go runtime does).
+const lowerKeys = (t: Record<string, Rule[]>): Record<string, Rule[]> =>
+  Object.fromEntries(Object.entries(t).map(([k, v]) => [k.toLowerCase(), v]));
+const plurals = { ...raw, cardinal: lowerKeys(raw.cardinal), ordinal: lowerKeys(raw.ordinal) };
 
 export function cldrVersion(): string {
   return plurals.cldr;
 }
 
 function lookup(table: Record<string, Rule[]>, locale: string): Rule[] {
-  let tag = locale.replaceAll("_", "-");
+  let tag = locale.replaceAll("_", "-").toLowerCase();
   while (tag !== "") {
     const r = table[tag];
     if (r) return r;

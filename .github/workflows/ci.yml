@@ -424,6 +424,8 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - run: make check-ts-descriptors check-conformance-ts-descriptors
+      # src/mf2 is a copy of ts/mf2/src; it must be the runtime ts-mf2 tests.
+      - run: make check-business-mf2
       - run: make test-ts-business
       - run: make conformance-ts
 
