@@ -1579,11 +1579,12 @@ uses the repository's `go-redis` client; the SQL store `database/sql` with the c
 - The compact Redis store (codegen 0.3) keeps one key per accepted proof — `<prefix>{<12 chars
   of the thumbprint's SHA-256>}<22 chars of the key's SHA-256>`, value first seen (8 bytes)
   and the proof hash (32 bytes for a 64-hex hash) — and counts its caps in `CompactBuckets`
-  (8) buckets of the ttl instead of indexing entries: a cap sums the last 9 counters, so it
-  counts the entries of the whole ttl and of at most one bucket more, never fewer. Its
-  per-key share is checked in the same script that writes the entry (atomic, the thumbprint's
-  hash slot); its total cap is judged by the store's last reading of the total counter, which
-  each reply refreshes (read first in a bucket the store has not seen), so concurrent
+  (8) buckets of the ttl instead of indexing entries (a hash per thumbprint with a field per
+  bucket, a counter key per store bucket): a cap sums the last 9 buckets, so it counts the
+  entries of the whole ttl and of at most one bucket more, never fewer. Its per-key share is
+  checked in the same script that writes the entry (atomic, the thumbprint's hash slot); its
+  total cap is judged by the store's reading of its counters — the closed buckets read once
+  per bucket, the current one from each reply's INCR — so concurrent
   `Record`s can pass the total cap by the number in flight across the replicas. A repeat or a
   refusal gives back its total increment in a second round trip. It does not see
   `RedisJTIStore`'s keys, nor that store its own.
