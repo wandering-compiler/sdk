@@ -44,6 +44,8 @@ export const AUDIENCE_KEY = "x-w17-audience";
 export const MEMBERSHIP_KINDS_KEY = "x-w17-membership-kinds";
 export const ORG_FROM_KEY = "x-w17-org-from";
 export const HOST_KEY = "x-w17-host";
+/** The URL prefix of the REST surface the request came in on (a 0.3 gateway stamps it). */
+export const REST_PREFIX_KEY = "x-w17-rest-prefix";
 
 export const DATA_SCOPE_OWNER = "owner";
 export const DATA_SCOPE_ORG = "org";
@@ -59,6 +61,7 @@ const RELAYED_EXACT = new Set([
   MEMBERSHIP_KINDS_KEY,
   ORG_FROM_KEY,
   HOST_KEY,
+  REST_PREFIX_KEY,
 ]);
 
 /** principal.gatewayOwnedPrefixes / gatewayOwnedKeys. */

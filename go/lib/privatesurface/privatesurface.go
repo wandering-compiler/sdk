@@ -245,8 +245,8 @@ func Caller(ctx context.Context, proxyID string) (Identity, error) {
 // ForwardedKeys are the facts a calling gateway states about the person's
 // request it serves, which the methods it calls on a private surface read:
 // the key a device proof was verified for (a 0.3 caller's device, restated
-// as that key — see [Forwarded]), the client's address, the host
-// and surface it was asked on, the method, the organization selector rule,
+// as that key — see [Forwarded]), the client's address, the host,
+// REST prefix and surface it was asked on, the method, the organization selector rule,
 // the audience and its membership kinds, the MCP resource, and the product
 // asking. The private gateway passes these on from an admitted caller — a
 // gateway of an admitted domain, by its certificate — and drops every other
@@ -257,6 +257,7 @@ var ForwardedKeys = []string{
 	principal.ClientAddrKey,
 	"x-w17-method",
 	principal.HostKey,
+	principal.RestPrefixKey,
 	principal.SurfaceKey,
 	"x-w17-mcp-resource",
 	principal.OrgFromKey,

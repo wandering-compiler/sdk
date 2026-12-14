@@ -52,6 +52,7 @@ __all__ = [
     "MEMBERSHIP_KINDS_KEY",
     "ORG_FROM_KEY",
     "HOST_KEY",
+    "REST_PREFIX_KEY",
     "DATA_SCOPE_OWNER",
     "DATA_SCOPE_ORG",
     "DATA_SCOPE_ALL",
@@ -81,6 +82,9 @@ AUDIENCE_KEY = "x-w17-audience"
 MEMBERSHIP_KINDS_KEY = "x-w17-membership-kinds"
 ORG_FROM_KEY = "x-w17-org-from"
 HOST_KEY = "x-w17-host"
+# The URL prefix of the REST surface the request came in on (a 0.3 gateway
+# stamps it).
+REST_PREFIX_KEY = "x-w17-rest-prefix"
 
 DATA_SCOPE_OWNER = "owner"
 DATA_SCOPE_ORG = "org"
@@ -97,6 +101,7 @@ _RELAYED_EXACT = frozenset(
         MEMBERSHIP_KINDS_KEY,
         ORG_FROM_KEY,
         HOST_KEY,
+        REST_PREFIX_KEY,
     }
 )
 

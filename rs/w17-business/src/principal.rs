@@ -44,6 +44,9 @@ pub const AUDIENCE_KEY: &str = "x-w17-audience";
 pub const MEMBERSHIP_KINDS_KEY: &str = "x-w17-membership-kinds";
 pub const ORG_FROM_KEY: &str = "x-w17-org-from";
 pub const HOST_KEY: &str = "x-w17-host";
+/// The URL prefix of the REST surface the request came in on (a 0.3 gateway
+/// stamps it).
+pub const REST_PREFIX_KEY: &str = "x-w17-rest-prefix";
 
 pub const DATA_SCOPE_OWNER: &str = "owner";
 pub const DATA_SCOPE_ORG: &str = "org";
@@ -59,6 +62,7 @@ const RELAYED_EXACT: &[&str] = &[
     MEMBERSHIP_KINDS_KEY,
     ORG_FROM_KEY,
     HOST_KEY,
+    REST_PREFIX_KEY,
 ];
 
 /// principal.gatewayOwnedPrefixes / gatewayOwnedKeys.
