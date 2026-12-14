@@ -106,9 +106,10 @@ message Cli {
   // environment (never once per replica), and a run still going when the
   // next tick is due is not started again. With the auth plugin's
   // organizations, the command runs once per live organization, with that
-  // organization's whole range; without them, once. A positional argument
-  // has no value on a schedule, so a scheduled command binds none; its
-  // flags come from schedule.args.
+  // organization's whole range; without them, once (and with them too when
+  // schedule.once is set). A positional argument has no value on a
+  // schedule, so a scheduled command binds none; its flags come from
+  // schedule.args.
   CliSchedule schedule = 2;
 }
 
@@ -128,6 +129,14 @@ message CliSchedule {
   // (["--limit", "100"], or ["--limit=100"]); a flag left out keeps
   // its zero value. Every --name must be one of the command's flags.
   repeated string args = 4;
+  // once — run the command once per tick for the whole environment, with no
+  // organization's range, even where the auth plugin keeps organizations: a
+  // job over everything (an import from an outside source, a sweep across
+  // the organizations that picks its own). Storage's scope guard then
+  // refuses a read of an organization-scoped model that does not bypass the
+  // scope, as for any caller without a range. Unset: once per live
+  // organization where the project keeps them.
+  bool once = 5;
 }
 
 // CliApi declares the CLI surface — the binary-level metadata for
