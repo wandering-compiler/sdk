@@ -1,13 +1,16 @@
 package restgw
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
+	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/metadata"
 
 	"github.com/wandering-compiler/sdk/go/lib/principal"
+	"github.com/wandering-compiler/sdk/go/service/inprocgrpc"
 )
 
 // The REST prefix reaches the backend's metadata: a default stamp on the
@@ -45,5 +48,36 @@ func TestGatewayStampMiddleware(t *testing.T) {
 		ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
 	if len(viaDefault.Get(principal.RestPrefixKey)) != 0 {
 		t.Error("a default stamp now writes a reserved key")
+	}
+}
+
+// probeHealth answers Check with nothing and records the metadata the
+// backend received.
+type probeHealth struct {
+	healthpb.UnimplementedHealthServer
+	got metadata.MD
+}
+
+func (p *probeHealth) Check(ctx context.Context, _ *healthpb.HealthCheckRequest) (*healthpb.HealthCheckResponse, error) {
+	p.got, _ = metadata.FromIncomingContext(ctx)
+	return &healthpb.HealthCheckResponse{}, nil
+}
+
+// The stamp reaches the BACKEND's incoming metadata through a real call:
+// the route's handler calls the backend on the request's context, the way a
+// generated handler does, and nothing between strips the gateway-owned key.
+func TestGatewayStamp_ReachesTheBackend(t *testing.T) {
+	conn := inprocgrpc.New()
+	probe := &probeHealth{}
+	conn.RegisterService(&healthpb.Health_ServiceDesc, probe)
+	h := GatewayStampMiddleware([]GatewayStamp{{Key: principal.RestPrefixKey, Value: "/api/v1"}},
+		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if _, err := healthpb.NewHealthClient(conn).Check(r.Context(), &healthpb.HealthCheckRequest{}); err != nil {
+				t.Errorf("backend call: %v", err)
+			}
+		}))
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/v1/auth/oauth/start", nil))
+	if v := probe.got.Get(principal.RestPrefixKey); len(v) != 1 || v[0] != "/api/v1" {
+		t.Errorf("the backend saw %s = %v, want /api/v1", principal.RestPrefixKey, v)
 	}
 }
