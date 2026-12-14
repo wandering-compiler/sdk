@@ -57,9 +57,10 @@ type Cli struct {
 	// environment (never once per replica), and a run still going when the
 	// next tick is due is not started again. With the auth plugin's
 	// organizations, the command runs once per live organization, with that
-	// organization's whole range; without them, once. A positional argument
-	// has no value on a schedule, so a scheduled command binds none; its
-	// flags come from schedule.args.
+	// organization's whole range; without them, once (and with them too when
+	// schedule.once is set). A positional argument has no value on a
+	// schedule, so a scheduled command binds none; its flags come from
+	// schedule.args.
 	Schedule      *CliSchedule `protobuf:"bytes,2,opt,name=schedule,proto3" json:"schedule,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -125,7 +126,15 @@ type CliSchedule struct {
 	// args — the flags each run passes, after the command
 	// (["--limit", "100"], or ["--limit=100"]); a flag left out keeps
 	// its zero value. Every --name must be one of the command's flags.
-	Args          []string `protobuf:"bytes,4,rep,name=args,proto3" json:"args,omitempty"`
+	Args []string `protobuf:"bytes,4,rep,name=args,proto3" json:"args,omitempty"`
+	// once — run the command once per tick for the whole environment, with no
+	// organization's range, even where the auth plugin keeps organizations: a
+	// job over everything (an import from an outside source, a sweep across
+	// the organizations that picks its own). Storage's scope guard then
+	// refuses a read of an organization-scoped model that does not bypass the
+	// scope, as for any caller without a range. Unset: once per live
+	// organization where the project keeps them.
+	Once          bool `protobuf:"varint,5,opt,name=once,proto3" json:"once,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -186,6 +195,13 @@ func (x *CliSchedule) GetArgs() []string {
 		return x.Args
 	}
 	return nil
+}
+
+func (x *CliSchedule) GetOnce() bool {
+	if x != nil {
+		return x.Once
+	}
+	return false
 }
 
 // CliApi declares the CLI surface — the binary-level metadata for
@@ -313,12 +329,13 @@ const file_w17_cli_proto_rawDesc = "" +
 	"\rw17/cli.proto\x12\x03w17\x1a google/protobuf/descriptor.proto\"M\n" +
 	"\x03Cli\x12\x18\n" +
 	"\acommand\x18\x01 \x01(\tR\acommand\x12,\n" +
-	"\bschedule\x18\x02 \x01(\v2\x10.w17.CliScheduleR\bschedule\"k\n" +
+	"\bschedule\x18\x02 \x01(\v2\x10.w17.CliScheduleR\bschedule\"\x7f\n" +
 	"\vCliSchedule\x12\x12\n" +
 	"\x04cron\x18\x01 \x01(\tR\x04cron\x12\x1a\n" +
 	"\btimezone\x18\x02 \x01(\tR\btimezone\x12\x18\n" +
 	"\atimeout\x18\x03 \x01(\tR\atimeout\x12\x12\n" +
-	"\x04args\x18\x04 \x03(\tR\x04args\"X\n" +
+	"\x04args\x18\x04 \x03(\tR\x04args\x12\x12\n" +
+	"\x04once\x18\x05 \x01(\bR\x04once\"X\n" +
 	"\x06CliApi\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\tR\aversion\x12 \n" +
