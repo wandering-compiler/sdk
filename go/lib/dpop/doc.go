@@ -39,7 +39,12 @@
 //
 // The header and the claims are decoded strictly: member names are matched
 // exactly (case-sensitive), a duplicate member is malformed, and nothing may
-// follow the JSON object.
+// follow the JSON object. The verifier reads the compact JWS itself: three
+// segments of canonical base64url, the signature checked over the proof's
+// own header.payload bytes with crypto/ecdsa (ES256, P-256) or
+// crypto/ed25519 (EdDSA). It accepts no proof go-jose would refuse, and
+// refuses a few go-jose would accept (non-canonical encodings, x5c,
+// b64:false); go-jose still signs proofs and computes thumbprints.
 //
 // The htu is compared against [Config.Origin] plus the request path, never
 // against the Host header, so a proof cannot be redirected by a client that

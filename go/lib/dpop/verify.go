@@ -3,9 +3,6 @@ package dpop
 import (
 	"container/heap"
 	"context"
-	"crypto/ecdsa"
-	"crypto/ed25519"
-	"crypto/elliptic"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
@@ -240,8 +237,10 @@ type Request struct {
 
 // Verifier checks DPoP proofs. It is safe for concurrent use.
 type Verifier struct {
-	origin   string
-	also     []string // AlsoOrigins, normalised, no trailing slash
+	origin string
+	also   []string // AlsoOrigins, normalised, no trailing slash
+	// htu is origin then also, taken apart once for the htu fast path.
+	htu      []htuOrigin
 	nonces   NonceSource
 	jtis     JTIStore
 	mintJTIs JTIStore
@@ -265,11 +264,18 @@ type Verifier struct {
 // tells a proof presented again from another proof with the same jti.
 type proofSum [sha256.Size]byte
 
-// sumProof hashes proof without copying it: the hash reads a []byte view of
-// the string's own bytes. A Go string is immutable, so the view can never
-// change, and sha256 only reads its input.
+// sumProof hashes proof without copying it ([stringBytes]).
 func sumProof(proof string) proofSum {
-	return sha256.Sum256(unsafe.Slice(unsafe.StringData(proof), len(proof))) //nolint:gosec // G103: a read-only view of an immutable string
+	return sha256.Sum256(stringBytes(proof))
+}
+
+// stringBytes is a []byte view of s's own bytes, without a copy. A Go string
+// is immutable, so the view can never change; it MUST only ever be read.
+// Every caller hands it to a function that only reads its input and keeps
+// none of it: sha256.Sum256, ed25519.Verify, base64 Decode's source and
+// subtle.ConstantTimeCompare.
+func stringBytes(s string) []byte {
+	return unsafe.Slice(unsafe.StringData(s), len(s)) //nolint:gosec // G103: a read-only view of an immutable string
 }
 
 // hexString is the sum as lowercase hex, the form [JTIRecord.ProofHash] holds.
@@ -357,6 +363,9 @@ func NewVerifier(cfg Config) (*Verifier, error) {
 		v.jtiTTL = 2 * v.iat
 	}
 	v.jtiTTL = max(v.jtiTTL, v.reuse)
+	for _, o := range append([]string{v.origin}, v.also...) {
+		v.htu = append(v.htu, newHTUOrigin(o))
+	}
 	return v, nil
 }
 
@@ -473,42 +482,25 @@ func (v *Verifier) checkProof(req Request, now time.Time) (thumb string, hash pr
 	if len(proof) > MaxProofBytes {
 		return "", proofSum{}, nil, false, fmt.Errorf("%w: proof longer than %d bytes", ErrMalformed, MaxProofBytes)
 	}
-	alg, headerThumb, err := checkHeaderThumb(proof, req.BindingFromProof && req.Binding == "")
+	var hb, jb [strictObjectMembers]jsonMember
+	h, jwk, alg, headerThumb, err := readHeader(proof, req.BindingFromProof && req.Binding == "", &hb, &jb)
 	if err != nil {
 		return "", proofSum{}, nil, false, err
 	}
-	jws, err := jose.ParseSignedCompact(proof, AllowedAlgs)
+	jp, payload, err := parseCompact(proof, h, jwk, alg)
 	if err != nil {
-		var unexpected *jose.ErrUnexpectedSignatureAlgorithm
-		if errors.As(err, &unexpected) {
-			return "", proofSum{}, nil, false, fmt.Errorf("%w: %w", ErrBadAlg, err)
-		}
-		return "", proofSum{}, nil, false, fmt.Errorf("%w: %w", ErrMalformed, err)
+		return "", proofSum{}, nil, false, err
 	}
-	if len(jws.Signatures) != 1 {
-		return "", proofSum{}, nil, false, fmt.Errorf("%w: want one signature", ErrMalformed)
-	}
-	jwk := jws.Signatures[0].Header.JSONWebKey
-	if jwk == nil {
-		return "", proofSum{}, nil, false, fmt.Errorf("%w: no jwk", ErrBadKey)
-	}
-	if !keyFitsAlg(jwk.Key, alg) {
-		return "", proofSum{}, nil, false, fmt.Errorf("%w: %T does not fit %s", ErrBadKey, jwk.Key, alg)
-	}
-	thumb, err = Thumbprint(jwk.Key)
+	thumb, err = Thumbprint(jp.publicKey())
 	if err != nil {
 		return "", proofSum{}, nil, false, fmt.Errorf("%w: %w", ErrBadKey, err)
 	}
 	hash = sumProof(proof)
 
 	// 2. Signature: a cached verdict for these exact bytes, or the check.
-	var payload []byte
 	verified = v.cached(&hash, now)
-	if verified {
-		payload = jws.UnsafePayloadWithoutVerification()
-	} else {
-		payload, err = jws.Verify(jwk)
-		if err != nil {
+	if !verified {
+		if err := jp.verify(); err != nil {
 			return "", proofSum{}, nil, false, fmt.Errorf("%w: %w", ErrBadSignature, err)
 		}
 	}
@@ -532,18 +524,13 @@ func (v *Verifier) checkProof(req Request, now time.Time) (thumb string, hash pr
 	if *c.HTM != req.Method {
 		return "", proofSum{}, nil, false, fmt.Errorf("%w: htm %q, request %q", ErrHTMMismatch, *c.HTM, req.Method)
 	}
-	path, _, _ := strings.Cut(req.Path, "?")
-	want, err := NormalizeHTU(v.origin + path)
-	if err != nil {
-		return "", proofSum{}, nil, false, fmt.Errorf("%w: request path %q: %w", ErrHTUMismatch, req.Path, err)
-	}
-	if gotHTU, err := NormalizeHTU(*c.HTU); err != nil || !v.htuMatches(gotHTU, want, path) {
-		return "", proofSum{}, nil, false, fmt.Errorf("%w: htu %q, want %q", ErrHTUMismatch, *c.HTU, want)
+	if err := v.checkHTU(*c.HTU, req.Path); err != nil {
+		return "", proofSum{}, nil, false, err
 	}
 
 	// 5. ath.
 	if req.AccessToken != "" {
-		if c.ATH == nil || subtle.ConstantTimeCompare([]byte(*c.ATH), []byte(AccessTokenHash(req.AccessToken))) != 1 {
+		if c.ATH == nil || !athMatches(*c.ATH, req.AccessToken) {
 			return "", proofSum{}, nil, false, ErrATHMismatch
 		}
 	} else if c.ATH != nil {
@@ -626,10 +613,9 @@ func (v *Verifier) bindAndRecord(ctx context.Context, req Request, thumb string,
 	return thumb, unrecorded, nil
 }
 
-// checkHeader reads the protected header before go-jose parses the JWS, to
-// tell the header refusals apart: alg outside the allowlist, a typ other than
-// dpop+jwt, and a jwk with private members. The JWS itself is parsed and
-// verified by go-jose.
+// checkHeader reads the protected header first, to tell the header
+// refusals apart: alg outside the allowlist, a typ other than dpop+jwt, and
+// a jwk with private members. The rest of the JWS is [parseCompact]'s.
 func checkHeader(proof string) (jose.SignatureAlgorithm, error) {
 	alg, _, err := checkHeaderThumb(proof, false)
 	return alg, err
@@ -638,74 +624,73 @@ func checkHeader(proof string) (jose.SignatureAlgorithm, error) {
 // checkHeaderThumb is checkHeader that, when thumb is true, also answers
 // the header's own thumbprint of its jwk ([headerThumbprint]).
 func checkHeaderThumb(proof string, thumb bool) (jose.SignatureAlgorithm, string, error) {
+	var hb, jb [strictObjectMembers]jsonMember
+	_, _, alg, tp, err := readHeader(proof, thumb, &hb, &jb)
+	return alg, tp, err
+}
+
+// readHeader is checkHeaderThumb answering the decoded header and its jwk
+// too, their members held in hb and jb.
+func readHeader(proof string, thumb bool, hb, jb *[strictObjectMembers]jsonMember) (h, jwk jsonObject, alg jose.SignatureAlgorithm, tp string, err error) {
 	seg, _, ok := strings.Cut(proof, ".")
 	if !ok {
-		return "", "", fmt.Errorf("%w: not a compact JWS", ErrMalformed)
+		return nil, nil, "", "", fmt.Errorf("%w: not a compact JWS", ErrMalformed)
 	}
 	// raw is this function's own decode output, written by nobody after
 	// it: strictObject may alias it (its ownership rule), and so may the
-	// jwk decoded from a sub-slice of it. alg, returned, aliases it too.
+	// jwk decoded from a sub-slice of it. alg, h and jwk, returned, alias it
+	// too. The decode is go-jose's lenient one, so the header refusals below
+	// keep their classes for a non-canonical segment; parseCompact refuses
+	// that afterwards.
 	raw, err := base64.RawURLEncoding.DecodeString(seg)
 	if err != nil {
-		return "", "", fmt.Errorf("%w: header: %w", ErrMalformed, err)
+		return nil, nil, "", "", fmt.Errorf("%w: header: %w", ErrMalformed, err)
 	}
-	var hb, jb [strictObjectMembers]jsonMember
-	h, err := strictObject(raw, &hb)
+	h, err = strictObject(raw, hb)
 	if err != nil {
-		return "", "", fmt.Errorf("%w: header: %w", ErrMalformed, err)
+		return nil, nil, "", "", fmt.Errorf("%w: header: %w", ErrMalformed, err)
 	}
 	algName, err := optString(h, "alg")
 	if err != nil {
-		return "", "", fmt.Errorf("%w: header: %w", ErrMalformed, err)
+		return nil, nil, "", "", fmt.Errorf("%w: header: %w", ErrMalformed, err)
 	}
-	alg := jose.SignatureAlgorithm(algName)
+	alg = jose.SignatureAlgorithm(algName)
 	if alg != jose.ES256 && alg != jose.EdDSA {
-		return "", "", fmt.Errorf("%w: %q", ErrBadAlg, algName)
+		return nil, nil, "", "", fmt.Errorf("%w: %q", ErrBadAlg, algName)
 	}
 	typ, err := optString(h, "typ")
 	if err != nil {
-		return "", "", fmt.Errorf("%w: header: %w", ErrMalformed, err)
+		return nil, nil, "", "", fmt.Errorf("%w: header: %w", ErrMalformed, err)
 	}
 	if !strings.EqualFold(typ, ProofType) {
-		return "", "", fmt.Errorf("%w: %q", ErrBadType, typ)
+		return nil, nil, "", "", fmt.Errorf("%w: %q", ErrBadType, typ)
 	}
 	rawJWK, ok := h.memberBytes(raw, "jwk")
 	if !ok {
-		return "", "", fmt.Errorf("%w: no jwk", ErrBadKey)
+		return nil, nil, "", "", fmt.Errorf("%w: no jwk", ErrBadKey)
 	}
-	jwk, err := strictObject(rawJWK, &jb)
+	jwk, err = strictObject(rawJWK, jb)
 	if err != nil {
-		return "", "", fmt.Errorf("%w: jwk: %w", ErrBadKey, err)
+		return nil, nil, "", "", fmt.Errorf("%w: jwk: %w", ErrBadKey, err)
 	}
 	for _, member := range jwk {
 		for _, m := range privateJWKMembers {
 			if strings.EqualFold(member.name, m) {
-				return "", "", fmt.Errorf("%w: jwk carries private member %q", ErrBadKey, member.name)
+				return nil, nil, "", "", fmt.Errorf("%w: jwk carries private member %q", ErrBadKey, member.name)
 			}
 		}
 	}
 	if thumb {
-		return alg, headerThumbprint(h, jwk, raw), nil
+		tp = headerThumbprint(h, jwk, raw)
 	}
-	return alg, "", nil
+	return h, jwk, alg, tp, nil
 }
 
-func keyFitsAlg(key any, alg jose.SignatureAlgorithm) bool {
-	switch k := key.(type) {
-	case *ecdsa.PublicKey:
-		return alg == jose.ES256 && k.Curve == elliptic.P256()
-	case ed25519.PublicKey:
-		return alg == jose.EdDSA && len(k) == ed25519.PublicKeySize
-	}
-	return false
-}
-
-// parseClaims reads the claims from payload, the JWS payload go-jose decoded
-// from the proof: a buffer its ParseSignedCompact allocated for the one
-// JSONWebSignature checkProof holds locally, which neither go-jose nor
-// anything else writes after the decode. strictObject may therefore alias
-// it (its ownership rule), and the claim strings do: they keep the payload
-// alive, never change.
+// parseClaims reads the claims from payload, the JWS payload [parseCompact]
+// decoded from the proof into a buffer of its own, which nothing writes
+// after the decode. strictObject may therefore alias it (its ownership
+// rule), and the claim strings do: they keep the payload alive, never
+// change.
 func parseClaims(payload []byte) (*claimsIn, error) {
 	var mb [strictObjectMembers]jsonMember
 	m, err := strictObject(payload, &mb)
@@ -791,6 +776,41 @@ func (v *Verifier) remember(hash *proofSum, now time.Time) {
 	until := now.Add(v.reuse)
 	v.cache[*hash] = until
 	heap.Push(&v.exp, expiry[proofSum]{key: *hash, expires: until})
+}
+
+// checkHTU is step 4's htu: the claim against the configured origins plus
+// the request path (its query dropped). The fast path ([Verifier.htuFast])
+// accepts the canonical form without building anything; whatever it does
+// not accept is decided by the full comparison, with its result and message.
+func (v *Verifier) checkHTU(claim, reqPath string) error {
+	path, _, _ := strings.Cut(reqPath, "?")
+	if v.htuFast(claim, path) {
+		return nil
+	}
+	return v.checkHTUFull(claim, reqPath, path)
+}
+
+// checkHTUFull is the full htu comparison: both sides normalised
+// ([NormalizeHTU]) and compared, origin by origin.
+func (v *Verifier) checkHTUFull(claim, reqPath, path string) error {
+	want, err := NormalizeHTU(v.origin + path)
+	if err != nil {
+		return fmt.Errorf("%w: request path %q: %w", ErrHTUMismatch, reqPath, err)
+	}
+	if got, err := NormalizeHTU(claim); err != nil || !v.htuMatches(got, want, path) {
+		return fmt.Errorf("%w: htu %q, want %q", ErrHTUMismatch, claim, want)
+	}
+	return nil
+}
+
+// athMatches reports whether claim is the ath of token ([AccessTokenHash]),
+// comparing in constant time without building a string: the token is hashed
+// through a read-only view ([stringBytes]) and encoded on the stack.
+func athMatches(claim, token string) bool {
+	sum := sha256.Sum256(stringBytes(token))
+	var enc [thumbprintLen]byte
+	base64.RawURLEncoding.Encode(enc[:], sum[:])
+	return subtle.ConstantTimeCompare(stringBytes(claim), enc[:]) == 1
 }
 
 // htuMatches reports whether got is the configured origin plus path, or one

@@ -1327,7 +1327,7 @@ the client proto. It is a codec only: the HTTP client, the call policy and the D
 
 ## E35. DPoP proofs and verifier
 
-**Code.** `go/lib/dpop` — `key.go` (`Signer`, `Key`, `GenerateKey`, `NewKey`, `ParseKeyPEM`, `LoadKeyFile`, `Key.SaveFile`, `Thumbprint`, `AccessTokenHash`), `proof.go` (`NewProof`, `SignClaims`, `NormalizeHTU`), `verify.go` (`Verifier`, `Verify`, `VerifyResult`, `Result`, `Config`, `MintFullPolicy`, `Request`, `NonceError`, the `Err*` refusal causes), `nonce.go` (`NonceSource`, `HMACNonces`), `jti.go` (`JTIStore`, `MemoryJTIStore`), `challenge.go` (`SetChallenge`, `HTTPStatus`, `GRPCCode`, `ChallengeMetadata`, `WWWAuthenticate`, `IsUseNonceChallenge`, `AccessToken`). JWS and JWK handling is `github.com/go-jose/go-jose/v4`.
+**Code.** `go/lib/dpop` — `key.go` (`Signer`, `Key`, `GenerateKey`, `NewKey`, `ParseKeyPEM`, `LoadKeyFile`, `Key.SaveFile`, `Thumbprint`, `AccessTokenHash`), `proof.go` (`NewProof`, `SignClaims`, `NormalizeHTU`), `verify.go` (`Verifier`, `Verify`, `VerifyResult`, `Result`, `Config`, `MintFullPolicy`, `Request`, `NonceError`, the `Err*` refusal causes), `nonce.go` (`NonceSource`, `HMACNonces`), `jti.go` (`JTIStore`, `MemoryJTIStore`), `challenge.go` (`SetChallenge`, `HTTPStatus`, `GRPCCode`, `ChallengeMetadata`, `WWWAuthenticate`, `IsUseNonceChallenge`, `AccessToken`), `compactjws.go` (the verifier's own compact-JWS reading: segments, jwk, signature), `htu.go` (the htu fast path). The verifier reads the proof itself, with the standard library's `crypto/ecdsa` and `crypto/ed25519` for the signature; `github.com/go-jose/go-jose/v4` signs proofs (`proof.go`, the clients), computes the RFC 7638 thumbprint (`key.go`), and is the oracle the verifier is tested against.
 
 **Purpose.** Binds a credential to a device key per RFC 9449. The device id is the RFC 7638
 thumbprint of the device's public key; every request carries a proof signed with that key, and
@@ -1396,6 +1396,10 @@ shares the nonce space by construction; a `JTIStore` shared between replicas is 
 | E35.31 | With `MintFullAcceptUnrecorded`, an unbound proof the full mint store cannot record MUST be accepted without being recorded and reported in `Result.MintUnrecorded`; a recorded unbound proof MUST still be a replay | `TestVerify_MintFullAcceptUnrecorded` |
 | E35.32 | A bound proof meeting a full store, and any proof meeting a failing store, MUST fail closed whatever `MintFull` says; by default (`MintFullRefuse`) a full mint store MUST refuse and nothing MUST be reported unrecorded | `TestVerify_MintFullAcceptUnrecorded`, `TestVerify_MintFullRefuseIsTheDefault` |
 | E35.33 | `Result.Nonce` MUST be the nonce the verified proof carried — the current bucket's or the previous one's — on the full check and on the `WithVerifyOnce` reuse alike, and `""` with nonces off | `TestVerifyResult_ReportsTheProofsNonce` |
+| E35.34 | The verifier's own compact-JWS reading MUST NOT accept any proof go-jose (v4.1.9 `ParseSignedCompact` + `Verify`, the reading it replaced) refuses, and MUST refuse every proof with the error class it had then; it MAY refuse more only for the inputs listed under *Deliberate limits* (non-canonical base64url, `x5c`, `b64: false`). Checked over valid proofs of both algorithms and their mutations: bit flips in every segment, swapped, padded, extra and missing segments, alg confusion (`none`, HS256 keyed with the public key, the other alg), wrong `kty`/`crv`, off-curve and zero points, low-order Ed25519 keys, coordinates of the wrong length, foreign key types (RSA, P-384, ML-DSA), high-s and zero-scalar ECDSA, every signature length, an empty and an oversized payload | `TestCompactJWS_DifferentialCorpus`, `TestCompactJWS_RandomMutations`, `TestCompactJWS_Attacks`, `TestCompactJWS_StricterThanGoJOSE`, `FuzzCompactJWS_Differential`, `FuzzCompactJWS_DifferentialRaw` |
+| E35.35 | The signature MUST be checked over the proof's own `header.payload` bytes; ES256 MUST be exactly 64 bytes r‖s on a P-256 key whose point is on the curve, EdDSA exactly 64 bytes on an Ed25519 key | `TestCompactJWS_Attacks`, `TestDERSignature` |
+| E35.36 | The htu fast path MUST accept only claims the full comparison (both sides `NormalizeHTU`d) accepts; every other claim MUST be decided by the full comparison with its result and message | `TestHTU_FastPathAgreesWithFull`, `TestHTU_FastPathTakesCanonicalClaims`, `FuzzHTU_FastPathAgreesWithFull` |
+| E35.37 | The verify path's allocations MUST stay as pinned: the htu comparison of a canonical claim and the ath comparison allocate nothing | `TestVerifyPath_Allocations`, `TestHTUAndATH_Allocations` |
 
 **Deliberate limits.**
 - `MemoryJTIStore` is per process. With more than one replica a proof accepted by one can be
@@ -1418,6 +1422,15 @@ shares the nonce space by construction; a `JTIStore` shared between replicas is 
   of the mint endpoints (E19, E26), and a deployment that wants none sets a negative `ReuseWindow`.
 - The verifier does not answer the request; the caller sets the challenge with `SetChallenge` or
   `ChallengeMetadata` and writes its own status and body.
+- The verifier refuses, as `ErrMalformed`, some proofs go-jose accepted (E35.34): a segment that is
+  not canonical base64url (a CR or LF, which Go's decoder skips, or non-zero trailing bits), a P-256
+  or Ed25519 `jwk` coordinate that is not canonical, and a certificate chain (`x5c`) in the header
+  or the `jwk`; and, as `ErrBadSignature`, `b64: false` (RFC 7797's unencoded payload). go-jose
+  checked the signature over a re-encoding of a non-canonical segment, so the bytes signed were not
+  the bytes received; a DPoP proof's key is self-asserted, so a certificate chain adds nothing the
+  verifier uses and would only be X.509 parsed from an unauthenticated header. No conforming client
+  sends any of them. Where such a proof also had another fault, the refusal's class may differ
+  from go-jose's.
 - `Request.Path` is compared as given; percent-encoding case is not normalised.
 
 ---

@@ -236,11 +236,13 @@ func TestMemberBytes_SubSliceCapped(t *testing.T) {
 
 // TestStrictObject_CallSitesOwnTheirBuffers pins the ownership rule of
 // strictObject's read-only view by construction: the package uses unsafe in
-// exactly strictObject, subBytes and sumProof; strictObject is called only by
-// checkHeaderThumb, proofHeaderThumbprint and parseClaims, each with a buffer
+// exactly strictObject, subBytes and stringBytes; strictObject is called only
+// by readHeader, proofHeaderThumbprint and parseClaims, each with a buffer
 // the function decoded itself (base64 DecodeString), a sub-slice of it
-// (memberBytes), or — parseClaims — go-jose's payload of the JWS checkProof
-// parsed locally. No exported API passes a caller's []byte into the view.
+// (memberBytes), or — parseClaims — the payload parseCompact decoded for
+// checkProof. No exported API passes a caller's []byte into the view. And
+// stringBytes's view of a string is only ever handed to a function that
+// reads it and keeps none of it.
 func TestStrictObject_CallSitesOwnTheirBuffers(t *testing.T) {
 	fset := token.NewFileSet()
 	files, err := filepath.Glob("*.go")
@@ -249,7 +251,7 @@ func TestStrictObject_CallSitesOwnTheirBuffers(t *testing.T) {
 	}
 	unsafeIn := map[string]bool{}
 	type call struct{ fn, arg string }
-	var calls []call
+	var calls, views []call
 	origins := map[string]map[string]string{} // fn → ident → what assigned it
 	for _, name := range files {
 		if strings.HasSuffix(name, "_test.go") {
@@ -290,34 +292,51 @@ func TestStrictObject_CallSitesOwnTheirBuffers(t *testing.T) {
 					if id, ok := n.Fun.(*ast.Ident); ok && id.Name == "strictObject" {
 						calls = append(calls, call{fn, srcOf(src, fset, n.Args[0])})
 					}
+					for _, a := range n.Args {
+						if c, ok := a.(*ast.CallExpr); ok {
+							if id, ok := c.Fun.(*ast.Ident); ok && id.Name == "stringBytes" {
+								views = append(views, call{fn, srcOf(src, fset, n.Fun)})
+							}
+						}
+					}
 				}
 				return true
 			})
 		}
 	}
-	if got := fmt.Sprint(keys(unsafeIn)); got != "[strictObject subBytes sumProof]" {
-		t.Errorf("unsafe is used in %s; want only [strictObject subBytes sumProof] — a new use needs its own ownership argument", got)
+	if got := fmt.Sprint(keys(unsafeIn)); got != "[strictObject stringBytes subBytes]" {
+		t.Errorf("unsafe is used in %s; want only [strictObject stringBytes subBytes] — a new use needs its own ownership argument", got)
 	}
 	if len(calls) != 5 {
-		t.Fatalf("%d strictObject calls, want 5 (the header and the jwk in checkHeaderThumb and proofHeaderThumbprint, the claims in parseClaims): %v", len(calls), calls)
+		t.Fatalf("%d strictObject calls, want 5 (the header and the jwk in readHeader and proofHeaderThumbprint, the claims in parseClaims): %v", len(calls), calls)
 	}
 	for _, c := range calls {
 		origin := origins[c.fn][c.arg]
 		switch {
-		case (c.fn == "checkHeaderThumb" || c.fn == "proofHeaderThumbprint") && c.arg == "raw" && origin == "base64.RawURLEncoding.DecodeString":
-		case (c.fn == "checkHeaderThumb" || c.fn == "proofHeaderThumbprint") && c.arg == "rawJWK" && origin == "h.memberBytes":
+		case (c.fn == "readHeader" || c.fn == "proofHeaderThumbprint") && c.arg == "raw" && origin == "base64.RawURLEncoding.DecodeString":
+		case (c.fn == "readHeader" || c.fn == "proofHeaderThumbprint") && c.arg == "rawJWK" && origin == "h.memberBytes":
 		case c.fn == "parseClaims" && c.arg == "payload":
 		default:
 			t.Errorf("strictObject(%s) in %s (from %q): not a buffer the caller owns by construction", c.arg, c.fn, origin)
 		}
 	}
-	// parseClaims's payload is go-jose's decode of the proof checkProof
-	// parsed: what jws.Verify or jws.UnsafePayloadWithoutVerification answer.
-	if o := origins["checkProof"]["payload"]; o != "jws.Verify" && o != "jws.UnsafePayloadWithoutVerification" {
+	// parseClaims's payload is parseCompact's own decode of the proof.
+	if o := origins["checkProof"]["payload"]; o != "parseCompact" {
 		t.Errorf("checkProof's payload comes from %q", o)
 	}
-	if o := origins["checkProof"]["jws"]; o != "jose.ParseSignedCompact" {
-		t.Errorf("checkProof's jws comes from %q, not its own ParseSignedCompact", o)
+	if o := origins["parseCompact"]["payload"]; o != "base64.RawURLEncoding.DecodeString" {
+		t.Errorf("parseCompact's payload comes from %q, not its own decode", o)
+	}
+	// stringBytes's views go only to readers that keep nothing.
+	if len(views) == 0 {
+		t.Fatal("no stringBytes call found")
+	}
+	for _, c := range views {
+		switch c.arg {
+		case "sha256.Sum256", "ed25519.Verify", "base64.RawURLEncoding.Decode", "subtle.ConstantTimeCompare":
+		default:
+			t.Errorf("stringBytes's view handed to %s in %s: not a read-only consumer", c.arg, c.fn)
+		}
 	}
 }
 
