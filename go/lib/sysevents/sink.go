@@ -55,13 +55,28 @@ type encodedSink interface {
 // assembled from the encoded events instead of marshalling the whole tree
 // again. The message handed to the dispatcher carries those bytes as its
 // unknown fields, which every encoder writes back as they are.
+//
+// A dispatcher that takes encoded envelopes (eventbus.EncodedDispatcher:
+// the NATS and Redis buses) is handed those bytes themselves, so they are
+// not copied once more by its proto.Marshal.
 func (s StreamSink) writeEncoded(ctx context.Context, batch *syseventspb.SystemEvents, raws [][]byte) error {
+	if ed, ok := s.Dispatcher.(eventbus.EncodedDispatcher); ok {
+		return ed.DispatchEncoded(ctx, Channel, Topic(batch.GetService()), encodedBatchWire(batch, raws))
+	}
 	return s.Dispatcher.Dispatch(ctx, Channel, Topic(batch.GetService()), encodedBatch(batch, raws))
 }
 
 // encodedBatch is batch, whose events are raws, as a message holding its
 // encoding.
 func encodedBatch(batch *syseventspb.SystemEvents, raws [][]byte) *syseventspb.SystemEvents {
+	env := &syseventspb.SystemEvents{}
+	env.ProtoReflect().SetUnknown(encodedBatchWire(batch, raws))
+	return env
+}
+
+// encodedBatchWire is the encoding of batch, whose events are raws: the
+// bytes proto.Marshal(batch) gives.
+func encodedBatchWire(batch *syseventspb.SystemEvents, raws [][]byte) []byte {
 	n := sizeBatchFrame(batch)
 	for _, b := range raws {
 		n += protowire.SizeTag(3) + protowire.SizeBytes(len(b))
@@ -72,10 +87,7 @@ func encodedBatch(batch *syseventspb.SystemEvents, raws [][]byte) *syseventspb.S
 		wire = protowire.AppendTag(wire, 3, protowire.BytesType)
 		wire = protowire.AppendBytes(wire, b)
 	}
-	wire = appendBatchTail(wire, batch)
-	env := &syseventspb.SystemEvents{}
-	env.ProtoReflect().SetUnknown(wire)
-	return env
+	return appendBatchTail(wire, batch)
 }
 
 // MemorySink hands each batch to in-process subscribers: a single binary

@@ -500,62 +500,109 @@ const (
 // reflectively, entry by entry, and the bodies are copied, for consumers
 // that read neither. Every other byte is kept as it is. An envelope that
 // does not parse is answered unchanged, for proto.Unmarshal to refuse.
+//
+// It measures first and writes once: the bodies it drops are most of a
+// batch whose calls return lists, so the result is sized to what is kept
+// (one allocation, no per-event buffer), and an envelope with nothing to
+// drop is answered as it is.
 func withoutParts(envelope []byte, skip Parts) []byte {
 	if skip == 0 {
 		return envelope
 	}
-	out := make([]byte, 0, len(envelope))
+	n, ok := sizeWithoutParts(envelope, skip)
+	if !ok || n == len(envelope) {
+		return envelope
+	}
+	out := make([]byte, 0, n)
 	for b := envelope; len(b) > 0; {
-		num, typ, n := protowire.ConsumeTag(b)
-		if n < 0 {
-			return envelope
-		}
-		m := protowire.ConsumeFieldValue(num, typ, b[n:])
-		if m < 0 {
-			return envelope
-		}
-		field := b[:n+m]
-		b = b[n+m:]
+		num, typ, tn := protowire.ConsumeTag(b)
+		m := protowire.ConsumeFieldValue(num, typ, b[tn:])
+		field := b[:tn+m]
+		b = b[tn+m:]
 		if num != fieldEvents || typ != protowire.BytesType {
 			out = append(out, field...)
 			continue
 		}
-		ev, k := protowire.ConsumeBytes(field[n:])
-		if k < 0 {
-			return envelope
-		}
-		kept, ok := eventWithout(ev, skip)
-		if !ok {
-			return envelope
-		}
+		ev, _ := protowire.ConsumeBytes(field[tn:])
+		kept, _ := eventKeptSize(ev, skip)
 		out = protowire.AppendTag(out, fieldEvents, protowire.BytesType)
-		out = protowire.AppendBytes(out, kept)
+		out = protowire.AppendVarint(out, uint64(kept))
+		out = appendEventWithout(out, ev, skip)
 	}
 	return out
 }
 
-// eventWithout is one encoded SystemEvent without the skipped parts.
-func eventWithout(ev []byte, skip Parts) ([]byte, bool) {
-	out := make([]byte, 0, len(ev))
-	for b := ev; len(b) > 0; {
-		num, typ, n := protowire.ConsumeTag(b)
-		if n < 0 {
-			return nil, false
+// sizeWithoutParts is the length withoutParts' result has; false when the
+// envelope does not parse.
+func sizeWithoutParts(envelope []byte, skip Parts) (int, bool) {
+	n := 0
+	for b := envelope; len(b) > 0; {
+		num, typ, tn := protowire.ConsumeTag(b)
+		if tn < 0 {
+			return 0, false
 		}
-		m := protowire.ConsumeFieldValue(num, typ, b[n:])
+		m := protowire.ConsumeFieldValue(num, typ, b[tn:])
 		if m < 0 {
-			return nil, false
+			return 0, false
 		}
-		field := b[:n+m]
-		b = b[n+m:]
-		switch {
-		case num == fieldMetadata && skip&Metadata != 0,
-			(num == fieldRequest || num == fieldResponse) && skip&Bodies != 0:
+		field := b[:tn+m]
+		b = b[tn+m:]
+		if num != fieldEvents || typ != protowire.BytesType {
+			n += len(field)
 			continue
 		}
-		out = append(out, field...)
+		ev, k := protowire.ConsumeBytes(field[tn:])
+		if k < 0 {
+			return 0, false
+		}
+		kept, ok := eventKeptSize(ev, skip)
+		if !ok {
+			return 0, false
+		}
+		n += protowire.SizeTag(fieldEvents) + protowire.SizeBytes(kept)
 	}
-	return out, true
+	return n, true
+}
+
+// skipped reports whether an event field is one of the parts in skip.
+func skipped(num protowire.Number, skip Parts) bool {
+	return num == fieldMetadata && skip&Metadata != 0 ||
+		(num == fieldRequest || num == fieldResponse) && skip&Bodies != 0
+}
+
+// eventKeptSize is the length of one encoded SystemEvent without the
+// skipped parts; false when it does not parse.
+func eventKeptSize(ev []byte, skip Parts) (int, bool) {
+	n := 0
+	for b := ev; len(b) > 0; {
+		num, typ, tn := protowire.ConsumeTag(b)
+		if tn < 0 {
+			return 0, false
+		}
+		m := protowire.ConsumeFieldValue(num, typ, b[tn:])
+		if m < 0 {
+			return 0, false
+		}
+		b = b[tn+m:]
+		if !skipped(num, skip) {
+			n += tn + m
+		}
+	}
+	return n, true
+}
+
+// appendEventWithout appends one encoded SystemEvent without the skipped
+// parts; ev is known to parse (eventKeptSize said so).
+func appendEventWithout(out, ev []byte, skip Parts) []byte {
+	for b := ev; len(b) > 0; {
+		num, typ, tn := protowire.ConsumeTag(b)
+		m := protowire.ConsumeFieldValue(num, typ, b[tn:])
+		if !skipped(num, skip) {
+			out = append(out, b[:tn+m]...)
+		}
+		b = b[tn+m:]
+	}
+	return out
 }
 
 // decode turns a written batch into the consumers' one.

@@ -392,6 +392,19 @@ func (b *NatsBus) Close(ctx context.Context) error {
 // directly; the generated emit interceptor wraps the call in
 // `_ = bus.Dispatch(...)` per fire-and-forget semantics.
 func (b *NatsBus) Dispatch(ctx context.Context, channel, topic string, envelope proto.Message) error {
+	return b.dispatch(ctx, channel, topic, envelope, nil)
+}
+
+// DispatchEncoded is Dispatch for an envelope already encoded: raw is
+// published as it is ([EncodedDispatcher]).
+func (b *NatsBus) DispatchEncoded(ctx context.Context, channel, topic string, raw []byte) error {
+	return b.dispatch(ctx, channel, topic, nil, raw)
+}
+
+// dispatch publishes envelope's encoding, or raw when envelope is nil:
+// the one path both Dispatch and DispatchEncoded take, so the checks,
+// their order and the observer calls are the same for both.
+func (b *NatsBus) dispatch(ctx context.Context, channel, topic string, envelope proto.Message, raw []byte) error {
 	if err := validateEmit(channel, topic); err != nil {
 		b.opts.Observer.OnEmitFailure(channel, topic, err)
 		return err
@@ -416,17 +429,19 @@ func (b *NatsBus) Dispatch(ctx context.Context, channel, topic string, envelope 
 		b.opts.Observer.OnEmitFailure(channel, topic, err)
 		return err
 	}
-	raw, err := proto.Marshal(envelope)
-	if err != nil {
-		b.opts.Observer.OnEmitFailure(channel, topic, err)
-		return err
+	if envelope != nil {
+		var err error
+		if raw, err = proto.Marshal(envelope); err != nil {
+			b.opts.Observer.OnEmitFailure(channel, topic, err)
+			return err
+		}
 	}
 	subject := natsSubject(channel, topic)
 	msg := &natsgo.Msg{Subject: subject, Data: raw}
 	if b.opts.Domain != "" {
 		msg.Header = natsgo.Header{DomainHeader: []string{b.opts.Domain}}
 	}
-	_, err = b.js.PublishMsg(pubCtx, msg)
+	_, err := b.js.PublishMsg(pubCtx, msg)
 	if err != nil && natsStreamMissing(err) {
 		// The stream cache says the stream exists, but no stream answered:
 		// the broker lost it (recreated without persistent storage, or the
