@@ -16,6 +16,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/wandering-compiler/sdk/go/lib/dpop"
+	"github.com/wandering-compiler/sdk/go/lib/dpop/dpopclient"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 	"github.com/wandering-compiler/sdk/go/lib/restgw/dpopgw"
@@ -301,8 +302,117 @@ func TestDPoPGate_NonceChallengeAndRotation(t *testing.T) {
 	if seen == nil || rec.Code != http.StatusOK {
 		t.Fatalf("retry with the nonce: status %d", rec.Code)
 	}
-	if rec.Header().Get("DPoP-Nonce") == "" {
-		t.Error("a verified response carries no DPoP-Nonce for the next proof")
+	if got := rec.Header().Get("DPoP-Nonce"); got != "" {
+		t.Errorf("a proof carrying the current nonce got DPoP-Nonce %q back; want none", got)
+	}
+}
+
+// The gate sends DPoP-Nonce on a verified response only when the proof's
+// nonce is not the current one (RFC 9449 §8.2): on the first response after a
+// bucket rotation, never again for the same nonce. dpopclient.Transport keeps
+// the nonce it holds when a response carries none, so a run of requests
+// across several rotations meets the use_dpop_nonce challenge only for its
+// first proof — and once more after an idle spell longer than a nonce lives.
+func TestDPoPGate_NonceOnlyOnChange_AcrossRotations(t *testing.T) {
+	const bucket = time.Minute
+	var now atomic.Int64
+	now.Store(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).UnixNano())
+	nonces, err := dpop.NewHMACNonces([]byte(strings.Repeat("k", 32)),
+		dpop.WithNonceBucket(bucket), dpop.WithNonceClock(func() time.Time { return time.Unix(0, now.Load()) }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := dpKey(t)
+	b := &bindings{}
+	b.set("tok-1", key.Thumbprint())
+
+	type answer struct {
+		status int
+		nonce  string
+	}
+	var (
+		mu      sync.Mutex
+		answers []answer
+		handler http.Handler
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, r)
+		mu.Lock()
+		answers = append(answers, answer{rec.Code, rec.Header().Get(dpop.HeaderNonce)})
+		mu.Unlock()
+		for k, v := range rec.Header() {
+			w.Header()[k] = v
+		}
+		w.WriteHeader(rec.Code)
+	}))
+	defer srv.Close()
+	v, err := dpop.NewVerifier(dpop.Config{Origin: srv.URL, Nonces: nonces})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler = dpGate(t, v, b).Middleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	tr, err := dpopclient.NewTransport(http.DefaultTransport, key, func(context.Context) (string, error) { return "tok-1", nil }, srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &http.Client{Transport: tr}
+	get := func(step int) {
+		t.Helper()
+		resp, err := client.Get(srv.URL + "/v1/notes")
+		if err != nil {
+			t.Fatalf("request %d: %v", step, err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("request %d: status %d", step, resp.StatusCode)
+		}
+	}
+
+	// Fifteen requests a third of a bucket apart: five buckets, four
+	// rotations.
+	for i := range 15 {
+		get(i)
+		now.Add(int64(bucket / 3))
+	}
+	mu.Lock()
+	run := append([]answer(nil), answers...)
+	answers = nil
+	mu.Unlock()
+	// The first proof carries no nonce: challenged, then retried.
+	if len(run) != 16 || run[0].status != http.StatusUnauthorized || run[0].nonce == "" {
+		t.Fatalf("answers %+v: want the first proof challenged and every request then served", run)
+	}
+	sent := []string{run[0].nonce}
+	for i, a := range run[1:] {
+		if a.status != http.StatusOK {
+			t.Fatalf("answer %d: status %d, want 200 (no challenge after the first)", i+1, a.status)
+		}
+		if a.nonce != "" {
+			if a.nonce == sent[len(sent)-1] {
+				t.Errorf("answer %d sent the nonce the client already holds again", i+1)
+			}
+			sent = append(sent, a.nonce)
+		}
+	}
+	// One nonce per bucket the run touched: the challenge's, then one on the
+	// first response of each of the four later buckets.
+	if len(sent) != 5 {
+		t.Errorf("DPoP-Nonce sent %d times (%q), want 5: the challenge and once per rotation", len(sent), sent)
+	}
+
+	// Idle for longer than a nonce lives (two buckets): one challenge, the
+	// retry served, and the request after it carries the new nonce.
+	now.Add(int64(3 * bucket))
+	get(100)
+	get(101)
+	mu.Lock()
+	defer mu.Unlock()
+	if len(answers) != 3 || answers[0].status != http.StatusUnauthorized || answers[1].status != http.StatusOK || answers[2].status != http.StatusOK ||
+		answers[1].nonce != "" || answers[2].nonce != "" {
+		t.Errorf("after an idle spell: answers %+v, want one challenge, then two responses without DPoP-Nonce", answers)
 	}
 }
 

@@ -191,6 +191,12 @@ type Result struct {
 	// [Config.MintFull] is [MintFullAcceptUnrecorded]. The proof could be
 	// presented again until the store has room; log it.
 	MintUnrecorded bool
+	// Nonce is the nonce the proof carried, as it carried it: a nonce the
+	// verifier accepted, or "" with nonces off. A response compares it with
+	// [Verifier.Nonce] to send a new `DPoP-Nonce` only when the client's is
+	// no longer the current one (RFC 9449 §8.2: a server MAY send a new
+	// nonce on any response; nothing asks for one on every response).
+	Nonce string
 }
 
 // Request is what the verifier needs from one request.
@@ -372,14 +378,10 @@ func (v *Verifier) Verify(ctx context.Context, req Request) (string, error) {
 
 // VerifyResult is [Verifier.Verify] returning the whole [Result].
 func (v *Verifier) VerifyResult(ctx context.Context, req Request) (Result, error) {
-	thumb, unrecorded, err := v.verify(ctx, req)
-	if err != nil {
-		return Result{}, err
-	}
-	return Result{Thumbprint: thumb, MintUnrecorded: unrecorded}, nil
+	return v.verify(ctx, req)
 }
 
-func (v *Verifier) verify(ctx context.Context, req Request) (string, bool, error) {
+func (v *Verifier) verify(ctx context.Context, req Request) (Result, error) {
 	now := v.now()
 
 	// Steps 1-5 depend only on the proof's bytes, the request's method,
@@ -390,7 +392,7 @@ func (v *Verifier) verify(ctx context.Context, req Request) (string, bool, error
 	slot, _ := ctx.Value(onceKey{}).(*onceSlot)
 	if e := slot.match(v, req); e != nil {
 		if err := v.fresh(e.claims, e.thumb, now); err != nil {
-			return "", false, err
+			return Result{}, err
 		}
 		c := e.claims
 		if req.BindingFromProof && req.Binding == "" && !c.headerThumbDone {
@@ -400,21 +402,33 @@ func (v *Verifier) verify(ctx context.Context, req Request) (string, bool, error
 			cc.headerThumb, cc.headerThumbDone = proofHeaderThumbprint(req.Proofs[0]), true
 			c = &cc
 		}
-		return v.bindAndRecord(ctx, req, e.thumb, e.hash, c, now, true)
+		thumb, unrecorded, err := v.bindAndRecord(ctx, req, e.thumb, e.hash, c, now, true)
+		if err != nil {
+			return Result{}, err
+		}
+		return Result{Thumbprint: thumb, MintUnrecorded: unrecorded, Nonce: claimNonce(c)}, nil
 	}
 	if fullCheckHook != nil {
 		fullCheckHook()
 	}
 	thumb, hash, c, cached, err := v.checkProof(req, now)
 	if err != nil {
-		return "", false, err
+		return Result{}, err
 	}
 	thumb, unrecorded, err := v.bindAndRecord(ctx, req, thumb, hash, c, now, cached)
 	if err != nil {
-		return "", false, err
+		return Result{}, err
 	}
 	slot.store(v, req, thumb, hash, c)
-	return thumb, unrecorded, nil
+	return Result{Thumbprint: thumb, MintUnrecorded: unrecorded, Nonce: claimNonce(c)}, nil
+}
+
+// claimNonce is the proof's nonce claim, "" when it carried none.
+func claimNonce(c *claimsIn) string {
+	if c.Nonce == nil {
+		return ""
+	}
+	return *c.Nonce
 }
 
 // checkProof runs steps 1-5: header, signature, nonce or iat, htm and htu,

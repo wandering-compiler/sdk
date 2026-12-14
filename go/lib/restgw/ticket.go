@@ -43,6 +43,7 @@ import (
 	"google.golang.org/grpc/codes"
 
 	"github.com/wandering-compiler/sdk/go/lib/ratelimit"
+	"github.com/wandering-compiler/sdk/go/lib/secheaders"
 )
 
 // ErrTicketInvalid is returned when the ticket is unknown,
@@ -443,6 +444,7 @@ func NewTicketIssuer(cfg TicketIssuerConfig) http.Handler {
 			WriteInternal(r.Context(), w, "ticket issuer: "+err.Error())
 			return
 		}
+		secheaders.ForAPIBody(w.Header())
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
 		// Vary on what we keyed the ticket on — defense in

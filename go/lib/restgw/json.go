@@ -39,6 +39,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/wandering-compiler/sdk/go/lib/protojsonx"
+	"github.com/wandering-compiler/sdk/go/lib/secheaders"
 )
 
 // readBufPool recycles the request-body read buffer across calls so
@@ -447,7 +448,10 @@ func MarshalProtoReflective(dst []byte, msg proto.Message) ([]byte, error) {
 // for the marshaling — used by [WriteResponse] (proto path)
 // and [WriteError] (error envelope path).
 func WriteJSON(w http.ResponseWriter, status int, data []byte) {
-	w.Header()["Content-Type"] = ctJSON // shared slice — see ctJSON
+	h := w.Header()
+	// An API body is never framed: no X-Frame-Options (secheaders.ForAPIBody).
+	secheaders.ForAPIBody(h)
+	h["Content-Type"] = ctJSON // shared slice — see ctJSON
 	w.WriteHeader(status)
 	_, _ = w.Write(data) // client disconnects mid-write are normal — drop the error.
 }
@@ -540,7 +544,9 @@ func writeNegotiated(ctx context.Context, w http.ResponseWriter, format WireForm
 			WriteInternal(ctx, w, "restgw: marshal protobuf response: "+err.Error())
 			return
 		}
-		w.Header()["Content-Type"] = ctProtobuf // shared slice — see ctProtobuf
+		h := w.Header()
+		secheaders.ForAPIBody(h)
+		h["Content-Type"] = ctProtobuf // shared slice — see ctProtobuf
 		w.WriteHeader(status)
 		_, _ = w.Write(data) // client disconnects mid-write are normal — drop the error.
 		*bp = data           // keep the grown capacity for reuse
@@ -559,7 +565,9 @@ func writeNegotiated(ctx context.Context, w http.ResponseWriter, format WireForm
 		WriteInternal(ctx, w, "restgw: marshal JSON response: "+err.Error())
 		return
 	}
-	w.Header()["Content-Type"] = ctJSON // shared slice — see ctJSON
+	h := w.Header()
+	secheaders.ForAPIBody(h)
+	h["Content-Type"] = ctJSON // shared slice — see ctJSON
 	w.WriteHeader(status)
 	_, _ = w.Write(data) // client disconnects mid-write are normal — drop the error.
 	*bp = data

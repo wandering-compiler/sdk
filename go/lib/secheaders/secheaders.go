@@ -21,6 +21,10 @@
 //     DENY for browsers that predate it — no page of another site frames
 //     these responses (clickjacking). Only frame-ancestors: a script or style
 //     policy depends on the page, and a handler that serves HTML sets its own.
+//     A JSON or protobuf API body is never rendered in a frame, so the REST
+//     gateway's writers drop X-Frame-Options from it ([ForAPIBody]) and keep
+//     frame-ancestors; every other response — the admin SPA, the OAuth
+//     server's pages, a frontend, SSR, a redirect, any text/html — keeps both.
 //   - Referrer-Policy: strict-origin-when-cross-origin — another site learns
 //     at most this origin, never a path or query.
 package secheaders
@@ -71,4 +75,21 @@ func Middleware(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// ForAPIBody removes X-Frame-Options from h, the header of a response whose
+// body is a JSON or protobuf API message. A browser never renders such a body
+// as a page, so framing it is no attack; `Content-Security-Policy:
+// frame-ancestors 'none'` stays and covers every browser that renders
+// anything in a frame. The REST gateway's writers (lib/restgw) call it as
+// they set the Content-Type; a response that is, or may be, a page — HTML,
+// a redirect, a file — never does, and keeps X-Frame-Options.
+//
+// It also keeps the response header to eight fields where it would have
+// nine (the five above, X-Request-Id, Vary and Content-Type, plus DPoP-Nonce
+// when the gateway rotates it): net/http copies the header map when the
+// status is written, and a Go map of eight entries or fewer copies in far
+// fewer allocations.
+func ForAPIBody(h http.Header) {
+	delete(h, "X-Frame-Options")
 }

@@ -85,3 +85,27 @@ type headerOnly struct{ h http.Header }
 func (w *headerOnly) Header() http.Header         { return w.h }
 func (w *headerOnly) Write(b []byte) (int, error) { return len(b), nil }
 func (w *headerOnly) WriteHeader(int)             {}
+
+// ForAPIBody removes X-Frame-Options and nothing else; a later response from
+// the same middleware still gets it.
+func TestForAPIBody_DropsOnlyFrameOptions(t *testing.T) {
+	h := secheaders.Middleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		secheaders.ForAPIBody(w.Header())
+		w.WriteHeader(http.StatusOK)
+	}))
+	api := httptest.NewRecorder()
+	h.ServeHTTP(api, httptest.NewRequest(http.MethodGet, "/v1/notes", nil))
+	if got := api.Header().Values("X-Frame-Options"); len(got) != 0 {
+		t.Errorf("X-Frame-Options = %q after ForAPIBody, want none", got)
+	}
+	for name, want := range secheaders.Defaults {
+		if name != "X-Frame-Options" && api.Header().Get(name) != want {
+			t.Errorf("%s = %q after ForAPIBody, want %q", name, api.Header().Get(name), want)
+		}
+	}
+	page := httptest.NewRecorder()
+	secheaders.Middleware(http.NotFoundHandler()).ServeHTTP(page, httptest.NewRequest(http.MethodGet, "/", nil))
+	if got := page.Header().Get("X-Frame-Options"); got != "DENY" {
+		t.Errorf("X-Frame-Options = %q on a response that did not call ForAPIBody, want DENY", got)
+	}
+}

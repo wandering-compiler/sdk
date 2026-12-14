@@ -334,6 +334,11 @@ func (s *Signer) Do(dev *runner.Device, method, target, token string, mint bool,
 	}
 	st.mu.Unlock()
 
+	// challenged is the nonce a use_dpop_nonce challenge sent, which the
+	// retry carries: the gateway sends no DPoP-Nonce on a response to a
+	// proof that already carried the current nonce, so when the retry's
+	// response has none, the challenge's is the newest this origin sent.
+	challenged := ""
 	for attempt := 0; ; attempt++ {
 		proof, err := dpop.NewProof(key, method, htu.String(), token, used)
 		if err != nil {
@@ -351,8 +356,11 @@ func (s *Signer) Do(dev *runner.Device, method, target, token string, mint bool,
 		fresh := resp.Get(dpop.HeaderNonce)
 		if attempt == 0 && status == http.StatusUnauthorized && fresh != "" && fresh != used &&
 			dpop.IsUseNonceChallenge(resp.Values(dpop.HeaderWWWAuthenticate)) {
-			used = fresh
+			used, challenged = fresh, fresh
 			continue
+		}
+		if fresh == "" {
+			fresh = challenged
 		}
 		switch {
 		case candidate && success(status):

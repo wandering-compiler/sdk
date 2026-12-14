@@ -1385,6 +1385,7 @@ shares the nonce space by construction; a `JTIStore` shared between replicas is 
 | E35.30 | For arbitrary header and claims JSON signed with a valid key, an accepted proof MUST carry that key's thumbprint, match the request's method and token, and MUST NOT be accepted a second time with reuse off | `FuzzVerifySigned` (valid-proof seeds run in `go test`) |
 | E35.31 | With `MintFullAcceptUnrecorded`, an unbound proof the full mint store cannot record MUST be accepted without being recorded and reported in `Result.MintUnrecorded`; a recorded unbound proof MUST still be a replay | `TestVerify_MintFullAcceptUnrecorded` |
 | E35.32 | A bound proof meeting a full store, and any proof meeting a failing store, MUST fail closed whatever `MintFull` says; by default (`MintFullRefuse`) a full mint store MUST refuse and nothing MUST be reported unrecorded | `TestVerify_MintFullAcceptUnrecorded`, `TestVerify_MintFullRefuseIsTheDefault` |
+| E35.33 | `Result.Nonce` MUST be the nonce the verified proof carried — the current bucket's or the previous one's — on the full check and on the `WithVerifyOnce` reuse alike, and `""` with nonces off | `TestVerifyResult_ReportsTheProofsNonce` |
 
 **Deliberate limits.**
 - `MemoryJTIStore` is per process. With more than one replica a proof accepted by one can be
@@ -1501,7 +1502,8 @@ E16 (ticket store, issuer, promotion marker), E17 (the watchdog loop), E12 (CORS
 |---|---|---|
 | E37.1 | A bound request whose proof verifies and whose key is the token's binding MUST reach `next` with `dpopgw.FromContext` holding the thumbprint and the token | `TestDPoPGate_VerifiesABoundRequest` |
 | E37.2 | Every refusal MUST be answered by the gate — `WWW-Authenticate` per E35.21, the error envelope, 401 or 503 (`Retry-After`, no challenge) — and `next` MUST NOT run: a token without a proof, another key than the binding, an unbound token, no binding lookup, a refused or unanswered lookup, a proof next to a bearer token, two `Authorization` headers, a proof for another path, a replay, a required gate without DPoP material | `TestDPoPGate_RefusalsCarryTheChallenge` |
-| E37.3 | With nonces on, a proof without a nonce MUST be answered `use_dpop_nonce` with `DPoP-Nonce`; the retry with it MUST pass, and a verified response MUST carry a fresh nonce | `TestDPoPGate_NonceChallengeAndRotation` |
+| E37.3 | With nonces on, a proof without a nonce MUST be answered `use_dpop_nonce` with `DPoP-Nonce`; the retry with it MUST pass, and its response MUST NOT carry `DPoP-Nonce`: a verified response carries the current nonce only when the proof's is not the current one (RFC 9449 §8.2 — the client keeps the newest nonce it received) | `TestDPoPGate_NonceChallengeAndRotation` |
+| E37.3a | Across nonce-bucket rotations, a verified response MUST carry `DPoP-Nonce` exactly on the first proof of each new bucket (the proof carries the previous bucket's nonce), never twice for the same nonce; `dpopclient.Transport` MUST keep its nonce through responses without one, so the run meets one challenge, and one more only after an idle spell longer than a nonce lives | `TestDPoPGate_NonceOnlyOnChange_AcrossRotations` |
 | E37.4 | A gate that is not required MUST pass a request without DPoP material unchanged and unverified; a proof without `Authorization` MUST verify as unbound | `TestDPoPGate_OptionalAndMint` |
 | E37.5 | `dpopgw.SetDeviceMetadata` MUST stamp the device id on a copy of the outgoing metadata and remove the key when there is none | `TestSetDeviceMetadata` |
 | E37.6 | A `dpopgw.Error` MUST keep its cause for `errors.Is` and carry the status `dpop.GRPCCode` gives, so `WriteAuthError` answers 401 / 503 | `TestDPoPError_Status` |
@@ -1671,6 +1673,7 @@ bound request), E3 (the error envelope a refusal is read from).
 | E39.19 | A refusal body MUST be read only up to `MAX_REFUSAL_BODY` (64 KiB) before parsing; a longer one MUST be returned as a plain response with its body intact | `fetch.test.ts › does not parse a refusal body over the cap, and leaves it readable`, `› still recognises a refusal just under the cap` |
 | E39.20 | A request with no token that is not a mint call (`{ mint: true }` or a path in `mintPaths`, matched exactly) MUST be sent with no `DPoP` and no `Authorization` header, still refusing redirects, without loading or making a key, and its refusal MUST come back as a plain response; a mint call or a token MUST make it carry a proof; a mint path that is not a path MUST throw | `fetch.test.ts › sends a request without a token and not a mint call with no DPoP headers…`, `› signs a mint call marked on the call, and a token request`, `› signs a request to a configured mint path, by its exact path`, `› refuses a mint path that is not a path`, `› returns a refusal of an unsigned request as a plain response` |
 | E39.23 | A body the client gives up on — the refused challenge before its retry, a request body refused for its origin, a ticket refusal — MUST be cancelled without awaiting the cancel: a body that is one branch of a tee whose sibling nobody reads (Next.js's server fetch tees every GET response) settles its cancel only with the sibling's, and the awaited request hung forever | `fetch.test.ts › retries a challenge whose body is a tee branch nobody else reads (Next.js GET)`, `› throws for any other origin before sending or reading the token`, `ticket.test.ts › throws DpopTicketError for a refusal or a body without a ticket` |
+| E39.24 | Against a gateway that sends `DPoP-Nonce` only when it changes, a run of requests across nonce-bucket rotations MUST meet one challenge in all, and every proof MUST carry the newest nonce the origin sent: a response without the header leaves the held nonce as it was | `fetch.test.ts › keeps working across nonce rotations with one challenge in all` |
 
 **Deliberate limits.**
 - ES256 only. The Go verifier also accepts EdDSA, but Ed25519 in WebCrypto is not available in
@@ -1929,7 +1932,7 @@ in-process connection it is registered on (no gRPC retry policy there).
 
 ## E45. Security response headers
 
-**Code.** `go/lib/secheaders/secheaders.go` — `Middleware`, `Defaults`.
+**Code.** `go/lib/secheaders/secheaders.go` — `Middleware`, `Defaults`, `ForAPIBody`.
 
 **Purpose.** Every listener a generated binary publishes (the REST gateway with its API, `/healthz`
 and the OAuth server; the admin; the MCP endpoint) sends the browser-facing security headers itself,
@@ -1942,8 +1945,14 @@ because not every deployment target has an edge that adds them.
 | `Strict-Transport-Security` | `max-age=31536000; includeSubDomains` (no `preload`; ignored by browsers over http) |
 | `X-Content-Type-Options` | `nosniff` |
 | `Content-Security-Policy` | `frame-ancestors 'none'` (framing only; a page's script policy is its handler's) |
-| `X-Frame-Options` | `DENY` |
+| `X-Frame-Options` | `DENY` — not on a JSON or protobuf API body (below) |
 | `Referrer-Policy` | `strict-origin-when-cross-origin` |
+
+A JSON or protobuf API body is never rendered as a page, so framing it is no attack: the REST
+gateway's writers (`lib/restgw`: an answer, an error envelope, a refusal, the router's 404, the
+ticket issuer) call `ForAPIBody` as they set the `Content-Type`, which removes `X-Frame-Options`;
+`frame-ancestors 'none'` stays. Everything that is or may be a page keeps both — HTML, the OAuth
+server's pages, a frontend and SSR, a redirect, a file, a plain-text early return.
 
 **Shares.** Mounted outermost by the generated `main.go` (Request path above), so it covers every
 early return of the chain inside it: a CORS preflight, a 404, a recovered panic, `/healthz`.
@@ -1954,6 +1963,8 @@ early return of the chain inside it: a CORS preflight, a 404, a recovered panic,
 |---|---|---|
 | E45.1 | Every response MUST carry each default exactly once, an early return (a bare 404) included | `TestMiddleware_SetsEveryDefault` |
 | E45.2 | A header the handler sets itself MUST replace the default (a stricter `Referrer-Policy`, a page's own `Content-Security-Policy`), and the other defaults MUST stay | `TestMiddleware_HandlerValueWins` |
+| E45.3 | `ForAPIBody` MUST remove `X-Frame-Options` and nothing else; a response that does not call it keeps it | `TestForAPIBody_DropsOnlyFrameOptions` |
+| E45.4 | A JSON or protobuf API body written by `lib/restgw` (answer, error envelope, refusal, 404) MUST carry no `X-Frame-Options` and every other default, `frame-ancestors 'none'` included; HTML, a redirect and a plain-text body MUST keep `X-Frame-Options: DENY` | `TestAPIBody_HasNoFrameOptions_HTMLKeepsThem` |
 
 **Deliberate limits.**
 - The defaults are fixed; a handler overrides one per response, nothing configures them per listener.

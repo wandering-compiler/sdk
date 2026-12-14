@@ -1067,7 +1067,9 @@ public origin `dpope2e.WithOrigin` gives when the runner reaches the gateway by 
 (`htu` is that origin plus the request path; the request still goes to the base URL). With
 `WithOrigin`, a redirect to an absolute URL on the public origin is a redirect home: it is dialled
 at the base URL and signed. Nonces follow
-`dpopclient` (remembered per key and origin, one retry on `use_dpop_nonce`). One `dpope2e.Signer`
+`dpopclient` (remembered per key and origin, one retry on `use_dpop_nonce`; the gateway sends
+`DPoP-Nonce` on a verified response only when it changed, so a response without one keeps the held
+nonce, and a challenged request whose retry passes keeps the challenge's nonce). One `dpope2e.Signer`
 may serve every caller; a device's key is the same for all of them.
 
 Devices belong to a run: `RunSteps` takes the `Devices` its context carries, else a fresh set, so
@@ -1135,6 +1137,7 @@ and signs the load with the device of the setup's `auth.token`.
 | T30.13 | `${device_jwk:<name>}` MUST expand to that device's public JWK with no private member, the token the step captures MUST sign with that device's key, and a caller without a signer, or a use outside a step's input, MUST refuse it saying why. | `TestDPoP_DeviceJWKBindsAnAPIToken`, `TestPublicJWK_HasNoPrivateMember`, `TestDPoP_DeviceJWKNeedsASigningCaller`, `TestDPoP_DeviceJWKOutsideTheInputIsNamed`, `TestDeviceJWKOutsideExpandWithIsNamed` |
 | T30.14 | A redirect to another origin MUST be followed without a proof or `Authorization`, signed call or not. | `TestDPoP_CrossOriginRedirectGoesUnsigned` |
 | T30.15 | With `WithOrigin`, proofs MUST name the public origin while requests go to the base URL, for the callers and the stress load; a redirect onto the public origin MUST be dialled at the base URL and signed; an origin with a path, query or fragment MUST be refused. | `TestDPoP_WithOriginSignsForThePublicOrigin`, `TestFireAs_WithOriginSignsForThePublicOrigin`, `TestDPoP_WithOriginRedirectOnThePublicOriginIsHome`, `TestWithOrigin_RefusesAPathQueryOrFragment` |
+| T30.16 | Against the gateway's gate, which sends `DPoP-Nonce` only when the proof's nonce is not the current one, the stress engine's `Signer.Do` MUST keep the challenge's nonce when the retry's response carries none, and keep its nonce through responses without one: a run across nonce-bucket rotations meets one challenge in all. | `TestDo_NonceSentOnlyOnChange_AcrossRotations` |
 
 **Deliberate limits.**
 - A token the run did not mint (a fixture constant, a value built by hand) signs with the key of

@@ -11,7 +11,15 @@ import {
 } from "../src/fetch";
 import { dpopKey, MemoryKeyStore, type KeyStore } from "../src/key";
 import { accessTokenHash } from "../src/proof";
-import { json, scriptedFetch, teed, useNonce, verifyProof, type Reply } from "./helpers";
+import {
+  decodeProof,
+  json,
+  scriptedFetch,
+  teed,
+  useNonce,
+  verifyProof,
+  type Reply,
+} from "./helpers";
 
 const ORIGIN = "https://api.example.com";
 const ok = () => new Response("ok", { status: 200 });
@@ -184,7 +192,11 @@ describe("createDpopFetch: origins", () => {
     // A proxied body can be a tee branch (a BFF forwarding its own request's
     // stream): the refusal must not wait for its sibling.
     await expect(
-      f(`https://evil.example/r`, { method: "POST", body: teed(new Response("x")).body, duplex: "half" } as RequestInit),
+      f(`https://evil.example/r`, {
+        method: "POST",
+        body: teed(new Response("x")).body,
+        duplex: "half",
+      } as RequestInit),
     ).rejects.toBeInstanceOf(DpopOriginError);
     expect(server.sent).toHaveLength(0);
     expect(getToken).not.toHaveBeenCalled();
@@ -314,6 +326,58 @@ describe("createDpopFetch: nonces", () => {
       undefined,
       "api-n",
       "files-n",
+    ]);
+  });
+});
+
+describe("createDpopFetch: a gateway that sends DPoP-Nonce only when it changes", () => {
+  // The gateway's rule: a proof must carry the current nonce or the previous
+  // bucket's; a verified response carries DPoP-Nonce only when the proof's
+  // nonce is not the current one. A response without the header leaves the
+  // nonce the wrapper holds as it was.
+  it("keeps working across nonce rotations with one challenge in all", async () => {
+    let bucket = 0;
+    const nonceOf = (b: number) => `n-${b}`;
+    const replies: { status: number; nonce: string | null }[] = [];
+    const { f, server } = setup((req) => {
+      const proof = req.headers.get("DPoP");
+      const used = proof ? (decodeProof(proof).claims.nonce as string | undefined) : undefined;
+      const cur = nonceOf(bucket);
+      let resp: Response;
+      if (used !== cur && used !== nonceOf(bucket - 1)) {
+        resp = useNonce(cur);
+      } else {
+        resp = new Response("ok", used === cur ? {} : { headers: { "DPoP-Nonce": cur } });
+      }
+      replies.push({ status: resp.status, nonce: resp.headers.get("DPoP-Nonce") });
+      return resp;
+    });
+    // Fifteen requests a third of a bucket apart: five buckets, four rotations.
+    for (let i = 0; i < 15; i++) {
+      expect((await f(`${ORIGIN}/r`)).status).toBe(200);
+      if (i % 3 === 2) bucket++;
+    }
+    expect(replies.filter((r) => r.status === 401)).toHaveLength(1);
+    expect(replies.filter((r) => r.status === 200 && r.nonce !== null).map((r) => r.nonce)).toEqual(
+      ["n-1", "n-2", "n-3", "n-4"],
+    );
+    // Every proof after the challenge carried the newest nonce it was sent.
+    expect(server.sent.slice(1).map((s) => s.proof!.claims.nonce)).toEqual([
+      "n-0",
+      "n-0",
+      "n-0",
+      "n-0",
+      "n-1",
+      "n-1",
+      "n-1",
+      "n-2",
+      "n-2",
+      "n-2",
+      "n-3",
+      "n-3",
+      "n-3",
+      "n-4",
+      "n-4",
     ]);
   });
 });

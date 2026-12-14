@@ -160,6 +160,13 @@ func withVerified(ctx context.Context, v Verified) context.Context {
 //     Authorization header with a DPoP one among them, are malformed: a
 //     proof never vouches for a credential it was not checked against.
 func (g *Gate) Verify(r *http.Request) (Verified, error) {
+	v, _, err := g.verify(r)
+	return v, err
+}
+
+// verify is [Gate.Verify] that also answers the nonce the verified proof
+// carried ([dpop.Result.Nonce]).
+func (g *Gate) verify(r *http.Request) (Verified, string, error) {
 	ctx := r.Context()
 	proofs := r.Header.Values(dpop.HeaderProof)
 	authz := r.Header.Values("Authorization")
@@ -167,7 +174,7 @@ func (g *Gate) Verify(r *http.Request) (Verified, error) {
 	for _, a := range authz {
 		if t, ok := dpop.AccessToken(a); ok {
 			if isDPoP || len(authz) > 1 {
-				return Verified{}, fmt.Errorf("%w: a DPoP token among several Authorization headers", dpop.ErrMalformed)
+				return Verified{}, "", fmt.Errorf("%w: a DPoP token among several Authorization headers", dpop.ErrMalformed)
 			}
 			token, isDPoP = t, true
 		}
@@ -175,16 +182,16 @@ func (g *Gate) Verify(r *http.Request) (Verified, error) {
 	switch {
 	case !isDPoP && len(proofs) == 0:
 		if g.required {
-			return Verified{}, dpop.ErrMissingProof
+			return Verified{}, "", dpop.ErrMissingProof
 		}
-		return Verified{}, nil
+		return Verified{}, "", nil
 	case !isDPoP && len(authz) > 0:
-		return Verified{}, fmt.Errorf("%w: a proof next to a non-DPoP Authorization scheme", dpop.ErrMalformed)
+		return Verified{}, "", fmt.Errorf("%w: a proof next to a non-DPoP Authorization scheme", dpop.ErrMalformed)
 	}
 	var lookup func(context.Context) (string, error)
 	if isDPoP {
 		if len(proofs) == 0 {
-			return Verified{}, dpop.ErrMissingProof
+			return Verified{}, "", dpop.ErrMissingProof
 		}
 		// Asked only once the proof verified: a junk proof costs the gate
 		// its own checks, never an auth-backend round trip.
@@ -198,9 +205,9 @@ func (g *Gate) Verify(r *http.Request) (Verified, error) {
 		BindingLookup: lookup,
 	})
 	if err != nil {
-		return Verified{}, err
+		return Verified{}, "", err
 	}
-	return Verified{Thumbprint: res.Thumbprint, AccessToken: token, MintUnrecorded: res.MintUnrecorded}, nil
+	return Verified{Thumbprint: res.Thumbprint, AccessToken: token, MintUnrecorded: res.MintUnrecorded}, res.Nonce, nil
 }
 
 // lookupBinding asks the binding func which key token is bound to, mapping
@@ -225,13 +232,18 @@ func (g *Gate) lookupBinding(ctx context.Context, token string) (string, error) 
 // here — the challenge headers ([dpop.SetChallenge]: WWW-Authenticate,
 // DPoP-Nonce, Cache-Control, or Retry-After for a 503) and the standard error
 // envelope with the status [dpop.HTTPStatus] gives — and next never runs. A
-// verified request reaches next with [FromContext] set and, when the
-// verifier issues nonces, a fresh `DPoP-Nonce` on the response for the
-// client's next proof. A request the gate lets through unverified (no DPoP
-// material, gate not required) reaches next unchanged.
+// verified request reaches next with [FromContext] set. When the verifier
+// issues nonces and the proof's nonce is not the current one for its key
+// (it is the previous bucket's), the response carries the current one in
+// `DPoP-Nonce` for the client's next proof; a proof that already carried
+// the current nonce gets none, and the client keeps using the one it has
+// (RFC 9449 §8.2: a client uses the newest nonce it received; a server MAY
+// send one on any response, and is not asked to on every response). A
+// request the gate lets through unverified (no DPoP material, gate not
+// required) reaches next unchanged.
 func (g *Gate) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		v, err := g.Verify(r)
+		v, used, err := g.verify(r)
 		if err != nil {
 			writeRefusal(r.Context(), w, err)
 			return
@@ -240,7 +252,9 @@ func (g *Gate) Middleware(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if n, err := g.v.Nonce(v.Thumbprint); err == nil {
+		// Within a bucket Nonce hands out the nonce it issued before,
+		// without computing or allocating it again.
+		if n, err := g.v.Nonce(v.Thumbprint); err == nil && n != used {
 			w.Header().Set(dpop.HeaderNonce, n)
 		}
 		next.ServeHTTP(w, r.WithContext(withVerified(r.Context(), v)))
