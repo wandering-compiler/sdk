@@ -344,3 +344,20 @@ def format(
     f = _Formatter(message, locale, args or {}, functions if functions is not None else builtins(), bidi)
     text = f.run()
     return text, f.errs
+
+
+
+_RTL_SCRIPTS = frozenset({"arab", "hebr", "nkoo", "syrc", "thaa"})
+
+
+def bidi_for(locale: str) -> str:
+    """The isolation a translation in ``locale`` needs: "default" (the
+    specification's Default Bidi Strategy) for a right-to-left language
+    (locale_direction) or script, where a placeholder's value can reorder the
+    text around it; "none" for a left-to-right one, where the isolating
+    controls (U+2066–U+2069) are only invisible characters in a message a
+    client may compare, log or show as is."""
+    if locale_direction(locale) == "rtl":
+        return "default"
+    parts = locale.replace("_", "-").lower().split("-")[1:]
+    return "default" if any(p in _RTL_SCRIPTS for p in parts) else "none"

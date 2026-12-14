@@ -421,3 +421,22 @@ pub fn format_with(
     let text = f.run();
     (text, f.errs)
 }
+
+const RTL_SCRIPTS: &[&str] = &["arab", "hebr", "nkoo", "syrc", "thaa"];
+
+/// The isolation a translation in `locale` needs: [`Bidi::Default`] for a
+/// right-to-left language ([`locale_direction`]) or script, where a
+/// placeholder's value can reorder the text around it; [`Bidi::None`] for a
+/// left-to-right one, where the isolating controls (U+2066–U+2069) are only
+/// invisible characters in a message a client may compare, log or show as is.
+pub fn bidi_for(locale: &str) -> Bidi {
+    if locale_direction(locale) == Direction::Rtl {
+        return Bidi::Default;
+    }
+    let l = locale.replace('_', "-").to_lowercase();
+    if l.split('-').skip(1).any(|p| RTL_SCRIPTS.contains(&p)) {
+        Bidi::Default
+    } else {
+        Bidi::None
+    }
+}

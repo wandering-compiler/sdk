@@ -23,7 +23,7 @@
  * catalog that answered; a string entry is gettext, as before.
  */
 import { createContext, useContext } from "react";
-import { format as formatMF2, type Arg, type Message } from "./mf2";
+import { bidiFor, format as formatMF2, type Arg, type Message } from "./mf2";
 
 /** One catalog entry: a gettext msgstr, or a compiled MF2 message. */
 export type AdminCatalogEntry = string | Message;
@@ -97,12 +97,12 @@ export function makeTranslator(
       const hit = cat?.[msgid];
       if (hit == null || hit === "" || tag === undefined) continue;
       if (typeof hit !== "string")
-        return formatMF2(hit, { locale: tag, args: mf2Args(params) }).text;
+        return formatMF2(hit, { locale: tag, args: mf2Args(params), bidi: bidiFor(tag) }).text;
       return params ? substitute(hit, params) : hit;
     }
     const source = sources?.[msgid];
     if (source !== undefined && typeof source !== "string") {
-      return formatMF2(source, { locale: defaultLanguage || "en", args: mf2Args(params) }).text;
+      return formatMF2(source, { locale: defaultLanguage || "en", args: mf2Args(params), bidi: bidiFor(defaultLanguage || "en") }).text;
     }
     return params ? substitute(msgid, params) : msgid;
   };

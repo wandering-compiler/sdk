@@ -190,7 +190,8 @@ describe("MF2 catalogs", () => {
       "": { "{x}": { type: "message", declarations: [], pattern: [v("x")] } },
     };
     const t = makeTranslator(echo, "en", "en");
-    const fsi = (s: string) => "\u2068" + s + "\u2069";
+    // en is left to right: no isolating controls around a value (bidiFor).
+    const fsi = (s: string) => s;
     expect(t("{x}", { x: 1234 })).toBe("1,234");
     expect(t("{x}", { x: 12n })).toBe("12");
     expect(t("{x}", { x: "text" })).toBe(fsi("text"));
@@ -199,5 +200,15 @@ describe("MF2 catalogs", () => {
     expect(t("{x}", { x: null })).toBe(fsi("null"));
     expect(t("{x}", { x: new Date(Date.UTC(2026, 11, 14, 9, 30)) })).not.toBe("{x}");
     expect(t("{x}")).not.toBe("");
+  });
+});
+
+describe("bidi isolation by the language's direction", () => {
+  const echo: AdminCatalogs = {
+    "": { "{x}": { type: "message", declarations: [], pattern: [{ type: "expression", arg: { type: "variable", name: "x" } }] } },
+  };
+  it("keeps the isolating controls in a right-to-left language only", () => {
+    expect(makeTranslator(echo, "ar", "ar")("{x}", { x: "a" })).toBe("\u2068a\u2069");
+    expect(makeTranslator(echo, "cs", "cs")("{x}", { x: "a" })).toBe("a");
   });
 });

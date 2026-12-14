@@ -306,3 +306,18 @@ export function format(m: Message, o: FormatOptions): { text: string; errors: MF
   const text = f.run();
   return { text, errors: f.errs };
 }
+
+const rtlScripts = new Set(["arab", "hebr", "nkoo", "syrc", "thaa"]);
+
+/**
+ * The isolation a translation in `locale` needs: the Default Bidi Strategy
+ * for a right-to-left language (localeDirection) or script, where a
+ * placeholder's value can reorder the text around it; "none" for a
+ * left-to-right one, where the isolating controls (U+2066–U+2069) are only
+ * invisible characters in a message a client may compare, log or show as is.
+ */
+export function bidiFor(locale: string): BidiStrategy {
+  if (localeDirection(locale) === "rtl") return "default";
+  const parts = locale.replace(/_/g, "-").toLowerCase().split("-").slice(1);
+  return parts.some((p) => rtlScripts.has(p)) ? "default" : "none";
+}

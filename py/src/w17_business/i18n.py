@@ -371,7 +371,7 @@ def t(ctx: Any, msgid: str, params: Mapping[str, str] | None = None) -> str:
         return ""
     r = _resolve(locale_from_context(ctx), msgid)
     if r.m is not None:
-        return mf2.format(r.m, r.lang, dict(params or {}))[0]
+        return mf2.format(r.m, r.lang, dict(params or {}), bidi=mf2.bidi_for(r.lang))[0]
     return _substitute(r.msg, params)
 
 
@@ -384,7 +384,7 @@ def t_args(ctx: Any, msgid: str, args: Mapping[str, Any] | None = None) -> str:
         return ""
     r = _resolve(locale_from_context(ctx), msgid)
     if r.m is not None:
-        return mf2.format(r.m, r.lang, dict(args or {}))[0]
+        return mf2.format(r.m, r.lang, dict(args or {}), bidi=mf2.bidi_for(r.lang))[0]
     return _substitute(r.msg, {k: _arg_text(v) for k, v in (args or {}).items()})
 
 

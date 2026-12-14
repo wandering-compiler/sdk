@@ -30,7 +30,7 @@ mod w17format;
 
 pub use datetime::DateTimeValue;
 pub use decimal::{Decimal, RoundingMode, is_number_literal};
-pub use format::{Bidi, format, format_with};
+pub use format::{Bidi, bidi_for, format, format_with};
 pub use functions::{Call, Functions, Handler, Outcome, builtins, digit_option, numeric_operand};
 pub use model::{
     Declaration, Expression, FunctionRef, Key, Markup, MarkupKind, Message, Operand, Part, Pattern,

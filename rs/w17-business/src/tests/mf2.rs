@@ -286,3 +286,16 @@ fn a_date_argument_is_rendered_in_utc() {
     assert!(errors.is_empty(), "{errors:?}");
     assert_eq!(text, "02.02.2026 2:40");
 }
+
+#[test]
+fn bidi_for_isolates_only_right_to_left_locales() {
+    for (loc, want) in [
+        ("cs", Bidi::None),
+        ("en-US", Bidi::None),
+        ("ar", Bidi::Default),
+        ("he-IL", Bidi::Default),
+        ("pa-Arab", Bidi::Default),
+    ] {
+        assert_eq!(mf2::bidi_for(loc), want, "{loc}");
+    }
+}
