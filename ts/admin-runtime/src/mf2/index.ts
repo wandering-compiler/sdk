@@ -3,7 +3,7 @@
 // specification's data model; no parser ships here) with the CLDR plural
 // rules w17 pins, byte-identical to the Go runtime (go/lib/mf2): the two
 // are held to one set of vectors.
-export { format, type BidiStrategy, type FormatOptions } from "./format";
+export { bidiFor, format, type BidiStrategy, type FormatOptions } from "./format";
 export {
   builtins,
   digitOption,

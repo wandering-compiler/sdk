@@ -481,7 +481,7 @@ func TArgs(ctx context.Context, msgid string, args map[string]any) string {
 // format error leaves its placeholder as the specification's fallback
 // (`{$name}`) rather than failing the message.
 func formatMF2(r lookupResult, args map[string]any) string {
-	out, _ := mf2.Format(r.mf2, mf2.Options{Locale: r.lang, Args: args})
+	out, _ := mf2.Format(r.mf2, mf2.Options{Locale: r.lang, Args: args, Bidi: mf2.BidiFor(r.lang)})
 	return out
 }
 

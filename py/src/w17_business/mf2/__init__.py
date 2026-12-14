@@ -27,7 +27,7 @@ from ._decimal import (
     to_plain_string,
     with_fraction,
 )
-from ._format import builtins, format, value_from_arg
+from ._format import bidi_for, builtins, format, value_from_arg
 from ._functions import Call, Functions, Handler, digit_option
 from ._money import CurrencyValue, Money, PercentValue
 from ._numfmt import NumberOptions
@@ -64,6 +64,7 @@ __all__ = [
     "Value",
     "add_int",
     "bad",
+    "bidi_for",
     "builtins",
     "cldr_version",
     "decimal_from_float",
