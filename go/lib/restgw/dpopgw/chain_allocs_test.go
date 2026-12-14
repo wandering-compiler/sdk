@@ -85,7 +85,7 @@ func chain(t testing.TB) (http.Handler, func()) {
 	stamped := restgw.MetadataDefaultStampMiddleware([]restgw.DefaultMetadataStamp{{Key: "x-w17-rest-prefix", Value: "/api/v1"}},
 		dpopgw.VerifyOnce(chainEdge(recorded)))
 	renamed := restgw.MetadataRenameMiddleware(nil, stamped)
-	propagated := restgw.MetadataPropagationMiddleware([]string{"X-Request-Id", "traceparent", "tracestate", "baggage", "User-Agent", "X-Forwarded-For"}, renamed)
+	propagated := restgw.DeferredMetadataPropagationMiddleware([]string{"X-Request-Id", "traceparent", "tracestate", "baggage", "User-Agent", "X-Forwarded-For"}, renamed)
 	observed := restgw.ObservabilityMiddleware(propagated, "app-gateway", restgw.RequestIDConfig{Header: restgw.DefaultRequestIDHeader})
 	cors := restgw.CORSMiddleware(restgw.WithDPoPCORS(restgw.CORSConfig{AllowedOrigins: []string{"https://app.example"}}), observed)
 	scrubbed := restgw.StripReservedHeadersMiddleware(chainPrincipalKind(cors))
@@ -127,7 +127,11 @@ func TestChainAllocs(t *testing.T) {
 		h.ServeHTTP(w, req)
 	})
 	// 62 before the per-request state (one context value and request copy
-	// per layer); see internal/reqstate.
+	// per layer; see internal/reqstate), 36 before the propagated headers
+	// moved into it (DeferredMetadataPropagationMiddleware: names
+	// canonicalised once, no growing slice, no context value or request
+	// copy; the system-events edge attaches them with the metadata it
+	// copies anyway).
 	const want = chainAllocsWant
 	t.Logf("chain allocs/request: %v", allocs)
 	if allocs > want {
@@ -135,4 +139,4 @@ func TestChainAllocs(t *testing.T) {
 	}
 }
 
-const chainAllocsWant = 36
+const chainAllocsWant = 25

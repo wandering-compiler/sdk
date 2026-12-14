@@ -55,6 +55,7 @@ import (
 
 	"github.com/leonelquinteros/gotext"
 	"github.com/wandering-compiler/sdk/go/internal/placeholder"
+	"github.com/wandering-compiler/sdk/go/internal/reqstate"
 	"github.com/wandering-compiler/sdk/go/lib/mf2"
 	"golang.org/x/text/language"
 	"google.golang.org/grpc/metadata"
@@ -677,7 +678,20 @@ func LocaleFromContext(ctx context.Context) string {
 			}
 		}
 	}
+	// The outgoing side also holds the headers restgw's deferred
+	// propagation layer kept in the request's state: they sit in front of
+	// every value above, so they are consulted last.
+	if v := propagatedValue(ctx, LanguageMetadataKey); v != "" {
+		return v
+	}
 	return DefaultLanguage()
+}
+
+// propagatedValue is the last non-blank value the request's propagated
+// headers (reqstate.Propagated, not yet on the outgoing context) give key.
+func propagatedValue(ctx context.Context, key string) string {
+	_, pending := reqstate.PendingPropagated(ctx)
+	return reqstate.LastPropagated(pending, key)
 }
 
 // incomingMD / outgoingMD return the request metadata of each direction,

@@ -418,7 +418,7 @@ normal auth path by copying the URL value into a reserved header slot that clien
 
 ## E10. Header → metadata propagation, rename, default stamp
 
-**Code.** `go/lib/restgw/metadata_propagation.go` — `MetadataPropagationMiddleware`, `MetadataDefaultStampMiddleware`; `go/lib/restgw/metadata_rename.go` — `MetadataRenameMiddleware`.
+**Code.** `go/lib/restgw/metadata_propagation.go` — `MetadataPropagationMiddleware`, `DeferredMetadataPropagationMiddleware`, `OutgoingMetadata`, `WithOutgoingMetadata`, `WithPropagatedMetadata`; `go/lib/restgw/metadata_rename.go` — `MetadataRenameMiddleware`, `MetadataDefaultStampMiddleware`; `go/internal/reqstate/propagated.go`.
 
 **Purpose.** Forwards a configured header set to the backend as gRPC metadata, renames headers
 to other keys (for example `Accept-Language` → `w17-language`), and stamps defaults only where
@@ -427,6 +427,15 @@ nothing set the key.
 **Configuration.** Lists generated from the surface definition; no environment. An empty list
 returns `next` unchanged. `Host` travels as `x-forwarded-host`, `User-Agent` as
 `x-forwarded-user-agent`.
+
+**Deferred form.** The generated REST chain uses `DeferredMetadataPropagationMiddleware`: the
+forwarded pairs stay in the request's per-request state instead of a context value and a
+request copy, and every backend call builds its metadata through `restgw` (the route's one
+build with `OutgoingMetadata`/`WithOutgoingMetadata`, `WithPropagatedMetadata` for an auth call
+or a record gate); the default stamp's guard, the system-events HTTP edge and the i18n locale
+readers see them too. A context that received them is marked, so no later build adds them
+twice. Without the state, or for a second propagation layer, the pairs are appended to the
+context as before.
 
 **Shares.** i18n locale resolution (the last value of `w17-language` wins), E5,
 `go/lib/principal`.
@@ -440,6 +449,7 @@ returns `next` unchanged. `Host` travels as `x-forwarded-host`, `User-Agent` as
 | E10.3 | The default stamp MUST write only keys nobody wrote | `TestMetadataDefaultStampMiddleware_SkipsAlreadySetKey` |
 | E10.4 | Host and User-Agent MUST reach the backend under their forwarded names | `TestMetadataPropagationMiddleware_HostAndUserAgentTravelForwarded` |
 | E10.5 | A gateway-owned key (`x-w17-*`, `w17-label-*`, `w17-tx-id`, `w17-conn-id`, `grpcgateway-*`, also in the `Grpc-Metadata-` form) MUST NOT be forwarded from a client header on any edge (REST, MCP, rpc gateway), including through a configured propagation, rename or default-stamp entry | `TestEdge_ClientCannotSetReservedMetadataOnAnySurface`, `TestMetadataMiddlewares_RefuseReservedKeysWithoutTheScrub`, `TestServeStreamableHTTP_ClientCannotSetReservedMetadata`, `TestCollectAuthHeaders_DropsReservedKeysFromEverySource`, `TestIsEdgeReservedKey`, `TestSanitizeGatewayMD_StripsTransactionKeys`, `TestHeaderName_IsGatewayOwned`, `TestConnIDHeader_IsGatewayOwned` |
+| E10.6 | The deferred form MUST give the backend the same metadata (keys, values, per-key order, precedence against renames, the default stamp and the gateway's own keys) as appending to the context, in process and over the wire, for the route's call and for an auth call before and after its build | `TestDeferredPropagation_BackendMetadataUnchanged`, `TestDeferredPropagation_WithoutStateAppendsToContext`, `TestDeferredPropagation_AttachedOnce`, `TestDeferredPropagation_LocaleFromForwardedHeader`, `TestHTTP_EdgeAttachesPropagatedHeaders` |
 
 **Deliberate limits.**
 - Only the first header value is forwarded.

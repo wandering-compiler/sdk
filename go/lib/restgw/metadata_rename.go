@@ -33,6 +33,11 @@
 //     earlier middleware appended (grpc-go merges `raw.added`), so
 //     the fallback cannot land on top of a caller's choice.
 //
+// A deferred propagation layer ([DeferredMetadataPropagationMiddleware])
+// keeps the verbatim forwards in the request's state instead of on the
+// context; they still come first, in front of every value above, in the
+// one build of the backend call's metadata ([OutgoingMetadata]).
+//
 // Nothing in the chain OVERWRITES: every writer appends. Consumers
 // reading the metadata key must therefore pick the LAST value of
 // `md.Get(key)` to honour this precedence — that is what
@@ -46,6 +51,7 @@ import (
 
 	"google.golang.org/grpc/metadata"
 
+	"github.com/wandering-compiler/sdk/go/internal/reqstate"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 )
 
@@ -126,10 +132,10 @@ type DefaultMetadataStamp struct {
 //
 // Empty stamps list returns `next` unchanged.
 //
-// Per-key existence check is via `metadata.FromOutgoingContext`
-// — reads the outgoing-context-stored MD without copying. When
-// the key already has at least one value, this middleware is a
-// no-op for that key.
+// Per-key existence check is via `metadata.FromOutgoingContext`,
+// plus the headers a [DeferredMetadataPropagationMiddleware] kept in
+// the request's state. When the key already has at least one value,
+// this middleware is a no-op for that key.
 //
 // A stamp on a gateway-reserved key ([principal.IsEdgeReservedKey])
 // is dropped and logged. A default principal, scope or label would
@@ -144,9 +150,12 @@ func MetadataDefaultStampMiddleware(stamps []DefaultMetadataStamp, next http.Han
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
 		md, _ := metadata.FromOutgoingContext(ctx)
+		// The headers a deferred propagation layer kept in the request's
+		// state are written too, as if they were on the context.
+		_, propagated := reqstate.PendingPropagated(ctx)
 		var pairs []string
 		for _, s := range stamps {
-			if len(md.Get(s.Key)) == 0 {
+			if len(md.Get(s.Key)) == 0 && !reqstate.HasPropagated(propagated, s.Key) {
 				pairs = append(pairs, s.Key, s.Value)
 			}
 		}

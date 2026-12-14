@@ -4,8 +4,11 @@ import (
 	"context"
 	"net/http"
 	"net/netip"
+	"reflect"
 	"sync"
 	"testing"
+
+	"google.golang.org/grpc/metadata"
 )
 
 func TestOfInstallsOnceAndReuses(t *testing.T) {
@@ -82,5 +85,57 @@ func TestLockedAndRedactorConcurrent(t *testing.T) {
 	n := st.Redactor.Apply("", func(_ string, v []string) string { return string(rune('0' + len(v))) })
 	if n != "8" || st.Kind.Get() != "web" {
 		t.Fatalf("redactor %q kind %q", n, st.Kind.Get())
+	}
+}
+
+func TestMergePropagated(t *testing.T) {
+	pairs := []string{"a", "1", "b", "2", "a", "3"}
+	if got := MergePropagated(nil, pairs); !reflect.DeepEqual(got, metadata.MD{"a": {"1", "3"}, "b": {"2"}}) {
+		t.Fatalf("into nil: %v", got)
+	}
+	md := metadata.MD{"a": {"x"}, "c": {"y"}}
+	got := MergePropagated(md, pairs)
+	if !reflect.DeepEqual(got, metadata.MD{"a": {"1", "3", "x"}, "b": {"2"}, "c": {"y"}}) {
+		t.Fatalf("in front: %v", got)
+	}
+	// A value slice MergePropagated made is capped: appending copies.
+	if cap(got["b"]) != 1 {
+		t.Fatalf("uncapped: %v", got)
+	}
+	if got2 := MergePropagated(nil, []string{"p", "1", "q", "2"}); len(got2["p"]) != 1 || cap(got2["p"]) != 1 {
+		t.Fatalf("uncapped: %v", got2)
+	}
+	if LastPropagated(pairs, "A") != "3" || LastPropagated(pairs, "z") != "" || LastPropagated([]string{"a", " "}, "a") != "" {
+		t.Fatal("LastPropagated")
+	}
+	if !HasPropagated(pairs, "B") || HasPropagated(pairs, "z") || HasPropagated(nil, "a") {
+		t.Fatal("HasPropagated")
+	}
+}
+
+func TestPendingPropagatedMark(t *testing.T) {
+	st := &State{}
+	ctx := With(context.Background(), st)
+	if s, p := PendingPropagated(ctx); s != nil || p != nil {
+		t.Fatal("pending without pairs")
+	}
+	st.Propagated = append(st.PropagatedBuf[:0], "k", "v")
+	if s, p := PendingPropagated(ctx); s != st || len(p) != 2 {
+		t.Fatal("not pending")
+	}
+	marked := MarkPropagated(ctx, st)
+	if _, p := PendingPropagated(marked); p != nil {
+		t.Fatal("pending after the mark")
+	}
+	if _, p := PendingPropagated(ctx); p == nil {
+		t.Fatal("the context made before the mark lost its pending pairs")
+	}
+	// Another request's mark does not count.
+	other := MarkPropagated(ctx, &State{})
+	if _, p := PendingPropagated(other); p == nil {
+		t.Fatal("another state's mark hid the pairs")
+	}
+	if s, p := PendingPropagated(context.Background()); s != nil || p != nil {
+		t.Fatal("pending without a state")
 	}
 }

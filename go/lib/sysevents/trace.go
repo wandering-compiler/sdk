@@ -7,6 +7,7 @@ import (
 	"google.golang.org/grpc/metadata"
 
 	"github.com/wandering-compiler/sdk/go/core/tracectx"
+	"github.com/wandering-compiler/sdk/go/internal/reqstate"
 )
 
 // TraceparentKey is the W3C trace context header, as gRPC metadata.
@@ -61,8 +62,32 @@ func withTrace(ctx context.Context, t Trace) context.Context {
 // context values and the same outgoing metadata, one copy and one
 // NewOutgoingContext instead of two.
 func withTraceChain(ctx context.Context, t Trace, chain []string) context.Context {
+	return withTraceChainMD(ctx, t, chain, false)
+}
+
+// withEdgeTraceChain is withTraceChain for the HTTP edge: the outgoing
+// metadata it copies includes the headers restgw's deferred propagation
+// layer kept in the request's state (reqstate.Propagated), which it would
+// have found on the context had they been appended there, and the context
+// it returns records that it carries them. Its traceparent and w17-origins
+// replace a forwarded copy, as they replace one on the context.
+func withEdgeTraceChain(ctx context.Context, t Trace, chain []string) context.Context {
+	return withTraceChainMD(ctx, t, chain, true)
+}
+
+func withTraceChainMD(ctx context.Context, t Trace, chain []string, edge bool) context.Context {
 	ctx = context.WithValue(tracectx.NewContext(ctx, t), chainKey{}, chain)
 	out, ok := metadata.FromOutgoingContext(ctx)
+	if edge {
+		if st, pending := reqstate.PendingPropagated(ctx); pending != nil {
+			if !ok {
+				out = make(metadata.MD, 2+len(pending)/2)
+				ok = true
+			}
+			out = reqstate.MergePropagated(out, pending)
+			ctx = reqstate.MarkPropagated(ctx, st)
+		}
+	}
 	if !ok {
 		out = make(metadata.MD, 2)
 	}

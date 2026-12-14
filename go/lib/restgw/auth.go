@@ -95,7 +95,9 @@ func MakeAuthFunc(caller AuthCaller) AuthFunc {
 			}
 			headers[k] = v[0]
 		}
-		resp, err := caller.CallAuth(ctx, headers)
+		// The call carries the headers a deferred propagation layer kept
+		// in the request's state, as it carried them on the context.
+		resp, err := caller.CallAuth(WithPropagatedMetadata(ctx), headers)
 		if err != nil {
 			return nil, err
 		}

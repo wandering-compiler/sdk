@@ -198,7 +198,9 @@ func ServeDownloadGated(w http.ResponseWriter, r *http.Request, cfg DownloadConf
 			notFound()
 			return
 		}
-		gctx := r.Context()
+		// The gate asks the storage tier: its call carries the headers a
+		// deferred propagation layer kept in the request's state.
+		gctx := WithPropagatedMetadata(r.Context())
 		if field.DataScope != "" {
 			gctx = metadata.AppendToOutgoingContext(gctx, principal.DataScopeMetadataKey, field.DataScope)
 		}

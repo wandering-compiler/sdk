@@ -83,6 +83,14 @@ type State struct {
 
 	// Call is the request's system-events call (lib/sysevents).
 	Call any
+
+	// Propagated is the outgoing metadata restgw's deferred
+	// MetadataPropagation layer read from the request (key, value, …; keys
+	// lower-case), left off the context: the backend call's metadata is
+	// the context's with these in front of each key's values
+	// (PendingPropagated, MergePropagated). PropagatedBuf backs it.
+	Propagated    []string
+	PropagatedBuf [12]string
 }
 
 // Verdict mirrors restgw/dpopgw.Verified, which this package cannot import.

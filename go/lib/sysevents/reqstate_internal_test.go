@@ -5,7 +5,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"reflect"
+	"strings"
 	"testing"
+
+	"google.golang.org/grpc/metadata"
 
 	"github.com/wandering-compiler/sdk/go/internal/reqstate"
 )
@@ -58,5 +62,53 @@ func TestClientIP_FromRequestState(t *testing.T) {
 	st3.SetClient(netip.Addr{}, false, nil, "")
 	if got := clientIP(req.WithContext(reqstate.With(context.Background(), st3)), nil); got != "" {
 		t.Fatalf("no peer: %q", got)
+	}
+}
+
+// The HTTP edge sets the call's traceparent and w17-origins on the
+// outgoing metadata it copies. The headers restgw's deferred propagation
+// layer kept in the request's state are part of that metadata: the edge
+// copies them in (its own keys replacing a forwarded copy) and marks the
+// context, exactly the metadata it made when they were on the context.
+func TestHTTP_EdgeAttachesPropagatedHeaders(t *testing.T) {
+	pairs := []string{"x-request-id", "rid-1", "traceparent", "00-client-span-01", "baggage", "b=1"}
+	serve := func(deferred bool) (md metadata.MD, pending []string) {
+		sink := newCollect()
+		r := New(Config{Sink: sink})
+		st := &reqstate.State{}
+		req := httptest.NewRequest(http.MethodGet, "/p", nil)
+		req.Header.Set(TraceparentKey, "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01")
+		ctx := reqstate.With(req.Context(), st)
+		if deferred {
+			st.Propagated = append(st.PropagatedBuf[:0], pairs...)
+		} else {
+			ctx = metadata.AppendToOutgoingContext(ctx, pairs...)
+		}
+		ctx = metadata.AppendToOutgoingContext(ctx, "x-request-id", "renamed")
+		r.HTTPMiddleware(HTTPOptions{Origin: "web"})(http.HandlerFunc(func(_ http.ResponseWriter, h *http.Request) {
+			md, _ = metadata.FromOutgoingContext(h.Context())
+			_, pending = reqstate.PendingPropagated(h.Context())
+		})).ServeHTTP(httptest.NewRecorder(), req.WithContext(ctx))
+		closeOK(t, r)
+		return md, pending
+	}
+	attached, _ := serve(false)
+	deferred, pending := serve(true)
+	if pending != nil {
+		t.Errorf("the edge's context still reports %q pending", pending)
+	}
+	// The span id is the edge's own (random): compare the trace id.
+	for _, md := range []metadata.MD{attached, deferred} {
+		tp := md.Get(TraceparentKey)
+		if len(tp) != 1 || !strings.Contains(tp[0], "4bf92f3577b34da6a3ce929d0e0e4736") {
+			t.Fatalf("traceparent = %q, want the edge's one value", tp)
+		}
+		md.Delete(TraceparentKey)
+	}
+	if !reflect.DeepEqual(attached, deferred) {
+		t.Errorf("edge metadata:\n deferred %v\n attached %v", deferred, attached)
+	}
+	if got := deferred.Get("x-request-id"); len(got) != 2 || got[0] != "rid-1" || got[1] != "renamed" {
+		t.Errorf("x-request-id = %q, want [rid-1 renamed]", got)
 	}
 }

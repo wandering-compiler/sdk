@@ -44,6 +44,9 @@ func FormatLocaleFromContext(ctx context.Context) string {
 			}
 		}
 	}
+	if v := strings.TrimSpace(propagatedValue(ctx, FormatLocaleMetadataKey)); v != "" {
+		return negotiateFormatLocale(v)
+	}
 	return negotiateFormatLocale(LocaleFromContext(ctx))
 }
 
