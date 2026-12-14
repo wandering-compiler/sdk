@@ -45,7 +45,7 @@ const (
 	HostKey = "x-w17-host"
 	// RestPrefixKey is the URL prefix of the REST surface the request came
 	// in on (`rest_api.prefix`, e.g. "/api/v1"), written by a 0.3 gateway
-	// whose surface has one (as one of its default metadata stamps). A handler that builds a URL back to one of its
+	// whose surface has one (a restgw.GatewayStamp, mounted inside the edge). A handler that builds a URL back to one of its
 	// own routes — the auth plugin's OAuth callback — puts it in front of
 	// the route's path. Absent when the surface has no prefix.
 	RestPrefixKey = "x-w17-rest-prefix"
