@@ -21,6 +21,8 @@ package restgw
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"net/http"
 	"strings"
 
@@ -88,47 +90,98 @@ func RequestIDFromContext(ctx context.Context) string {
 // (custom HTTP servers that want correlated logs without the
 // OTel pipeline).
 func RequestIDMiddleware(cfg RequestIDConfig, next http.Handler) http.Handler {
-	header := cfg.Header
-	if header == "" {
-		header = DefaultRequestIDHeader
-	}
+	header := requestIDHeaderKey(cfg.Header)
 	if cfg.Disabled {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			next.ServeHTTP(w, dropMalformedRequestID(r, header))
 		})
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		id := strings.TrimSpace(r.Header.Get(header))
-		// Validate the client-supplied id before echoing it into the
-		// response header + correlating it into logs: an unbounded /
-		// special-char value enables log-forging. A
-		// malformed id is replaced with a fresh UUID.
-		if !validRequestID(id) {
-			id = uuid.NewString()
-		}
-		w.Header().Set(header, id)
-		next.ServeHTTP(w, withRequestID(r, header, id))
+		r, _ = assignRequestID(w, r, header)
+		next.ServeHTTP(w, r)
 	})
 }
 
-// withRequestID attaches the chosen id to the request's context and makes it
-// the only value of the request-id header on the request handed on.
+// requestIDHeaderKey is the configured header name in its canonical form,
+// computed once per middleware so the per-request reads and writes index the
+// header maps directly — Header.Get/Set/Values canonicalise their argument on
+// every call, and a non-canonical name such as the default "X-Request-ID"
+// costs an allocation each time.
+func requestIDHeaderKey(header string) string {
+	if header == "" {
+		header = DefaultRequestIDHeader
+	}
+	return http.CanonicalHeaderKey(header)
+}
+
+// assignRequestID picks the request's id — the client's when it is well
+// formed ([validRequestID]), a fresh UUID otherwise — echoes it on the
+// response, and returns the request carrying it (see [withRequestID]) with
+// the id. header must be canonical ([requestIDHeaderKey]).
+//
+// Validating before echoing matters: an unbounded or special-character id in
+// the response header and the logs enables log forging.
+func assignRequestID(w http.ResponseWriter, r *http.Request, header string) (*http.Request, string) {
+	var id string
+	if vals := r.Header[header]; len(vals) > 0 {
+		id = strings.TrimSpace(vals[0])
+	}
+	if !validRequestID(id) {
+		id = newRequestID()
+	}
+	// One value slice for the response and the request header: neither side
+	// writes into it.
+	vals := []string{id}
+	w.Header()[header] = vals
+	return withRequestID(r, header, vals), id
+}
+
+// newRequestID is a random (version 4, RFC 9562) UUID in its canonical text
+// form — what uuid.NewString makes — drawn and formatted on the stack so the
+// string is the only allocation (crypto/rand.Read does not let a stack buffer
+// escape when the default Reader is in place; uuid.New does).
+func newRequestID() string {
+	var u [16]byte
+	if _, err := rand.Read(u[:]); err != nil {
+		return uuid.NewString()
+	}
+	u[6] = (u[6] & 0x0f) | 0x40 // version 4
+	u[8] = (u[8] & 0x3f) | 0x80 // RFC 9562 variant
+	var buf [36]byte
+	hex.Encode(buf[0:8], u[0:4])
+	buf[8] = '-'
+	hex.Encode(buf[9:13], u[4:6])
+	buf[13] = '-'
+	hex.Encode(buf[14:18], u[6:8])
+	buf[18] = '-'
+	hex.Encode(buf[19:23], u[8:10])
+	buf[23] = '-'
+	hex.Encode(buf[24:], u[10:])
+	return string(buf[:])
+}
+
+// withRequestID attaches the chosen id (vals, its single value) to the
+// request's context and makes it the only value of the request-id header.
 //
 // The header matters as much as the context: header propagation forwards the
 // request's own header to the backend, so without the rewrite the backend
 // received whatever the client sent — the unvalidated value the check above
 // exists to keep out of logs, or nothing when the gateway generated the id —
-// while the gateway logged and echoed another. The caller's header map is
-// never modified; a copy is made only when the value has to change.
-func withRequestID(r *http.Request, header, id string) *http.Request {
+// while the gateway logged and echoed another.
+//
+// The header is rewritten in place, in the map net/http made for this
+// request: every layer of the gateway, the system-events recorder outside
+// this middleware included, then sees the id the request was assigned rather
+// than the client's raw value. Copying the whole map to change one entry
+// cost three allocations a request.
+func withRequestID(r *http.Request, header string, vals []string) *http.Request {
+	id := vals[0]
 	r = r.WithContext(context.WithValue(r.Context(), requestIDCtxKey{}, id))
-	if vals := r.Header.Values(header); len(vals) != 1 || vals[0] != id {
-		h := r.Header.Clone()
-		if h == nil {
-			h = http.Header{}
+	if cur := r.Header[header]; len(cur) != 1 || cur[0] != id {
+		if r.Header == nil {
+			r.Header = http.Header{}
 		}
-		h.Set(header, id)
-		r.Header = h
+		r.Header[header] = vals
 	}
 	return r
 }
@@ -144,7 +197,7 @@ func withRequestID(r *http.Request, header, id string) *http.Request {
 // ([validRequestID]), which every id a fronting layer generates is; anything
 // else is removed, not replaced. The caller's header map is never modified.
 func dropMalformedRequestID(r *http.Request, header string) *http.Request {
-	vals := r.Header.Values(header)
+	vals := r.Header[header]
 	if len(vals) == 0 || (len(vals) == 1 && validRequestID(vals[0])) {
 		return r
 	}

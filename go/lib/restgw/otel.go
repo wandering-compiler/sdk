@@ -28,10 +28,7 @@ package restgw
 import (
 	"net"
 	"net/http"
-	"strings"
 	"time"
-
-	"github.com/google/uuid"
 
 	"github.com/wandering-compiler/sdk/go/internal/otelhook"
 	"github.com/wandering-compiler/sdk/go/lib/metrics"
@@ -77,25 +74,12 @@ func ObservabilityMiddleware(next http.Handler, serviceName string, requestIDCfg
 			plain.ServeHTTP(w, withCredentialRedactor(r))
 		})
 	}
-	header := requestIDCfg.Header
-	if header == "" {
-		header = DefaultRequestIDHeader
-	}
+	header := requestIDHeaderKey(requestIDCfg.Header)
 	disabled := requestIDCfg.Disabled
 	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !disabled {
-			id := strings.TrimSpace(r.Header.Get(header))
-			// Validate the client-supplied id before echoing it
-			// into the response header + correlating it into the span/logs — an
-			// unbounded / special-char value enables log-forging.
-			// RequestIDMiddleware already guards this; the generated gateways
-			// wire THIS middleware, so it must enforce the same. A malformed (or
-			// empty) id is replaced with a fresh UUID.
-			if !validRequestID(id) {
-				id = uuid.NewString()
-			}
-			w.Header().Set(header, id)
-			r = withRequestID(r, header, id)
+			var id string
+			r, id = assignRequestID(w, r, header)
 			if set := otelhook.SetSpanAttributes; set != nil {
 				set(r.Context(), otelhook.KV{Key: "request_id", Value: id})
 			}

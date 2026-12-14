@@ -15,8 +15,8 @@ import (
 
 // The id the gateway generates for a request that came without one reaches
 // the backend through header propagation and the auth method through its
-// headers — it is written into the request's header (a copy of it), and the
-// caller's header map is left as it was.
+// headers — it is written into the request's own header map, so the layers
+// outside the middleware (the system-events recorder) see it too.
 func TestRequestID_GeneratedIDIsForwarded(t *testing.T) {
 	var (
 		seenID   string
@@ -53,8 +53,8 @@ func TestRequestID_GeneratedIDIsForwarded(t *testing.T) {
 	if got := authHdrs["x-request-id"]; got != seenID {
 		t.Errorf("auth header x-request-id = %q, want %q", got, seenID)
 	}
-	if got := req.Header.Values("X-Request-Id"); len(got) != 0 {
-		t.Errorf("the caller's header map was modified: %q", got)
+	if got := req.Header.Values("X-Request-Id"); len(got) != 1 || got[0] != seenID {
+		t.Errorf("the request's header map holds %q, want the assigned id [%q]", got, seenID)
 	}
 }
 
@@ -91,8 +91,8 @@ func TestRequestID_GeneratedIDIsInTheHeaderForRenameAndHandler(t *testing.T) {
 	if got := outgoing.Get("w17-req"); len(got) != 1 || got[0] != seenID {
 		t.Errorf("renamed w17-req = %q, want [%q]", got, seenID)
 	}
-	if got := req.Header.Values("X-Request-Id"); len(got) != 0 {
-		t.Errorf("the caller's header map was modified: %q", got)
+	if got := req.Header.Values("X-Request-Id"); len(got) != 1 || got[0] != seenID {
+		t.Errorf("the request's header map holds %q, want the assigned id [%q]", got, seenID)
 	}
 }
 
@@ -130,8 +130,8 @@ func TestRequestID_MalformedClientIDIsNeverForwarded(t *testing.T) {
 	if got := authHdrs["x-request-id"]; got != seenID {
 		t.Errorf("auth header x-request-id = %q, want %q", got, seenID)
 	}
-	if got := req.Header.Values("X-Request-Id"); len(got) != 1 || got[0] != bad {
-		t.Errorf("the caller's header map was modified: %q", got)
+	if got := req.Header.Values("X-Request-Id"); len(got) != 1 || got[0] != seenID {
+		t.Errorf("the request's header map holds %q, want the assigned id [%q], not the malformed one", got, seenID)
 	}
 }
 

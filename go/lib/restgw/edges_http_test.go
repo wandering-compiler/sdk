@@ -396,8 +396,12 @@ func TestObservabilityMiddleware_BackendReceivesTheValidatedID(t *testing.T) {
 				if sent == "client-id-123" && echoed != sent {
 					t.Errorf("a valid client id was replaced: %q", echoed)
 				}
-				if fmt.Sprint(r.Header) != fmt.Sprint(before) {
-					t.Errorf("sent %q: the caller's header map was modified", sent)
+				// The request's own header map now carries the assigned id
+				// (rewritten in place), and nothing else in it changed.
+				want := before.Clone()
+				want["X-Request-Id"] = []string{echoed}
+				if fmt.Sprint(r.Header) != fmt.Sprint(want) {
+					t.Errorf("sent %q: request header = %v, want %v", sent, r.Header, want)
 				}
 			}
 		})
