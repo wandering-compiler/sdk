@@ -132,7 +132,8 @@ export function Login({ spec, onLogin, notice }: LoginProps) {
       if (pwKey) body[pwKey] = password;
       // Only when ticked, and only to a login method that takes the field: an
       // unticked box has nothing to say, and an unknown key is refused.
-      if (dpop && publicComputer && (lf ? lf.public_computer === true : true)) body.public_computer = true;
+      if (dpop && publicComputer && (lf ? lf.public_computer === true : true))
+        body.public_computer = true;
       // With device identity, a mint: an unbound proof and no token, re-sent
       // once on a fresh key when the stored one turns out to be revoked (a
       // password may be). Without it, the request it always was.

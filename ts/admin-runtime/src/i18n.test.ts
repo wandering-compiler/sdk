@@ -135,14 +135,21 @@ describe("translatorFor", () => {
 describe("MF2 catalogs", () => {
   // As the build compiles them: `{n} rows` and its Czech plural, and the
   // msgid compiled as a source message under "".
-  const v = (name: string) => ({ type: "expression" as const, arg: { type: "variable" as const, name } });
+  const v = (name: string) => ({
+    type: "expression" as const,
+    arg: { type: "variable" as const, name },
+  });
   const mf2: AdminCatalogs = {
     "": { "{n} rows": { type: "message", declarations: [], pattern: [v("n"), " rows"] } },
     cs: {
       "{n} rows": {
         type: "select",
         declarations: [
-          { type: "input", name: "n", value: { ...v("n"), function: { type: "function", name: "number" } } },
+          {
+            type: "input",
+            name: "n",
+            value: { ...v("n"), function: { type: "function", name: "number" } },
+          },
         ],
         selectors: [{ type: "variable", name: "n" }],
         variants: [
