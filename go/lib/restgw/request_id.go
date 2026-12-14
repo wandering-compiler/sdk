@@ -27,6 +27,8 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+
+	"github.com/wandering-compiler/sdk/go/internal/reqstate"
 )
 
 // DefaultRequestIDHeader is the standard header name; matches
@@ -75,8 +77,13 @@ func RequestIDFromContext(ctx context.Context) string {
 	if ctx == nil {
 		return ""
 	}
-	id, _ := ctx.Value(requestIDCtxKey{}).(string)
-	return id
+	if id, ok := ctx.Value(requestIDCtxKey{}).(string); ok {
+		return id
+	}
+	if st := reqstate.From(ctx); st != nil && st.RequestIDSet {
+		return st.RequestID
+	}
+	return ""
 }
 
 // RequestIDMiddleware threads a request ID through every
@@ -130,10 +137,17 @@ func assignRequestID(w http.ResponseWriter, r *http.Request, header string) (*ht
 		id = newRequestID()
 	}
 	// One value slice for the response and the request header: neither side
-	// writes into it.
-	vals := []string{id}
+	// writes into it. In the request's state it is the state's own array.
+	st := reqstate.From(r.Context())
+	var vals []string
+	if st != nil && !st.RequestIDSet {
+		st.IDVals[0] = id
+		vals = st.IDVals[:]
+	} else {
+		st, vals = nil, []string{id}
+	}
 	w.Header()[header] = vals
-	return withRequestID(r, header, vals), id
+	return withRequestID(r, st, header, vals), id
 }
 
 // newRequestID is a random (version 4, RFC 9562) UUID in its canonical text
@@ -161,7 +175,8 @@ func newRequestID() string {
 }
 
 // withRequestID attaches the chosen id (vals, its single value) to the
-// request's context and makes it the only value of the request-id header.
+// request — in st, its state, when st is not nil, else as a context value
+// on a copy — and makes it the only value of the request-id header.
 //
 // The header matters as much as the context: header propagation forwards the
 // request's own header to the backend, so without the rewrite the backend
@@ -174,11 +189,20 @@ func newRequestID() string {
 // this middleware included, then sees the id the request was assigned rather
 // than the client's raw value. Copying the whole map to change one entry
 // cost three allocations a request.
-func withRequestID(r *http.Request, header string, vals []string) *http.Request {
+func withRequestID(r *http.Request, st *reqstate.State, header string, vals []string) *http.Request {
 	id := vals[0]
-	r = r.WithContext(context.WithValue(r.Context(), requestIDCtxKey{}, id))
+	if st != nil {
+		st.RequestID, st.RequestIDSet = id, true
+	} else {
+		r = r.WithContext(context.WithValue(r.Context(), requestIDCtxKey{}, id))
+	}
 	if cur := r.Header[header]; len(cur) != 1 || cur[0] != id {
 		if r.Header == nil {
+			if st != nil {
+				// The caller's request is not changed: the new map goes
+				// on a copy, as it did when the id was a context value.
+				r = r.WithContext(r.Context())
+			}
 			r.Header = http.Header{}
 		}
 		r.Header[header] = vals

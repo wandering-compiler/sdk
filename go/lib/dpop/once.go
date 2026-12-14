@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/subtle"
 	"sync/atomic"
+
+	"github.com/wandering-compiler/sdk/go/internal/reqstate"
 )
 
 // WithVerifyOnce returns ctx carrying a per-request slot that lets one
@@ -33,8 +35,11 @@ import (
 // call it from a middleware on the request's context, never on a context
 // shared between requests. A ctx that already carries a slot is returned
 // unchanged.
+//
+// An HTTP gateway's request keeps the slot in its per-request state
+// (restgw/dpopgw.VerifyOnce), where the verifier finds it the same way.
 func WithVerifyOnce(ctx context.Context) context.Context {
-	if _, ok := ctx.Value(onceKey{}).(*onceSlot); ok {
+	if onceSlotFrom(ctx) != nil {
 		return ctx
 	}
 	return context.WithValue(ctx, onceKey{}, &onceSlot{})
@@ -43,9 +48,21 @@ func WithVerifyOnce(ctx context.Context) context.Context {
 type onceKey struct{}
 
 // onceSlot holds the last proof a verifier accepted on one request's
-// context.
+// context: its *onceEntry, in v (always that type).
 type onceSlot struct {
-	p atomic.Pointer[onceEntry]
+	v atomic.Value
+}
+
+// onceSlotFrom is ctx's slot: the one WithVerifyOnce put on it, else the
+// one in the request's state; nil without either.
+func onceSlotFrom(ctx context.Context) *atomic.Value {
+	if s, ok := ctx.Value(onceKey{}).(*onceSlot); ok {
+		return &s.v
+	}
+	if st := reqstate.From(ctx); st != nil && st.DPoPOnceOn {
+		return &st.DPoPOnce
+	}
+	return nil
 }
 
 // onceEntry is what steps 1-5 established for one proof and request.
@@ -57,13 +74,13 @@ type onceEntry struct {
 	claims              *claimsIn
 }
 
-// match returns the entry when it was made by v for exactly req's proof,
+// onceMatch returns the entry when it was made by v for exactly req's proof,
 // method, path and token; nil otherwise (and for a nil slot).
-func (s *onceSlot) match(v *Verifier, req Request) *onceEntry {
+func onceMatch(s *atomic.Value, v *Verifier, req Request) *onceEntry {
 	if s == nil || len(req.Proofs) != 1 {
 		return nil
 	}
-	e := s.p.Load()
+	e, _ := s.Load().(*onceEntry)
 	if e == nil || e.v != v || e.proof != req.Proofs[0] || e.method != req.Method || e.path != req.Path ||
 		subtle.ConstantTimeCompare([]byte(e.token), []byte(req.AccessToken)) != 1 {
 		return nil
@@ -71,12 +88,12 @@ func (s *onceSlot) match(v *Verifier, req Request) *onceEntry {
 	return e
 }
 
-// store keeps what a successful verification of req established.
-func (s *onceSlot) store(v *Verifier, req Request, thumb, hash string, c *claimsIn) {
+// onceStore keeps what a successful verification of req established.
+func onceStore(s *atomic.Value, v *Verifier, req Request, thumb, hash string, c *claimsIn) {
 	if s == nil {
 		return
 	}
-	s.p.Store(&onceEntry{v: v, proof: req.Proofs[0], method: req.Method, path: req.Path, token: req.AccessToken, thumb: thumb, hash: hash, claims: c})
+	s.Store(&onceEntry{v: v, proof: req.Proofs[0], method: req.Method, path: req.Path, token: req.AccessToken, thumb: thumb, hash: hash, claims: c})
 }
 
 // fullCheckHook, when set (tests only), runs each time the verifier parses

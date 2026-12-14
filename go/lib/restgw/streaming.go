@@ -249,7 +249,7 @@ func WriteSSEGRPCErrorCtxWithTimeout(ctx context.Context, w http.ResponseWriter,
 // the helper has already responded; caller bails without
 // further writes.
 func AcceptWebSocket(w http.ResponseWriter, r *http.Request) (*websocket.Conn, error) {
-	origins, _ := r.Context().Value(wsOriginsKey{}).([]string)
+	origins := wsOriginsFrom(r.Context())
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
 		CompressionMode: websocket.CompressionDisabled,
 		Subprotocols:    []string{wsSubprotocolPB, wsSubprotocolJSON},

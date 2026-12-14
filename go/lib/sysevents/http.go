@@ -17,6 +17,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/wandering-compiler/sdk/go/internal/reqstate"
 	"github.com/wandering-compiler/sdk/go/lib/ratelimit"
 	syseventspb "github.com/wandering-compiler/sdk/go/pb/w17/sysevents"
 )
@@ -141,8 +142,23 @@ type callKey struct{}
 // CallFrom is the request's Call; nil when no middleware recorded the
 // request.
 func CallFrom(ctx context.Context) *Call {
-	c, _ := ctx.Value(callKey{}).(*Call)
-	return c
+	if c, ok := ctx.Value(callKey{}).(*Call); ok {
+		return c
+	}
+	if st := reqstate.From(ctx); st != nil {
+		c, _ := st.Call.(*Call)
+		return c
+	}
+	return nil
+}
+
+// httpCall is what HTTPMiddleware keeps for one request, in one allocation:
+// the Call its handler describes, the edge's own fields, and the status
+// writer.
+type httpCall struct {
+	call Call
+	edge edgeCall
+	sw   statusWriter
 }
 
 // SetMetadata is the call's verified context, as the handler built it after
@@ -339,7 +355,9 @@ func (r *Recorder) HTTPMiddleware(opts HTTPOptions) func(http.Handler) http.Hand
 				http.Error(w, "the server is overloaded: try again later", http.StatusTooManyRequests)
 				return
 			}
-			e := &edgeCall{
+			hc := &httpCall{}
+			e := &hc.edge
+			*e = edgeCall{
 				ip:        clientIP(req, opts.TrustedProxies),
 				userAgent: req.UserAgent(),
 				referrer:  req.Referer(),
@@ -365,14 +383,24 @@ func (r *Recorder) HTTPMiddleware(opts HTTPOptions) func(http.Handler) http.Hand
 			}
 			md, _ := metadata.FromIncomingContext(ctx)
 			t := newTrace(req.Header.Get(TraceparentKey))
-			c := &Call{syncWait: r.cfg.SyncWait}
+			c := &hc.call
+			c.syncWait = r.cfg.SyncWait
 			c.finish = func(status int) <-chan error {
 				e.status = status
 				return r.enqueueSync(q, c.pending(md, start, t, reqOrigin, e), slot)
 			}
-			sw := &statusWriter{ResponseWriter: w, call: c}
+			sw := &hc.sw
+			sw.ResponseWriter, sw.call = w, c
 			// An edge starts the chain: a client's `w17-origins` is not read.
-			hctx := context.WithValue(withTraceChain(ctx, t, under(nil, reqOrigin)), callKey{}, c)
+			hctx := withTraceChain(ctx, t, under(nil, reqOrigin))
+			// The handler finds the Call in the request's state (restgw's),
+			// without a context value of its own; without the state, or
+			// when an outer recorder's call is in it, as a context value.
+			if st := reqstate.From(ctx); st != nil && st.Call == nil && ctx.Value(callKey{}) == nil {
+				st.Call = c
+			} else {
+				hctx = context.WithValue(hctx, callKey{}, c)
+			}
 			// A handler that panics is still recorded: the deferred enqueue
 			// runs while the panic unwinds through here, and the panic goes
 			// on unrecovered to whatever answers it.
@@ -412,7 +440,22 @@ func knownHTTPMethod(m string) string {
 // clientIP is the client's address: the peer, or, behind a trusted proxy,
 // the first untrusted hop of X-Forwarded-For (ratelimit.ClientIP). ""
 // when the peer's address does not parse.
+//
+// A request whose client restgw already resolved behind the same proxies
+// (its per-request state) takes that address, and the text restgw formats
+// for it once when the address has no zone (the two texts are the same
+// then).
 func clientIP(r *http.Request, trusted []netip.Prefix) string {
+	if st := reqstate.From(r.Context()); st != nil && st.ClientSet && st.SameTrust(trusted) {
+		switch ip := st.Client; {
+		case !st.PeerOK || !ip.IsValid():
+			return ""
+		case ip.Zone() == "":
+			return st.ClientText()
+		default:
+			return ip.Unmap().String()
+		}
+	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		host = r.RemoteAddr

@@ -48,6 +48,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
+	"github.com/wandering-compiler/sdk/go/internal/reqstate"
 	"github.com/wandering-compiler/sdk/go/lib/dpop"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
@@ -137,8 +138,27 @@ type verifiedKey struct{}
 // request. Only the gate can put it there (the context key is private), so
 // ok means the proof was verified on this request.
 func FromContext(ctx context.Context) (Verified, bool) {
-	v, ok := ctx.Value(verifiedKey{}).(Verified)
-	return v, ok && v.Thumbprint != ""
+	if v, ok := ctx.Value(verifiedKey{}).(Verified); ok {
+		return v, v.Thumbprint != ""
+	}
+	if st := reqstate.From(ctx); st != nil && st.VerdictSet {
+		v := Verified(st.Verdict)
+		return v, v.Thumbprint != ""
+	}
+	return Verified{}, false
+}
+
+// serveVerified runs next with v as what the gate verified: in the request's
+// state when it has one that holds no verdict yet (no context value, no
+// request copy), else as a context value on a copy.
+func serveVerified(next http.Handler, w http.ResponseWriter, r *http.Request, v Verified) {
+	ctx := r.Context()
+	if st := reqstate.From(ctx); st != nil && !st.VerdictSet && ctx.Value(verifiedKey{}) == nil {
+		st.Verdict, st.VerdictSet = reqstate.Verdict(v), true
+		next.ServeHTTP(w, r)
+		return
+	}
+	next.ServeHTTP(w, r.WithContext(withVerified(ctx, v)))
 }
 
 func withVerified(ctx context.Context, v Verified) context.Context {
@@ -257,7 +277,7 @@ func (g *Gate) Middleware(next http.Handler) http.Handler {
 		if n, err := g.v.Nonce(v.Thumbprint); err == nil && n != used {
 			w.Header().Set(dpop.HeaderNonce, n)
 		}
-		next.ServeHTTP(w, r.WithContext(withVerified(r.Context(), v)))
+		serveVerified(next, w, r, v)
 	})
 }
 
@@ -325,8 +345,45 @@ func StampDeviceMetadata(md metadata.MD, v Verified) {
 // gate. The slot lives only in the request's context: nothing a client
 // sends creates or fills it, and a request whose proof, method, path or
 // token differ from what the slot holds is verified in full.
+//
+// In a request with the gateway's per-request state (restgw installs it)
+// the slot is a field of that state: no context value, no request copy.
 func VerifyOnce(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if st := reqstate.From(r.Context()); st != nil {
+			if !st.DPoPOnceOn {
+				st.DPoPOnceOn = true
+			}
+			next.ServeHTTP(w, r)
+			return
+		}
 		next.ServeHTTP(w, r.WithContext(dpop.WithVerifyOnce(r.Context())))
 	})
+}
+
+type edgeStateKey struct{}
+
+// WithEdgeState is r carrying st, a DPoP edge's own per-request state (the
+// generated dpop_edge.go's), for [EdgeState]: in the request's per-request
+// state when it has one that holds none yet — r itself is returned, with no
+// context value and no copy — else as a context value on a copy of r.
+func WithEdgeState(r *http.Request, st any) *http.Request {
+	ctx := r.Context()
+	if rs := reqstate.From(ctx); rs != nil && rs.Edge == nil && ctx.Value(edgeStateKey{}) == nil {
+		rs.Edge = st
+		return r
+	}
+	return r.WithContext(context.WithValue(ctx, edgeStateKey{}, st))
+}
+
+// EdgeState is the state [WithEdgeState] gave the request ctx belongs to,
+// nil without one.
+func EdgeState(ctx context.Context) any {
+	if st := ctx.Value(edgeStateKey{}); st != nil {
+		return st
+	}
+	if rs := reqstate.From(ctx); rs != nil {
+		return rs.Edge
+	}
+	return nil
 }

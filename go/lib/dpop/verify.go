@@ -389,8 +389,8 @@ func (v *Verifier) verify(ctx context.Context, req Request) (Result, error) {
 	// context already holds them for the same proof and request
 	// (WithVerifyOnce), they are not run again; the clock-dependent step 3
 	// is, and steps 6 and 7 always are.
-	slot, _ := ctx.Value(onceKey{}).(*onceSlot)
-	if e := slot.match(v, req); e != nil {
+	slot := onceSlotFrom(ctx)
+	if e := onceMatch(slot, v, req); e != nil {
 		if err := v.fresh(e.claims, e.thumb, now); err != nil {
 			return Result{}, err
 		}
@@ -419,7 +419,7 @@ func (v *Verifier) verify(ctx context.Context, req Request) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	slot.store(v, req, thumb, hash, c)
+	onceStore(slot, v, req, thumb, hash, c)
 	return Result{Thumbprint: thumb, MintUnrecorded: unrecorded, Nonce: claimNonce(c)}, nil
 }
 

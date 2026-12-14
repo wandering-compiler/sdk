@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+
+	"github.com/wandering-compiler/sdk/go/internal/reqstate"
 )
 
 var uuidV4 = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
@@ -30,6 +32,9 @@ func TestNewRequestID_IsAVersion4UUID(t *testing.T) {
 // and the request copy — nothing for the random bytes, header-name
 // canonicalisation or a header-map copy.
 func TestRequestIDMiddleware_Allocations(t *testing.T) {
+	if raceEnabled {
+		t.Skip("the race detector's instrumentation allocates")
+	}
 	next := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})
 	h := RequestIDMiddleware(RequestIDConfig{}, next)
 	req := httptest.NewRequest(http.MethodGet, "/x", nil)
@@ -42,6 +47,33 @@ func TestRequestIDMiddleware_Allocations(t *testing.T) {
 	})
 	if allocs > 5 {
 		t.Errorf("request-id middleware allocates %.0f per request, want at most 5", allocs)
+	}
+	t.Logf("allocs per request: %.0f", allocs)
+}
+
+// In a request with the gateway's per-request state (RecoverPanicMiddleware
+// installs it) the id is the step's only allocation: the value slice is the
+// state's own array, and neither a context layer nor a request copy is made.
+func TestRequestIDMiddleware_AllocationsInState(t *testing.T) {
+	if raceEnabled {
+		t.Skip("the race detector's instrumentation allocates")
+	}
+	h := RequestIDMiddleware(RequestIDConfig{}, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	base := httptest.NewRequest(http.MethodGet, "/x", nil)
+	w := httptest.NewRecorder()
+	allocs := testing.AllocsPerRun(200, func() {
+		// A fresh state per request, as RecoverPanicMiddleware makes: one
+		// for the state and one for its context value.
+		st := &reqstate.State{}
+		req := *base
+		req.Header = base.Header
+		h.ServeHTTP(w, req.WithContext(reqstate.With(base.Context(), st)))
+		delete(base.Header, "X-Request-Id")
+		delete(w.Header(), "X-Request-Id")
+	})
+	// state + its context value + the request copy above + the id.
+	if allocs > 4 {
+		t.Errorf("request-id step in a request state allocates %.0f, want at most 4 (3 of them the test's own)", allocs)
 	}
 	t.Logf("allocs per request: %.0f", allocs)
 }

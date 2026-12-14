@@ -44,13 +44,13 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"sync"
 
 	"github.com/go-chi/chi/v5"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
 	"github.com/wandering-compiler/sdk/go/internal/otelhook"
+	"github.com/wandering-compiler/sdk/go/internal/reqstate"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 )
 
@@ -176,8 +176,8 @@ func URLCredentialFromQuery(r *http.Request, name string) string {
 // `{credential}` instead (see [redactedPath]).
 func WithURLCredential(r *http.Request, value string) *http.Request {
 	if value != "" {
-		if rd, ok := r.Context().Value(redactorKey{}).(*credentialRedactor); ok {
-			rd.add(value)
+		if rd := redactorFrom(r.Context()); rd != nil {
+			rd.Add(value)
 		}
 		if set := otelhook.SetSpanAttributes; set != nil {
 			set(r.Context(), otelhook.KV{Key: "url.path", Value: redactedPath(r)})
@@ -188,43 +188,43 @@ func WithURLCredential(r *http.Request, value string) *http.Request {
 	return cloned
 }
 
-// credentialRedactor collects the URL credentials found while serving one
-// request. The outermost middleware installs it, so a handler deep in the
+// The request's credential redactor ([reqstate.Redactor]) lives in its
+// state: the outermost middleware installs it, so a handler deep in the
 // chain can register a value that a wrapper outside it — which holds an
 // earlier copy of the request — still sees when it describes the request.
-type credentialRedactor struct {
-	mu     sync.Mutex
-	values []string
-}
 
-type redactorKey struct{}
-
-func (c *credentialRedactor) add(v string) {
-	c.mu.Lock()
-	c.values = append(c.values, v)
-	c.mu.Unlock()
-}
-
-// withCredentialRedactor returns r with a redactor in its context, or r
-// itself when one is already there.
-func withCredentialRedactor(r *http.Request) *http.Request {
-	if _, ok := r.Context().Value(redactorKey{}).(*credentialRedactor); ok {
-		return r
+// redactorFrom is the request's redactor, nil when it has none.
+func redactorFrom(ctx context.Context) *reqstate.Redactor {
+	if st := reqstate.From(ctx); st != nil && st.RedactOn {
+		return &st.Redactor
 	}
-	return r.WithContext(context.WithValue(r.Context(), redactorKey{}, &credentialRedactor{}))
+	return nil
+}
+
+// withCredentialRedactor returns r with a redactor, installing the request's
+// state when it has none; r itself when it has one.
+func withCredentialRedactor(r *http.Request) *http.Request {
+	st, r := reqstate.Of(r)
+	if !st.RedactOn {
+		st.RedactOn = true
+	}
+	return r
 }
 
 // redactedPath is the request path with every registered URL credential,
 // raw or escaped, replaced by `{credential}`.
 func redactedPath(r *http.Request) string {
 	p := r.URL.Path
-	rd, ok := r.Context().Value(redactorKey{}).(*credentialRedactor)
-	if !ok {
+	rd := redactorFrom(r.Context())
+	if rd == nil {
 		return p
 	}
-	rd.mu.Lock()
-	defer rd.mu.Unlock()
-	for _, v := range rd.values {
+	return rd.Apply(p, redactValues)
+}
+
+// redactValues replaces every one of values in p, raw or escaped.
+func redactValues(p string, values []string) string {
+	for _, v := range values {
 		p = strings.ReplaceAll(p, v, "{credential}")
 		p = strings.ReplaceAll(p, url.PathEscape(v), "{credential}")
 	}

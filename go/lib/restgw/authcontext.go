@@ -10,6 +10,7 @@ import (
 
 	"google.golang.org/grpc/metadata"
 
+	"github.com/wandering-compiler/sdk/go/internal/reqstate"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 	"github.com/wandering-compiler/sdk/go/lib/ratelimit"
 )
@@ -23,14 +24,49 @@ type authMethodCtxKey struct{}
 // headers ([ClientAddrFrom]) and every auth cache read it: a cached result is
 // only ever reused for the address it was made for. It records the host the
 // request arrived on beside it ([RequestHostFrom]), under the same trust.
+//
+// Both go in the request's state (see [RecoverPanicMiddleware]), which it
+// installs when the request has none; the address is kept unformatted and
+// written out once, by the first reader. A request that passed another
+// ClientAddrMiddleware already keeps that one's answer for the layers
+// outside this one, and this one's for the layers inside it, as context
+// values.
 func ClientAddrMiddleware(trusted []netip.Prefix) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			ctx := context.WithValue(r.Context(), clientAddrCtxKey{}, ratelimit.HTTPClientAddr(r, trusted))
-			ctx = context.WithValue(ctx, requestHostCtxKey{}, requestHost(r, trusted))
+			addr, peerOK := resolveClientAddr(r, trusted)
+			host := requestHost(r, trusted)
+			var st *reqstate.State
+			st, r = reqstate.Of(r)
+			if !st.ClientSet {
+				st.SetClient(addr, peerOK, trusted, host)
+				next.ServeHTTP(w, r)
+				return
+			}
+			text := ""
+			if peerOK {
+				text = addr.Unmap().WithZone("").String()
+			}
+			ctx := context.WithValue(r.Context(), clientAddrCtxKey{}, text)
+			ctx = context.WithValue(ctx, requestHostCtxKey{}, host)
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
+}
+
+// resolveClientAddr is [ratelimit.HTTPClientAddr] before it is written out:
+// the address ratelimit.ClientIP resolves, and false when the request's
+// peer is no address (HTTPClientAddr's "").
+func resolveClientAddr(r *http.Request, trusted []netip.Prefix) (netip.Addr, bool) {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	peer, err := netip.ParseAddr(host)
+	if err != nil {
+		return netip.Addr{}, false
+	}
+	return ratelimit.ClientIP(peer, r.Header.Values("X-Forwarded-For"), trusted), true
 }
 
 // AudienceContextMiddleware puts an audience gateway's own context on every
@@ -68,8 +104,13 @@ func AudienceContextMiddleware(stamps map[string]string, withHost bool) func(htt
 // RequestHostFrom is the host [ClientAddrMiddleware] recorded, "" without
 // it.
 func RequestHostFrom(ctx context.Context) string {
-	s, _ := ctx.Value(requestHostCtxKey{}).(string)
-	return s
+	if s, ok := ctx.Value(requestHostCtxKey{}).(string); ok {
+		return s
+	}
+	if st := reqstate.From(ctx); st != nil && st.ClientSet {
+		return st.Host
+	}
+	return ""
 }
 
 // requestHost is the host a request arrived on, lower-case, without a port
@@ -84,8 +125,12 @@ func requestHost(r *http.Request, trusted []netip.Prefix) string {
 		h, _, _ = strings.Cut(fwd, ",")
 	}
 	h = strings.TrimSpace(h)
-	if host, _, err := net.SplitHostPort(h); err == nil {
-		h = host
+	// Without a colon there is no port to split off (and SplitHostPort's
+	// refusal would cost an error value on every such request).
+	if strings.IndexByte(h, ':') >= 0 {
+		if host, _, err := net.SplitHostPort(h); err == nil {
+			h = host
+		}
 	}
 	return strings.TrimSuffix(strings.ToLower(h), ".")
 }
@@ -112,8 +157,13 @@ func peerTrusted(r *http.Request, trusted []netip.Prefix) bool {
 // ClientAddrFrom is the address [ClientAddrMiddleware] recorded, "" without
 // it.
 func ClientAddrFrom(ctx context.Context) string {
-	s, _ := ctx.Value(clientAddrCtxKey{}).(string)
-	return s
+	if s, ok := ctx.Value(clientAddrCtxKey{}).(string); ok {
+		return s
+	}
+	if st := reqstate.From(ctx); st != nil && st.ClientSet {
+		return st.ClientText()
+	}
+	return ""
 }
 
 // WithAuthMethod records what a request calls — the backing RPC's full
@@ -125,10 +175,60 @@ func WithAuthMethod(ctx context.Context, fullMethod string) context.Context {
 	return context.WithValue(ctx, authMethodCtxKey{}, fullMethod)
 }
 
-// AuthMethodFrom is the method [WithAuthMethod] recorded, "" without it.
+// WithAuthMethodRequest is r recording fullMethod as [WithAuthMethod] does,
+// for a generated route: in the request's state when it has one, so neither
+// a context value nor a copy of r is made (r itself is returned), else
+// r.WithContext(WithAuthMethod(r.Context(), fullMethod)). A request that
+// already records a method keeps it for whoever holds it, and the returned
+// request carries the new one, as with WithAuthMethod.
+func WithAuthMethodRequest(r *http.Request, fullMethod string) *http.Request {
+	ctx := r.Context()
+	if st := reqstate.From(ctx); st != nil && !st.AuthMethodSet && ctx.Value(authMethodCtxKey{}) == nil {
+		st.AuthMethod, st.AuthMethodSet = fullMethod, true
+		return r
+	}
+	return r.WithContext(WithAuthMethod(ctx, fullMethod))
+}
+
+// AuthMethodFrom is the method [WithAuthMethod] or [WithAuthMethodRequest]
+// recorded, "" without it.
 func AuthMethodFrom(ctx context.Context) string {
-	s, _ := ctx.Value(authMethodCtxKey{}).(string)
-	return s
+	if s, ok := ctx.Value(authMethodCtxKey{}).(string); ok {
+		return s
+	}
+	if st := reqstate.From(ctx); st != nil && st.AuthMethodSet {
+		return st.AuthMethod
+	}
+	return ""
+}
+
+// WithPrincipalKindSlot is r with a place for the principal kind the
+// gateway records for it ([RecordPrincipalKind]) — the generated
+// principal_kind.go's middleware. It lives in the request's state, which it
+// installs when r has none; r itself is returned when it has one.
+func WithPrincipalKindSlot(r *http.Request) *http.Request {
+	st, r := reqstate.Of(r)
+	if !st.KindOn {
+		st.KindOn = true
+	}
+	return r
+}
+
+// RecordPrincipalKind records kind for the request ctx belongs to; a request
+// without a slot ([WithPrincipalKindSlot]) records nothing.
+func RecordPrincipalKind(ctx context.Context, kind string) {
+	if st := reqstate.From(ctx); st != nil && st.KindOn {
+		st.Kind.Set(kind)
+	}
+}
+
+// RecordedPrincipalKind is the kind [RecordPrincipalKind] recorded for the
+// request ctx belongs to, "" when none was.
+func RecordedPrincipalKind(ctx context.Context) string {
+	if st := reqstate.From(ctx); st != nil && st.KindOn {
+		return st.Kind.Get()
+	}
+	return ""
 }
 
 // addrKeyed puts the request's client address and host in front of a cache

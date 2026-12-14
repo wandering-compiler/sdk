@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/wandering-compiler/sdk/go/internal/reqstate"
 	"github.com/wandering-compiler/sdk/go/lib/captcha"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 )
@@ -194,7 +195,12 @@ func CORSMiddleware(cfg CORSConfig, next http.Handler) http.Handler {
 		// to AcceptWebSocket, so a frontend this gateway already allows
 		// can open its sockets too.
 		if len(wsOrigins) > 0 {
-			r = r.WithContext(context.WithValue(r.Context(), wsOriginsKey{}, wsOrigins))
+			var st *reqstate.State
+			if st, r = reqstate.Of(r); !st.WSOriginsSet {
+				st.WSOrigins, st.WSOriginsSet = wsOrigins, true
+			} else {
+				r = r.WithContext(context.WithValue(r.Context(), wsOriginsKey{}, wsOrigins))
+			}
 		}
 		origin := r.Header.Get("Origin")
 		// Every response this middleware sees depends on Origin, including
@@ -227,6 +233,18 @@ func CORSMiddleware(cfg CORSConfig, next http.Handler) http.Handler {
 }
 
 type wsOriginsKey struct{}
+
+// wsOriginsFrom is the WebSocket origin allowlist [CORSMiddleware] handed
+// the request, nil without one.
+func wsOriginsFrom(ctx context.Context) []string {
+	if o, ok := ctx.Value(wsOriginsKey{}).([]string); ok {
+		return o
+	}
+	if st := reqstate.From(ctx); st != nil && st.WSOriginsSet {
+		return st.WSOrigins
+	}
+	return nil
+}
 
 // webSocketOriginPatterns turns the CORS allowlist into the WebSocket
 // library's origin patterns: each listed origin, matched exactly (its glob

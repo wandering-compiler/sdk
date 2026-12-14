@@ -26,6 +26,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
+	"github.com/wandering-compiler/sdk/go/internal/reqstate"
 )
 
 // RecoverPanicMiddleware wraps `next` with a deferred panic
@@ -47,10 +48,25 @@ func RecoverPanicMiddleware(next http.Handler) http.Handler {
 		// Outermost, so this is where the request gets its own
 		// error-tracker scope: breadcrumbs recorded while serving it
 		// stay with it.
-		if ctx := obscore.WithRequestScope(r.Context()); ctx != r.Context() {
+		//
+		// It is also where the request's state is installed (package
+		// internal/reqstate): the one context value and request copy the
+		// whole chain shares, where each layer used to add its own — the
+		// client address, the request id, the URL-credential redactor, the
+		// principal kind, the DPoP slots and the system-events call. Its
+		// redactor is on from here.
+		ctx := obscore.WithRequestScope(r.Context())
+		st := reqstate.From(ctx)
+		if st == nil {
+			st = &reqstate.State{}
+			ctx = reqstate.With(ctx, st)
+		}
+		if !st.RedactOn {
+			st.RedactOn = true
+		}
+		if ctx != r.Context() {
 			r = r.WithContext(ctx)
 		}
-		r = withCredentialRedactor(r)
 		defer func() {
 			rec := recover()
 			if rec == nil {
