@@ -1,7 +1,6 @@
 package dpop
 
 import (
-	"container/heap"
 	"context"
 	"errors"
 	"sync"
@@ -69,16 +68,53 @@ type expiry[K comparable] struct {
 	expires time.Time
 }
 
+// expiryHeap is a min-heap by expires over its slice, typed: container/heap
+// boxes every pushed and popped item into an interface, an allocation each.
+// push and pop move the items exactly as heap.Push and heap.Pop do (the
+// same sift-up and sift-down), so the order, ties included, is theirs.
 type expiryHeap[K comparable] []expiry[K]
 
-func (h expiryHeap[K]) Len() int           { return len(h) }
-func (h expiryHeap[K]) Less(i, j int) bool { return h[i].expires.Before(h[j].expires) }
-func (h expiryHeap[K]) Swap(i, j int)      { h[i], h[j] = h[j], h[i] }
-func (h *expiryHeap[K]) Push(x any)        { *h = append(*h, x.(expiry[K])) }
-func (h *expiryHeap[K]) Pop() any {
-	old := *h
-	x := old[len(old)-1]
-	*h = old[:len(old)-1]
+// push adds x (heap.Push).
+func (h *expiryHeap[K]) push(x expiry[K]) {
+	*h = append(*h, x)
+	s := *h
+	j := len(s) - 1
+	for {
+		i := (j - 1) / 2 // parent
+		if i == j || !s[j].expires.Before(s[i].expires) {
+			break
+		}
+		s[i], s[j] = s[j], s[i]
+		j = i
+	}
+}
+
+// pop removes and returns the earliest item (heap.Pop); h must not be
+// empty.
+func (h *expiryHeap[K]) pop() expiry[K] {
+	s := *h
+	n := len(s) - 1
+	s[0], s[n] = s[n], s[0]
+	i := 0
+	for {
+		j1 := 2*i + 1
+		if j1 >= n || j1 < 0 { // j1 < 0 after int overflow
+			break
+		}
+		j := j1 // left child
+		if j2 := j1 + 1; j2 < n && s[j2].expires.Before(s[j1].expires) {
+			j = j2 // right child
+		}
+		if !s[j].expires.Before(s[i].expires) {
+			break
+		}
+		s[i], s[j] = s[j], s[i]
+		i = j
+	}
+	x := s[n]
+	var zero expiry[K]
+	s[n] = zero // the key no longer referenced from the spare capacity
+	*h = s[:n]
 	return x
 }
 
@@ -149,14 +185,14 @@ func (s *MemoryJTIStore) Record(_ context.Context, key string, rec JTIRecord, tt
 	e := jtiEntry{rec: rec, expires: now.Add(ttl)}
 	s.m[key] = e
 	s.byKey[rec.Thumbprint]++
-	heap.Push(&s.exp, expiry[string]{key: key, expires: e.expires})
+	s.exp.push(expiry[string]{key: key, expires: e.expires})
 	return rec, true, nil
 }
 
 // expire drops every entry whose expiry is not after now.
 func (s *MemoryJTIStore) expire(now time.Time) {
 	for len(s.exp) > 0 && !now.Before(s.exp[0].expires) {
-		x := heap.Pop(&s.exp).(expiry[string])
+		x := s.exp.pop()
 		e, ok := s.m[x.key]
 		if !ok || !e.expires.Equal(x.expires) {
 			continue

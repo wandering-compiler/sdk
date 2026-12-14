@@ -1381,7 +1381,7 @@ shares the nonce space by construction; a `JTIStore` shared between replicas is 
 | E35.16 | Concurrent presentations of one proof with reuse off MUST yield exactly one acceptance | `TestVerify_ConcurrentSameProofOneWinnerWithoutReuse` |
 | E35.17 | htu MUST equal the configured origin plus the request path after normalisation (scheme and host case, default port, no query or fragment); a gRPC call MUST be POST to origin + full method name | `TestVerify_HTUNormalisation`, `TestNormalizeHTU`, `TestVerify_GRPCTarget`, `TestVerify_RefusalCauses` |
 | E35.18 | `ath` MUST match the presented token, MUST be present when a token is, and MUST be absent when none is; a token presented with no binding to check MUST be refused | `TestVerify_RefusalCauses` |
-| E35.19 | A full or failing jti store MUST fail closed with `ErrUnavailable` (wrapping the cause, e.g. `ErrJTIStoreFull`), never accept unrecorded; expired entries MUST free room, in expiry order, without scanning the store | `TestVerify_FullJTIStoreFailsClosed`, `TestMemoryJTIStore_ExpiresInOrder` |
+| E35.19 | A full or failing jti store MUST fail closed with `ErrUnavailable` (wrapping the cause, e.g. `ErrJTIStoreFull`), never accept unrecorded; expired entries MUST free room, in expiry order, without scanning the store | `TestVerify_FullJTIStoreFailsClosed`, `TestMemoryJTIStore_ExpiresInOrder`, `TestExpiryHeap_SameAsContainerHeap`, `TestExpiryHeaps_Allocations` |
 | E35.20 | Invalid configuration (no origin, origin with a path, reuse window above 300 s, negative iat window, `JTIs` without `MintJTIs`, one store for both, an unknown `MintFull` policy) MUST be refused at construction | `TestNewVerifier_Config`, `TestVerify_MintFullRefuseIsTheDefault` |
 | E35.21 | A refusal MUST map to the RFC 9449 challenge: `use_dpop_nonce` plus `DPoP-Nonce` for a nonce refusal, `invalid_token` for ath and binding, `invalid_dpop_proof` otherwise, `no-store`; gRPC carries the same values in the trailer | `TestChallenge_Headers`, `TestIsUseNonceChallenge`, `TestAccessToken` |
 | E35.22 | Keys MUST be P-256 or Ed25519 (others refused); a saved key MUST be mode 0600, replacing any existing file atomically; any `crypto.Signer` (KMS, HSM) MUST be usable as the signer | `TestKey_GenerateBothTypes`, `TestKey_UnsupportedKeysRefused`, `TestKey_SaveLoadRoundTrip`, `TestSigner_ExternalCryptoSigner` |
@@ -1548,7 +1548,7 @@ E16 (ticket store, issuer, promotion marker), E17 (the watchdog loop), E12 (CORS
 | E37.22 | `CachedAuthFuncWithDecision` MUST bypass without reading or filling, keep namespaces apart from each other and from un-namespaced entries, neither key on nor be defeated by `IgnoreHeader`, and behave as `CachedAuthFuncWithKeyHeaders` for the zero decision or a nil hook | `TestCachedAuthFuncWithDecision` |
 | E37.23 | A mint request the verifier accepted unrecorded (`dpop.MintFullAcceptUnrecorded`, full mint store) MUST reach `next` with `Verified.MintUnrecorded` set and no device; a recorded one, or any one under the default policy, MUST NOT be reported unrecorded | `TestDPoPGate_MintUnrecordedIsReported` |
 | E37.24 | The gate MUST ask `BindingFunc` only for a proof that verified (signature, nonce, target, ath): a forged proof, a proof for another path or one without a nonce MUST be refused without the lookup, a good one MUST cost exactly one lookup, and a proof by another key MUST still be a binding mismatch | `TestGate_BindingIsLookedUpOnlyForAProofThatVerified` |
-| E37.25 | Behind `dpopgw.VerifyOnce` (a per-request `dpop.WithVerifyOnce` slot), a proof the edge checked on this request MUST NOT be parsed and signature-checked again by the gate, which MUST still check the nonce or iat, the token's binding and record the jti exactly once (a replay refused); a request with no slot, or whose proof, method, path, token or verifier differ from the slot's, MUST be verified in full; no header can create or fill the slot | `TestVerifyOnce_GateReusesTheEdgesChecks`, `TestVerifyOnce_WithoutTheSlotTheGateVerifiesAgain`, `TestVerifyOnce_ReplayStillRefused`, `TestVerifyOnce_TheBindingIsStillChecked`, `TestVerifyOnce_SlotCannotBeForgedOrCarriedOver` |
+| E37.25 | Behind `dpopgw.VerifyOnce` (a per-request `dpop.WithVerifyOnce` slot), a proof the edge checked on this request MUST NOT be parsed and signature-checked again by the gate, which MUST still check the nonce or iat, the token's binding and record the jti exactly once (a replay refused); a request with no slot, or whose proof, method, path, token or verifier differ from the slot's, MUST be verified in full; no header can create or fill the slot | `TestVerifyOnce_GateReusesTheEdgesChecks`, `TestVerifyOnce_WithoutTheSlotTheGateVerifiesAgain`, `TestVerifyOnce_ReplayStillRefused`, `TestVerifyOnce_TheBindingIsStillChecked`, `TestVerifyOnce_SlotCannotBeForgedOrCarriedOver`, `TestVerifyRecordPath_Allocations` |
 
 **Deliberate limits.**
 - The gate does not decide what a token is worth; `dpopgw.BindingFunc` and the auth method do.
@@ -1563,7 +1563,7 @@ E16 (ticket store, issuer, promotion marker), E17 (the watchdog loop), E12 (CORS
 
 ## E38. Shared DPoP replay stores
 
-**Code.** `go/lib/dpop/dpopstore` — `compact.go` (`CompactRedisJTIStore`, `NewCompactRedisJTIStore`, `NewCompactRedisJTIStoreOnAlias`, `CompactBuckets`: the store of code generated by codegen 0.3), `redis.go` (`RedisJTIStore`, `NewRedisJTIStore`, `NewRedisJTIStoreOnAlias`, `WithRedisPrefix`, `WithRedisMaxPerKey`, `WithRedisMaxEntries`, shared by both Redis stores: the store of code generated before 0.3), `sql.go` (`SQLJTIStore`, `NewSQLJTIStore`, `Dialect`, `Postgres`, `MySQL`, `SQLite`, `WithSQLTable`, `WithSQLMaxPerKey`, `WithSQLMaxEntries`, `WithSQLPruneEvery`, `SQLRecountEvery`, `Schema`, `EnsureSchema`, `Prune`).
+**Code.** `go/lib/dpop/dpopstore` — `compact.go` (`CompactRedisJTIStore`, `NewCompactRedisJTIStore`, `NewCompactRedisJTIStoreOnAlias`, `CompactRedisJTIStore.Close`, `CompactBuckets`, `DefaultTotalFlushInterval`: the store of code generated by codegen 0.3), `redis.go` (`RedisJTIStore`, `NewRedisJTIStore`, `NewRedisJTIStoreOnAlias`, `WithRedisPrefix`, `WithRedisMaxPerKey`, `WithRedisMaxEntries`, shared by both Redis stores, and `WithRedisTotalFlushInterval`, the compact store's: the store of code generated before 0.3), `sql.go` (`SQLJTIStore`, `NewSQLJTIStore`, `Dialect`, `Postgres`, `MySQL`, `SQLite`, `WithSQLTable`, `WithSQLMaxPerKey`, `WithSQLMaxEntries`, `WithSQLPruneEvery`, `SQLRecountEvery`, `Schema`, `EnsureSchema`, `Prune`).
 
 **Purpose.** `dpop.JTIStore` implementations shared by every replica, so a proof accepted by one
 replica is a replay on all of them (E35's memory store is per process).
@@ -1577,6 +1577,8 @@ replica is a replay on all of them (E35's memory store is per process).
 | `WithRedisPrefix` | `w17:dpop:jti:` | Use another prefix for the mint store |
 | `WithRedisMaxPerKey` / `WithSQLMaxPerKey` | `dpop.DefaultMaxJTIsPerKey` = 10 000 | `n <= 0` keeps the default |
 | `WithRedisMaxEntries` / `WithSQLMaxEntries` | `dpop.DefaultMaxJTIs` = 200 000 per store | The total cap of one store (one prefix or table); `n <= 0` keeps the default. A full store refuses with `ErrJTIStoreFull`. Size it for peak proofs per second times the jti ttl; give the mint store a smaller cap of its own |
+| `WithRedisTotalFlushInterval` | `DefaultTotalFlushInterval` = 1 s | The compact store only: how often it adds its recorded proofs to the total counter and reads the counters back; `d <= 0` keeps the default. The other replicas' proofs reach its total-cap estimate about one interval late |
+| `CompactRedisJTIStore.Close` | — | Stops the background flush (started by the first `Record`) and flushes what is left; idempotent. A `Record` after it still records, its count stays local |
 | `NewSQLJTIStore(db, dialect, ...)` | — | nil db or unknown dialect → error |
 | `WithSQLTable` | `w17_dpop_jti` | Must match `[a-z_][a-z0-9_]{0,62}` or construction fails |
 | `WithSQLPruneEvery` | 256 records | `n <= 0` keeps the default |
@@ -1596,10 +1598,11 @@ uses the repository's `go-redis` client; the SQL store `database/sql` with the c
 | E38.5 | Two verifiers sharing the stores MUST refuse a proof the other accepted (`ErrReplay`) | same contract tests (`replicas sharing the store refuse a replay`) |
 | E38.6 | A failing backend MUST return an error and never report a record as created; it MUST NOT read as a full store — except a Redis refusing the write for its memory (OOM), which MUST read as a full store (503 + `Retry-After`, never 500) | `TestCompactRedisJTIStore_FailingBackendFailsClosed`, `TestCompactRedisJTIStore_OOMIsAFullStore_Live`, `TestRedisJTIStore_FailingBackendFailsClosed`, `TestSQLJTIStore_FailuresAndConfig` |
 | E38.7 | Invalid configuration (nil client or db, unknown dialect, unsafe table name, a bad alias sub-prefix) MUST be refused at construction | `TestCompactRedisJTIStoreOnAlias`, `TestRedisJTIStore_FailingBackendFailsClosed`, `TestSQLJTIStore_FailuresAndConfig` |
-| E38.8 | A store MUST NOT exceed its total cap (`ErrJTIStoreFull`), MUST still return the stored record for a key it holds when full — on Redis also when the key's total-set member was lost, so a replay is never read as full (and never accepted unrecorded) — and MUST free room as entries expire (on SQL within `SQLRecountEvery`, counting its own inserts in between; the compact store by its last reading of the total, below) | same contract tests (`total cap`), `TestSQLJTIStore_TotalCapBetweenRecounts`, `TestRedisJTIStore_FullStoreStillAnswersForARecordedJTI` |
+| E38.8 | A store MUST NOT exceed its total cap (`ErrJTIStoreFull`), MUST still return the stored record for a key it holds when full — on Redis also when the key's total-set member was lost, so a replay is never read as full (and never accepted unrecorded) — and MUST free room as entries expire (on SQL within `SQLRecountEvery`, counting its own inserts in between; the compact store by its estimate of the total, below) | same contract tests (`total cap`), `TestCompactRedisJTIStore_EstimateFollowsTheBuckets`, `TestSQLJTIStore_TotalCapBetweenRecounts`, `TestRedisJTIStore_FullStoreStillAnswersForARecordedJTI` |
 | E38.9 | A record refused by the per-key share, or a repeat of a recorded jti, MUST NOT take a place under the total cap | same contract tests (`a refused record takes no place under the total cap`), `TestCompactRedisJTIStore_RepeatsDoNotCount`, `TestRedisJTIStore_RepeatReleasesItsReservation` |
 | E38.10 | A flood of unbound proofs from throwaway keys MUST fill only the mint store: bound proofs MUST keep passing through the same backend, `MintFullAcceptUnrecorded` MUST keep minting; on Redis the flood MUST leave at most the mint cap's keys (refused proofs none), so a `noeviction` Redis keeps the memory the bound store needs | same contract tests (`a mint flood fills only the mint store`), `TestCompactRedisJTIStore_FloodStaysWithinTheCap`, `TestRedisJTIStore_FloodStaysWithinTheCap` |
-| E38.11 | The compact store MUST answer a fresh proof under its caps in one round trip, and MUST load its script again after a Redis lost it, counting the Record once | `TestCompactRedisJTIStore_OneRoundTrip`, `TestCompactRedisJTIStore_ReloadsAFlushedScript` |
+| E38.11 | The compact store MUST answer a fresh proof under its caps in one round trip — its script alone, no pipeline, no counter command — and MUST load its script again after a Redis lost it, counting the Record once | `TestCompactRedisJTIStore_OneRoundTrip`, `TestCompactRedisJTIStore_ReloadsAFlushedScript`, `TestCompactRound_Allocations` |
+| E38.12 | The compact store's total counter MUST receive its recorded proofs within the flush interval and on `Close`, never from the request path; a failed flush MUST keep its count for the next and MUST NOT fail a `Record`; a replica that recorded none of the proofs MUST refuse once their flush reaches its estimate (about one interval); the replay check MUST stay synchronous across replicas whatever the estimate | `TestCompactRedisJTIStore_TotalFlushInterval`, `TestCompactRedisJTIStore_CloseFlushes`, `TestCompactRedisJTIStore_CapReachedThroughTheEstimate`, `TestCompactRedisJTIStore_ReplayRefusedAcrossStores`, `TestCompactRedisJTIStore_Cluster_Live` |
 
 **Deliberate limits.**
 - The compact Redis store (codegen 0.3) keeps one key per accepted proof — `<prefix>{<12 chars
@@ -1608,11 +1611,20 @@ uses the repository's `go-redis` client; the SQL store `database/sql` with the c
   (8) buckets of the ttl instead of indexing entries (a hash per thumbprint with a field per
   bucket, a counter key per store bucket): a cap sums the last 9 buckets, so it counts the
   entries of the whole ttl and of at most one bucket more, never fewer. Its per-key share is
-  checked in the same script that writes the entry (atomic, the thumbprint's hash slot); its
-  total cap is judged by the store's reading of its counters — the closed buckets read once
-  per bucket, the current one from each reply's INCR — so concurrent
-  `Record`s can pass the total cap by the number in flight across the replicas. A repeat or a
-  refusal gives back its total increment in a second round trip. It does not see
+  checked in the same script that writes the entry (atomic, the thumbprint's hash slot), and
+  that script is the only command of a `Record`. Its total cap is a capacity guard, not a
+  replay check, judged by an estimate kept in memory: the counters as last read plus what this
+  store recorded since. A background flush adds the store's recorded proofs to the current
+  bucket's counter (`INCRBY` with the bucket's ttl) every `WithRedisTotalFlushInterval` (1 s)
+  and on `Close`, then reads the counters back; on a new bucket the estimate carries over the
+  buckets still counted and asks for a fresh reading at once. The estimate therefore lags the
+  other replicas by about one interval: the total can pass the cap by what they recorded in
+  the last interval plus the `Record`s in flight, never by more, and a full store frees up to
+  one interval after its oldest bucket leaves the window. A repeat or a refusal counts
+  nothing. A failed flush is logged (once a minute) and retried, never failing a `Record`;
+  counts not flushed when a process dies without `Close` are lost to the estimate (at most
+  one interval's). The thumbprint's counters live `CompactBuckets + 2` buckets from the last
+  `Record`, at most one bucket longer than they are counted for. It does not see
   `RedisJTIStore`'s keys, nor that store its own.
 - The Redis store needs a Redis whose `maxmemory-policy` is `noeviction`, since an evicted jti
   reopens a replay window early; the total caps of the stores on it bound what each can take

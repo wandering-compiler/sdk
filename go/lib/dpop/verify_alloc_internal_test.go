@@ -6,8 +6,10 @@
 package dpop
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/ed25519"
+	"fmt"
 	"testing"
 	"time"
 )
@@ -154,5 +156,100 @@ func TestHTUAndATH_Allocations(t *testing.T) {
 		}
 	}); got != 0 {
 		t.Errorf("ath: %v allocations, want 0", got)
+	}
+}
+
+// The expiry heaps allocate nothing per push or pop beyond the slice's own
+// growth (container/heap boxed each pushed and popped item): a memory
+// store and the reuse cache in a steady state, entries expiring as fast as
+// they arrive, take no allocation per call.
+func TestExpiryHeaps_Allocations(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	s := NewMemoryJTIStore(1 << 20)
+	keys := make([]string, 4000)
+	for i := range keys {
+		keys[i] = fmt.Sprint("k", i)
+	}
+	i := 0
+	record := func() {
+		i++
+		if _, _, err := s.Record(context.Background(), keys[i%len(keys)], JTIRecord{Thumbprint: "tp", FirstSeen: now.Add(time.Duration(i) * time.Millisecond)}, 500*time.Millisecond); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 2000 {
+		record() // past the first expiries: the map and the heap at size
+	}
+	if got := testing.AllocsPerRun(3000, record); got != 0 {
+		t.Errorf("memory store Record: %v allocations, want 0", got)
+	}
+
+	v, err := NewVerifier(Config{Origin: "https://api.example.com", ReuseWindow: 500 * time.Millisecond, Now: func() time.Time { return now }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sums := make([]proofSum, 4000)
+	for i := range sums {
+		sums[i][0], sums[i][1] = byte(i), byte(i>>8)
+	}
+	j := 0
+	remember := func() {
+		j++
+		v.remember(&sums[j%len(sums)], now.Add(time.Duration(j)*time.Millisecond))
+	}
+	for range 2000 {
+		remember()
+	}
+	if got := testing.AllocsPerRun(3000, remember); got != 0 {
+		t.Errorf("reuse cache remember: %v allocations, want 0", got)
+	}
+}
+
+// allocFreeStore records everything and allocates nothing, so the
+// allocations counted are the verifier's own.
+type allocFreeStore struct{}
+
+func (allocFreeStore) Record(_ context.Context, _ string, rec JTIRecord, _ time.Duration) (JTIRecord, bool, error) {
+	return rec, true, nil
+}
+
+// The verify path around the jti record, pinned: the second pass of a
+// request on a verify-once context (the gate after the edge's possession
+// check) takes one allocation, the proof hash's hex for the record. The jti
+// store's key (thumbprint, jti) is built once, by the first pass, and kept
+// on the entry: before, each pass built it again (2). A pass without the
+// slot (Ed25519, signature verdict not cached, no reuse) takes 7.
+func TestVerifyRecordPath_Allocations(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	k, err := GenerateKey(KeyEd25519)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proof, err := SignClaims(k, Claims{JTI: "j", HTM: "GET", HTU: "https://api.example.com/r", IAT: now.Unix(), ATH: AccessTokenHash("tok")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := Request{Method: "GET", Path: "/r", Proofs: []string{proof}, AccessToken: "tok", Binding: k.Thumbprint()}
+	v, err := NewVerifier(Config{Origin: "https://api.example.com", ReuseWindow: -1, JTIs: allocFreeStore{}, MintJTIs: NewMemoryJTIStore(0), Now: func() time.Time { return now }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := WithVerifyOnce(context.Background())
+	if _, err := v.Verify(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	if got := testing.AllocsPerRun(300, func() {
+		if _, err := v.Verify(ctx, req); err != nil {
+			t.Fatal(err)
+		}
+	}); got != 1 {
+		t.Errorf("second pass on a verify-once context: %v allocations, want 1", got)
+	}
+	if got := testing.AllocsPerRun(300, func() {
+		if _, err := v.Verify(context.Background(), req); err != nil {
+			t.Fatal(err)
+		}
+	}); got != 7 {
+		t.Errorf("a pass without the slot: %v allocations, want 7", got)
 	}
 }

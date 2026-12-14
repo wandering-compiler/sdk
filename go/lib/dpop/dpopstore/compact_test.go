@@ -28,15 +28,16 @@ func compactHarness(client redis.Cmdable, advance func(t *testing.T, d time.Dura
 	}
 }
 
-func newCompact(t *testing.T, client redis.Cmdable, prefix string, maxPerKey, maxTotal int) *dpopstore.CompactRedisJTIStore {
+func newCompact(t *testing.T, client redis.Cmdable, prefix string, maxPerKey, maxTotal int, opts ...dpopstore.RedisOption) *dpopstore.CompactRedisJTIStore {
 	t.Helper()
-	s, err := dpopstore.NewCompactRedisJTIStore(client,
+	s, err := dpopstore.NewCompactRedisJTIStore(client, append([]dpopstore.RedisOption{
 		dpopstore.WithRedisPrefix(prefix),
 		dpopstore.WithRedisMaxPerKey(maxPerKey),
-		dpopstore.WithRedisMaxEntries(maxTotal))
+		dpopstore.WithRedisMaxEntries(maxTotal)}, opts...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = s.Close() })
 	return s
 }
 
@@ -86,6 +87,10 @@ func TestCompactRedisJTIStore_LayoutAndTTL(t *testing.T) {
 	rec := dpop.JTIRecord{Thumbprint: "tp", ProofHash: hexHash(7), FirstSeen: now}
 	if _, created, err := s.Record(context.Background(), "tp\x00j", rec, 4*time.Minute); err != nil || !created {
 		t.Fatal(created, err)
+	}
+	// The store's counter is written by the flush; Close flushes.
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
 	}
 	var entry string
 	for _, k := range mr.Keys() {
@@ -214,43 +219,74 @@ func TestCompactRedisJTIStore_RepeatsDoNotCount(t *testing.T) {
 	}
 }
 
-// Each Record of a fresh proof under the caps is one round trip; the store
-// reads its total once per bucket it has not seen.
+// Each Record of a fresh proof under the caps is one round trip, its
+// script alone: no pipeline, no counter command. The total's counter is
+// the background flush's (an hour apart here, so none runs); the reading a
+// new bucket asks for is the flush's too, never the Record's.
 func TestCompactRedisJTIStore_OneRoundTrip(t *testing.T) {
 	_, client := miniClient(t)
-	s := newCompact(t, client, "w17:t:", 0, 0)
+	s := newCompact(t, client, "w17:t:", 0, 0, dpopstore.WithRedisTotalFlushInterval(time.Hour))
 	ctx := context.Background()
 	now := time.Now()
+	// The first opens the connection and loads the script.
 	if _, _, err := s.Record(ctx, "a\x000", dpop.JTIRecord{Thumbprint: "a", ProofHash: "h", FirstSeen: now}, time.Hour); err != nil {
 		t.Fatal(err)
 	}
-	var trips int
-	client.AddHook(countHook{&trips})
+	hook := &countHook{}
+	client.AddHook(hook)
 	for i := 1; i <= 10; i++ {
 		if _, created, err := s.Record(ctx, fmt.Sprint("a\x00", i), dpop.JTIRecord{Thumbprint: "a", ProofHash: "h", FirstSeen: now}, time.Hour); err != nil || !created {
 			t.Fatal(created, err)
 		}
 	}
-	if trips != 10 {
-		t.Errorf("10 Records took %d round trips, want 10", trips)
+	hook.mu.Lock()
+	defer hook.mu.Unlock()
+	if hook.cmds["evalsha"] != 10 || hook.pipelines != 0 {
+		t.Errorf("10 Records sent %d EVALSHA and %d pipelines, want 10 and 0", hook.cmds["evalsha"], hook.pipelines)
+	}
+	for name, n := range hook.cmds {
+		if name != "evalsha" && name != "mget" {
+			t.Errorf("%d %s sent, want only EVALSHA (and the flush's MGET)", n, name)
+		}
+	}
+	if hook.cmds["mget"] > 1 {
+		t.Errorf("%d readings of the total for one bucket, want at most 1", hook.cmds["mget"])
 	}
 }
 
-type countHook struct{ n *int }
-
-func (countHook) DialHook(next redis.DialHook) redis.DialHook { return next }
-func (h countHook) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
-	return func(ctx context.Context, cmd redis.Cmder) error { *h.n++; return next(ctx, cmd) }
+// countHook counts the commands and pipelines a client sends.
+type countHook struct {
+	mu        sync.Mutex
+	cmds      map[string]int
+	pipelines int
 }
-func (h countHook) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
-	return func(ctx context.Context, cmds []redis.Cmder) error { *h.n++; return next(ctx, cmds) }
+
+func (*countHook) DialHook(next redis.DialHook) redis.DialHook { return next }
+func (h *countHook) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
+	return func(ctx context.Context, cmd redis.Cmder) error {
+		h.mu.Lock()
+		if h.cmds == nil {
+			h.cmds = map[string]int{}
+		}
+		h.cmds[cmd.Name()]++
+		h.mu.Unlock()
+		return next(ctx, cmd)
+	}
+}
+func (h *countHook) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
+	return func(ctx context.Context, cmds []redis.Cmder) error {
+		h.mu.Lock()
+		h.pipelines++
+		h.mu.Unlock()
+		return next(ctx, cmds)
+	}
 }
 
 // A Redis that lost its script cache gets the script again; the Record
-// succeeds and counts once.
+// succeeds and counts once (with a cap of 2, the third Record is refused).
 func TestCompactRedisJTIStore_ReloadsAFlushedScript(t *testing.T) {
 	mr, client := miniClient(t)
-	s := newCompact(t, client, "w17:t:", 0, 1)
+	s := newCompact(t, client, "w17:t:", 0, 2)
 	ctx := context.Background()
 	now := time.Now()
 	if _, _, err := s.Record(ctx, "a\x00j", dpop.JTIRecord{Thumbprint: "a", ProofHash: "h", FirstSeen: now}, time.Minute); err != nil {
@@ -442,6 +478,22 @@ func TestCompactRedisJTIStore_Cluster_Live(t *testing.T) {
 	client := redis.NewClusterClient(&redis.ClusterOptions{Addrs: []string{u.Host}})
 	t.Cleanup(func() { _ = client.Close() })
 	runContract(t, compactHarness(client, func(_ *testing.T, d time.Duration) { time.Sleep(d) }))
+
+	// The total's flush (INCRBY and PEXPIRE of one {t} key) and its
+	// reading (MGET of the {t} keys) land in one slot too.
+	s := newCompact(t, client, "w17:test:dpop:"+randomSuffix(t)+":", 0, 0, dpopstore.WithRedisTotalFlushInterval(10*time.Millisecond))
+	for i := range 3 {
+		if _, created, err := s.Record(context.Background(), fmt.Sprint("tp\x00", i), dpop.JTIRecord{Thumbprint: "tp", ProofHash: "h", FirstSeen: time.Now()}, time.Minute); err != nil || !created {
+			t.Fatal(created, err)
+		}
+	}
+	time.Sleep(50 * time.Millisecond)
+	if _, created, err := s.Record(context.Background(), "tp\x00last", dpop.JTIRecord{Thumbprint: "tp", ProofHash: "h", FirstSeen: time.Now()}, time.Minute); err != nil || !created {
+		t.Fatal(created, err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatalf("the flush on a cluster: %v", err)
+	}
 }
 
 type fakeAlias struct {

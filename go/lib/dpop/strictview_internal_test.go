@@ -405,7 +405,7 @@ type prevSigCache struct {
 	reuse    time.Duration
 	cacheMax int
 	cache    map[string]time.Time
-	exp      expiryHeap[string]
+	exp      refHeap[string]
 }
 
 func (v *prevSigCache) cached(hash string, now time.Time) bool {

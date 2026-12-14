@@ -76,6 +76,8 @@ type redisConfig struct {
 	prefix   string
 	maxKey   int
 	maxTotal int
+	// totalFlush is the compact store's flush interval (0: the default).
+	totalFlush time.Duration
 }
 
 func newRedisConfig(opts []RedisOption) redisConfig {
@@ -117,6 +119,20 @@ func WithRedisMaxEntries(n int) RedisOption {
 	return func(s *redisConfig) {
 		if n > 0 {
 			s.maxTotal = n
+		}
+	}
+}
+
+// WithRedisTotalFlushInterval sets how often a [CompactRedisJTIStore]
+// adds the proofs it recorded to the store's total counter and reads the
+// counter back (default [DefaultTotalFlushInterval]); d <= 0 keeps the
+// default. The total cap is judged by that reading plus this store's own
+// count, so the other replicas' proofs reach it about one interval late.
+// [RedisJTIStore] counts its total synchronously and ignores it.
+func WithRedisTotalFlushInterval(d time.Duration) RedisOption {
+	return func(s *redisConfig) {
+		if d > 0 {
+			s.totalFlush = d
 		}
 	}
 }

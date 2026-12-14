@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log"
 	"strconv"
 	"strings"
 	"sync"
@@ -50,19 +51,29 @@ const CompactBuckets = 8
 // of the whole ttl and of at most one bucket more — so it never counts
 // fewer than are stored.
 //
-// Record sends one pipeline of two commands: a script on the thumbprint's
-// slot (its two keys share the {tag} hash tag, so it runs on a Redis
-// Cluster too) and the INCR of the store's current counter, in a slot of
-// its own. The script is atomic: it answers a stored jti with its record,
-// refuses a key over its share, and otherwise writes the entry and counts
-// it — a refused proof writes no entry. The store reads its closed buckets
-// once per bucket (no Record counts into them any more) and adds the
-// current one from each reply; the store refuses once that reading is at
-// the cap, and
-// concurrent Records that read it below the cap may each record, so the
-// total can pass the cap by the number of Records in flight across the
-// replicas — never by more. A repeat or a refusal gives back the total
-// increment it took (one more round trip, only then).
+// Record sends one command: a script on the thumbprint's slot (its two
+// keys share the {tag} hash tag, so it runs on a Redis Cluster too). The
+// script is atomic: it answers a stored jti with its record, refuses a key
+// over its share, and otherwise writes the entry and counts it in the
+// thumbprint's hash — a refused proof writes no entry. The replay check
+// and the per-key share are decided there, synchronously, on every Record.
+//
+// The total cap is a capacity guard, not a replay check, and it is judged
+// by an estimate the store keeps in memory: the closed buckets as last
+// read from Redis, the current bucket's counter as last read, and the
+// proofs this store recorded since. A recorded proof adds one to the
+// estimate at once; a background flush adds this store's recorded proofs
+// to the current bucket's counter (INCRBY, with the bucket's ttl) every
+// flush interval ([WithRedisTotalFlushInterval], default
+// [DefaultTotalFlushInterval]) and on [CompactRedisJTIStore.Close], and
+// reads the counters back, so the other replicas' proofs reach the
+// estimate within about one interval. The store refuses while the
+// estimate is at the cap; a repeat or a refusal adds nothing. The total
+// can therefore pass the cap by what the other replicas recorded in the
+// last interval, plus the Records in flight — never by more. A failed
+// flush keeps its count for the next one (and is logged); it never fails
+// a Record. On a new bucket the estimate carries the buckets still counted
+// over from the last reading and asks the flush for a fresh one at once.
 //
 // Expiry runs on the Redis server's clock (each key carries its ttl); the
 // buckets are judged by rec.FirstSeen. Run it on a Redis whose
@@ -72,24 +83,63 @@ const CompactBuckets = 8
 // full store.
 type CompactRedisJTIStore struct {
 	rdb redis.Cmdable
+	// proc sends a prepared command: the client's Process, so the
+	// script's arguments are built once into the command itself. nil for
+	// a Cmdable without it, which goes through EvalSha.
+	proc compactProcessor
 	redisConfig
-	// total is the last reading of the store's total counter.
+	// argMaxKey is maxKey boxed once for the script's arguments.
+	argMaxKey any
+	// total is the estimate of the store's entries in the current bucket.
 	total atomic.Pointer[compactTotal]
-	// width holds the key names that depend only on the bucket width and
-	// the current bucket; tags the per-thumbprint ones. Both are what every
-	// Record of a device repeats (compactKeyNames).
+	// width holds the key names and boxed script arguments that depend
+	// only on the bucket width, the ttl and the current bucket; tags the
+	// per-thumbprint ones. Both are what every Record of a device repeats
+	// (compactKeyNames).
 	width   atomic.Pointer[compactWidth]
 	tagsMu  sync.RWMutex
 	tags    map[string]compactTag
 	scratch sync.Pool // *[]byte, for hashing a Record key
+
+	// The background flush of the total counter (flushLoop).
+	flushEvery time.Duration
+	startOnce  sync.Once
+	started    bool // set inside startOnce
+	closeOnce  sync.Once
+	closeErr   error
+	closed     atomic.Bool   // Close ran: nothing flushes any more
+	kick       chan struct{} // a new bucket wants a reading now
+	stop, done chan struct{}
+	retiredMu  sync.Mutex
+	retired    []*compactTotal // past buckets whose count is not flushed yet
+	loggedAt   atomic.Int64    // unix s of the last flush failure logged
 }
 
-// compactWidth is the cached names of one bucket width and bucket.
+// DefaultTotalFlushInterval is how often a [CompactRedisJTIStore] adds
+// the proofs it recorded to the store's total counter in Redis and reads
+// the counter back.
+const DefaultTotalFlushInterval = time.Second
+
+// compactFlushTimeout bounds one flush's round trips.
+const compactFlushTimeout = 5 * time.Second
+
+// compactProcessor is what a go-redis client (*redis.Client,
+// *redis.ClusterClient, *redis.Ring) sends a prepared command with.
+type compactProcessor interface {
+	Process(ctx context.Context, cmd redis.Cmder) error
+}
+
+// compactWidth is the cached names and arguments of one bucket width, ttl
+// and bucket.
 type compactWidth struct {
 	prefix        string
-	w, idx        int64
+	w, idx, ttl   int64
 	ws, totalBase string // ":<w>", <prefix>{t}:<w>:
 	total0        string // the current bucket's total counter
+	// The script's arguments of this bucket, boxed once: the ttl and the
+	// counters' ttl in ms, the current bucket and the oldest still
+	// counted.
+	argTTL, argCtrTTL, argIdx, argOldest any
 }
 
 // compactTag is the cached names of one thumbprint.
@@ -97,6 +147,7 @@ type compactTag struct {
 	prefix           string
 	w                int64
 	tagged, counters string // <prefix>{<tag>}, and with :<w>
+	argCounters      any    // counters, boxed once
 }
 
 // maxCompactTags bounds the per-thumbprint name cache; past it, the cache
@@ -105,12 +156,27 @@ const maxCompactTags = 65536
 
 // NewCompactRedisJTIStore returns a store over rdb (a *redis.Client,
 // *redis.ClusterClient or any redis.UniversalClient). The options are
-// those of [NewRedisJTIStore].
+// those of [NewRedisJTIStore], and [WithRedisTotalFlushInterval]. Its
+// background flush starts with the first Record; [CompactRedisJTIStore.Close]
+// stops it and flushes what is left.
 func NewCompactRedisJTIStore(rdb redis.Cmdable, opts ...RedisOption) (*CompactRedisJTIStore, error) {
 	if rdb == nil {
 		return nil, errors.New("dpopstore: NewCompactRedisJTIStore needs a client")
 	}
-	return &CompactRedisJTIStore{rdb: rdb, redisConfig: newRedisConfig(opts)}, nil
+	s := &CompactRedisJTIStore{
+		rdb:         rdb,
+		redisConfig: newRedisConfig(opts),
+		kick:        make(chan struct{}, 1),
+		stop:        make(chan struct{}),
+		done:        make(chan struct{}),
+	}
+	s.proc, _ = rdb.(compactProcessor)
+	s.argMaxKey = int64(s.maxKey)
+	s.flushEvery = s.totalFlush
+	if s.flushEvery <= 0 {
+		s.flushEvery = DefaultTotalFlushInterval
+	}
+	return s, nil
 }
 
 // NewCompactRedisJTIStoreOnAlias returns a store on a DPoP replay alias:
@@ -162,17 +228,19 @@ type compactKeys struct {
 	totalBase       string // the store's counters, without the bucket
 	total0          string // total(0), the current bucket's counter
 	w, idx          int64
-	ctrTTL          int64 // ms the current bucket's counters must live
+	wd              *compactWidth // the bucket's names and boxed arguments
+	argCounters     any           // counters, boxed
 }
 
 func (s *CompactRedisJTIStore) keys(key string, rec dpop.JTIRecord, ttl time.Duration) compactKeys {
-	w := max(ttl.Milliseconds()/CompactBuckets, 1)
+	ms := ttl.Milliseconds()
+	w := max(ms/CompactBuckets, 1)
 	now := rec.FirstSeen.UnixMilli()
 	idx := now / w
 	if now < 0 && now%w != 0 {
 		idx--
 	}
-	wd := s.widthNames(w, idx)
+	wd := s.widthNames(w, idx, ms)
 	tag := s.tagNames(rec.Thumbprint, wd)
 	id := s.keyHash(key)
 	var b strings.Builder
@@ -182,27 +250,36 @@ func (s *CompactRedisJTIStore) keys(key string, rec dpop.JTIRecord, ttl time.Dur
 	base64.RawURLEncoding.Encode(enc[:], id[:16])
 	b.Write(enc[:])
 	return compactKeys{
-		entry:     b.String(),
-		counters:  tag.counters,
-		totalBase: wd.totalBase,
-		total0:    wd.total0,
-		w:         w,
-		idx:       idx,
-		// Bucket idx is counted until bucket idx+CompactBuckets ends; one
-		// bucket more covers a clock difference.
-		ctrTTL: (idx+CompactBuckets+2)*w - now,
+		entry:       b.String(),
+		counters:    tag.counters,
+		totalBase:   wd.totalBase,
+		total0:      wd.total0,
+		w:           w,
+		idx:         idx,
+		wd:          wd,
+		argCounters: tag.argCounters,
 	}
 }
 
-// widthNames are the names of bucket width w and bucket idx, made once
-// per bucket.
-func (s *CompactRedisJTIStore) widthNames(w, idx int64) *compactWidth {
-	if c := s.width.Load(); c != nil && c.w == w && c.idx == idx && c.prefix == s.prefix {
+// compactCtrTTL is how long, in buckets, a thumbprint's counters live past
+// a Record: bucket idx is counted until bucket idx+CompactBuckets ends, and
+// one bucket more covers a clock difference. Counted from the Record (in
+// bucket idx, never before its start), it is the same for the whole
+// bucket, so its argument is boxed once; the counters live at most one
+// bucket longer than they are counted for.
+const compactCtrTTL = CompactBuckets + 2
+
+// widthNames are the names and script arguments of bucket width w, ttl
+// ttlMS and bucket idx, made once per bucket and swapped atomically when
+// the bucket changes.
+func (s *CompactRedisJTIStore) widthNames(w, idx, ttlMS int64) *compactWidth {
+	if c := s.width.Load(); c != nil && c.w == w && c.idx == idx && c.ttl == ttlMS && c.prefix == s.prefix {
 		return c
 	}
 	ws := ":" + strconv.FormatInt(w, 36)
-	c := &compactWidth{prefix: s.prefix, w: w, idx: idx, ws: ws, totalBase: s.prefix + "{t}" + ws + ":"}
+	c := &compactWidth{prefix: s.prefix, w: w, idx: idx, ttl: ttlMS, ws: ws, totalBase: s.prefix + "{t}" + ws + ":"}
 	c.total0 = c.totalBase + strconv.FormatInt(idx, 36)
+	c.argTTL, c.argCtrTTL, c.argIdx, c.argOldest = ttlMS, compactCtrTTL*w, idx, idx-CompactBuckets
 	s.width.Store(c)
 	return c
 }
@@ -220,6 +297,7 @@ func (s *CompactRedisJTIStore) tagNames(thumbprint string, wd *compactWidth) com
 	tp := sha256.Sum256([]byte(thumbprint))
 	tagged := s.prefix + "{" + base64.RawURLEncoding.EncodeToString(tp[:9]) + "}"
 	t = compactTag{prefix: wd.prefix, w: wd.w, tagged: tagged, counters: tagged + wd.ws}
+	t.argCounters = t.counters
 	s.tagsMu.Lock()
 	if s.tags == nil || len(s.tags) >= maxCompactTags {
 		s.tags = make(map[string]compactTag)
@@ -249,23 +327,98 @@ func (k compactKeys) total(j int64) string {
 	return k.totalBase + strconv.FormatInt(k.idx-j, 36)
 }
 
-// totals are the store's counters still counted, the current bucket first.
-func (k compactKeys) totals() []string {
-	t := make([]string, CompactBuckets+1)
-	for j := range t {
-		t[j] = k.total(int64(j))
-	}
-	return t
+// compactTotal is the store's estimate of its entries while one bucket is
+// current: the closed buckets (no Record counts into them any more) and
+// the current one as last read from Redis, plus what this store recorded
+// and has not flushed yet. Records only add to pending; the flush
+// (flushLoop, one goroutine) writes the rest.
+type compactTotal struct {
+	w, idx int64
+	key    string // the current bucket's counter, <prefix>{t}:<w>:<idx>
+	base   string // <prefix>{t}:<w>:
+	// closed[j-1] is bucket idx-j's count; prev their sum.
+	closed [CompactBuckets]atomic.Int64
+	prev   atomic.Int64
+	cur    atomic.Int64 // the current bucket's counter, as last read
+	// pending is what this store recorded in the bucket and has not
+	// added to the counter yet.
+	pending atomic.Int64
+	// read says the flush has read the counters for this bucket.
+	read atomic.Bool
+	// retiredFlushes counts the flushes since the bucket was replaced
+	// (flushLoop only).
+	retiredFlushes int
 }
 
-// compactTotal is the store's reading of its total in one bucket: prev
-// sums the buckets before it (closed: no Record counts into them any
-// more), n is the last estimate of the entries stored.
-type compactTotal struct {
-	w, idx, prev int64
-	n            atomic.Int64
-	// expiring says this process has set the current counter's ttl.
-	expiring atomic.Bool
+// estimate is the entries the store holds, as far as it knows: never
+// fewer than it recorded itself.
+func (t *compactTotal) estimate() int64 {
+	return t.prev.Load() + t.cur.Load() + t.pending.Load()
+}
+
+// windowKeys are the counters still counted, the current bucket first.
+func (t *compactTotal) windowKeys() []string {
+	k := make([]string, CompactBuckets+1)
+	k[0] = t.key
+	for j := 1; j <= CompactBuckets; j++ {
+		k[j] = t.base + strconv.FormatInt(t.idx-int64(j), 36)
+	}
+	return k
+}
+
+// currentTotal is the estimate the Record of bucket wd counts in. A Record
+// of an earlier bucket than the current one (a clock a little behind)
+// counts in the current one, which lives longer; a later bucket replaces
+// it (rotate).
+func (s *CompactRedisJTIStore) currentTotal(wd *compactWidth) *compactTotal {
+	for {
+		t := s.total.Load()
+		if t != nil && t.w == wd.w && t.idx >= wd.idx {
+			return t
+		}
+		if n := s.rotate(t, wd); n != nil {
+			return n
+		}
+	}
+}
+
+// rotate replaces old with the estimate of bucket wd: the buckets still
+// counted carry over from old (its current bucket with what this store
+// recorded in it), and the flush is asked for a fresh reading at once.
+// It returns nil when another Record replaced old first.
+func (s *CompactRedisJTIStore) rotate(old *compactTotal, wd *compactWidth) *compactTotal {
+	n := &compactTotal{w: wd.w, idx: wd.idx, key: wd.total0, base: wd.totalBase}
+	if old != nil && old.w == wd.w {
+		var sum int64
+		for j := int64(1); j <= CompactBuckets; j++ {
+			var v int64
+			switch d := old.idx - (wd.idx - j); {
+			case d == 0:
+				v = old.cur.Load() + old.pending.Load()
+			case d >= 1 && d <= CompactBuckets:
+				v = old.closed[d-1].Load()
+			default:
+				continue
+			}
+			n.closed[j-1].Store(v)
+			sum += v
+		}
+		n.prev.Store(sum)
+	}
+	if !s.total.CompareAndSwap(old, n) {
+		return nil
+	}
+	if old != nil && !s.closed.Load() {
+		s.retiredMu.Lock()
+		s.retired = append(s.retired, old)
+		s.retiredMu.Unlock()
+	}
+	s.startFlush()
+	select {
+	case s.kick <- struct{}{}:
+	default:
+	}
+	return n
 }
 
 // Record implements [dpop.JTIStore].
@@ -275,23 +428,13 @@ func (s *CompactRedisJTIStore) Record(ctx context.Context, key string, rec dpop.
 	}
 	k := s.keys(key, rec, ttl)
 	val := encodeCompact(rec)
-	t := s.total.Load()
-	if t == nil || t.w != k.w || t.idx != k.idx {
-		// A bucket this store has not read yet: read the counters still
-		// counted once, then count on from the replies.
-		var err error
-		if t, err = s.readTotal(ctx, k); err != nil {
-			return dpop.JTIRecord{}, false, err
-		}
-		s.total.Store(t)
-	}
-	full := t.n.Load() >= int64(s.maxTotal)
-	loaded, retried := false, false
+	t := s.currentTotal(k.wd)
+	full := t.estimate() >= int64(s.maxTotal)
+	loaded := false
 	for {
-		r := s.round(ctx, k, t, val, ttl, full)
-		if r.err != nil {
-			s.refund(ctx, k, r.counted)
-			if !loaded && redis.HasErrorPrefix(r.err, "NOSCRIPT") {
+		code, stored, err := s.round(ctx, k, val, full)
+		if err != nil {
+			if !loaded && redis.HasErrorPrefix(err, "NOSCRIPT") {
 				// The Redis lost its script cache (a restart, SCRIPT FLUSH).
 				loaded = true
 				if err := compactScript.Load(ctx, s.rdb).Err(); err != nil {
@@ -299,131 +442,249 @@ func (s *CompactRedisJTIStore) Record(ctx context.Context, key string, rec dpop.
 				}
 				continue
 			}
-			return dpop.JTIRecord{}, false, s.fail("record", r.err)
+			return dpop.JTIRecord{}, false, s.fail("record", err)
 		}
-		switch r.code {
+		switch code {
 		case 1:
+			t.pending.Add(1)
 			return rec, true, nil
 		case 0:
-			s.refund(ctx, k, r.counted)
-			return decodeCompact(r.stored, rec)
-		case 2:
-			s.refund(ctx, k, r.counted)
-			return dpop.JTIRecord{}, false, dpop.ErrJTIStoreFull
-		case 3:
-			// Refused on the last reading; this reply read the counters
-			// again. Below the cap now (an entry given back since), try
-			// once more.
-			if !retried && r.totalOK && r.total < int64(s.maxTotal) {
-				retried, full = true, false
-				continue
-			}
+			return decodeCompact(stored, rec)
+		case 2, 3:
+			// 2: the key's share is full; 3: the store, by its estimate.
 			return dpop.JTIRecord{}, false, dpop.ErrJTIStoreFull
 		}
-		s.refund(ctx, k, r.counted)
-		return dpop.JTIRecord{}, false, fmt.Errorf("dpopstore: redis record: unexpected reply %d", r.code)
+		return dpop.JTIRecord{}, false, fmt.Errorf("dpopstore: redis record: unexpected reply %d", code)
 	}
 }
 
-// readTotal reads the store's counters still counted: the entries
-// stored, never fewer.
-func (s *CompactRedisJTIStore) readTotal(ctx context.Context, k compactKeys) (*compactTotal, error) {
-	vals, err := s.rdb.MGet(ctx, k.totals()...).Result()
+// Boxed once: the script's sha, its number of keys and the full flag.
+var (
+	argCompactSHA any = compactScript.Hash()
+	argTwo        any = 2
+	argFalse      any = 0
+	argTrue       any = 1
+)
+
+// round sends the script, alone: the request path's only command.
+func (s *CompactRedisJTIStore) round(ctx context.Context, k compactKeys, val string, full bool) (code int64, stored string, err error) {
+	isFull := argFalse
+	if full {
+		isFull = argTrue
+	}
+	var cmd *redis.Cmd
+	if s.proc != nil {
+		// EVALSHA sha 2 entry counters | value ttl max-per-key
+		// counters-ttl full bucket oldest: the arguments go into the
+		// command as they are, the constant ones boxed already.
+		cmd = redis.NewCmd(ctx, "evalsha", argCompactSHA, argTwo, k.entry, k.argCounters,
+			val, k.wd.argTTL, s.argMaxKey, k.wd.argCtrTTL, isFull, k.wd.argIdx, k.wd.argOldest)
+		cmd.SetFirstKeyPos(3) // the entry: its slot on a Redis Cluster
+		_ = s.proc.Process(ctx, cmd)
+	} else {
+		cmd = compactScript.EvalSha(ctx, s.rdb, []string{k.entry, k.counters},
+			val, k.wd.argTTL, s.argMaxKey, k.wd.argCtrTTL, isFull, k.wd.argIdx, k.wd.argOldest)
+	}
+	res, err := cmd.Slice()
 	if err != nil {
-		return nil, s.fail("read total", err)
+		return 0, "", err
+	}
+	if len(res) == 0 {
+		return 0, "", errors.New("empty reply")
+	}
+	code, _ = res[0].(int64)
+	if code == 0 {
+		if len(res) < 2 {
+			return 0, "", errors.New("no stored record")
+		}
+		stored, _ = res[1].(string)
+	}
+	return code, stored, nil
+}
+
+// startFlush starts the background flush, once; never after Close.
+func (s *CompactRedisJTIStore) startFlush() {
+	s.startOnce.Do(func() {
+		s.started = true
+		go s.flushLoop()
+	})
+}
+
+// flushLoop adds the recorded proofs to the counters every flush interval
+// and reads them back; a new bucket's reading is done when asked (kick).
+func (s *CompactRedisJTIStore) flushLoop() {
+	defer close(s.done)
+	tick := time.NewTicker(s.flushEvery)
+	defer tick.Stop()
+	for {
+		select {
+		case <-s.stop:
+			return
+		case <-tick.C:
+			s.flush(true)
+		case <-s.kick:
+			s.flush(false)
+		}
+	}
+}
+
+// flush flushes the past buckets' counts (theirs belong to their own
+// counters), then, on a tick, the current one's; and it reads the
+// counters when the current bucket has no reading yet or when it flushed
+// something (the reading brings in the other replicas' counts).
+func (s *CompactRedisJTIStore) flush(tick bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), compactFlushTimeout)
+	defer cancel()
+	retired := s.flushRetired(ctx)
+	t := s.total.Load()
+	if t == nil {
+		return
+	}
+	flushed := false
+	if tick {
+		var err error
+		if flushed, err = s.flushTotal(ctx, t); err != nil {
+			s.logFlush(err)
+		}
+	}
+	// A past bucket's count just flushed may be missing from a reading
+	// taken before it: read again.
+	if flushed || retired || !t.read.Load() {
+		if err := s.readTotal(ctx, t); err != nil {
+			s.logFlush(err)
+		}
+	}
+}
+
+// flushRetired flushes the past buckets and forgets each once its count
+// is in Redis and two flushes have passed (a Record still counting in it
+// when it was replaced has finished by then). It reports whether it
+// flushed a count.
+func (s *CompactRedisJTIStore) flushRetired(ctx context.Context) bool {
+	s.retiredMu.Lock()
+	list := append([]*compactTotal(nil), s.retired...)
+	s.retiredMu.Unlock()
+	if len(list) == 0 {
+		return false
+	}
+	flushedAny := false
+	done := make(map[*compactTotal]bool, len(list))
+	for _, t := range list {
+		flushed, err := s.flushTotal(ctx, t)
+		if err != nil {
+			s.logFlush(err)
+		}
+		flushedAny = flushedAny || flushed
+		if t.retiredFlushes++; t.retiredFlushes >= 2 && t.pending.Load() == 0 {
+			done[t] = true
+		}
+	}
+	s.retiredMu.Lock()
+	keep := s.retired[:0]
+	for _, t := range s.retired {
+		if !done[t] {
+			keep = append(keep, t)
+		}
+	}
+	clear(s.retired[len(keep):])
+	s.retired = keep
+	s.retiredMu.Unlock()
+	return flushedAny
+}
+
+// flushTotal adds t's pending count to its bucket's counter and sets the
+// counter's ttl. On an error the count stays pending, for the next flush.
+func (s *CompactRedisJTIStore) flushTotal(ctx context.Context, t *compactTotal) (bool, error) {
+	p := t.pending.Load()
+	if p <= 0 {
+		return false, nil
+	}
+	// The counter is read while its bucket is among the last
+	// CompactBuckets+1; flushed during the bucket or just after it, it
+	// lives that long and one bucket more (compactCtrTTL). Only memory
+	// rides on it: a counter past the window is no longer read.
+	ttl := compactCtrTTL * t.w
+	pipe := s.rdb.Pipeline()
+	inc := pipe.IncrBy(ctx, t.key, p)
+	exp := pipe.PExpire(ctx, t.key, time.Duration(ttl)*time.Millisecond)
+	_, _ = pipe.Exec(ctx) // each command carries its own error
+	if err := inc.Err(); err != nil {
+		return false, s.fail("flush total", err)
+	}
+	// The counter now holds the count: it moves from pending to cur
+	// (counted twice for a moment, never missing).
+	t.cur.Store(inc.Val())
+	t.pending.Add(-p)
+	if err := exp.Err(); err != nil {
+		return true, s.fail("flush total ttl", err) // set again on the next flush
+	}
+	return true, nil
+}
+
+// readTotal reads the counters still counted into t.
+func (s *CompactRedisJTIStore) readTotal(ctx context.Context, t *compactTotal) error {
+	vals, err := s.rdb.MGet(ctx, t.windowKeys()...).Result()
+	if err != nil {
+		return s.fail("read total", err)
+	}
+	var sum int64
+	for j := 1; j <= CompactBuckets; j++ {
+		c, err := sumCounters(vals[j : j+1])
+		if err != nil {
+			return err
+		}
+		t.closed[j-1].Store(c)
+		sum += c
 	}
 	cur, err := sumCounters(vals[:1])
 	if err != nil {
-		return nil, err
+		return err
 	}
-	prev, err := sumCounters(vals[1:])
-	if err != nil {
-		return nil, err
-	}
-	t := &compactTotal{w: k.w, idx: k.idx, prev: prev}
-	t.n.Store(prev + cur)
-	return t, nil
+	t.prev.Store(sum)
+	t.cur.Store(cur)
+	t.read.Store(true)
+	return nil
 }
 
-// compactRound is the reply of one pipeline.
-type compactRound struct {
-	code    int64
-	stored  string
-	err     error
-	counted bool  // the total counter was incremented
-	total   int64 // the total's estimate after this round
-	totalOK bool
+// logFlush logs a failed flush, at most once a minute: the count is kept
+// and flushed again; no Record waits for it.
+func (s *CompactRedisJTIStore) logFlush(err error) {
+	now := time.Now().Unix()
+	if last := s.loggedAt.Load(); now-last >= 60 && s.loggedAt.CompareAndSwap(last, now) {
+		log.Printf("dpopstore: the replay store's total counter (prefix %q): %v — kept and flushed again; the total cap's estimate lags until it succeeds", s.prefix, err)
+	}
 }
 
-// round sends one pipeline: the script and, unless the store is full, the
-// total's increment (and, first in a bucket, its ttl); a full store reads
-// its counters again instead.
-func (s *CompactRedisJTIStore) round(ctx context.Context, k compactKeys, t *compactTotal, val string, ttl time.Duration, full bool) compactRound {
-	isFull := 0
-	if full {
-		isFull = 1
-	}
-	pipe := s.rdb.Pipeline()
-	sc := compactScript.EvalSha(ctx, pipe, []string{k.entry, k.counters}, val, ttl.Milliseconds(), s.maxKey, k.ctrTTL, isFull, k.idx, k.idx-CompactBuckets)
-	var inc *redis.IntCmd
-	var mget *redis.SliceCmd
-	expire := false
-	if full {
-		mget = pipe.MGet(ctx, k.totals()...)
-	} else {
-		inc = pipe.Incr(ctx, k.total(0))
-		if expire = t.expiring.CompareAndSwap(false, true); expire {
-			pipe.PExpire(ctx, k.total(0), time.Duration(k.ctrTTL)*time.Millisecond)
+// Close stops the background flush and flushes what this store recorded
+// since the last one, so the other replicas' estimates see it. It returns
+// that flush's error. Call it once the store serves no more Records: a
+// Record after Close still records its proof, but its count stays in
+// this process. Close is idempotent.
+func (s *CompactRedisJTIStore) Close() error {
+	s.closeOnce.Do(func() {
+		s.closed.Store(true)
+		s.startOnce.Do(func() {}) // a store that never started stays stopped
+		if s.started {
+			close(s.stop)
+			<-s.done
 		}
-	}
-	_, _ = pipe.Exec(ctx) // each command carries its own error
-
-	var r compactRound
-	switch {
-	case inc != nil && inc.Err() == nil:
-		r.counted, r.total, r.totalOK = true, t.prev+inc.Val(), true
-		t.n.Store(r.total)
-	case inc != nil:
-		if expire {
-			t.expiring.Store(false) // set it on the next Record
+		ctx, cancel := context.WithTimeout(context.Background(), compactFlushTimeout)
+		defer cancel()
+		var errs []error
+		s.retiredMu.Lock()
+		list := append([]*compactTotal(nil), s.retired...)
+		s.retiredMu.Unlock()
+		if t := s.total.Load(); t != nil {
+			list = append(list, t)
 		}
-	case mget != nil && mget.Err() == nil:
-		if n, err := sumCounters(mget.Val()); err == nil {
-			r.total, r.totalOK = n, true
-			t.n.Store(n)
+		for _, t := range list {
+			if _, err := s.flushTotal(ctx, t); err != nil {
+				errs = append(errs, err)
+			}
 		}
-	}
-	res, err := sc.Slice()
-	if err != nil {
-		r.err = err
-		return r
-	}
-	if len(res) == 0 {
-		r.err = errors.New("empty reply")
-		return r
-	}
-	r.code, _ = res[0].(int64)
-	if r.code == 0 {
-		if len(res) < 2 {
-			r.err = errors.New("no stored record")
-			return r
-		}
-		r.stored, _ = res[1].(string)
-	}
-	return r
-}
-
-// refund gives back the total increment of a Record that recorded
-// nothing. A failed refund leaves the place counted until its bucket
-// leaves the window.
-func (s *CompactRedisJTIStore) refund(ctx context.Context, k compactKeys, counted bool) {
-	if !counted {
-		return
-	}
-	_ = s.rdb.Decr(context.WithoutCancel(ctx), k.total(0)).Err()
-	if t := s.total.Load(); t != nil && t.w == k.w && t.idx == k.idx {
-		t.n.Add(-1)
-	}
+		s.closeErr = errors.Join(errs...)
+	})
+	return s.closeErr
 }
 
 // fail wraps a Redis error; a write refused for the Redis's memory is a

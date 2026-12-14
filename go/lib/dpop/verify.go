@@ -1,7 +1,6 @@
 package dpop
 
 import (
-	"container/heap"
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -438,7 +437,7 @@ func (v *Verifier) verify(ctx context.Context, req Request) (Result, error) {
 			cc.headerThumb, cc.headerThumbDone = proofHeaderThumbprint(req.Proofs[0]), true
 			c = &cc
 		}
-		thumb, unrecorded, err := v.bindAndRecord(ctx, req, e.thumb, e.hash, c, now, true)
+		thumb, unrecorded, err := v.bindAndRecord(ctx, req, e.thumb, e.hash, e.jtiKey, c, now, true)
 		if err != nil {
 			return Result{}, err
 		}
@@ -451,11 +450,12 @@ func (v *Verifier) verify(ctx context.Context, req Request) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	thumb, unrecorded, err := v.bindAndRecord(ctx, req, thumb, hash, c, now, cached)
+	key := jtiKey(thumb, *c.JTI)
+	thumb, unrecorded, err := v.bindAndRecord(ctx, req, thumb, hash, key, c, now, cached)
 	if err != nil {
 		return Result{}, err
 	}
-	onceStore(slot, v, req, thumb, hash, c)
+	onceStore(slot, v, req, thumb, hash, key, c)
 	return Result{Thumbprint: thumb, MintUnrecorded: unrecorded, Nonce: claimNonce(c)}, nil
 }
 
@@ -555,9 +555,17 @@ func (v *Verifier) fresh(c *claimsIn, thumb string, now time.Time) error {
 	return nil
 }
 
-// bindAndRecord runs steps 6 and 7: the binding, then the jti. verified
-// reports that the signature verdict is already in the reuse cache.
-func (v *Verifier) bindAndRecord(ctx context.Context, req Request, thumb string, hash proofSum, c *claimsIn, now time.Time, verified bool) (string, bool, error) {
+// jtiKey is the replay store's key of a proof: its thumbprint and jti.
+// It is built once per request: a verify-once entry keeps it for the
+// second pass (WithVerifyOnce).
+func jtiKey(thumb, jti string) string {
+	return thumb + "\x00" + jti
+}
+
+// bindAndRecord runs steps 6 and 7: the binding, then the jti, recorded
+// under key ([jtiKey] of thumb and the proof's jti). verified reports that
+// the signature verdict is already in the reuse cache.
+func (v *Verifier) bindAndRecord(ctx context.Context, req Request, thumb string, hash proofSum, key string, c *claimsIn, now time.Time, verified bool) (string, bool, error) {
 	var err error
 	// 6. Binding: given, taken from the proof, or looked up now that the
 	// proof verified.
@@ -588,7 +596,7 @@ func (v *Verifier) bindAndRecord(ctx context.Context, req Request, thumb string,
 		store = v.mintJTIs // unbound: kept apart, see Config.MintJTIs
 	}
 	rec := JTIRecord{Thumbprint: thumb, ProofHash: hash.hexString(), FirstSeen: now}
-	got, created, err := store.Record(ctx, thumb+"\x00"+*c.JTI, rec, v.jtiTTL)
+	got, created, err := store.Record(ctx, key, rec, v.jtiTTL)
 	unrecorded := false
 	switch {
 	case err != nil && mint && v.mintFull == MintFullAcceptUnrecorded && errors.Is(err, ErrJTIStoreFull):
@@ -760,7 +768,7 @@ func (v *Verifier) remember(hash *proofSum, now time.Time) {
 	// Entries leave in expiry order; one already gone (cached dropped it,
 	// or it was cached again with a later end) is skipped.
 	for len(v.exp) > 0 && !now.Before(v.exp[0].expires) {
-		x := heap.Pop(&v.exp).(expiry[proofSum])
+		x := v.exp.pop()
 		if until, ok := v.cache[x.key]; ok && until.Equal(x.expires) {
 			delete(v.cache, x.key)
 		}
@@ -772,7 +780,7 @@ func (v *Verifier) remember(hash *proofSum, now time.Time) {
 	}
 	until := now.Add(v.reuse)
 	v.cache[*hash] = until
-	heap.Push(&v.exp, expiry[proofSum]{key: *hash, expires: until})
+	v.exp.push(expiry[proofSum]{key: *hash, expires: until})
 }
 
 // checkHTU is step 4's htu: the claim against the configured origins plus
