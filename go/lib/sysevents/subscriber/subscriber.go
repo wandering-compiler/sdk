@@ -122,12 +122,25 @@ type Batch struct {
 }
 
 // Event is one call, decoded and redacted. Its parts are read through
-// methods, not fields, so a later release may decode them lazily (only what
-// a consumer asks for) without changing what a consumer writes.
+// methods, not fields, so it decodes only what a consumer asks for: the
+// subscriber validates the whole batch when it arrives and reads the
+// header (type id, kind, code, origin, trace id, weight) with one scan, but
+// builds [Event.Raw], [Event.Chain], [Event.Request] and [Event.Response]
+// only on their first call. When every registered consumer omits [Bodies]
+// the batch is decoded at once instead: what is left of an event is one
+// cheap Unmarshal, cheaper than the validation a lazy decode starts with.
+// Every method is safe for concurrent use, and
+// answers the same value on every call.
 type Event struct {
+	// raw, method, request and response are the decoded parts: set by
+	// NewEvent (and by the eager decode), filled on first use otherwise.
 	raw               *syseventspb.SystemEvent
 	method            string
 	request, response proto.Message
+
+	// lazy is the rest of a lazily decoded event; nil when the event was
+	// built decoded.
+	lazy *lazyEvent
 }
 
 // NewEvent is an Event of parts already decoded: raw as written (its
@@ -145,10 +158,18 @@ func NewEvent(raw *syseventspb.SystemEvent, method string, request, response pro
 // from [Event.Request] and [Event.Response]. Its metadata is empty when
 // every registered consumer omits [Metadata].
 //
-// Engine-coupled: the generated wire type is handed out as it is today,
-// and a later release may decode it lazily or partially. Prefer the
-// accessors below where one answers the question.
-func (e *Event) Raw() *syseventspb.SystemEvent { return e.raw }
+// Engine-coupled: the generated wire type is handed out as it is today; it
+// is decoded on the first call (every part but the bodies). Prefer the
+// accessors below where one answers the question: they decode nothing.
+func (e *Event) Raw() *syseventspb.SystemEvent {
+	if l := e.lazy; l != nil {
+		// The decoded part lives on the shared lazyEvent, not on e, so a
+		// copy of the Event sees what the first call decoded.
+		l.rawOnce.Do(func() { l.raw = l.decodeRaw() })
+		return l.raw
+	}
+	return e.raw
+}
 
 // Method is the full method (`/pkg.Service/Method`); "" when the type id
 // is not one of the subscriber's methods (or the event is a refused
@@ -157,26 +178,57 @@ func (e *Event) Method() string { return e.method }
 
 // Request is the decoded and REDACTED request; nil when the method is
 // unknown, on a stream, when the message type has no redaction plan, or
-// when every registered consumer omits [Bodies].
-func (e *Event) Request() proto.Message { return e.request }
+// when every registered consumer omits [Bodies]. It is decoded on the
+// first call.
+func (e *Event) Request() proto.Message {
+	if l := e.lazy; l != nil && l.wantRequest {
+		l.requestOnce.Do(func() { l.requestMsg = l.dec.redacted(l.md.Input(), l.request) })
+		return l.requestMsg
+	}
+	return e.request
+}
 
 // Response is the decoded and REDACTED response; nil as for
-// [Event.Request], and when the call failed.
-func (e *Event) Response() proto.Message { return e.response }
+// [Event.Request], and when the call failed. It is decoded on the first
+// call.
+func (e *Event) Response() proto.Message {
+	if l := e.lazy; l != nil && l.wantResponse {
+		l.responseOnce.Do(func() { l.responseMsg = l.dec.redacted(l.md.Output(), l.response) })
+		return l.responseMsg
+	}
+	return e.response
+}
 
 // Origin is the surface or tier that recorded the event
 // (sysevents.Origin*).
-func (e *Event) Origin() string { return e.raw.GetOrigin() }
+func (e *Event) Origin() string {
+	if l := e.lazy; l != nil {
+		return l.origin
+	}
+	return e.raw.GetOrigin()
+}
 
 // Chain is the origins of the calls this one was made under, the edge
 // first; nil on an edge.
-func (e *Event) Chain() []string { return e.raw.GetChain() }
+func (e *Event) Chain() []string {
+	if l := e.lazy; l != nil {
+		l.chainOnce.Do(l.decodeChain)
+		return l.chain
+	}
+	return e.raw.GetChain()
+}
 
 // Weight is how many calls the event stands for: SystemEvent.weight, with
 // an absent (0) weight read as 1. A consumer that counts calls counts
 // Weight of them, so a sampled stream still reports true rates.
 func (e *Event) Weight() uint64 {
-	if w := e.raw.GetWeight(); w > 1 {
+	var w uint32
+	if l := e.lazy; l != nil {
+		w = l.weight
+	} else {
+		w = e.raw.GetWeight()
+	}
+	if w > 1 {
 		return uint64(w)
 	}
 	return 1
@@ -184,8 +236,14 @@ func (e *Event) Weight() uint64 {
 
 // TraceID is the event's W3C trace id; zero when it carries none.
 func (e *Event) TraceID() [16]byte {
+	var t []byte
+	if l := e.lazy; l != nil {
+		t = l.traceID
+	} else {
+		t = e.raw.GetTraceId()
+	}
 	var id [16]byte
-	copy(id[:], e.raw.GetTraceId())
+	copy(id[:], t)
 	return id
 }
 
@@ -458,12 +516,10 @@ func (s *runner) handle(ctx context.Context, _ string, envelope []byte) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-	var raw syseventspb.SystemEvents
-	if err := proto.Unmarshal(withoutParts(envelope, s.skip), &raw); err != nil {
-		// No retry decodes it: dead-letter it at once.
-		return eventbus.Permanent(fmt.Errorf("subscriber: not a SystemEvents batch: %w", err))
+	b, err := s.decodeBatch(envelope)
+	if err != nil {
+		return err
 	}
-	b := s.decode(&raw)
 	var errs []error
 	for _, c := range s.consumers {
 		if c.buf != nil {
@@ -481,7 +537,7 @@ func (s *runner) handle(ctx context.Context, _ string, envelope []byte) error {
 		c.consumed.Add(int64(len(b.Events)))
 	}
 	if len(errs) > 0 {
-		return fmt.Errorf("subscriber: batch of %d events from %s: %w", len(b.Events), raw.GetService(), errors.Join(errs...))
+		return fmt.Errorf("subscriber: batch of %d events from %s: %w", len(b.Events), b.Service, errors.Join(errs...))
 	}
 	return nil
 }
@@ -605,7 +661,25 @@ func appendEventWithout(out, ev []byte, skip Parts) []byte {
 	return out
 }
 
-// decode turns a written batch into the consumers' one.
+// decodeEager is the batch of envelope decoded at once, every part of
+// every event; a Permanent error when it is not a SystemEvents batch. It
+// is what decodeBatch answers, and its fallback: an envelope the
+// validation refuses is decoded here, so the error is proto.Unmarshal's.
+func (s *runner) decodeEager(envelope []byte) (*Batch, error) {
+	var raw syseventspb.SystemEvents
+	if err := proto.Unmarshal(withoutParts(envelope, s.skip), &raw); err != nil {
+		return nil, notABatch(err)
+	}
+	return s.decode(&raw), nil
+}
+
+// notABatch is the delivery's error for an envelope that does not decode:
+// no retry decodes it, so it is dead-lettered at once.
+func notABatch(err error) error {
+	return eventbus.Permanent(fmt.Errorf("subscriber: not a SystemEvents batch: %w", err))
+}
+
+// decode turns a written batch into the consumers' one, eagerly.
 func (s *runner) decode(raw *syseventspb.SystemEvents) *Batch {
 	b := &Batch{
 		Service: raw.GetService(), Instance: raw.GetInstance(), Dropped: raw.GetDropped(),
