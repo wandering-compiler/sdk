@@ -10,6 +10,7 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"unsafe"
 )
 
 // jsonObject is one JSON object decoded by [strictObject]: its members in
@@ -32,28 +33,53 @@ func (o jsonObject) get(name string) (string, bool) {
 	return "", false
 }
 
+// strictObjectMembers is the members a caller's backing array holds before
+// [strictObject] grows the slice onto the heap: a proof's header, jwk and
+// claims hold eight members or fewer.
+const strictObjectMembers = 8
+
 // strictObject decodes one JSON object with exact, case-sensitive keys. It
 // refuses duplicate keys (which encoding/json would resolve silently, last
 // one winning) and anything after the object.
 //
 // The input is checked by json.Valid first, which accepts exactly one JSON
 // value and whitespace around it. A valid object is then walked once in
-// place: the member names and values are substrings of one copy of the
-// input, and a name is decoded by encoding/json only when it carries an
-// escape or a non-ASCII byte. Anything else — invalid JSON, a value that is
-// not an object — takes [strictObjectTokens], the token-by-token decoder
-// this replaced, so every refusal and its message stay what they were.
-func strictObject(raw []byte) (jsonObject, error) {
+// place: the member names and values are substrings of a read-only string
+// view of raw itself (no copy), and a name is decoded by encoding/json only
+// when it carries an escape or a non-ASCII byte. Anything else — invalid
+// JSON, a value that is not an object — takes [strictObjectTokens], the
+// token-by-token decoder this replaced, so every refusal and its message
+// stay what they were.
+//
+// The members go into backing while they fit ([strictObjectMembers]); a
+// larger object grows the slice onto the heap exactly as append does, so it
+// is decoded, checked and refused as any other. backing may be nil.
+//
+// Ownership: the returned names and values alias raw. raw MUST be a buffer
+// the caller has just created — a base64 decode's output — that is never
+// written again, never pooled and never handed out for writing, for as long
+// as the result or any string taken from it lives. Then the bytes json.Valid
+// and the scan checked are the bytes every later use reads: nothing can
+// change them in between. No exported API passes a caller's buffer here: the
+// verifier's inputs are strings, and every call site decodes them into a
+// fresh buffer first.
+func strictObject(raw []byte, backing *[strictObjectMembers]jsonMember) (jsonObject, error) {
 	if !json.Valid(raw) {
 		return strictObjectTokens(raw)
 	}
-	s := string(raw)
+	// A read-only view of raw: sound under the ownership rule above (raw is
+	// never written while the view or a substring of it lives). json.Valid
+	// accepted raw, so it is not empty.
+	s := unsafe.String(unsafe.SliceData(raw), len(raw)) //nolint:gosec // G103: read-only view of a buffer its caller owns and never writes (see above)
 	i := skipSpace(s, 0)
 	if s[i] != '{' {
 		return strictObjectTokens(raw)
 	}
 	i = skipSpace(s, i+1)
 	var out jsonObject
+	if backing != nil {
+		out = backing[:0]
+	}
 	if s[i] == '}' {
 		return out, nil
 	}
@@ -95,6 +121,38 @@ func strictObject(raw []byte) (jsonObject, error) {
 		}
 		i = skipSpace(s, i+1) // the comma
 	}
+}
+
+// subBytes is s as the sub-slice of buf it is a substring of — the bytes a
+// member's raw value read from buf by [strictObject] — capped so that an
+// append to it can never write into buf. It is nil when s does not lie
+// within buf (a value [strictObjectTokens] decoded into a copy); the caller
+// then copies s.
+func subBytes(buf []byte, s string) []byte {
+	if len(s) == 0 || len(buf) == 0 {
+		return nil
+	}
+	base := uintptr(unsafe.Pointer(unsafe.SliceData(buf))) //nolint:gosec // G103: an address compared, never turned back into a pointer
+	p := uintptr(unsafe.Pointer(unsafe.StringData(s)))     //nolint:gosec // G103: an address compared, never turned back into a pointer
+	if p < base || p-base > uintptr(len(buf)) || uintptr(len(s)) > uintptr(len(buf))-(p-base) {
+		return nil
+	}
+	off := int(p - base)
+	return buf[off : off+len(s) : off+len(s)]
+}
+
+// memberBytes is the raw value of the member named key as bytes of buf, the
+// buffer o was decoded from: a sub-slice of buf, never a copy, when the
+// value lies within it.
+func (o jsonObject) memberBytes(buf []byte, key string) ([]byte, bool) {
+	raw, ok := o.get(key)
+	if !ok {
+		return nil, false
+	}
+	if b := subBytes(buf, raw); b != nil {
+		return b, true
+	}
+	return []byte(raw), true
 }
 
 // strictObjectTokens is strictObject for the inputs json.Valid refuses or
@@ -340,8 +398,14 @@ func headerThumbprint(h, jwk jsonObject, header []byte) string {
 	}
 	b = append(b, '}')
 	sum := sha256.Sum256(b)
-	return base64.RawURLEncoding.EncodeToString(sum[:])
+	var enc [thumbprintLen]byte
+	base64.RawURLEncoding.Encode(enc[:], sum[:])
+	return string(enc[:])
 }
+
+// thumbprintLen is the length of an RFC 7638 SHA-256 thumbprint, base64url
+// without padding.
+const thumbprintLen = 43
 
 // legacyHeaderThumbprint is how generated code computed the header's
 // thumbprint before codegen 0.3.1, kept for the one header shape
@@ -390,19 +454,23 @@ func proofHeaderThumbprint(proof string) string {
 	if !ok {
 		return ""
 	}
+	// raw is this function's own decode output, written by nobody after
+	// it: strictObject may alias it (its ownership rule), and the jwk
+	// decoded from a sub-slice of it too.
 	raw, err := base64.RawURLEncoding.DecodeString(seg)
 	if err != nil {
 		return ""
 	}
-	h, err := strictObject(raw)
+	var hb, jb [strictObjectMembers]jsonMember
+	h, err := strictObject(raw, &hb)
 	if err != nil {
 		return ""
 	}
-	rawJWK, ok := h.get("jwk")
+	rawJWK, ok := h.memberBytes(raw, "jwk")
 	if !ok {
 		return legacyHeaderThumbprint(raw)
 	}
-	jwk, err := strictObject([]byte(rawJWK))
+	jwk, err := strictObject(rawJWK, &jb)
 	if err != nil {
 		return ""
 	}

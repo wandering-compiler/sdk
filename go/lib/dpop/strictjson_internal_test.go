@@ -94,7 +94,7 @@ func TestStrictObject_AgreesWithTheTokenDecoder(t *testing.T) {
 func checkStrictAgrees(t *testing.T, in []byte) {
 	t.Helper()
 	want, werr := oldStrictObject(in)
-	got, gerr := strictObject(in)
+	got, gerr := strictObject(in, nil)
 	if (werr == nil) != (gerr == nil) || (werr != nil && werr.Error() != gerr.Error()) {
 		t.Fatalf("%q: error %v, want %v", in, gerr, werr)
 	}
@@ -138,12 +138,12 @@ func TestStrictObject_Refusals(t *testing.T) {
 		{`{"a":1}{}`, "data after the JSON object"},
 		{`[]`, "not a JSON object"},
 	} {
-		if _, err := strictObject([]byte(tc.in)); err == nil || err.Error() != tc.want {
+		if _, err := strictObject([]byte(tc.in), nil); err == nil || err.Error() != tc.want {
 			t.Errorf("%s: %v, want %q", tc.in, err, tc.want)
 		}
 	}
 	// Names are exact: ALG is not alg.
-	o, err := strictObject([]byte(`{"ALG":"ES256"}`))
+	o, err := strictObject([]byte(`{"ALG":"ES256"}`), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +157,7 @@ func TestStrictObject_Refusals(t *testing.T) {
 		fmt.Fprintf(&b, `"m%d":0,`, i)
 	}
 	b.WriteString(`"m7":1}`)
-	if _, err := strictObject([]byte(b.String())); err == nil || err.Error() != `duplicate key "m7"` {
+	if _, err := strictObject([]byte(b.String()), nil); err == nil || err.Error() != `duplicate key "m7"` {
 		t.Errorf("late duplicate: %v", err)
 	}
 }
@@ -271,13 +271,13 @@ func checkThumbAgrees(t *testing.T, h string) {
 	proof := base64.RawURLEncoding.EncodeToString([]byte(h)) + ".e30.sig"
 	want := oldDPoPProofKey([]string{proof})
 	raw := []byte(h)
-	ho, err := strictObject(raw)
+	ho, err := strictObject(raw, nil)
 	if err != nil {
 		return // refused before any binding is compared, then as now
 	}
 	var got string
 	if rawJWK, ok := ho.get("jwk"); ok {
-		jwk, err := strictObject([]byte(rawJWK))
+		jwk, err := strictObject([]byte(rawJWK), nil)
 		if err != nil {
 			return
 		}

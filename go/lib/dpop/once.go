@@ -70,7 +70,8 @@ type onceEntry struct {
 	v                   *Verifier
 	proof               string
 	method, path, token string
-	thumb, hash         string
+	thumb               string
+	hash                proofSum
 	claims              *claimsIn
 }
 
@@ -89,7 +90,7 @@ func onceMatch(s *atomic.Value, v *Verifier, req Request) *onceEntry {
 }
 
 // onceStore keeps what a successful verification of req established.
-func onceStore(s *atomic.Value, v *Verifier, req Request, thumb, hash string, c *claimsIn) {
+func onceStore(s *atomic.Value, v *Verifier, req Request, thumb string, hash proofSum, c *claimsIn) {
 	if s == nil {
 		return
 	}

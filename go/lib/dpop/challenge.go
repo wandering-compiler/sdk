@@ -14,8 +14,15 @@ import (
 const (
 	// AuthScheme is the Authorization scheme of a DPoP-bound token.
 	AuthScheme = "DPoP"
-	// HeaderProof carries the proof.
+	// HeaderProof carries the proof. It is the name as the wire writes it;
+	// net/http keys a request's headers by [HeaderProofKey].
 	HeaderProof = "DPoP"
+	// HeaderProofKey is [HeaderProof] in net/http's canonical form
+	// (http.CanonicalHeaderKey), the key a server's http.Header holds the
+	// proof under. Indexing r.Header[HeaderProofKey] reads the proof
+	// without the canonicalisation r.Header.Values(HeaderProof) allocates
+	// on every call ("DPoP" is not canonical).
+	HeaderProofKey = "Dpop"
 	// HeaderNonce carries a server nonce on a response.
 	HeaderNonce = "DPoP-Nonce"
 	// HeaderWWWAuthenticate carries the challenge on a refusal.

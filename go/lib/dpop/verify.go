@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unsafe"
 
 	jose "github.com/go-jose/go-jose/v4"
 )
@@ -252,11 +253,37 @@ type Verifier struct {
 	cacheMax int
 
 	mu    sync.Mutex
-	cache map[string]time.Time // proof hash → end of its reuse window
+	cache map[proofSum]time.Time // proof hash → end of its reuse window
 	// exp holds the cache's entries in expiry order, so making room drops
 	// the expired ones without scanning the cache (a full cache of live
 	// entries used to be scanned on every verified proof, under mu).
-	exp expiryHeap
+	exp expiryHeap[proofSum]
+}
+
+// proofSum is the SHA-256 of a whole compact proof: the key of the reuse
+// cache and, as hex ([proofSum.hexString]), the [JTIRecord.ProofHash] that
+// tells a proof presented again from another proof with the same jti.
+type proofSum [sha256.Size]byte
+
+// sumProof hashes proof without copying it: the hash reads a []byte view of
+// the string's own bytes. A Go string is immutable, so the view can never
+// change, and sha256 only reads its input.
+func sumProof(proof string) proofSum {
+	return sha256.Sum256(unsafe.Slice(unsafe.StringData(proof), len(proof))) //nolint:gosec // G103: a read-only view of an immutable string
+}
+
+// hexString is the sum as lowercase hex, the form [JTIRecord.ProofHash] holds.
+func (p *proofSum) hexString() string {
+	var b [2 * sha256.Size]byte
+	hex.Encode(b[:], p[:])
+	return string(b[:])
+}
+
+// hexIs reports whether h is the sum as lowercase hex, without allocating.
+func (p *proofSum) hexIs(h string) bool {
+	var b [2 * sha256.Size]byte
+	hex.Encode(b[:], p[:])
+	return h == string(b[:])
 }
 
 // NewVerifier validates cfg and returns a verifier.
@@ -284,7 +311,7 @@ func NewVerifier(cfg Config) (*Verifier, error) {
 		iat:      cfg.IATWindow,
 		now:      cfg.Now,
 		cacheMax: cfg.SignatureCacheEntries,
-		cache:    make(map[string]time.Time),
+		cache:    make(map[proofSum]time.Time),
 	}
 	switch {
 	case v.reuse == 0:
@@ -434,61 +461,60 @@ func claimNonce(c *claimsIn) string {
 // checkProof runs steps 1-5: header, signature, nonce or iat, htm and htu,
 // ath. verified reports that the signature verdict came from the reuse
 // cache.
-func (v *Verifier) checkProof(req Request, now time.Time) (thumb, hash string, c *claimsIn, verified bool, err error) {
+func (v *Verifier) checkProof(req Request, now time.Time) (thumb string, hash proofSum, c *claimsIn, verified bool, err error) {
 	// 1. Header.
 	switch {
 	case len(req.Proofs) == 0 || (len(req.Proofs) == 1 && req.Proofs[0] == ""):
-		return "", "", nil, false, ErrMissingProof
+		return "", proofSum{}, nil, false, ErrMissingProof
 	case len(req.Proofs) > 1:
-		return "", "", nil, false, fmt.Errorf("%w: %d DPoP headers", ErrMalformed, len(req.Proofs))
+		return "", proofSum{}, nil, false, fmt.Errorf("%w: %d DPoP headers", ErrMalformed, len(req.Proofs))
 	}
 	proof := req.Proofs[0]
 	if len(proof) > MaxProofBytes {
-		return "", "", nil, false, fmt.Errorf("%w: proof longer than %d bytes", ErrMalformed, MaxProofBytes)
+		return "", proofSum{}, nil, false, fmt.Errorf("%w: proof longer than %d bytes", ErrMalformed, MaxProofBytes)
 	}
 	alg, headerThumb, err := checkHeaderThumb(proof, req.BindingFromProof && req.Binding == "")
 	if err != nil {
-		return "", "", nil, false, err
+		return "", proofSum{}, nil, false, err
 	}
 	jws, err := jose.ParseSignedCompact(proof, AllowedAlgs)
 	if err != nil {
 		var unexpected *jose.ErrUnexpectedSignatureAlgorithm
 		if errors.As(err, &unexpected) {
-			return "", "", nil, false, fmt.Errorf("%w: %w", ErrBadAlg, err)
+			return "", proofSum{}, nil, false, fmt.Errorf("%w: %w", ErrBadAlg, err)
 		}
-		return "", "", nil, false, fmt.Errorf("%w: %w", ErrMalformed, err)
+		return "", proofSum{}, nil, false, fmt.Errorf("%w: %w", ErrMalformed, err)
 	}
 	if len(jws.Signatures) != 1 {
-		return "", "", nil, false, fmt.Errorf("%w: want one signature", ErrMalformed)
+		return "", proofSum{}, nil, false, fmt.Errorf("%w: want one signature", ErrMalformed)
 	}
 	jwk := jws.Signatures[0].Header.JSONWebKey
 	if jwk == nil {
-		return "", "", nil, false, fmt.Errorf("%w: no jwk", ErrBadKey)
+		return "", proofSum{}, nil, false, fmt.Errorf("%w: no jwk", ErrBadKey)
 	}
 	if !keyFitsAlg(jwk.Key, alg) {
-		return "", "", nil, false, fmt.Errorf("%w: %T does not fit %s", ErrBadKey, jwk.Key, alg)
+		return "", proofSum{}, nil, false, fmt.Errorf("%w: %T does not fit %s", ErrBadKey, jwk.Key, alg)
 	}
 	thumb, err = Thumbprint(jwk.Key)
 	if err != nil {
-		return "", "", nil, false, fmt.Errorf("%w: %w", ErrBadKey, err)
+		return "", proofSum{}, nil, false, fmt.Errorf("%w: %w", ErrBadKey, err)
 	}
-	sum := sha256.Sum256([]byte(proof))
-	hash = hex.EncodeToString(sum[:])
+	hash = sumProof(proof)
 
 	// 2. Signature: a cached verdict for these exact bytes, or the check.
 	var payload []byte
-	verified = v.cached(hash, now)
+	verified = v.cached(&hash, now)
 	if verified {
 		payload = jws.UnsafePayloadWithoutVerification()
 	} else {
 		payload, err = jws.Verify(jwk)
 		if err != nil {
-			return "", "", nil, false, fmt.Errorf("%w: %w", ErrBadSignature, err)
+			return "", proofSum{}, nil, false, fmt.Errorf("%w: %w", ErrBadSignature, err)
 		}
 	}
 	c, err = parseClaims(payload)
 	if err != nil {
-		return "", "", nil, false, err
+		return "", proofSum{}, nil, false, err
 	}
 	if req.BindingFromProof && req.Binding == "" {
 		c.headerThumb, c.headerThumbDone = headerThumb, true
@@ -496,32 +522,32 @@ func (v *Verifier) checkProof(req Request, now time.Time) (thumb, hash string, c
 
 	// 3. Nonce, or iat when nonces are off.
 	if err := v.fresh(c, thumb, now); err != nil {
-		return "", "", nil, false, err
+		return "", proofSum{}, nil, false, err
 	}
 
 	// 4. htm and htu.
 	if !strings.HasPrefix(req.Path, "/") {
-		return "", "", nil, false, fmt.Errorf("%w: request path %q does not start with /", ErrHTUMismatch, req.Path)
+		return "", proofSum{}, nil, false, fmt.Errorf("%w: request path %q does not start with /", ErrHTUMismatch, req.Path)
 	}
 	if *c.HTM != req.Method {
-		return "", "", nil, false, fmt.Errorf("%w: htm %q, request %q", ErrHTMMismatch, *c.HTM, req.Method)
+		return "", proofSum{}, nil, false, fmt.Errorf("%w: htm %q, request %q", ErrHTMMismatch, *c.HTM, req.Method)
 	}
 	path, _, _ := strings.Cut(req.Path, "?")
 	want, err := NormalizeHTU(v.origin + path)
 	if err != nil {
-		return "", "", nil, false, fmt.Errorf("%w: request path %q: %w", ErrHTUMismatch, req.Path, err)
+		return "", proofSum{}, nil, false, fmt.Errorf("%w: request path %q: %w", ErrHTUMismatch, req.Path, err)
 	}
 	if gotHTU, err := NormalizeHTU(*c.HTU); err != nil || !v.htuMatches(gotHTU, want, path) {
-		return "", "", nil, false, fmt.Errorf("%w: htu %q, want %q", ErrHTUMismatch, *c.HTU, want)
+		return "", proofSum{}, nil, false, fmt.Errorf("%w: htu %q, want %q", ErrHTUMismatch, *c.HTU, want)
 	}
 
 	// 5. ath.
 	if req.AccessToken != "" {
 		if c.ATH == nil || subtle.ConstantTimeCompare([]byte(*c.ATH), []byte(AccessTokenHash(req.AccessToken))) != 1 {
-			return "", "", nil, false, ErrATHMismatch
+			return "", proofSum{}, nil, false, ErrATHMismatch
 		}
 	} else if c.ATH != nil {
-		return "", "", nil, false, fmt.Errorf("%w: ath present without an access token", ErrATHMismatch)
+		return "", proofSum{}, nil, false, fmt.Errorf("%w: ath present without an access token", ErrATHMismatch)
 	}
 	return thumb, hash, c, verified, nil
 }
@@ -547,7 +573,7 @@ func (v *Verifier) fresh(c *claimsIn, thumb string, now time.Time) error {
 
 // bindAndRecord runs steps 6 and 7: the binding, then the jti. verified
 // reports that the signature verdict is already in the reuse cache.
-func (v *Verifier) bindAndRecord(ctx context.Context, req Request, thumb, hash string, c *claimsIn, now time.Time, verified bool) (string, bool, error) {
+func (v *Verifier) bindAndRecord(ctx context.Context, req Request, thumb string, hash proofSum, c *claimsIn, now time.Time, verified bool) (string, bool, error) {
 	var err error
 	// 6. Binding: given, taken from the proof, or looked up now that the
 	// proof verified.
@@ -577,7 +603,7 @@ func (v *Verifier) bindAndRecord(ctx context.Context, req Request, thumb, hash s
 	if mint {
 		store = v.mintJTIs // unbound: kept apart, see Config.MintJTIs
 	}
-	rec := JTIRecord{Thumbprint: thumb, ProofHash: hash, FirstSeen: now}
+	rec := JTIRecord{Thumbprint: thumb, ProofHash: hash.hexString(), FirstSeen: now}
 	got, created, err := store.Record(ctx, thumb+"\x00"+*c.JTI, rec, v.jtiTTL)
 	unrecorded := false
 	switch {
@@ -589,13 +615,13 @@ func (v *Verifier) bindAndRecord(ctx context.Context, req Request, thumb, hash s
 		return "", false, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
 	if !created {
-		if got.ProofHash != hash || v.reuse <= 0 || now.Sub(got.FirstSeen) >= v.reuse {
+		if !hash.hexIs(got.ProofHash) || v.reuse <= 0 || now.Sub(got.FirstSeen) >= v.reuse {
 			return "", false, ErrReplay
 		}
 	}
 
 	if !verified {
-		v.remember(hash, now)
+		v.remember(&hash, now)
 	}
 	return thumb, unrecorded, nil
 }
@@ -616,11 +642,15 @@ func checkHeaderThumb(proof string, thumb bool) (jose.SignatureAlgorithm, string
 	if !ok {
 		return "", "", fmt.Errorf("%w: not a compact JWS", ErrMalformed)
 	}
+	// raw is this function's own decode output, written by nobody after
+	// it: strictObject may alias it (its ownership rule), and so may the
+	// jwk decoded from a sub-slice of it. alg, returned, aliases it too.
 	raw, err := base64.RawURLEncoding.DecodeString(seg)
 	if err != nil {
 		return "", "", fmt.Errorf("%w: header: %w", ErrMalformed, err)
 	}
-	h, err := strictObject(raw)
+	var hb, jb [strictObjectMembers]jsonMember
+	h, err := strictObject(raw, &hb)
 	if err != nil {
 		return "", "", fmt.Errorf("%w: header: %w", ErrMalformed, err)
 	}
@@ -639,11 +669,11 @@ func checkHeaderThumb(proof string, thumb bool) (jose.SignatureAlgorithm, string
 	if !strings.EqualFold(typ, ProofType) {
 		return "", "", fmt.Errorf("%w: %q", ErrBadType, typ)
 	}
-	rawJWK, ok := h.get("jwk")
+	rawJWK, ok := h.memberBytes(raw, "jwk")
 	if !ok {
 		return "", "", fmt.Errorf("%w: no jwk", ErrBadKey)
 	}
-	jwk, err := strictObject([]byte(rawJWK))
+	jwk, err := strictObject(rawJWK, &jb)
 	if err != nil {
 		return "", "", fmt.Errorf("%w: jwk: %w", ErrBadKey, err)
 	}
@@ -670,8 +700,15 @@ func keyFitsAlg(key any, alg jose.SignatureAlgorithm) bool {
 	return false
 }
 
+// parseClaims reads the claims from payload, the JWS payload go-jose decoded
+// from the proof: a buffer its ParseSignedCompact allocated for the one
+// JSONWebSignature checkProof holds locally, which neither go-jose nor
+// anything else writes after the decode. strictObject may therefore alias
+// it (its ownership rule), and the claim strings do: they keep the payload
+// alive, never change.
 func parseClaims(payload []byte) (*claimsIn, error) {
-	m, err := strictObject(payload)
+	var mb [strictObjectMembers]jsonMember
+	m, err := strictObject(payload, &mb)
 	if err != nil {
 		return nil, fmt.Errorf("%w: claims: %w", ErrMalformed, err)
 	}
@@ -714,25 +751,25 @@ func parseClaims(payload []byte) (*claimsIn, error) {
 
 // cached reports whether a proof with this hash verified inside its reuse
 // window.
-func (v *Verifier) cached(hash string, now time.Time) bool {
+func (v *Verifier) cached(hash *proofSum, now time.Time) bool {
 	if v.reuse <= 0 {
 		return false
 	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	until, ok := v.cache[hash]
+	until, ok := v.cache[*hash]
 	if !ok {
 		return false
 	}
 	if !now.Before(until) {
-		delete(v.cache, hash)
+		delete(v.cache, *hash)
 		return false
 	}
 	return true
 }
 
 // remember caches a verified signature until the end of the reuse window.
-func (v *Verifier) remember(hash string, now time.Time) {
+func (v *Verifier) remember(hash *proofSum, now time.Time) {
 	if v.reuse <= 0 {
 		return
 	}
@@ -741,19 +778,19 @@ func (v *Verifier) remember(hash string, now time.Time) {
 	// Entries leave in expiry order; one already gone (cached dropped it,
 	// or it was cached again with a later end) is skipped.
 	for len(v.exp) > 0 && !now.Before(v.exp[0].expires) {
-		x := heap.Pop(&v.exp).(expiry)
+		x := heap.Pop(&v.exp).(expiry[proofSum])
 		if until, ok := v.cache[x.key]; ok && until.Equal(x.expires) {
 			delete(v.cache, x.key)
 		}
 	}
-	if _, ok := v.cache[hash]; !ok && len(v.cache) >= v.cacheMax {
+	if _, ok := v.cache[*hash]; !ok && len(v.cache) >= v.cacheMax {
 		// Full of live entries: this proof's signature is simply checked
 		// again if it is presented again.
 		return
 	}
 	until := now.Add(v.reuse)
-	v.cache[hash] = until
-	heap.Push(&v.exp, expiry{key: hash, expires: until})
+	v.cache[*hash] = until
+	heap.Push(&v.exp, expiry[proofSum]{key: *hash, expires: until})
 }
 
 // htuMatches reports whether got is the configured origin plus path, or one

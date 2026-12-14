@@ -188,7 +188,7 @@ func (g *Gate) Verify(r *http.Request) (Verified, error) {
 // carried ([dpop.Result.Nonce]).
 func (g *Gate) verify(r *http.Request) (Verified, string, error) {
 	ctx := r.Context()
-	proofs := r.Header.Values(dpop.HeaderProof)
+	proofs := r.Header[dpop.HeaderProofKey]
 	authz := r.Header.Values("Authorization")
 	token, isDPoP := "", false
 	for _, a := range authz {

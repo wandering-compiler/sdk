@@ -62,19 +62,20 @@ type jtiEntry struct {
 }
 
 // expiry is one heap item: entries leave the store in expiry order, so
-// freeing room never scans the store.
-type expiry struct {
-	key     string
+// freeing room never scans the store. K is the entry's key: the jti key of a
+// [MemoryJTIStore], the proof's hash in the verifier's reuse cache.
+type expiry[K comparable] struct {
+	key     K
 	expires time.Time
 }
 
-type expiryHeap []expiry
+type expiryHeap[K comparable] []expiry[K]
 
-func (h expiryHeap) Len() int           { return len(h) }
-func (h expiryHeap) Less(i, j int) bool { return h[i].expires.Before(h[j].expires) }
-func (h expiryHeap) Swap(i, j int)      { h[i], h[j] = h[j], h[i] }
-func (h *expiryHeap) Push(x any)        { *h = append(*h, x.(expiry)) }
-func (h *expiryHeap) Pop() any {
+func (h expiryHeap[K]) Len() int           { return len(h) }
+func (h expiryHeap[K]) Less(i, j int) bool { return h[i].expires.Before(h[j].expires) }
+func (h expiryHeap[K]) Swap(i, j int)      { h[i], h[j] = h[j], h[i] }
+func (h *expiryHeap[K]) Push(x any)        { *h = append(*h, x.(expiry[K])) }
+func (h *expiryHeap[K]) Pop() any {
 	old := *h
 	x := old[len(old)-1]
 	*h = old[:len(old)-1]
@@ -96,7 +97,7 @@ type MemoryJTIStore struct {
 	mu     sync.Mutex
 	m      map[string]jtiEntry
 	byKey  map[string]int // thumbprint → live entries
-	exp    expiryHeap
+	exp    expiryHeap[string]
 	max    int
 	maxKey int
 }
@@ -148,14 +149,14 @@ func (s *MemoryJTIStore) Record(_ context.Context, key string, rec JTIRecord, tt
 	e := jtiEntry{rec: rec, expires: now.Add(ttl)}
 	s.m[key] = e
 	s.byKey[rec.Thumbprint]++
-	heap.Push(&s.exp, expiry{key: key, expires: e.expires})
+	heap.Push(&s.exp, expiry[string]{key: key, expires: e.expires})
 	return rec, true, nil
 }
 
 // expire drops every entry whose expiry is not after now.
 func (s *MemoryJTIStore) expire(now time.Time) {
 	for len(s.exp) > 0 && !now.Before(s.exp[0].expires) {
-		x := heap.Pop(&s.exp).(expiry)
+		x := heap.Pop(&s.exp).(expiry[string])
 		e, ok := s.m[x.key]
 		if !ok || !e.expires.Equal(x.expires) {
 			continue

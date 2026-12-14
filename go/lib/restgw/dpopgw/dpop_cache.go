@@ -80,7 +80,7 @@ func CachedAuthFuncWithPossession(inner restgw.AuthFunc, ttl time.Duration, extr
 // carriesDPoP reports whether r presents any DPoP material: a proof header,
 // or an Authorization header with the DPoP scheme (with or without a token).
 func carriesDPoP(r *http.Request) bool {
-	if len(r.Header.Values(dpop.HeaderProof)) > 0 {
+	if len(r.Header[dpop.HeaderProofKey]) > 0 {
 		return true
 	}
 	for _, a := range r.Header.Values("Authorization") {

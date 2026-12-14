@@ -148,7 +148,7 @@ func (a *WSAuth) AuthFunc() restgw.AuthFunc {
 		r.Header.Del(promotedHeader)
 		r.Header.Del(thumbprintHeader)
 
-		headerCred := r.Header.Get("Authorization") != "" || len(r.Header.Values(dpop.HeaderProof)) > 0
+		headerCred := r.Header.Get("Authorization") != "" || len(r.Header[dpop.HeaderProofKey]) > 0
 		if a.acceptHeader && headerCred {
 			return a.viaHeader(ctx, r)
 		}
