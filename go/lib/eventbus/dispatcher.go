@@ -44,3 +44,17 @@ import (
 type Dispatcher interface {
 	Dispatch(ctx context.Context, channel, topic string, envelope proto.Message) error
 }
+
+// EncodedDispatcher is a Dispatcher that also takes an envelope its caller
+// has already encoded: DispatchEncoded(ctx, channel, topic, raw) publishes
+// raw as it is, where Dispatch publishes proto.Marshal(envelope) — the same
+// message, the same checks and observer calls, one copy of the bytes less.
+// raw is the dispatcher's to read until DispatchEncoded returns; the
+// caller must not change it before then.
+//
+// Optional: a caller asks for it with a type assertion and falls back to
+// Dispatch. The NATS and Redis buses implement it.
+type EncodedDispatcher interface {
+	Dispatcher
+	DispatchEncoded(ctx context.Context, channel, topic string, raw []byte) error
+}

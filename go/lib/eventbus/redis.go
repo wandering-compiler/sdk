@@ -342,14 +342,28 @@ func (b *RedisBus) Close(ctx context.Context) error {
 // per-subscription MatchGlob filtering (Redis Streams has no
 // native subject hierarchy like NATS).
 func (b *RedisBus) Dispatch(ctx context.Context, channel, topic string, envelope proto.Message) error {
+	return b.dispatch(ctx, channel, topic, envelope, nil)
+}
+
+// DispatchEncoded is Dispatch for an envelope already encoded: raw is
+// added as it is ([EncodedDispatcher]).
+func (b *RedisBus) DispatchEncoded(ctx context.Context, channel, topic string, raw []byte) error {
+	return b.dispatch(ctx, channel, topic, nil, raw)
+}
+
+// dispatch adds envelope's encoding, or raw when envelope is nil: the one
+// path both Dispatch and DispatchEncoded take.
+func (b *RedisBus) dispatch(ctx context.Context, channel, topic string, envelope proto.Message, raw []byte) error {
 	if err := validateEmit(channel, topic); err != nil {
 		b.opts.Observer.OnEmitFailure(channel, topic, err)
 		return err
 	}
-	raw, err := proto.Marshal(envelope)
-	if err != nil {
-		b.opts.Observer.OnEmitFailure(channel, topic, err)
-		return err
+	if envelope != nil {
+		var err error
+		if raw, err = proto.Marshal(envelope); err != nil {
+			b.opts.Observer.OnEmitFailure(channel, topic, err)
+			return err
+		}
 	}
 	// Detach from the caller's (cancellable) RPC ctx so a fire-and-forget
 	// emit isn't lost when the originating request ctx is already cancelled

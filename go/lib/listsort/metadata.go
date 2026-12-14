@@ -55,12 +55,13 @@ func EncodeSortByMD(index int64) string {
 // metadata. Returns (0, false) when the header is absent OR malformed —
 // storage's emitted ORDER BY then leaves `__sort_by` at 0 and the list
 // falls back to its DQL-declared default order.
+//
+// It reads the one key (metadata.ValueFromIncomingContext, which also
+// matches the key case-insensitively) instead of copying the whole incoming
+// metadata the way metadata.FromIncomingContext does: every sortable list
+// call runs it, with or without a sort.
 func SortByFromIncomingMD(ctx context.Context) (int64, bool) {
-	md, ok := metadata.FromIncomingContext(ctx)
-	if !ok {
-		return 0, false
-	}
-	vals := md.Get(SortByMDKey)
+	vals := metadata.ValueFromIncomingContext(ctx, SortByMDKey)
 	if len(vals) == 0 {
 		return 0, false
 	}

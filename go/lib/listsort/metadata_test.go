@@ -72,3 +72,50 @@ func TestEncodeSortByMD_OnlyAnIndexTravels(t *testing.T) {
 		}
 	}
 }
+
+// sortByViaCopy is the reading SortByFromIncomingMD did before it stopped
+// copying the incoming metadata: the reference its answers are held to.
+func sortByViaCopy(ctx context.Context) (int64, bool) {
+	md, ok := metadata.FromIncomingContext(ctx)
+	if !ok {
+		return 0, false
+	}
+	vals := md.Get(SortByMDKey)
+	if len(vals) == 0 {
+		return 0, false
+	}
+	n, err := strconv.ParseInt(vals[0], 10, 64)
+	if err != nil || n < 0 {
+		return 0, false
+	}
+	return n, true
+}
+
+func TestSortByFromIncomingMD_AnswersAsTheCopyingRead(t *testing.T) {
+	ctxs := map[string]context.Context{
+		"no metadata":     context.Background(),
+		"empty metadata":  metadata.NewIncomingContext(context.Background(), metadata.MD{}),
+		"other keys only": metadata.NewIncomingContext(context.Background(), metadata.Pairs("x-w17-user", "u", "traceparent", "t")),
+		"set":             metadata.NewIncomingContext(context.Background(), metadata.Pairs(SortByMDKey, "7", "x-w17-user", "u")),
+		"two values":      metadata.NewIncomingContext(context.Background(), metadata.Pairs(SortByMDKey, "4", SortByMDKey, "9")),
+		// A hand-built MD keeps its key's case; the copying read lowercased it.
+		"mixed-case key": metadata.NewIncomingContext(context.Background(), metadata.MD{"X-W17-Sort-By": {"5"}}),
+		"malformed":      metadata.NewIncomingContext(context.Background(), metadata.Pairs(SortByMDKey, "x")),
+		"empty value":    metadata.NewIncomingContext(context.Background(), metadata.MD{SortByMDKey: {}}),
+	}
+	for name, ctx := range ctxs {
+		gotN, gotOK := SortByFromIncomingMD(ctx)
+		wantN, wantOK := sortByViaCopy(ctx)
+		if gotN != wantN || gotOK != wantOK {
+			t.Errorf("%s: (%d, %v), the copying read answers (%d, %v)", name, gotN, gotOK, wantN, wantOK)
+		}
+	}
+}
+
+func TestSortByFromIncomingMD_CopiesNoMetadata(t *testing.T) {
+	md := metadata.Pairs("x-w17-user", "u", "traceparent", "t", "x-w17-device", "d", "x-w17-principal-kind", "user")
+	ctx := metadata.NewIncomingContext(context.Background(), md)
+	if n := testing.AllocsPerRun(100, func() { _, _ = SortByFromIncomingMD(ctx) }); n != 0 {
+		t.Errorf("no sort header: %v allocations, want 0", n)
+	}
+}
