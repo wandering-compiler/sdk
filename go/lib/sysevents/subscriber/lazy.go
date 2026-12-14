@@ -64,6 +64,10 @@ type lazyEvent struct {
 
 	rawOnce, chainOnce, requestOnce, responseOnce sync.Once
 	chain                                         []string
+	// raw, requestMsg and responseMsg are the parts decoded on first use;
+	// kept here rather than on the Event so a copied Event shares them.
+	raw                     *syseventspb.SystemEvent
+	requestMsg, responseMsg proto.Message
 }
 
 // decodeBatch is envelope's batch, its events decoded lazily; a Permanent

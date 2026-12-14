@@ -325,6 +325,26 @@ func TestLazy_OwnsItsBytes(t *testing.T) {
 	}
 }
 
+// TestLazy_CopySharesDecodedParts: an Event copied by value before its
+// first accessor call still answers what the original decoded, because
+// the decoded parts live on the shared lazy state, not on the copy.
+func TestLazy_CopySharesDecodedParts(t *testing.T) {
+	s := testRunner(t, 0)
+	env := corpus(t)[1]
+	b, err := s.decodeBatch(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, _ := s.decodeEager(env)
+	for i, e := range b.Events {
+		cp := *e
+		_, _, _ = e.Raw(), e.Request(), e.Response()
+		if err := sameEvent(&cp, want.Events[i], true); err != nil {
+			t.Fatalf("event %d, copy taken before the first call: %v", i, err)
+		}
+	}
+}
+
 // benchBatch is a batch as an edge service writes it: n calls, each with
 // both bodies and the metadata.
 func benchBatch(b *testing.B, n int) []byte {

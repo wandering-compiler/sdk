@@ -163,7 +163,10 @@ func NewEvent(raw *syseventspb.SystemEvent, method string, request, response pro
 // accessors below where one answers the question: they decode nothing.
 func (e *Event) Raw() *syseventspb.SystemEvent {
 	if l := e.lazy; l != nil {
-		l.rawOnce.Do(func() { e.raw = l.decodeRaw() })
+		// The decoded part lives on the shared lazyEvent, not on e, so a
+		// copy of the Event sees what the first call decoded.
+		l.rawOnce.Do(func() { l.raw = l.decodeRaw() })
+		return l.raw
 	}
 	return e.raw
 }
@@ -179,7 +182,8 @@ func (e *Event) Method() string { return e.method }
 // first call.
 func (e *Event) Request() proto.Message {
 	if l := e.lazy; l != nil && l.wantRequest {
-		l.requestOnce.Do(func() { e.request = l.dec.redacted(l.md.Input(), l.request) })
+		l.requestOnce.Do(func() { l.requestMsg = l.dec.redacted(l.md.Input(), l.request) })
+		return l.requestMsg
 	}
 	return e.request
 }
@@ -189,7 +193,8 @@ func (e *Event) Request() proto.Message {
 // call.
 func (e *Event) Response() proto.Message {
 	if l := e.lazy; l != nil && l.wantResponse {
-		l.responseOnce.Do(func() { e.response = l.dec.redacted(l.md.Output(), l.response) })
+		l.responseOnce.Do(func() { l.responseMsg = l.dec.redacted(l.md.Output(), l.response) })
+		return l.responseMsg
 	}
 	return e.response
 }
