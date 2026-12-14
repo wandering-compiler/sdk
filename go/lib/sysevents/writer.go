@@ -33,9 +33,9 @@ func (r *Recorder) write(q *queue) {
 		// A sink that takes encoded events (StreamSink) gets each event
 		// marshalled once, here: its encoding gives the batch budget too,
 		// and the batch envelope is assembled from it instead of the whole
-		// tree being sized and marshalled again. raws is nil when an event
-		// did not encode — that batch is written as a message, as before,
-		// and fails the same way.
+		// tree being sized and marshalled again. An event that does not
+		// encode is sanitized first (sanitize); rawsOK is false only when
+		// it still does not, and that batch is written as a message.
 		_, encodes = r.cfg.Sink.(encodedSink)
 		raws       [][]byte
 		rawsOK     = true
@@ -82,21 +82,24 @@ func (r *Recorder) write(q *queue) {
 				timer.Reset(r.cfg.BatchWait)
 				timerC = timer.C
 			}
-			batch = append(batch, ev)
-			var n int
-			if encodes {
-				start := len(arena)
-				var err error
+			// Every event is encoded, whatever the sink: the encoding is the
+			// batch budget, and it is the check that the event encodes at
+			// all. One that does not (a string that is not UTF-8) is made
+			// valid here, alone — kept in a batch, it would fail the whole
+			// batch on every retry until Close.
+			start := len(arena)
+			var err error
+			if arena, err = enc.appendEvent(arena, ev); err != nil {
+				arena = arena[:start]
+				ev = r.sanitize(ev)
 				if arena, err = enc.appendEvent(arena, ev); err != nil {
 					rawsOK = false
 				}
-				b := arena[start:len(arena):len(arena)]
-				raws = append(raws, b)
-				n = len(b)
-			} else {
-				n = sizeEvent(ev)
 			}
-			size += protowire.SizeTag(3) + protowire.SizeBytes(n)
+			batch = append(batch, ev)
+			b := arena[start:len(arena):len(arena)]
+			raws = append(raws, b)
+			size += protowire.SizeTag(3) + protowire.SizeBytes(len(b))
 			if p.done != nil {
 				// A sync call waits for its event to be stored: its batch
 				// closes now.
@@ -155,6 +158,16 @@ func (r *Recorder) event(p *pending) *syseventspb.SystemEvent {
 		ev.Metadata = eventbus.MetadataFromMD(p.md)
 	}
 	return ev
+}
+
+// sanitize is ev with its strings made valid UTF-8 (validUTF8), counted
+// in Stats.Sanitized. The first one is logged: the text comes from
+// clients, and a line per event would let one fill the log.
+func (r *Recorder) sanitize(ev *syseventspb.SystemEvent) *syseventspb.SystemEvent {
+	if r.sanitized.Add(1) == 1 {
+		log.Printf("sysevents: %s: an event of type %x carried a string that is not UTF-8; invalid bytes are recorded as U+FFFD (Stats.Sanitized counts them)", r.cfg.Service, ev.GetTypeId())
+	}
+	return validUTF8(ev)
 }
 
 // marshal encodes a request or response; anything that is not a protobuf

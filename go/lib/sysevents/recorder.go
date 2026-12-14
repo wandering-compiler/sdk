@@ -57,7 +57,7 @@ type recorderCore struct {
 	// returned. nil without a metrics interval.
 	metricsStop, metricsDone chan struct{}
 
-	enqueued, dropped, batches, written, writeFailures atomic.Uint64
+	enqueued, dropped, batches, written, writeFailures, sanitized atomic.Uint64
 }
 
 // Stats are a Recorder's counters since New.
@@ -73,6 +73,10 @@ type Stats struct {
 	Written uint64
 	// WriteFailures are failed sink writes (each one retried).
 	WriteFailures uint64
+	// Sanitized events carried a string that is not UTF-8 (a status
+	// message, a header value): they were recorded with the invalid bytes
+	// as U+FFFD instead of failing their batch.
+	Sanitized uint64
 }
 
 // Stats returns the Recorder's counters.
@@ -86,6 +90,7 @@ func (r *Recorder) Stats() Stats {
 		Batches:       r.batches.Load(),
 		Written:       r.written.Load(),
 		WriteFailures: r.writeFailures.Load(),
+		Sanitized:     r.sanitized.Load(),
 	}
 }
 
