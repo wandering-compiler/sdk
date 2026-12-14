@@ -491,10 +491,7 @@ func (v *Verifier) checkProof(req Request, now time.Time) (thumb string, hash pr
 	if err != nil {
 		return "", proofSum{}, nil, false, err
 	}
-	thumb, err = Thumbprint(jp.publicKey())
-	if err != nil {
-		return "", proofSum{}, nil, false, fmt.Errorf("%w: %w", ErrBadKey, err)
-	}
+	thumb = jp.thumbprint()
 	hash = sumProof(proof)
 
 	// 2. Signature: a cached verdict for these exact bytes, or the check.

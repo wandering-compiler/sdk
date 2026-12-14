@@ -181,7 +181,30 @@ func (k *Key) SaveFile(path string) (err error) {
 // base64url without padding. It accepts any key type go-jose can express as a
 // JWK (so the RFC's RSA example is checkable), but a device key is always
 // P-256 or Ed25519.
+//
+// A valid P-256 or Ed25519 key is hashed directly ([p256Thumbprint],
+// [ed25519Thumbprint]); everything else, including a P-256 key whose point
+// is not on the curve and a low-order Ed25519 key, goes to go-jose, which
+// gives the same thumbprint or refuses it as before.
 func Thumbprint(pub crypto.PublicKey) (string, error) {
+	switch p := pub.(type) {
+	case *ecdsa.PublicKey:
+		// Bytes dereferences X and Y; go-jose refuses a key without them.
+		if p != nil && p.Curve == elliptic.P256() && p.X != nil && p.Y != nil { //nolint:staticcheck // SA1019: only checked for nil, as go-jose's Valid does
+			if point, err := p.Bytes(); err == nil && len(point) == p256PointLen {
+				return p256Thumbprint(point), nil
+			}
+		}
+	case ed25519.PublicKey:
+		if len(p) == ed25519.PublicKeySize && !weakEd25519Key(p) {
+			return ed25519Thumbprint(p), nil
+		}
+	}
+	return joseThumbprint(pub)
+}
+
+// joseThumbprint is [Thumbprint] by go-jose, for any key type it knows.
+func joseThumbprint(pub crypto.PublicKey) (string, error) {
 	jwk := jose.JSONWebKey{Key: pub}
 	if !jwk.Valid() || !jwk.IsPublic() {
 		return "", fmt.Errorf("%w: %T", ErrUnsupportedKey, pub)

@@ -55,7 +55,7 @@ func oracleCheck(proof string) (thumb string, payload []byte, err error) {
 	if !oracleKeyFitsAlg(jwk.Key, alg) {
 		return "", nil, fmt.Errorf("%w: %T does not fit %s", ErrBadKey, jwk.Key, alg)
 	}
-	thumb, err = Thumbprint(jwk.Key)
+	thumb, err = joseThumbprint(jwk.Key)
 	if err != nil {
 		return "", nil, fmt.Errorf("%w: %w", ErrBadKey, err)
 	}
@@ -87,10 +87,7 @@ func ownCheck(proof string) (thumb string, payload []byte, err error) {
 	if err != nil {
 		return "", nil, err
 	}
-	thumb, err = Thumbprint(p.publicKey())
-	if err != nil {
-		return "", nil, fmt.Errorf("%w: %w", ErrBadKey, err)
-	}
+	thumb = p.thumbprint()
 	if err := p.verify(); err != nil {
 		return "", nil, fmt.Errorf("%w: %w", ErrBadSignature, err)
 	}

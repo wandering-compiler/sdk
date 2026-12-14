@@ -1,7 +1,6 @@
 package dpop
 
 import (
-	"crypto"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
@@ -21,8 +20,8 @@ import (
 
 // The verifier's own reading of a compact JWS. It replaces go-jose's
 // ParseSignedCompact and JSONWebSignature.Verify on the verify path (go-jose
-// still mints proofs and computes thumbprints, and is the oracle the tests
-// compare this code against).
+// still mints proofs and computes the thumbprints of key types other than
+// P-256 and Ed25519, and is the oracle the tests compare this code against).
 //
 // What it accepts is a subset of what go-jose accepted, input for input:
 //
@@ -57,17 +56,22 @@ type compactProof struct {
 	sigLen int
 	ec     *ecdsa.PublicKey  // alg ES256
 	ed     ed25519.PublicKey // alg EdDSA
+	// ecPoint is ec's uncompressed point, as the jwk's x and y decoded.
+	ecPoint []byte
 	// crit and b64 are the raw header members the signature check reads, as
 	// go-jose's Verify did ("" when absent).
 	crit, b64 string
 }
 
-// publicKey is the key the proof is signed with.
-func (p *compactProof) publicKey() crypto.PublicKey {
+// thumbprint is [Thumbprint] of the key the proof is signed with, from the
+// bytes the jwk decoded to: parseCompact admitted only a P-256 point on the
+// curve or an Ed25519 key that is not low-order, both of which Thumbprint
+// hashes the same way.
+func (p *compactProof) thumbprint() string {
 	if p.ec != nil {
-		return p.ec
+		return p256Thumbprint(p.ecPoint)
 	}
-	return p.ed
+	return ed25519Thumbprint(p.ed)
 }
 
 // parseCompact is step 1 past the header check: the proof's three segments,
@@ -127,7 +131,7 @@ func parseCompact(proof string, h, jwk jsonObject, alg jose.SignatureAlgorithm) 
 	}
 	switch {
 	case alg == jose.ES256 && k.kind == keyP256:
-		p.ec = k.ec
+		p.ec, p.ecPoint = k.ec, k.ecPoint
 	case alg == jose.EdDSA && k.kind == keyEd25519:
 		p.ed = k.ed
 	default:
@@ -232,9 +236,10 @@ func (k keyKind) String() string {
 }
 
 type parsedKey struct {
-	kind keyKind
-	ec   *ecdsa.PublicKey
-	ed   ed25519.PublicKey
+	kind    keyKind
+	ec      *ecdsa.PublicKey
+	ecPoint []byte // ec's uncompressed point
+	ed      ed25519.PublicKey
 }
 
 // jwkStringMembers and jwkBufferMembers are the members go-jose's JWK
@@ -409,7 +414,7 @@ func p256Key(jwk jsonObject) (parsedKey, error) {
 	if err != nil {
 		return parsedKey{}, errors.New("x, y not on the curve")
 	}
-	return parsedKey{kind: keyP256, ec: pub}, nil
+	return parsedKey{kind: keyP256, ec: pub, ecPoint: point}, nil
 }
 
 func present(jwk jsonObject, name string) bool {

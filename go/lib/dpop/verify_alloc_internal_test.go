@@ -6,6 +6,8 @@
 package dpop
 
 import (
+	"crypto/ecdsa"
+	"crypto/ed25519"
 	"testing"
 	"time"
 )
@@ -15,19 +17,22 @@ import (
 // checkProof 184 for ES256 and 133 for EdDSA, 130 and 101 with the
 // signature verdict cached; the htu comparison 5 (two NormalizeHTU), ath 2.
 //
-// What is left is outside this package's code: of ES256's 40, go-jose's
-// RFC 7638 thumbprint is 19 (key.go's Thumbprint, still go-jose's) and
-// crypto/ecdsa's key parse and VerifyASN1 are 7 and 10; EdDSA's 15 are 10 for
-// the thumbprint. The package's own are the header's and the payload's
-// decode, the P-256 point the key keeps, the Ed25519 key, and the claims.
+// Before the thumbprint was hashed directly (thumbprint.go; go-jose's
+// JSONWebKey.Thumbprint, 19 allocations for P-256 and 10 for Ed25519):
+// checkProof 40 for ES256 and 15 for EdDSA, 30 and 15 cached.
+//
+// What is left is mostly outside this package's code: of ES256's 22,
+// crypto/ecdsa's key parse and VerifyASN1 are 7 and 10. The package's own
+// are the header's and the payload's decode, the P-256 point the key keeps,
+// the Ed25519 key, the claims, and the thumbprint string.
 func TestVerifyPath_Allocations(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 	for _, tc := range []struct {
 		kt                  KeyType
 		full, cached, check float64
 	}{
-		{KeyP256, 40, 30, 10},
-		{KeyEd25519, 15, 15, 0},
+		{KeyP256, 22, 12, 10},
+		{KeyEd25519, 5, 5, 0},
 	} {
 		k, err := GenerateKey(tc.kt)
 		if err != nil {
@@ -79,6 +84,51 @@ func TestVerifyPath_Allocations(t *testing.T) {
 			}
 		}); got != tc.check {
 			t.Errorf("%s signature check: %v allocations, want %v", tc.kt, got, tc.check)
+		}
+	}
+}
+
+// The thumbprint's allocations: the returned string only, from the bytes the
+// verifier holds and from an Ed25519 key; a *ecdsa.PublicKey adds the three
+// of ecdsa.PublicKey.Bytes. go-jose's were 19 for P-256 and 10 for Ed25519.
+func TestThumbprint_Allocations(t *testing.T) {
+	for _, tc := range []struct {
+		kt               KeyType
+		direct, exported float64
+	}{
+		{KeyP256, 1, 4},
+		{KeyEd25519, 1, 1},
+	} {
+		k, err := GenerateKey(tc.kt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pub := k.Public()
+		var direct func() string
+		switch p := pub.(type) {
+		case *ecdsa.PublicKey:
+			point, err := p.Bytes()
+			if err != nil {
+				t.Fatal(err)
+			}
+			direct = func() string { return p256Thumbprint(point) }
+		case ed25519.PublicKey:
+			direct = func() string { return ed25519Thumbprint(p) }
+		}
+		want := k.Thumbprint()
+		if got := testing.AllocsPerRun(500, func() {
+			if direct() != want {
+				t.Fatal("thumbprint differs")
+			}
+		}); got != tc.direct {
+			t.Errorf("%s thumbprint from the key bytes: %v allocations, want %v", tc.kt, got, tc.direct)
+		}
+		if got := testing.AllocsPerRun(500, func() {
+			if tp, err := Thumbprint(pub); err != nil || tp != want {
+				t.Fatal("thumbprint differs")
+			}
+		}); got != tc.exported {
+			t.Errorf("%s Thumbprint: %v allocations, want %v", tc.kt, got, tc.exported)
 		}
 	}
 }
