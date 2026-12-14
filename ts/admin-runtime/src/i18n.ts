@@ -96,7 +96,8 @@ export function makeTranslator(
     ] as const) {
       const hit = cat?.[msgid];
       if (hit == null || hit === "" || tag === undefined) continue;
-      if (typeof hit !== "string") return formatMF2(hit, { locale: tag, args: mf2Args(params) }).text;
+      if (typeof hit !== "string")
+        return formatMF2(hit, { locale: tag, args: mf2Args(params) }).text;
       return params ? substitute(hit, params) : hit;
     }
     const source = sources?.[msgid];
