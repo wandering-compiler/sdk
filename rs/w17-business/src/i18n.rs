@@ -35,7 +35,7 @@ use std::{
 
 use crate::{
     ctx::Ctx,
-    mf2::{self, Arg, Bidi, Message},
+    mf2::{self, Arg, Message},
 };
 
 /// The metadata key carrying the caller's language.
@@ -118,7 +118,7 @@ pub fn t_args(ctx: &Ctx, msgid: &str, args: &[(&str, Arg)]) -> String {
     }
     let r = resolve(&language(ctx), msgid);
     if let Some(m) = &r.mf2 {
-        return mf2::format(m, &r.lang, args, Bidi::Default).0;
+        return mf2::format(m, &r.lang, args, mf2::bidi_for(&r.lang)).0;
     }
     let texts: Vec<(&str, String)> = args.iter().map(|(k, v)| (*k, arg_text(v))).collect();
     let params: Vec<(&str, &str)> = texts.iter().map(|(k, v)| (*k, v.as_str())).collect();
@@ -143,7 +143,7 @@ pub(crate) fn t_in(language: &str, msgid: &str, params: &[(&str, &str)]) -> Stri
     let r = resolve(language, msgid);
     if let Some(m) = &r.mf2 {
         let args: Vec<(&str, Arg)> = params.iter().map(|(k, v)| (*k, Arg::from(*v))).collect();
-        return mf2::format(m, &r.lang, &args, Bidi::Default).0;
+        return mf2::format(m, &r.lang, &args, mf2::bidi_for(&r.lang)).0;
     }
     substitute(&r.msg, params)
 }

@@ -64,8 +64,10 @@ func TestMF2Catalog_FormatsTranslationsAsMF2(t *testing.T) {
 	if got := TArgs(cs, "Total {price}", map[string]any{"price": 1234.5}); got != "Celkem 1 234,50" {
 		t.Errorf("number: %q", got)
 	}
-	// The broken translation is not served: the msgid (source, English).
-	if got := T(cs, "Broken {x}", map[string]string{"x": "a"}); got != "Broken \u2068a\u2069" {
+	// The broken translation is not served: the msgid (source, English),
+	// with no isolating controls around the value in a left-to-right
+	// language (mf2.BidiFor).
+	if got := T(cs, "Broken {x}", map[string]string{"x": "a"}); got != "Broken a" {
 		t.Errorf("broken: %q", got)
 	}
 	// An unknown language falls back to the msgid, formatted in the

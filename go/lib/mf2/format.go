@@ -368,3 +368,23 @@ func (f *formatter) formatPattern(p Pattern) string {
 	}
 	return b.String()
 }
+
+// BidiFor is the isolation a translation in locale needs: the Default Bidi
+// Strategy for a right-to-left language (rtlLanguages) or script, where a
+// placeholder's value can reorder the text around it; none for a
+// left-to-right one, where the isolating controls (U+2066–U+2069) are only
+// invisible characters in a message a client may compare, log or show as is.
+func BidiFor(locale string) BidiStrategy {
+	if localeDirection(locale) == RTL {
+		return BidiDefault
+	}
+	for _, p := range strings.Split(strings.ToLower(strings.ReplaceAll(locale, "_", "-")), "-")[1:] {
+		if rtlScripts[p] {
+			return BidiDefault
+		}
+	}
+	return BidiNone
+}
+
+// rtlScripts are the script subtags written right to left.
+var rtlScripts = map[string]bool{"arab": true, "hebr": true, "nkoo": true, "syrc": true, "thaa": true}

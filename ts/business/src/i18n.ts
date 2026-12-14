@@ -24,7 +24,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { Context } from "./context.js";
 import { logger } from "./observability.js";
-import { format as formatMF2, type Arg, type Message } from "./mf2/index.js";
+import { bidiFor, format as formatMF2, type Arg, type Message } from "./mf2/index.js";
 
 /** The request metadata key carrying the caller's language. */
 export const LANGUAGE_METADATA_KEY = "w17-language";
@@ -412,7 +412,7 @@ export function localeFromContext(ctx: Context | undefined): string {
 export function t(ctx: Context | undefined, msgid: string, params?: Readonly<Record<string, string>>): string {
   if (msgid === "") return "";
   const r = resolve(localeFromContext(ctx), msgid);
-  if (r.m !== undefined) return formatMF2(r.m, { locale: r.lang, args: { ...params } }).text;
+  if (r.m !== undefined) return formatMF2(r.m, { locale: r.lang, args: { ...params }, bidi: bidiFor(r.lang) }).text;
   return substitute(r.msg, params);
 }
 
@@ -425,7 +425,7 @@ export function t(ctx: Context | undefined, msgid: string, params?: Readonly<Rec
 export function tArgs(ctx: Context | undefined, msgid: string, args?: Readonly<Record<string, Arg>>): string {
   if (msgid === "") return "";
   const r = resolve(localeFromContext(ctx), msgid);
-  if (r.m !== undefined) return formatMF2(r.m, { locale: r.lang, args: { ...args } }).text;
+  if (r.m !== undefined) return formatMF2(r.m, { locale: r.lang, args: { ...args }, bidi: bidiFor(r.lang) }).text;
   const params: Record<string, string> = {};
   for (const [k, v] of Object.entries(args ?? {})) params[k] = argText(v);
   return substitute(r.msg, params);
@@ -444,7 +444,7 @@ function argText(v: Arg): string {
 /** `msgid` in language `lang` (a tag or an Accept-Language list), unsubstituted (an MF2 message formatted with no arguments). */
 export function lookup(lang: string, msgid: string): string {
   const r = resolve(lang, msgid);
-  return r.m !== undefined ? formatMF2(r.m, { locale: r.lang }).text : r.msg;
+  return r.m !== undefined ? formatMF2(r.m, { locale: r.lang, bidi: bidiFor(r.lang) }).text : r.msg;
 }
 
 interface Resolved {
