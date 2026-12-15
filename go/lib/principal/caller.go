@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"strings"
+	"unsafe"
 
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/encoding/protowire"
@@ -34,11 +35,37 @@ func CallerUserID(ctx context.Context) string {
 	if len(vals) == 0 || vals[0] == "" {
 		return ""
 	}
-	raw, err := base64.StdEncoding.DecodeString(vals[0])
+	return userIDFromEnvelope(vals[0])
+}
+
+// envelopeStackBuf is how many decoded envelope bytes [userIDFromEnvelope]
+// scans on the stack. A stamped AuthResp — packed permission ids, two
+// UUIDs, a device id, a few scope and label entries — is a few hundred
+// bytes; a larger one is decoded on the heap exactly as before.
+const envelopeStackBuf = 512
+
+// userIDFromEnvelope is field 2 of the base64 (StdEncoding) envelope s, ""
+// when s does not decode or the field is absent. It is
+// base64.StdEncoding.DecodeString followed by [userIDField], without the
+// decoded buffer's heap allocation: the bytes are only scanned, never
+// retained (the returned id is a copy), so they live on the stack.
+func userIDFromEnvelope(s string) string {
+	var stack [envelopeStackBuf]byte
+	var dst []byte
+	if n := base64.StdEncoding.DecodedLen(len(s)); n <= len(stack) {
+		dst = stack[:n]
+	} else {
+		dst = make([]byte, n)
+	}
+	// src is a read-only view of s's bytes instead of the []byte(s) copy
+	// DecodeString makes: Decode only reads src and keeps no reference to
+	// it, and nothing else holds this slice, so s is never written.
+	src := unsafe.Slice(unsafe.StringData(s), len(s))
+	n, err := base64.StdEncoding.Decode(dst, src)
 	if err != nil {
 		return ""
 	}
-	return userIDField(raw)
+	return userIDField(dst[:n])
 }
 
 // userIDField is field 2 of a marshalled auth response, "" when absent or
