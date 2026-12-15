@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/wandering-compiler/sdk/go/lib/pgdriver"
 	_ "modernc.org/sqlite"
 
 	"github.com/wandering-compiler/sdk/go/lib/dqlbind"
@@ -57,7 +57,7 @@ func pgCase(t *testing.T) (dialectCase, bool) {
 	if dsn == "" {
 		return dialectCase{}, false
 	}
-	db, err := sql.Open("pgx", dsn)
+	db, err := sql.Open(pgdriver.DriverName, dsn)
 	if err != nil {
 		t.Fatal(err)
 	}

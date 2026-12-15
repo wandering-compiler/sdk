@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/wandering-compiler/sdk/go/lib/pgdriver"
 	"github.com/wandering-compiler/sdk/go/service/tx/sqltx"
 	"github.com/wandering-compiler/sdk/go/service/tx/txregistry"
 )
@@ -126,12 +127,12 @@ func TestAllocs_SingleCreate(t *testing.T) {
 	}
 }
 
-// The same comparison on a real PostgreSQL through pgx: what a Single
-// create saves in a deployment. Logged for the record; asserted only as
+// The same comparison on a real PostgreSQL through the SDK driver
+// (lib/pgdriver, over pgx): what a Single create saves in a deployment. Logged for the record; asserted only as
 // "Single allocates less", because the driver's own count is not this
 // package's to pin.
 func TestAllocs_SingleCreate_LivePostgres(t *testing.T) {
-	l := openPostgres(t)
+	l := openPostgres(t, pgdriver.DriverName)
 	ctx := context.Background()
 	n := 0
 	measure := func(mode string) float64 {

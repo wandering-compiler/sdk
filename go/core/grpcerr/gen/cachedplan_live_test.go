@@ -6,7 +6,7 @@ import (
 	"os"
 	"testing"
 
-	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/wandering-compiler/sdk/go/lib/pgdriver"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -27,13 +27,13 @@ func TestWrap_StaleCachedPlanAfterTypeChange_Live(t *testing.T) {
 		t.Skip("W17_PG_DSN not set — live test skipped")
 	}
 	ctx := context.Background()
-	pool, err := sql.Open("pgx", dbsession.ApplyPGDSNParams(dsn))
+	pool, err := sql.Open(pgdriver.DriverName, dbsession.ApplyPGDSNParams(dsn))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = pool.Close() }()
 	pool.SetMaxOpenConns(1)
-	other, err := sql.Open("pgx", dbsession.ApplyPGDSNParams(dsn))
+	other, err := sql.Open(pgdriver.DriverName, dbsession.ApplyPGDSNParams(dsn))
 	if err != nil {
 		t.Fatal(err)
 	}

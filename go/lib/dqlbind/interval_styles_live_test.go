@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/wandering-compiler/sdk/go/lib/pgdriver"
 	"google.golang.org/protobuf/types/known/durationpb"
 )
 
@@ -25,7 +25,7 @@ func TestDuration_EveryIntervalStyleLive(t *testing.T) {
 		}
 		t.Skip("W17_PG_DSN not set")
 	}
-	db, err := sql.Open("pgx", dsn)
+	db, err := sql.Open(pgdriver.DriverName, dsn)
 	if err != nil {
 		t.Fatal(err)
 	}

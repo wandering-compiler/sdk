@@ -6,10 +6,10 @@ import (
 	"os"
 	"testing"
 
-	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/wandering-compiler/sdk/go/lib/pgdriver"
 )
 
-// Every element type, read through the pgx database/sql driver from a real
+// Every element type, read through the SDK PostgreSQL database/sql driver (lib/pgdriver) from a real
 // server: the text form the driver hands over is the one ScanArray parses,
 // and a slice bound as an argument round-trips into it.
 func TestScanArray_PostgresLive(t *testing.T) {
@@ -17,7 +17,7 @@ func TestScanArray_PostgresLive(t *testing.T) {
 	if dsn == "" {
 		t.Skip("W17_PG_DSN not set")
 	}
-	db, err := sql.Open("pgx", dsn)
+	db, err := sql.Open(pgdriver.DriverName, dsn)
 	if err != nil {
 		t.Fatal(err)
 	}

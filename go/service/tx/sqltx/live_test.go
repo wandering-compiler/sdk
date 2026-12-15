@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	_ "github.com/jackc/pgx/v5/stdlib"
 	"google.golang.org/grpc/metadata"
 	_ "modernc.org/sqlite"
 
+	"github.com/wandering-compiler/sdk/go/lib/pgdriver"
 	"github.com/wandering-compiler/sdk/go/service/tx/sqltx"
 	"github.com/wandering-compiler/sdk/go/service/tx/txregistry"
 )
@@ -58,7 +58,9 @@ func (l liveDB) create(ctx context.Context, conn *sqltx.Tx, name string) error {
 	return rows.Err()
 }
 
-func openPostgres(t *testing.T) liveDB {
+// openPostgres opens the server through driverName: the SDK driver generated
+// code uses (lib/pgdriver) and pgx's own.
+func openPostgres(t *testing.T, driverName string) liveDB {
 	t.Helper()
 	dsn := os.Getenv("W17_PG_DSN")
 	if dsn == "" {
@@ -67,7 +69,7 @@ func openPostgres(t *testing.T) liveDB {
 		}
 		t.Skip("W17_PG_DSN not set — live test skipped")
 	}
-	db, err := sql.Open("pgx", dsn)
+	db, err := sql.Open(driverName, dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,8 +99,9 @@ func openSQLite(t *testing.T) liveDB {
 	return liveDB{db: db, insert: "INSERT INTO sqltx_live (name) VALUES (?) RETURNING id"}
 }
 
-func TestLive_Postgres(t *testing.T) { runLive(t, openPostgres(t)) }
-func TestLive_SQLite(t *testing.T)   { runLive(t, openSQLite(t)) }
+func TestLive_Postgres(t *testing.T)    { runLive(t, openPostgres(t, pgdriver.DriverName)) }
+func TestLive_PostgresPgx(t *testing.T) { runLive(t, openPostgres(t, "pgx")) }
+func TestLive_SQLite(t *testing.T)      { runLive(t, openSQLite(t)) }
 
 func runLive(t *testing.T, l liveDB) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)

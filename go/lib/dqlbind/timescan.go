@@ -39,7 +39,22 @@ func (s timeScanner) Scan(src any) error {
 	return nil
 }
 
+// ScanTimeValue is Scan for a time.Time source — the case parseSQLTime
+// returns unchanged — taken without boxing it: the PostgreSQL driver
+// (lib/pgdriver) calls it in place of Scan(t).
+func (s timeScanner) ScanTimeValue(t time.Time) error {
+	*s.dst = t
+	return nil
+}
+
 type nullTimeScanner struct{ dst *sql.NullTime }
+
+// ScanTimeValue is Scan for a non-NULL time.Time source; see
+// [timeScanner.ScanTimeValue].
+func (s nullTimeScanner) ScanTimeValue(t time.Time) error {
+	*s.dst = sql.NullTime{Time: t, Valid: true}
+	return nil
+}
 
 func (s nullTimeScanner) Scan(src any) error {
 	if src == nil {

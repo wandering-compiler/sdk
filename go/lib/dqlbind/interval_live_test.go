@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/wandering-compiler/sdk/go/lib/pgdriver"
 	"google.golang.org/protobuf/types/known/durationpb"
 	_ "modernc.org/sqlite"
 )
@@ -27,7 +27,7 @@ func TestDuration_RoundTripLive(t *testing.T) {
 	}
 	var engines []engine
 	if dsn := os.Getenv("W17_PG_DSN"); dsn != "" {
-		db, err := sql.Open("pgx", dsn)
+		db, err := sql.Open(pgdriver.DriverName, dsn)
 		if err != nil {
 			t.Fatal(err)
 		}
