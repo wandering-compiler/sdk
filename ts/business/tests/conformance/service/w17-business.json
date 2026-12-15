@@ -118,5 +118,35 @@
         }
       ]
     }
+  },
+  "redaction": {
+    "plans": {
+      "clients.echo.Echo": [],
+      "clients.echo.GetEchoRequest": [],
+      "conformance.events.Event": [],
+      "conformance.v1.AttachFileRequest": [],
+      "conformance.v1.AttachFileResponse": [],
+      "conformance.v1.AuthResp": [],
+      "conformance.v1.CreateNoteRequest": [],
+      "conformance.v1.CreateNotesRequest": [],
+      "conformance.v1.CreateNotesResponse": [],
+      "conformance.v1.EchoRequest": [],
+      "conformance.v1.EchoResponse": [],
+      "conformance.v1.Header": [],
+      "conformance.v1.InsertNoteRequest": [],
+      "conformance.v1.InspectRequest": [],
+      "conformance.v1.InspectResponse": [],
+      "conformance.v1.ListNotesRequest": [],
+      "conformance.v1.ListNotesResponse": [],
+      "conformance.v1.Note": [],
+      "conformance.v1.NoteCreated": [],
+      "conformance.v1.NoteFile": [],
+      "conformance.v1.RefuseRequest": [],
+      "conformance.v1.SleepRequest": [],
+      "conformance.v1.TxErrorsRequest": [],
+      "conformance.v1.TxErrorsResponse": [],
+      "conformance.v1.WhoamiRequest": [],
+      "conformance.v1.WhoamiResponse": [9]
+    }
   }
 }

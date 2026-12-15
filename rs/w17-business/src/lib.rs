@@ -44,6 +44,7 @@ pub mod observability;
 pub mod paging;
 pub mod pb;
 pub mod principal;
+pub mod redact;
 pub mod runtime;
 pub mod secrets;
 pub mod server;

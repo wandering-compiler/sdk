@@ -52,7 +52,7 @@ from grpclib.health.check import ServiceStatus
 from grpclib.health.service import OVERALL, Health
 from grpclib.server import Server
 
-from . import _grpclib, events, i18n, observability, principal, sysevents, tlsconfig
+from . import _grpclib, events, i18n, observability, principal, redact, sysevents, tlsconfig
 from . import _txscope as txscope
 from .client import CompanionConn, Conn, ServiceClient, TxCoordinator, TxOutcomeClient, parse_addr
 from .config import Config, ConfigError
@@ -303,6 +303,9 @@ class App:
         except OSError as e:
             raise BootError(f"descriptor_set: {m.path(m.descriptor_set)}: {e}") from e
         self._auth_resp()
+        # The redaction plans the system events encode bodies through (a type
+        # without one is not written).
+        redact.register(m.redaction_plans)
         try:
             self.cfg = Config.load(m.config, self.env)
         except ConfigError as e:

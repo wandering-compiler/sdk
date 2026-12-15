@@ -62,7 +62,7 @@ use futures::FutureExt as _;
 use http::{HeaderMap, HeaderValue};
 use http_body::{Body as HttpBody, Frame};
 use http_body_util::{BodyExt, Full, StreamBody};
-use prost_reflect::DescriptorPool;
+use prost_reflect::{DescriptorPool, MessageDescriptor};
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 use tonic::{Status, body::Body, server::NamedService, service::Routes};
@@ -95,6 +95,9 @@ pub(crate) struct MethodRt {
     pub(crate) server_streaming: bool,
     builder: Option<Arc<EnvelopeBuilder>>,
     invalidates: Vec<Invalidate>,
+    /// The request and response types: a call's system event carries its
+    /// bodies redacted as these ([`crate::redact`]).
+    types: (MessageDescriptor, MessageDescriptor),
 }
 
 impl MethodRt {
@@ -267,6 +270,7 @@ impl Registry {
                     server_streaming: m.is_server_streaming(),
                     builder,
                     invalidates,
+                    types: (m.input(), m.output()),
                 },
             );
         }
@@ -744,6 +748,7 @@ impl Served {
             };
             match rec.begin(&path, kind, &ctx).await {
                 Ok(Some(mut c)) => {
+                    c.set_types(method.types.0.clone(), method.types.1.clone());
                     ctx = c.handler_ctx(&ctx);
                     req.extensions_mut().insert(ctx.clone());
                     c.set_ctx(ctx.clone());
@@ -802,6 +807,9 @@ impl Served {
                 }
             };
             req_msg = Some(frame_message(bytes.clone()));
+            if let (Some(c), Some(Ok(m))) = (call.as_mut(), &req_msg) {
+                c.set_request(m.clone());
+            }
             req = http::Request::from_parts(parts, Body::new(Full::new(bytes)));
         } else if let Some(c) = &call {
             let tap = c.request_tap();

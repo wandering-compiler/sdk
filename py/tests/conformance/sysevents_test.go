@@ -13,6 +13,7 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/dynamicpb"
 
 	"github.com/wandering-compiler/sdk/go/lib/sysevents"
 	"github.com/wandering-compiler/sdk/go/lib/sysevents/subscriber"
@@ -207,11 +208,21 @@ func checkSysevent(t *testing.T, b *syseventspb.SystemEvents, ev *syseventspb.Sy
 	}
 }
 
+func decodeAs(t *testing.T, raw []byte, name string) *dynamicpb.Message {
+	t.Helper()
+	m := env.msg(name)
+	if err := proto.Unmarshal(raw, m); err != nil {
+		t.Fatalf("%s does not decode: %v", name, err)
+	}
+	return m
+}
+
 // A unary call with the caller's trace context: the event continues the
-// caller's trace (its span the parent), carries NO request or response
-// (the tier has no redaction plans: what it cannot redact it does not
-// write — deny by default), and the handler's own calls carry the event's
-// span as THEIR parent — storage sees `traceparent: 00-<trace>-<the event's span>-01`.
+// caller's trace (its span the parent), carries the request and the
+// response through their redaction plans (the manifest's `redaction`
+// section; nothing of these types is left out), and the handler's own calls
+// carry the event's span as THEIR parent — storage sees
+// `traceparent: 00-<trace>-<the event's span>-01`.
 func TestSystemEventUnaryTraced(t *testing.T) {
 	c := sysEvents(t)
 	before := time.Now()
@@ -236,8 +247,11 @@ func TestSystemEventUnaryTraced(t *testing.T) {
 	if hex.EncodeToString(ev.GetSpanId()) == callerSpan {
 		t.Error("the call's span id is the caller's: a call has its own span")
 	}
-	if len(ev.GetRequest()) != 0 || len(ev.GetResponse()) != 0 {
-		t.Errorf("request %x response %x, want no bodies (the caller received %v)", ev.GetRequest(), ev.GetResponse(), resp)
+	if got := decodeAs(t, ev.GetRequest(), "InspectRequest"); !proto.Equal(got, req) {
+		t.Errorf("request %v, want %v", got, req)
+	}
+	if got := decodeAs(t, ev.GetResponse(), "InspectResponse"); !proto.Equal(got, resp) {
+		t.Errorf("response %v, want what the caller received %v", got, resp)
 	}
 	// The handler's storage call is the event's child.
 	want := "00-" + callerTrace + "-" + hex.EncodeToString(ev.GetSpanId()) + "-01"
@@ -252,7 +266,10 @@ func TestSystemEventUnaryTraced(t *testing.T) {
 	}
 }
 
-// A call without a trace context is a root: a new trace, no parent.
+// A call without a trace context is a root: a new trace, no parent. Its
+// response is written through its plan, which leaves token_repr out (the
+// suite manifest's `redaction` section, as the compiler's would for a
+// sensitive field): the caller got it, the stream never holds it.
 func TestSystemEventRoot(t *testing.T) {
 	c := sysEvents(t)
 	before := time.Now()
@@ -270,12 +287,21 @@ func TestSystemEventRoot(t *testing.T) {
 	if hex.EncodeToString(ev.GetTraceId()) == callerTrace {
 		t.Error("a root reused another call's trace id")
 	}
-	if len(ev.GetResponse()) != 0 {
-		t.Errorf("response %x, want none: %v is not written", ev.GetResponse(), resp)
+	tok := get(resp, "token_repr").String()
+	if tok == "" {
+		t.Fatalf("Whoami answered no token_repr: the case proves nothing (%v)", resp)
+	}
+	if bytes.Contains(ev.GetResponse(), []byte(tok)) {
+		t.Errorf("response %x carries token_repr %q, which its plan leaves out", ev.GetResponse(), tok)
+	}
+	want := proto.Clone(resp)
+	want.ProtoReflect().Clear(want.ProtoReflect().Descriptor().Fields().ByName("token_repr"))
+	if got := decodeAs(t, ev.GetResponse(), "WhoamiResponse"); !proto.Equal(got, want) {
+		t.Errorf("response %v, want %v without token_repr", got, want)
 	}
 }
 
-// A failed call: its code and status message, no bodies.
+// A failed call: its code and status message, its request, no response.
 func TestSystemEventError(t *testing.T) {
 	c := sysEvents(t)
 	before := time.Now()

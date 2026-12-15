@@ -36,6 +36,7 @@ import { CompanionConn, Conn, ServiceClient, TxCoordinator, TxOutcome, parseAddr
 import { Config, ConfigError } from "./config.js";
 import { Context } from "./context.js";
 import { type Pool, getDefaultPool } from "./descriptors.js";
+import * as redact from "./redact.js";
 import * as distx from "./distx.js";
 import * as events from "./events.js";
 import { FileStore } from "./files.js";
@@ -316,6 +317,9 @@ export class App {
       throw new BootError(`descriptor_set: ${set}: ${msgOf(e)}`);
     }
     this.#authResp();
+    // The redaction plans the system events encode bodies through (a type
+    // without one is not written).
+    if (m.redactionPlans) redact.register(m.redactionPlans);
     try {
       this.cfg = await Config.load(m.config, this.env);
     } catch (e) {

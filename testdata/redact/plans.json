@@ -1,0 +1,10 @@
+{
+  "plans": {
+    "redactfx.v1.Everything": [2, 21],
+    "redactfx.v1.Item": [2],
+    "redactfx.v1.Legacy": [2],
+    "redactfx.v1.Legacy.Block": [5],
+    "redactfx.v1.Login": [2, 4],
+    "redactfx.v1.Profile": [2]
+  }
+}

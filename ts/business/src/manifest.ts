@@ -17,6 +17,11 @@
  * - `env_legacy` lists the env variables the 0.3 contract renamed, each with
  *   its 0.2 names: {@link applyEnvLegacy} fills the new name from an old one
  *   at boot (saying once to rename it), before anything reads the environment;
+ * - `redaction` (optional, any format) carries the compiler's redaction
+ *   plans: `{"plans": {"<message full name>": [<field numbers left out>]}}`,
+ *   one per message type; the system events encode a request or response
+ *   through them (`redact.ts`) and write nothing for a type without one.
+ *   Absent, no type has a plan;
  * - a field is never repurposed, so unknown keys are ignored (kept in `extra`);
  * - `null` (or an empty list) means "this domain has none".
  *
@@ -28,6 +33,7 @@ import { readFileSync } from "node:fs";
 import { dirname, isAbsolute, join, normalize, basename } from "node:path";
 
 import { logger } from "./observability.js";
+import { parsePlans } from "./redact.js";
 
 export const SUPPORTED_FORMATS: readonly number[] = [1, 2];
 /** The highest format this SDK reads. */
@@ -311,6 +317,12 @@ export interface Manifest {
   readonly requires: readonly string[];
   /** The renamed env variables with their 0.2 names (`env_legacy`). */
   readonly envLegacy: readonly EnvLegacy[];
+  /**
+   * The `redaction` section's plans: message full name → the field numbers
+   * left out of a system event's body (`redact.ts`). Undefined or empty: no
+   * type has a plan.
+   */
+  readonly redactionPlans?: ReadonlyMap<string, ReadonlySet<number>>;
   readonly baseDir: string;
   readonly extra: Readonly<Record<string, unknown>>;
 }
@@ -344,7 +356,7 @@ export function invalidatesOf(m: Manifest): readonly Invalidate[] {
 const TOP = new Set([
   "format", "domain", "bundle", "language", "sdk_version", "env_prefix", "listen", "reflection_env",
   "shutdown_timeout_seconds", "descriptor_set", "register", "services", "config", "storage", "events",
-  "plugin_hooks", "companion", "requires", "env_legacy", "system_events",
+  "plugin_hooks", "companion", "requires", "env_legacy", "system_events", "redaction",
 ]);
 
 type Obj = Record<string, unknown>;
@@ -1046,6 +1058,13 @@ export function fromObject(d: Obj, baseDir = "."): Manifest {
   }
   const se = obj(d, "system_events", "");
   const systemEvents: SystemEventsSpec | null = se === null ? null : { service: str(se.service) };
+  const red = obj(d, "redaction", "");
+  let redactionPlans: Map<string, ReadonlySet<number>>;
+  try {
+    redactionPlans = parsePlans(red === null ? undefined : red.plans);
+  } catch (e) {
+    throw new ManifestError(`manifest: ${(e as Error).message}`);
+  }
   const companion = companionOf(d);
   if (companion !== null && fmt < 2) {
     throw new ManifestError(`manifest: format ${fmt} has no companion section; a manifest with one is format 2`);
@@ -1094,6 +1113,7 @@ export function fromObject(d: Obj, baseDir = "."): Manifest {
     systemEvents,
     requires,
     envLegacy,
+    redactionPlans,
     baseDir,
     extra,
   };

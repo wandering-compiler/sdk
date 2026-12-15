@@ -1,0 +1,129 @@
+{
+  "cases": [
+    {
+      "name": "top-level skipped fields",
+      "type": "redactfx.v1.Login",
+      "input": "CgNhbmESD3B3LVNFQ1JFVC1sb2dpbhgDIhB0b2stU0VDUkVULWxvZ2lu",
+      "want": "CgNhbmEYAw==",
+      "secrets": [
+        "pw-SECRET-login",
+        "tok-SECRET-login"
+      ]
+    },
+    {
+      "name": "every shape at once",
+      "type": "redactfx.v1.Everything",
+      "input": "CgpldmVyeXRoaW5nEg1wdy1TRUNSRVQtdG9wGh4KBWZpcnN0Eg1pdGVtLVNFQ1JFVC0xGgJuMRoCbjIaFwoGc2Vjb25kEg1pdGVtLVNFQ1JFVC0yIgYKAWESAXgiBgoBYhIBeSoaCgJrMRIUCgJ0MRIOYnlrZXktU0VDUkVULTEqCgoCazISBAoCdDIyGAgBEhQKEm9wYXF1ZW1hcC1TRUNSRVQtMTIECAISADpCCgNiaW8SEmtleS1TRUNSRVQtcHJvZmlsZRoTCgRiZXN0EgtiZXN0LVNFQ1JFVCISCgJwaRIMcGl0ZW0tU0VDUkVUQgUBAuCnEmI4CiV0eXBlLmdvb2dsZWFwaXMuY29tL3JlZGFjdGZ4LnYxLkxvZ2luEg8KAXUSCmFueS1TRUNSRVRqFgoUCgFrEg8aDXN0cnVjdC1TRUNSRVRyDhoMdmFsdWUtU0VDUkVUeg8KDRoLbGlzdC1TRUNSRVSCATUKJHR5cGUuZ29vZ2xlYXBpcy5jb20vcmVkYWN0ZngudjEuSXRlbRINCgthbnlzLVNFQ1JFVIoBFAoBdhIPGg12YWx1ZXMtU0VDUkVUkgEICIDiz6oGEAWaAQcKBWxhYmVsogECCAOqAQtjcmVkLVNFQ1JFVLIBDwoNb3BhcXVlLVNFQ1JFVLoBEAoOb3BhcXVlcy1TRUNSRVTAAQDJAQAAAAAAAPg/1QEHAAAA2AER4AEB6AEC8gECAQL6ATIKAXASLQoCcGISD3Byb2ZpbGVzLVNFQ1JFVBoWEhRwcm9maWxlcy1iZXN0LVNFQ1JFVIICYAoFY2hpbGQSDGNoaWxkLVNFQ1JFVBoXCgJjaRIRY2hpbGQtaXRlbS1TRUNSRVSCAhSqARFncmFuZGNoaWxkLVNFQ1JFVFIZCgJjYxITY2hpbGQtY2hvc2VuLVNFQ1JFVIoCBGJsb2JKCmNvZGUtcGxhaW4=",
+      "want": "CgpldmVyeXRoaW5nGg8KBWZpcnN0GgJuMRoCbjIaCAoGc2Vjb25kIgYKAWESAXgiBgoBYhIBeSoKCgJrMRIECgJ0MSoKCgJrMhIECgJ0MjICCAEyAggCOhMKA2JpbxoGCgRiZXN0IgQKAnBpQgUBAuCnEkoKY29kZS1wbGFpbpIBCAiA4s+qBhAFmgEHCgVsYWJlbKIBAggDwAEAyQEAAAAAAAD4P9UBBwAAANgBEeABAegBAvIBAgEC+gELCgFwEgYKAnBiGgCCAhYKBWNoaWxkGgQKAmNpUgQKAmNjggIAigIEYmxvYg==",
+      "secrets": [
+        "pw-SECRET-top",
+        "item-SECRET-1",
+        "item-SECRET-2",
+        "bykey-SECRET-1",
+        "opaquemap-SECRET-1",
+        "key-SECRET-profile",
+        "best-SECRET",
+        "pitem-SECRET",
+        "any-SECRET",
+        "struct-SECRET",
+        "value-SECRET",
+        "list-SECRET",
+        "anys-SECRET",
+        "values-SECRET",
+        "cred-SECRET",
+        "opaque-SECRET",
+        "opaques-SECRET",
+        "profiles-SECRET",
+        "profiles-best-SECRET",
+        "child-SECRET",
+        "child-item-SECRET",
+        "child-chosen-SECRET",
+        "grandchild-SECRET"
+      ]
+    },
+    {
+      "name": "oneof: a planned message",
+      "type": "redactfx.v1.Everything",
+      "input": "CgFjUhYKAmNoEg1jaG9zZW4tU0VDUkVUGgFu",
+      "want": "CgFjUgcKAmNoGgFu",
+      "secrets": [
+        "chosen-SECRET"
+      ]
+    },
+    {
+      "name": "oneof: a message without a plan",
+      "type": "redactfx.v1.Everything",
+      "input": "CgFoWg8KDWhpZGRlbi1TRUNSRVQ=",
+      "want": "CgFo",
+      "secrets": [
+        "hidden-SECRET"
+      ]
+    },
+    {
+      "name": "oneof: an empty planned message is still set",
+      "type": "redactfx.v1.Everything",
+      "input": "UgA=",
+      "want": "UgA=",
+      "secrets": []
+    },
+    {
+      "name": "an empty message",
+      "type": "redactfx.v1.Everything",
+      "input": "",
+      "want": "",
+      "secrets": []
+    },
+    {
+      "name": "a type without a plan: nothing",
+      "type": "redactfx.v1.Opaque",
+      "input": "Cg1ub3BsYW4tU0VDUkVU",
+      "want": "",
+      "secrets": [
+        "noplan-SECRET"
+      ]
+    },
+    {
+      "name": "an unknown field at the top",
+      "type": "redactfx.v1.Login",
+      "input": "CgF1mgYSdW5rbm93bi1TRUNSRVQtdG9w",
+      "want": "CgF1",
+      "secrets": [
+        "unknown-SECRET-top"
+      ]
+    },
+    {
+      "name": "an unknown field in a nested message",
+      "type": "redactfx.v1.Everything",
+      "input": "CgFuGhsKAXiSAxV1bmtub3duLVNFQ1JFVC1uZXN0ZWQ=",
+      "want": "CgFuGgMKAXg=",
+      "secrets": [
+        "unknown-SECRET-nested"
+      ]
+    },
+    {
+      "name": "proto2: a group and an extension",
+      "type": "redactfx.v1.Legacy",
+      "input": "ogYKZXh0LVNFQ1JFVAoBbBINbGVnYWN5LVNFQ1JFVBsiAXQqDGdyb3VwLVNFQ1JFVBwwATAC",
+      "want": "CgFsGyIBdBwwATAC",
+      "secrets": [
+        "legacy-SECRET",
+        "group-SECRET",
+        "ext-SECRET"
+      ]
+    },
+    {
+      "name": "plain well-known types, zero values set",
+      "type": "redactfx.v1.Everything",
+      "input": "kgECCAGaAQCiAQIQAcABAA==",
+      "want": "kgECCAGaAQCiAQIQAcABAA==",
+      "secrets": []
+    },
+    {
+      "name": "map entries with zero keys and values",
+      "type": "redactfx.v1.Everything",
+      "input": "IgQKABIAKgQKABIAMgQIABIA",
+      "want": "IgQKABIAKgQKABIAMgIIAA==",
+      "secrets": []
+    }
+  ]
+}

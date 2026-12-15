@@ -8,11 +8,13 @@ import { Conn, ServiceClient } from "../src/client.ts";
 import { Context, Metadata } from "../src/context.ts";
 import type { AnyMessage } from "../src/descriptors.ts";
 import { Code, StatusError, forUser } from "../src/errors.ts";
+import { readFileSync } from "node:fs";
 import { fromObject } from "../src/manifest.ts";
+import * as redact from "../src/redact.ts";
 import { Registry } from "../src/server.ts";
 import * as metrics from "../src/metrics.ts";
 import * as sysevents from "../src/sysevents.ts";
-import { msg, pool, settled, sleep } from "./helpers.ts";
+import { MANIFEST, msg, pool, settled, sleep } from "./helpers.ts";
 
 const SystemEvents = () => pool().message("w17.sysevents.SystemEvents");
 const decode = (b: Uint8Array) => SystemEvents().fromBinary(b);
@@ -334,7 +336,7 @@ class Notes {
   }
   async Whoami(ctx: Context): Promise<AnyMessage> {
     this.whoami++;
-    return msg("WhoamiResponse")({ userId: hex(sysevents.traceFromContext(ctx)!.spanId) });
+    return msg("WhoamiResponse")({ userId: hex(sysevents.traceFromContext(ctx)!.spanId), tokenRepr: "token-SECRET" });
   }
   async Refuse(): Promise<AnyMessage> {
     throw forUser(Code.FAILED_PRECONDITION, "NOTE_LOCKED", "This note is locked.", "text", "note 7 is locked");
@@ -578,6 +580,9 @@ describe("served calls", () => {
   const S = "00f067aa0ba902b7";
 
   beforeAll(async () => {
+    // The process's redaction plans, as the runtime registers them: the
+    // suite manifest's (WhoamiResponse.token_repr left out).
+    redact.register(fromObject(JSON.parse(readFileSync(MANIFEST, "utf8"))).redactionPlans!);
     const p = pool();
     const sreg = new Registry(p);
     sreg.register("conformance.v1.NoteStorage", new Storage());
@@ -606,7 +611,7 @@ describe("served calls", () => {
     return sink.events().find((e) => e.metadata["x-case"] === m)!;
   }
 
-  it("a unary call: no bodies, the caller's trace continued, storage its child", async () => {
+  it("a unary call: the request, the response, the caller's trace continued, storage its child", async () => {
     const ctx = marked("unary").withOutgoing(marked("unary").outgoing.withSet("traceparent", `00-${T}-${S}-01`));
     const req = msg("InspectRequest")({ staleOutgoing: false });
     const resp = await client.Inspect(ctx, req);
@@ -620,10 +625,9 @@ describe("served calls", () => {
     expect(ev.durationNanos).toBeGreaterThan(0n);
     const now = BigInt(Date.now()) * 1_000_000n;
     expect(ev.startUnixNano > now - 10_000_000_000n && ev.startUnixNano <= now).toBe(true);
-    // No bodies: this SDK has no redaction plans, so it writes none (deny
-    // by default) — the stream never holds a secret.
-    expect(ev.request).toHaveLength(0);
-    expect(ev.response).toHaveLength(0);
+    expect(msg("InspectRequest").fromBinary(ev.request).staleOutgoing).toBe(false);
+    const back = msg("InspectResponse").fromBinary(ev.response);
+    expect(back.headers.length).toBe(resp.headers.length);
     expect(ev.metadata["x-custom"]).toBe("c");
     expect(ev.metadata.authorization).toBeUndefined();
     const seen = Object.fromEntries((resp.headers as AnyMessage[]).map((h) => [h.key, h.values]));
@@ -649,7 +653,13 @@ describe("served calls", () => {
     expect(ev.parentSpanId).toHaveLength(0);
     expect(ev.traceId).toHaveLength(16);
     expect(resp.userId).toBe(hex(ev.spanId));
-    expect(ev.response).toHaveLength(0);
+    // The response through its plan: token_repr, which the caller got, is
+    // left out.
+    expect(resp.tokenRepr).toBe("token-SECRET");
+    const back = msg("WhoamiResponse").fromBinary(ev.response);
+    expect(back.userId).toBe(resp.userId);
+    expect(back.tokenRepr).toBe("");
+    expect(Buffer.from(ev.response).includes("token-SECRET")).toBe(false);
   });
 
   it("a failed call: the code and message the caller got, no response", async () => {
@@ -658,6 +668,7 @@ describe("served calls", () => {
     expect(ev.code).toBe(Code.FAILED_PRECONDITION);
     expect(ev.error).toBe("NoteService.Refuse: note 7 is locked");
     expect((e as { details?: string; message: string }).message).toContain(ev.error);
+    // RefuseRequest is empty: its encoding is no bytes.
     expect(ev.request).toHaveLength(0);
     expect(ev.response).toHaveLength(0);
   });
