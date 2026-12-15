@@ -1,6 +1,7 @@
 package acllock
 
 import (
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -86,26 +87,36 @@ func FormatOrgPermissions(ids []int32) string {
 //
 // Whatever the identity put under OrgPermissionsScope is dropped first: those
 // are the IDENTITY's ids, and read against a product's lock they would name
-// unrelated permissions. Returns the map it was given, changed in place (nil
-// stays nil).
+// unrelated permissions.
+//
+// The map it is given is never written: it belongs to the auth reply, whose
+// nested values a caller may share with whoever answered it (an in-process
+// handler, a recorder still encoding it). A result that differs from it is a
+// new map; one that does not is the map itself (nil stays nil).
 func OrgPermissionsOfProductRoles(scopes map[string]string, roles map[string][]int32) map[string]string {
 	if scopes == nil {
 		return nil
 	}
-	codes := scopes[OrgProductRolesScope]
-	delete(scopes, OrgProductRolesScope)
-	delete(scopes, OrgPermissionsScope)
-	if codes == "" {
+	codes, hasCodes := scopes[OrgProductRolesScope]
+	_, hasIDs := scopes[OrgPermissionsScope]
+	var ids string
+	if codes != "" {
+		var keys []string
+		for _, c := range strings.Split(codes, ",") {
+			if c = strings.TrimSpace(c); c != "" {
+				keys = append(keys, c)
+			}
+		}
+		ids = FormatOrgPermissions(PermissionsOfRoles(roles, keys))
+	}
+	if !hasCodes && !hasIDs && ids == "" {
 		return scopes
 	}
-	var keys []string
-	for _, c := range strings.Split(codes, ",") {
-		if c = strings.TrimSpace(c); c != "" {
-			keys = append(keys, c)
-		}
+	out := maps.Clone(scopes)
+	delete(out, OrgProductRolesScope)
+	delete(out, OrgPermissionsScope)
+	if ids != "" {
+		out[OrgPermissionsScope] = ids
 	}
-	if ids := FormatOrgPermissions(PermissionsOfRoles(roles, keys)); ids != "" {
-		scopes[OrgPermissionsScope] = ids
-	}
-	return scopes
+	return out
 }

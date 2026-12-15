@@ -1,6 +1,9 @@
 package acllock
 
-import "testing"
+import (
+	"maps"
+	"testing"
+)
 
 func TestHeldInAnOrganization(t *testing.T) {
 	for _, tc := range []struct {
@@ -63,5 +66,31 @@ func TestOrgPermissionsOfProductRoles(t *testing.T) {
 	}
 	if OrgPermissionsOfProductRoles(nil, roles) != nil {
 		t.Error("nil scopes did not stay nil")
+	}
+}
+
+// The scopes are the auth reply's map, which the reply may share with the
+// handler that answered it: the translation leaves it exactly as it was.
+func TestOrgPermissionsOfProductRoles_LeavesTheInputAlone(t *testing.T) {
+	roles := map[string][]int32{"notes.write": {4}, "notes.read": {2, 3}}
+	for _, in := range []map[string]string{
+		{"org_id": "o1", OrgPermissionsScope: "2", OrgProductRolesScope: "notes.write,notes.read"},
+		{OrgPermissionsScope: "9"},
+		{OrgProductRolesScope: "unknown"},
+		{OrgProductRolesScope: ""},
+		{"org_id": "o1"},
+		{},
+	} {
+		before := maps.Clone(in)
+		got := OrgPermissionsOfProductRoles(in, roles)
+		if !maps.Equal(in, before) {
+			t.Errorf("the input changed: %v, was %v", in, before)
+		}
+		if _, ok := got[OrgProductRolesScope]; ok {
+			t.Errorf("%v: the codes stayed in the result", before)
+		}
+		if got["org_id"] != before["org_id"] {
+			t.Errorf("%v: org_id = %q in the result", before, got["org_id"])
+		}
 	}
 }
