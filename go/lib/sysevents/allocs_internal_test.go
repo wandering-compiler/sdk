@@ -53,9 +53,9 @@ const echoMethod = "/allocs.Svc/Echo"
 // writer together, including what the test itself builds per call (the
 // handler's metadata map, the request's context).
 const (
-	ceilHTTP      = 36
-	ceilUnary     = 31
-	ceilStartEdge = 37
+	ceilHTTP      = 33
+	ceilUnary     = 28
+	ceilStartEdge = 34
 )
 
 func TestAllocs_TraceparentHeader(t *testing.T) {

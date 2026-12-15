@@ -119,6 +119,11 @@ func (r *Recorder) write(q *queue) {
 // event builds a call's SystemEvent: here, off the request path, each
 // message is marshalled once and the metadata filtered as an event
 // envelope's is.
+//
+// The trace ids are views of p's own arrays, not copies: p is the call's
+// alone — built once on the request path, never pooled, reused or changed
+// once queued — and the event only reads them. The event keeps p alive as
+// long as it is held; a sink that keeps a batch keeps its calls' records.
 func (r *Recorder) event(p *pending) *syseventspb.SystemEvent {
 	if p.ev != nil {
 		return p.ev
@@ -130,8 +135,8 @@ func (r *Recorder) event(p *pending) *syseventspb.SystemEvent {
 		DurationNanos: int64(p.dur),
 		Request:       marshal(p.req),
 		Response:      p.response(),
-		TraceId:       append([]byte(nil), p.trace.TraceID[:]...),
-		SpanId:        append([]byte(nil), p.trace.SpanID[:]...),
+		TraceId:       p.trace.TraceID[:],
+		SpanId:        p.trace.SpanID[:],
 		MessagesIn:    p.in,
 		MessagesOut:   p.out,
 		Origin:        p.origin,
@@ -139,7 +144,7 @@ func (r *Recorder) event(p *pending) *syseventspb.SystemEvent {
 		Chain:         p.chain,
 	}
 	if !p.trace.IsRoot() {
-		ev.ParentSpanId = append([]byte(nil), p.trace.ParentSpanID[:]...)
+		ev.ParentSpanId = p.trace.ParentSpanID[:]
 	}
 	if p.err != nil {
 		st := status.Convert(p.err)
