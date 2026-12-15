@@ -6,8 +6,9 @@ import (
 	"strings"
 	"unsafe"
 
-	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/encoding/protowire"
+
+	"github.com/wandering-compiler/sdk/go/internal/mdview"
 )
 
 // authRespUserIDField is AuthResp.user_id's field number. Every auth
@@ -27,15 +28,11 @@ const authRespUserIDField = 2
 // generic over projects, such as the batched writer naming the caller an
 // accepted row's outcome is published to.
 func CallerUserID(ctx context.Context) string {
-	md, ok := metadata.FromIncomingContext(ctx)
-	if !ok {
+	env, _, _ := mdview.Get(ctx, userMetadataKey)
+	if env == "" {
 		return ""
 	}
-	vals := md.Get(userMetadataKey)
-	if len(vals) == 0 || vals[0] == "" {
-		return ""
-	}
-	return userIDFromEnvelope(vals[0])
+	return userIDFromEnvelope(env)
 }
 
 // envelopeStackBuf is how many decoded envelope bytes [userIDFromEnvelope]
@@ -97,23 +94,20 @@ func userIDField(b []byte) string {
 // `w17-label-<name>` stamps on the incoming call, by name. nil when there
 // are none. Each key keeps its first value, as [Label] reads it.
 func CallerLabels(ctx context.Context) map[string]string {
-	md, ok := metadata.FromIncomingContext(ctx)
-	if !ok {
-		return nil
-	}
 	var out map[string]string
-	for k, vs := range md {
-		if len(vs) == 0 || !strings.HasPrefix(strings.ToLower(k), LabelKeyPrefix) {
-			continue
+	mdview.Range(ctx, func(k, first string) bool {
+		if !strings.HasPrefix(k, LabelKeyPrefix) {
+			return true
 		}
 		name := k[len(LabelKeyPrefix):]
 		if name == "" {
-			continue
+			return true
 		}
 		if out == nil {
 			out = map[string]string{}
 		}
-		out[name] = vs[0]
-	}
+		out[name] = first
+		return true
+	})
 	return out
 }

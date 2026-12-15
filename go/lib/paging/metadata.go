@@ -6,8 +6,9 @@ import (
 	"strconv"
 
 	w17pb "github.com/wandering-compiler/sdk/go/pb/w17"
-	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/proto"
+
+	"github.com/wandering-compiler/sdk/go/internal/mdview"
 )
 
 // BoundariesMDKey is the gRPC metadata key the gateway uses
@@ -123,15 +124,11 @@ func DecodeBoundariesMD(value string) (*Boundaries, bool) {
 // callers may use WithBoundaries + ctx values instead. Both
 // paths converge at FromContext.
 func BoundariesFromIncomingMD(ctx context.Context) (*Boundaries, bool) {
-	md, ok := metadata.FromIncomingContext(ctx)
-	if !ok {
+	v, n, _ := mdview.Get(ctx, BoundariesMDKey)
+	if n == 0 {
 		return nil, false
 	}
-	vals := md.Get(BoundariesMDKey)
-	if len(vals) == 0 {
-		return nil, false
-	}
-	return DecodeBoundariesMD(vals[0])
+	return DecodeBoundariesMD(v)
 }
 
 // EncodeLimitMD renders the gateway-clamped limit as the
@@ -156,15 +153,11 @@ func EncodeLimitMD(limit uint32) string {
 // emitted LIMIT carried it. The gateway's own clamp still applies first
 // ([ClampLimit]); this is the ceiling that holds when it did not run.
 func LimitFromIncomingMD(ctx context.Context) (uint32, bool) {
-	md, ok := metadata.FromIncomingContext(ctx)
-	if !ok {
+	v, cnt, _ := mdview.Get(ctx, LimitMDKey)
+	if cnt == 0 {
 		return 0, false
 	}
-	vals := md.Get(LimitMDKey)
-	if len(vals) == 0 {
-		return 0, false
-	}
-	n, err := strconv.ParseUint(vals[0], 10, 32)
+	n, err := strconv.ParseUint(v, 10, 32)
 	if err != nil || n == 0 {
 		return 0, false
 	}
@@ -192,15 +185,11 @@ func EncodeTotalMD(total uint64) string {
 // absent or malformed — storage then runs the COUNT(*) query
 // on every page.
 func TotalFromIncomingMD(ctx context.Context) (uint64, bool) {
-	md, ok := metadata.FromIncomingContext(ctx)
-	if !ok {
+	v, cnt, _ := mdview.Get(ctx, TotalMDKey)
+	if cnt == 0 {
 		return 0, false
 	}
-	vals := md.Get(TotalMDKey)
-	if len(vals) == 0 {
-		return 0, false
-	}
-	n, err := strconv.ParseUint(vals[0], 10, 64)
+	n, err := strconv.ParseUint(v, 10, 64)
 	if err != nil {
 		return 0, false
 	}

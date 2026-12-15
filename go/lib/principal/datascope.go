@@ -3,7 +3,7 @@ package principal
 import (
 	"context"
 
-	"google.golang.org/grpc/metadata"
+	"github.com/wandering-compiler/sdk/go/internal/mdview"
 )
 
 // DataScopeMetadataKey carries the range of rows a request may see when it
@@ -39,18 +39,14 @@ const (
 // DataScope returns the data range the incoming request carries, "" when it
 // carries none (the request did not come through an audience gateway).
 func DataScope(ctx context.Context) string {
-	md, ok := metadata.FromIncomingContext(ctx)
-	if !ok {
+	v, n, _ := mdview.Get(ctx, DataScopeMetadataKey)
+	if n == 0 {
 		return ""
 	}
-	v := md.Get(DataScopeMetadataKey)
-	if len(v) == 0 {
-		return ""
-	}
-	if len(v) == 1 {
-		switch v[0] {
+	if n == 1 {
+		switch v {
 		case DataScopeOwner, DataScopeOrg, DataScopeAll:
-			return v[0]
+			return v
 		}
 	}
 	// An unknown value, or several, is read as the narrowest range: the

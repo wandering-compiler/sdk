@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"golang.org/x/text/language"
-	"google.golang.org/grpc/metadata"
 )
 
 // FormatLocaleMetadataKey carries the per-request FORMAT locale — which is not
@@ -36,12 +35,13 @@ const FormatLocaleMetadataKey = "w17-format-locale"
 // a gateway has no incoming gRPC metadata, and the format locale it renders
 // its own messages in lives on the outgoing side it is about to send.
 func FormatLocaleFromContext(ctx context.Context) string {
-	for _, md := range []metadata.MD{incomingMD(ctx), outgoingMD(ctx)} {
-		vals := md.Get(FormatLocaleMetadataKey)
-		for i := len(vals) - 1; i >= 0; i-- {
-			if v := strings.TrimSpace(vals[i]); v != "" {
-				return negotiateFormatLocale(v)
-			}
+	if v := lastIncoming(ctx, FormatLocaleMetadataKey); v != "" {
+		return negotiateFormatLocale(strings.TrimSpace(v))
+	}
+	vals := outgoingMD(ctx).Get(FormatLocaleMetadataKey)
+	for i := len(vals) - 1; i >= 0; i-- {
+		if v := strings.TrimSpace(vals[i]); v != "" {
+			return negotiateFormatLocale(v)
 		}
 	}
 	if v := strings.TrimSpace(propagatedValue(ctx, FormatLocaleMetadataKey)); v != "" {

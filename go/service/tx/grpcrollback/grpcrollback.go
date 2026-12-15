@@ -65,10 +65,10 @@ import (
 	"strings"
 
 	"google.golang.org/grpc"
-	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
 	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
+	"github.com/wandering-compiler/sdk/go/internal/mdview"
 	"github.com/wandering-compiler/sdk/go/service/tx/txregistry"
 )
 
@@ -233,13 +233,6 @@ func Interceptor(roller TxRoller) grpc.UnaryServerInterceptor {
 // gRPC metadata, returning empty when absent / empty / no
 // metadata at all.
 func readTxID(ctx context.Context) string {
-	md, ok := metadata.FromIncomingContext(ctx)
-	if !ok {
-		return ""
-	}
-	vals := md.Get(txregistry.HeaderName)
-	if len(vals) == 0 {
-		return ""
-	}
-	return vals[0]
+	v, _, _ := mdview.Get(ctx, txregistry.HeaderName)
+	return v
 }

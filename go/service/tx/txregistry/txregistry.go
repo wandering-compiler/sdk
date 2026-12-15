@@ -37,9 +37,8 @@ import (
 	"errors"
 	"fmt"
 
-	"google.golang.org/grpc/metadata"
-
 	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
+	"github.com/wandering-compiler/sdk/go/internal/mdview"
 	"github.com/wandering-compiler/sdk/go/service/tx/txscope"
 )
 
@@ -202,12 +201,13 @@ func AdoptTx(ctx context.Context, reg Registry, connectionName string) (*sql.Tx,
 	if reg == nil {
 		return nil, false, noopRelease, nil
 	}
-	// One key's values, not a copy of the whole incoming metadata.
-	vals := metadata.ValueFromIncomingContext(ctx, HeaderName)
-	if len(vals) == 0 || vals[0] == "" {
+	// One key's first value, read in place (internal/mdview): not a copy of
+	// the whole incoming metadata, nor of that key's values.
+	txID, _ := mdview.GetFold(ctx, HeaderName)
+	if txID == "" {
 		return nil, false, noopRelease, nil
 	}
-	tx, release, err := reg.LookupTx(ctx, vals[0], connectionName)
+	tx, release, err := reg.LookupTx(ctx, txID, connectionName)
 	if release == nil {
 		release = noopRelease
 	}
@@ -310,14 +310,8 @@ func AdoptTxIsolated(ctx context.Context, reg Registry, connectionName string, w
 // txIDFrom re-reads the adopted transaction id off ctx. AdoptTx has
 // already validated it by the time this runs.
 func txIDFrom(ctx context.Context) string {
-	md, ok := metadata.FromIncomingContext(ctx)
-	if !ok {
-		return ""
-	}
-	if vals := md.Get(HeaderName); len(vals) > 0 {
-		return vals[0]
-	}
-	return ""
+	v, _, _ := mdview.Get(ctx, HeaderName)
+	return v
 }
 
 // CommitHook is the slice of a registry the emit wrappers need: a way to
@@ -463,13 +457,6 @@ func DeferUntilCommit(ctx context.Context, reg CommitHook, fn func()) DeferOutco
 // without touching the registry so a caller can tell "is this request
 // part of someone else's transaction?" on its own.
 func RequestTxID(ctx context.Context) string {
-	md, ok := metadata.FromIncomingContext(ctx)
-	if !ok {
-		return ""
-	}
-	vals := md.Get(HeaderName)
-	if len(vals) == 0 {
-		return ""
-	}
-	return vals[0]
+	v, _, _ := mdview.Get(ctx, HeaderName)
+	return v
 }

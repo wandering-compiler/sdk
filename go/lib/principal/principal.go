@@ -55,6 +55,8 @@ import (
 
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/proto"
+
+	"github.com/wandering-compiler/sdk/go/internal/mdview"
 )
 
 // userMetadataKey is the metadata key the gateway always threads the
@@ -108,14 +110,14 @@ type UserIDMessage interface {
 // Fails closed — returns ("", [ErrNoPrincipal]) rather than an empty
 // string a caller might mistake for a real id.
 func UserID(ctx context.Context, dst UserIDMessage) (string, error) {
-	md, ok := metadata.FromIncomingContext(ctx)
+	uid, _, ok := mdview.Get(ctx, scopeKeyPrefix+"user_id")
 	if !ok {
 		return "", ErrNoPrincipal
 	}
-	if vals := md.Get(ScopeKey("user_id")); len(vals) > 0 && vals[0] != "" {
-		return vals[0], nil
+	if uid != "" {
+		return uid, nil
 	}
-	if err := envelopeFromMD(md, dst); err != nil {
+	if err := envelopeFromMD(ctx, dst); err != nil {
 		return "", err
 	}
 	if uid := dst.GetUserId(); uid != "" {
@@ -137,22 +139,20 @@ func UserID(ctx context.Context, dst UserIDMessage) (string, error) {
 // Returns [ErrNoPrincipal] if no decodable envelope is present; dst is
 // then left as the caller supplied it.
 func Envelope(ctx context.Context, dst proto.Message) error {
-	md, ok := metadata.FromIncomingContext(ctx)
-	if !ok {
-		return ErrNoPrincipal
-	}
-	return envelopeFromMD(md, dst)
+	return envelopeFromMD(ctx, dst)
 }
 
 // envelopeFromMD is the shared base64 + unmarshal step. Any decode
 // failure collapses to ErrNoPrincipal (see the sentinel's doc) while
-// staying wrapped so a server-side log can still tell the modes apart.
-func envelopeFromMD(md metadata.MD, dst proto.Message) error {
-	vals := md.Get(userMetadataKey)
-	if len(vals) == 0 || vals[0] == "" {
+// staying wrapped so a server-side log can still tell the modes apart. It
+// reads the envelope off ctx's incoming metadata in place (internal/mdview):
+// one key, not a copy of the whole metadata.
+func envelopeFromMD(ctx context.Context, dst proto.Message) error {
+	env, _, _ := mdview.Get(ctx, userMetadataKey)
+	if env == "" {
 		return ErrNoPrincipal
 	}
-	raw, err := base64.StdEncoding.DecodeString(vals[0])
+	raw, err := base64.StdEncoding.DecodeString(env)
 	if err != nil {
 		return fmt.Errorf("%w: undecodable envelope: %w", ErrNoPrincipal, err)
 	}
@@ -175,15 +175,8 @@ func envelopeFromMD(md metadata.MD, dst proto.Message) error {
 //	    return nil, status.Error(codes.PermissionDenied, "missing required scope: org_id")
 //	}
 func Scope(ctx context.Context, name string) (string, bool) {
-	md, ok := metadata.FromIncomingContext(ctx)
-	if !ok {
-		return "", false
-	}
-	vals := md.Get(ScopeKey(name))
-	if len(vals) == 0 || vals[0] == "" {
-		return "", false
-	}
-	return vals[0], true
+	v, _, _ := mdview.Get(ctx, mdview.Lower(ScopeKey(name)))
+	return v, v != ""
 }
 
 // Label reads one BROADCAST label off the verified principal —
@@ -201,15 +194,8 @@ func Scope(ctx context.Context, name string) (string, bool) {
 //	    return nil, status.Error(codes.PermissionDenied, "machines only")
 //	}
 func Label(ctx context.Context, name string) (string, bool) {
-	md, ok := metadata.FromIncomingContext(ctx)
-	if !ok {
-		return "", false
-	}
-	vals := md.Get(LabelKey(name))
-	if len(vals) == 0 || vals[0] == "" {
-		return "", false
-	}
-	return vals[0], true
+	v, _, _ := mdview.Get(ctx, mdview.Lower(LabelKey(name)))
+	return v, v != ""
 }
 
 // LabelKey returns the canonical gRPC metadata key for a label name
@@ -309,15 +295,22 @@ func ScopeKey(name string) string {
 // tiers are reachable only from trusted tiers. Any peer that can open a gRPC
 // connection to a backend can stamp them itself; see the package doc.
 func ForwardToOutgoing(ctx context.Context) context.Context {
-	in, ok := metadata.FromIncomingContext(ctx)
+	// The incoming side is read in place (internal/mdview: never written),
+	// each key lower-cased as metadata.FromIncomingContext's copy has it;
+	// only the relayed keys' values are copied.
+	in, ok := mdview.Incoming(ctx)
 	if !ok {
 		return ctx
 	}
-	// grpc-go normalises metadata keys to lowercase on both the incoming and
-	// the outgoing side, so the lowercase key constants match verbatim.
-	relayed := metadata.MD{}
+	var relayed metadata.MD
 	for key, vals := range in {
-		if isRelayedKey(key) && len(vals) > 0 {
+		if len(vals) == 0 {
+			continue
+		}
+		if key = mdview.Lower(key); isRelayedKey(key) {
+			if relayed == nil {
+				relayed = metadata.MD{}
+			}
 			relayed[key] = append([]string(nil), vals...)
 		}
 	}

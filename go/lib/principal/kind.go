@@ -3,7 +3,7 @@ package principal
 import (
 	"context"
 
-	"google.golang.org/grpc/metadata"
+	"github.com/wandering-compiler/sdk/go/internal/mdview"
 )
 
 // KindKey carries the principal kind: HOW the caller presented its
@@ -59,13 +59,9 @@ func IsKind(k string) bool {
 //	    return nil, status.Error(codes.PermissionDenied, "a browser session is required")
 //	}
 func KindFrom(ctx context.Context) string {
-	md, ok := metadata.FromIncomingContext(ctx)
-	if !ok {
+	v, n, _ := mdview.Get(ctx, KindKey)
+	if n != 1 || !IsKind(v) {
 		return ""
 	}
-	v := md.Get(KindKey)
-	if len(v) != 1 || !IsKind(v[0]) {
-		return ""
-	}
-	return v[0]
+	return v
 }

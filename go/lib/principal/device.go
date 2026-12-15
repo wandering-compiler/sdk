@@ -4,6 +4,8 @@ import (
 	"context"
 
 	"google.golang.org/grpc/metadata"
+
+	"github.com/wandering-compiler/sdk/go/internal/mdview"
 )
 
 // DeviceMetadataKey carries the verified device id: the RFC 7638 thumbprint of
@@ -53,15 +55,11 @@ const MintKeyMetadataKey = "x-w17-dpop-jkt"
 //	    return nil, status.Error(codes.Unauthenticated, "device-bound credential required")
 //	}
 func DeviceID(ctx context.Context) (string, bool) {
-	md, ok := metadata.FromIncomingContext(ctx)
-	if !ok {
+	v, n, _ := mdview.Get(ctx, DeviceMetadataKey)
+	if n != 1 || v == "" {
 		return "", false
 	}
-	vals := md.Get(DeviceMetadataKey)
-	if len(vals) != 1 || vals[0] == "" {
-		return "", false
-	}
-	return vals[0], true
+	return v, true
 }
 
 // SetDeviceID stamps the verified device id onto md, the gateway's

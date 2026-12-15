@@ -54,6 +54,7 @@ import (
 	"sync"
 
 	"github.com/leonelquinteros/gotext"
+	"github.com/wandering-compiler/sdk/go/internal/mdview"
 	"github.com/wandering-compiler/sdk/go/internal/placeholder"
 	"github.com/wandering-compiler/sdk/go/internal/reqstate"
 	"github.com/wandering-compiler/sdk/go/lib/mf2"
@@ -640,42 +641,41 @@ func LocaleFromContext(ctx context.Context) string {
 	// default and ignored the caller's Accept-Language. Invisible until
 	// a surface declared `default_language`: with the lib default the
 	// fallback and the answer were the same string.
-	for _, md := range []metadata.MD{incomingMD(ctx), outgoingMD(ctx)} {
-		if vals := md.Get(LanguageMetadataKey); len(vals) > 0 {
-			// LAST value wins. Every writer APPENDS, metadata preserves
-			// the order, and the writers run least-specific first:
-			//
-			//	the auto-installed Accept-Language rename (weakest)
-			//	author `header_renames[]` entries
-			//	the per-endpoint `metadata_bindings[]` overlay (strongest)
-			//	                 — emitted INSIDE the handler, so it can
-			//	                   only ever append last
-			//	the `default_language` stamp, which fires ONLY for a key
-			//	no writer above populated (so it never competes)
-			//
-			// That last property is why the fallback cannot outrank a
-			// caller's choice: MetadataDefaultStampMiddleware skips a
-			// key that already has a value, and its
-			// `metadata.FromOutgoingContext` check DOES observe pairs
-			// added via `AppendToOutgoingContext` — grpc-go merges
-			// `raw.added` into the returned MD (v1.82.1 metadata.go).
-			//
-			// Between 2026-07-31 and this fix the function read vals[0]
-			// on the premise that that guard was blind, which it never
-			// was. First-wins also made `metadata_bindings[]` inert on
-			// any key another layer had written — the overlay appends
-			// after every middleware by construction — and left this
-			// reader disagreeing with FormatLocaleFromContext, restgw's
-			// package doc and the comment the gateway emits into its own
-			// handlers. One convention, and this is it.
-			//
-			// An empty value says no language: it is skipped, and with
-			// no other value the default applies, not "".
-			for i := len(vals) - 1; i >= 0; i-- {
-				if strings.TrimSpace(vals[i]) != "" {
-					return vals[i]
-				}
-			}
+	//
+	// LAST value wins. Every writer APPENDS, metadata preserves the order,
+	// and the writers run least-specific first:
+	//
+	//	the auto-installed Accept-Language rename (weakest)
+	//	author `header_renames[]` entries
+	//	the per-endpoint `metadata_bindings[]` overlay (strongest)
+	//	                 — emitted INSIDE the handler, so it can
+	//	                   only ever append last
+	//	the `default_language` stamp, which fires ONLY for a key
+	//	no writer above populated (so it never competes)
+	//
+	// That last property is why the fallback cannot outrank a caller's
+	// choice: MetadataDefaultStampMiddleware skips a key that already has a
+	// value, and its `metadata.FromOutgoingContext` check DOES observe pairs
+	// added via `AppendToOutgoingContext` — grpc-go merges `raw.added` into
+	// the returned MD (v1.82.1 metadata.go).
+	//
+	// Between 2026-07-31 and this fix the function read vals[0] on the
+	// premise that that guard was blind, which it never was. First-wins also
+	// made `metadata_bindings[]` inert on any key another layer had written
+	// — the overlay appends after every middleware by construction — and
+	// left this reader disagreeing with FormatLocaleFromContext, restgw's
+	// package doc and the comment the gateway emits into its own handlers.
+	// One convention, and this is it.
+	//
+	// An empty value says no language: it is skipped, and with no other
+	// value the default applies, not "".
+	if v := lastIncoming(ctx, LanguageMetadataKey); v != "" {
+		return v
+	}
+	vals := outgoingMD(ctx).Get(LanguageMetadataKey)
+	for i := len(vals) - 1; i >= 0; i-- {
+		if strings.TrimSpace(vals[i]) != "" {
+			return vals[i]
 		}
 	}
 	// The outgoing side also holds the request's metadata kept in its state
@@ -699,14 +699,21 @@ func propagatedValue(ctx context.Context, key string) string {
 	return reqstate.LastValue(st.MD, key)
 }
 
-// incomingMD / outgoingMD return the request metadata of each direction,
-// nil when absent — so the caller can walk both without repeating the
-// comma-ok dance.
-func incomingMD(ctx context.Context) metadata.MD {
-	md, _ := metadata.FromIncomingContext(ctx)
-	return md
+// lastIncoming is the last non-blank value of key on ctx's incoming
+// metadata, "" when none — read in place (internal/mdview), not off a copy
+// of the whole metadata.
+func lastIncoming(ctx context.Context, key string) string {
+	last := ""
+	mdview.Each(ctx, key, func(v string) bool {
+		if strings.TrimSpace(v) != "" {
+			last = v
+		}
+		return true
+	})
+	return last
 }
 
+// outgoingMD returns the request's outgoing metadata, nil when absent.
 func outgoingMD(ctx context.Context) metadata.MD {
 	md, _ := metadata.FromOutgoingContext(ctx)
 	return md

@@ -55,8 +55,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"google.golang.org/grpc/metadata"
-
+	"github.com/wandering-compiler/sdk/go/internal/mdview"
 	"github.com/wandering-compiler/sdk/go/lib/adaptive"
 	"github.com/wandering-compiler/sdk/go/lib/dqlbind"
 	"github.com/wandering-compiler/sdk/go/service/tx/txregistry"
@@ -184,16 +183,12 @@ func Splittable(err error) bool {
 // refuses such a call (FAILED_PRECONDITION) instead of writing outside the
 // transaction the caller believes it is in.
 func InCallerTx(ctx context.Context) bool {
-	md, ok := metadata.FromIncomingContext(ctx)
-	if !ok {
-		return false
-	}
-	for _, v := range md.Get(txregistry.HeaderName) {
-		if v != "" {
-			return true
-		}
-	}
-	return false
+	in := false
+	mdview.Each(ctx, txregistry.HeaderName, func(v string) bool {
+		in = v != ""
+		return !in
+	})
+	return in
 }
 
 type pending struct {
