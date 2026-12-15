@@ -273,7 +273,7 @@ auth response in outgoing metadata (`x-w17-user`, base64) and on the request con
 |---|---|---|
 | `MakeAuthFunc(caller)` | — | Forwards the first value of every header, keyed by lower-case name; gateway-owned keys (`principal.IsEdgeReservedKey`) are dropped except the URL-credential slot `x-w17-credential` (E7) |
 | `NoAuth()` | — | Always succeeds with nil user data |
-| `ClassifyAuthScheme(r)` | `""` | `Bearer` / `Basic`, case-insensitive |
+| `ClassifyAuthScheme(r)` | `""` | `Bearer` / `Basic`, case-insensitive as `strings.ToLower` compares (`AuthSchemeIs`: ASCII folding, plus the two runes `ToLower` maps onto ASCII; never `EqualFold`'s `ſ` → `s`) |
 | `RequireAuth(authFn, next)` | — | Gate for routes mounted outside per-RPC handlers (SSE, WS) |
 | `ClientAddrMiddleware(trusted)` | — | Records the client address (`ratelimit.HTTPClientAddr` behind `trusted`) and the request host: the first `X-Forwarded-Host` only from a trusted peer, else `Host`; lower-case, without port or trailing dot. Without it both read `""` |
 | `WithAuthMethod(ctx, fullMethod)` | — | The backing RPC a route calls, for the auth method (`AuthMethodFrom`); carried in the context, not a header |
@@ -321,7 +321,7 @@ that not every request costs an auth RPC.
 |---|---|---|
 | `<PREFIX>_AUTH_CACHE_TTL_SECONDS` | off | Unset, 0, negative or unparseable → off |
 | `<PREFIX>_AUTH_CACHE_CRED_HEADERS` | none | Extra credential headers folded into the key |
-| Key | The recorded host and client address (E5.8, E5.9), each length-prefixed, then the credential headers `Authorization`, `Cookie`, `X-Api-Key`, `X-W17-Credential` | Without `ClientAddrMiddleware` the key is the credential headers alone |
+| Key | A struct (in memory only): the recorded host and client address (E5.8, E5.9), the decision's namespace and subject (E37), and the SHA-256 of the credential headers `Authorization`, `Cookie`, `X-Api-Key`, `X-W17-Credential` — each part a field of its own, so no two different keys compare equal | Without `ClientAddrMiddleware` the key is the credential headers alone |
 | Size ceiling | 8192 entries, swept to 4096 | Not configurable |
 | `NewAuthLookupCache(ttl)` | — | Same key rule for a typed lookup; nil (off) when `ttl <= 0` |
 
@@ -1353,7 +1353,7 @@ the HTTP request or gRPC metadata and answers refusals itself.
 | `WithMaxJTIsPerKey(n)` | 10 000 entries per key thumbprint | `n <= 0` keeps the default; a key at its share is refused with `ErrJTIStoreFull`, other keys are not affected |
 | `MaxProofBytes` / `MaxJTIBytes` | 8 KiB / 256 bytes | Longer → `ErrMalformed` |
 | `GenerateKey(kt)` | `KeyP256` | `KeyEd25519`; anything else → `ErrUnsupportedKey` |
-| `Request.AccessToken` / `Request.Binding` / `Request.BindingLookup` | — | Both empty on a mint endpoint; a token with no binding is refused (fail closed). `BindingLookup` answers the binding when `Binding` is empty, called only once the proof's signature, nonce, target and ath checks passed; its error is returned as is |
+| `Request.AccessToken` / `Request.Binding` / `Request.BindingLookup` | — | Both empty on a mint endpoint; a token with no binding is refused (fail closed). `BindingLookup` answers the binding when `Binding` is empty, called only once the proof's signature, nonce, target and ath checks passed; its error is returned as is. `TokenBindingLookup` is the same lookup handed `AccessToken`, consulted when `BindingLookup` is nil (the gate passes one made once) |
 | `Request.Path` | required | Must start with `/`; anything else → `ErrHTUMismatch` |
 
 **Shares.** E37 (the REST wiring), E38 (shared stores). Every replica configured with the same nonce key

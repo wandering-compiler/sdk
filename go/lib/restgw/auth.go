@@ -35,6 +35,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"net/http"
+	"net/netip"
 	"reflect"
 	"sort"
 	"strconv"
@@ -42,6 +43,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/proto"
@@ -150,9 +152,9 @@ const (
 // header and returns the canonical scheme name the token-type
 // router compares against. Case-insensitive match on the
 // scheme token (HTTP grammar treats the scheme as a token,
-// not a quoted string). No header / unrecognised scheme →
-// AuthSchemeNone; the router treats that as "fall through to
-// ANY-typed methods".
+// not a quoted string), through [AuthSchemeIs]. No header /
+// unrecognised scheme → AuthSchemeNone; the router treats that
+// as "fall through to ANY-typed methods".
 func ClassifyAuthScheme(r *http.Request) string {
 	if r == nil {
 		return AuthSchemeNone
@@ -165,14 +167,54 @@ func ClassifyAuthScheme(r *http.Request) string {
 	if sep <= 0 {
 		return AuthSchemeNone
 	}
-	scheme := strings.ToLower(auth[:sep])
-	switch scheme {
-	case "bearer":
+	switch scheme := auth[:sep]; {
+	case AuthSchemeIs(scheme, "bearer"):
 		return AuthSchemeBearer
-	case "basic":
+	case AuthSchemeIs(scheme, "basic"):
 		return AuthSchemeBasic
 	}
 	return AuthSchemeNone
+}
+
+// AuthSchemeIs reports whether scheme, the scheme token of an Authorization
+// value, is want — a scheme name in lower-case ASCII ("bearer", "basic",
+// "dpop") — ignoring case: exactly what strings.ToLower(scheme) == want
+// answers, without lower-casing (and allocating) a copy of scheme. The
+// gateway's classifications of a credential call it (ClassifyAuthScheme,
+// the generated principal kind).
+//
+// The folding is ASCII, not strings.EqualFold's: EqualFold also matches
+// "ſ" (U+017F) with "s" and the Kelvin sign (U+212A) with "k", which
+// lower-casing never did, so "baſic" is not "basic". What strings.ToLower
+// does map onto ASCII is kept, for the same answers as before on every
+// input: "İ" (U+0130) lower-cases to "i" and the Kelvin sign to "k".
+func AuthSchemeIs(scheme, want string) bool {
+	j := 0
+	for i := 0; i < len(scheme); j++ {
+		if j >= len(want) {
+			return false
+		}
+		c := scheme[i]
+		switch {
+		case c < utf8.RuneSelf:
+			if 'A' <= c && c <= 'Z' {
+				c += 'a' - 'A'
+			}
+			i++
+		case strings.HasPrefix(scheme[i:], "\u0130"):
+			c, i = 'i', i+len("\u0130")
+		case strings.HasPrefix(scheme[i:], "\u212a"):
+			c, i = 'k', i+len("\u212a")
+		default:
+			// Any other rune lower-cases to a non-ASCII rune (an invalid
+			// byte to U+FFFD), which no ASCII want holds.
+			return false
+		}
+		if c != want[j] {
+			return false
+		}
+	}
+	return j == len(want)
 }
 
 // WriteForbidden writes the canonical 403 PERMISSION_DENIED
@@ -432,7 +474,7 @@ func CachedAuthFuncWithKeyHeaders(inner AuthFunc, ttl time.Duration, extraCredHe
 	sortedKeyNames := sortedSetKeys(keyHeaders)
 	c := &authCache{ttl: ttl}
 	return func(ctx context.Context, r *http.Request) ([]byte, error) {
-		key, cacheable := hashHeaders(r.Header, keyHeaders, sortedKeyNames)
+		sum, cacheable := hashHeaders(r.Header, keyHeaders, sortedKeyNames)
 		if !cacheable {
 			// Either no recognized credential header is present, or the
 			// request carries an unrecognized header that could itself be
@@ -440,7 +482,7 @@ func CachedAuthFuncWithKeyHeaders(inner AuthFunc, ttl time.Duration, extraCredHe
 			// the cache so distinct principals never share a slot.
 			return inner(ctx, r)
 		}
-		key = addrKeyed(r, key)
+		key := addrKeyed(r, authCacheKey{sum: sum})
 		if !freshAuth(ctx) {
 			if data, ok := c.get(key); ok {
 				return data, nil
@@ -479,7 +521,7 @@ func freshAuth(ctx context.Context) bool {
 // anonymous stuffing cannot drive it — mintable VALID credentials can, and
 // per-session tokens and rotating API keys are exactly that.
 //
-// The number is a memory ceiling, not a tuning knob: an entry is a ~64-byte
+// The number is a memory ceiling, not a tuning knob: an entry is a ~120-byte
 // key plus one marshaled AuthResp (a few hundred bytes to ~1 KB), so this
 // caps the cache around 8 MB in the worst case and well under that in
 // practice. Overshooting it costs a cache MISS — one inner auth call, the
@@ -496,6 +538,26 @@ const authCacheMaxEntries = 8192
 // a sweep amortise over the inserts that refill the gap.
 const authCacheTargetEntries = authCacheMaxEntries / 2
 
+// authCacheKey is one auth cache entry's key: the request's credential
+// headers ([hashHeadersExcept]'s sum), what a decision keyed it apart by
+// ([AuthCacheDecision]'s Namespace and Subject), and the client address and
+// host it was answered for ([addrKeyed]). Each part is a field of its own,
+// so no two different keys can be equal — the length prefixes and separators
+// the string key needed for that are gone — and building one formats and
+// allocates nothing. "" (and the zero address) is "no such part", as it was
+// for the string key. Nothing outside this process's memory ever holds one.
+type authCacheKey struct {
+	host string
+	// addr is the client's address, unmapped and without a zone (the address
+	// the string key wrote out); addrText holds the recorded text instead in
+	// the one case it is no address (see [addrKeyed]).
+	addr      netip.Addr
+	addrText  string
+	namespace string
+	subject   string
+	sum       [32]byte
+}
+
 // authCache is the in-memory TTL store for [CachedAuthFunc].
 // sync.Map gives lock-free reads + amortised inserts; the
 // per-entry expiry is checked on get, and insertions past
@@ -503,7 +565,7 @@ const authCacheTargetEntries = authCacheMaxEntries / 2
 // needed — which matters because this cache is built inside a closure with
 // no lifecycle: a reaper goroutine here would have nothing to stop it.
 type authCache struct {
-	m   sync.Map // map[string]authEntry
+	m   sync.Map // map[authCacheKey]authEntry
 	ttl time.Duration
 	// n is the live entry count. It is EXACT for entries that went through
 	// put/drop (both act on sync.Map's authoritative loaded/replaced flag)
@@ -531,7 +593,7 @@ type authEntry struct {
 	expiry time.Time
 }
 
-func (c *authCache) get(key string) ([]byte, bool) {
+func (c *authCache) get(key authCacheKey) ([]byte, bool) {
 	v, ok := c.m.Load(key)
 	if !ok {
 		return nil, false
@@ -544,7 +606,7 @@ func (c *authCache) get(key string) ([]byte, bool) {
 	return bytes.Clone(e.data), true
 }
 
-func (c *authCache) put(key string, data []byte) {
+func (c *authCache) put(key authCacheKey, data []byte) {
 	if _, replaced := c.m.Swap(key, authEntry{
 		data:   bytes.Clone(data),
 		expiry: time.Now().Add(c.ttl),
@@ -560,7 +622,7 @@ func (c *authCache) put(key string, data []byte) {
 // whether it actually removed something — decrementing on a key another
 // goroutine already dropped would drift the count downwards and disarm the
 // ceiling.
-func (c *authCache) drop(key string) {
+func (c *authCache) drop(key authCacheKey) {
 	if _, loaded := c.m.LoadAndDelete(key); loaded {
 		c.n.Add(-1)
 	}
@@ -580,7 +642,7 @@ func (c *authCache) evict() {
 	now := time.Now()
 	c.m.Range(func(k, v any) bool {
 		if e, ok := v.(authEntry); ok && now.After(e.expiry) {
-			c.drop(k.(string))
+			c.drop(k.(authCacheKey))
 		}
 		return c.n.Load() > authCacheTargetEntries
 	})
@@ -593,7 +655,7 @@ func (c *authCache) evict() {
 		if c.n.Load() <= authCacheTargetEntries {
 			return false
 		}
-		c.drop(k.(string))
+		c.drop(k.(authCacheKey))
 		return true
 	})
 }
@@ -689,10 +751,10 @@ func sortedSetKeys(set map[string]struct{}) []string {
 	return names
 }
 
-// hashHeaders builds a stable cache key from the request's
-// credential-bearing headers (keyHeaders) and reports whether the
-// request is cacheable. r.Header keys arrive canonicalised, so the
-// fixed-order iteration over the sorted key set is deterministic.
+// hashHeaders hashes the request's credential-bearing headers (keyHeaders)
+// into the cache key's sum and reports whether the request is cacheable.
+// r.Header keys arrive canonicalised, so the fixed-order iteration over the
+// sorted key set is deterministic.
 //
 // cacheable is FALSE when either:
 //
@@ -707,15 +769,20 @@ func sortedSetKeys(set map[string]struct{}) []string {
 // Multi-valued headers fold into the key by joining values with NUL (a
 // byte that can't appear in HTTP header values per RFC 9110 §5.5, so it
 // doesn't risk a collision between "a, b" and ["a", "b"]).
-func hashHeaders(h http.Header, keyHeaders map[string]struct{}, sortedNames []string) (key string, cacheable bool) {
+func hashHeaders(h http.Header, keyHeaders map[string]struct{}, sortedNames []string) (sum [32]byte, cacheable bool) {
 	return hashHeadersExcept(h, keyHeaders, sortedNames, "")
 }
+
+// authKeyBufSize is the stack buffer [hashHeadersExcept] writes the hashed
+// bytes into: an Authorization with a JWT and a session cookie fit; larger
+// credential headers move the buffer to the heap.
+const authKeyBufSize = 512
 
 // hashHeadersExcept is [hashHeaders] with one more header (canonical name,
 // "" for none) neither keyed on nor treated as unknown. [CachedDPoPAuthFunc]
 // passes the DPoP proof header: it changes on every request, and the cache
 // keys on the thumbprint the gate verified from it instead.
-func hashHeadersExcept(h http.Header, keyHeaders map[string]struct{}, sortedNames []string, except string) (key string, cacheable bool) {
+func hashHeadersExcept(h http.Header, keyHeaders map[string]struct{}, sortedNames []string, except string) (sum [32]byte, cacheable bool) {
 	// Reject up front if any header is neither a credential-key header nor
 	// a known-safe one — it might be an unaccounted credential.
 	for name := range h {
@@ -729,35 +796,38 @@ func hashHeadersExcept(h http.Header, keyHeaders map[string]struct{}, sortedName
 		if _, ok := authCacheKnownNonCredHeaders[canon]; ok {
 			continue
 		}
-		return "", false
+		return sum, false
 	}
 
 	// sortedNames is the credential-key set in deterministic order,
 	// precomputed once by the caller (the set is fixed for the closure's
 	// lifetime) so the hot path neither allocates nor sorts per request.
-	hasher := sha256.New()
-	any := false
+	// Each present header contributes its name, NUL, its values joined by
+	// NUL, then NUL NUL — the bytes the cache has always hashed — written
+	// into one buffer and hashed at once.
+	var stack [authKeyBufSize]byte
+	buf := stack[:0]
 	for _, k := range sortedNames {
-		vals := h.Values(k)
+		// The names are canonical (canonicalHeaderSet), so indexing the map
+		// is h.Values(k) without canonicalising k again.
+		vals := h[k]
 		if len(vals) == 0 {
 			continue
 		}
-		any = true
-		_, _ = hasher.Write([]byte(k))
-		_, _ = hasher.Write([]byte{0})
+		buf = append(buf, k...)
+		buf = append(buf, 0)
 		for i, v := range vals {
 			if i > 0 {
-				_, _ = hasher.Write([]byte{0})
+				buf = append(buf, 0)
 			}
-			_, _ = hasher.Write([]byte(v))
+			buf = append(buf, v...)
 		}
-		_, _ = hasher.Write([]byte{0, 0})
+		buf = append(buf, 0, 0)
 	}
-	if !any {
-		return "", false
+	if len(buf) == 0 {
+		return sum, false
 	}
-	sum := hasher.Sum(nil)
-	return base64.RawStdEncoding.EncodeToString(sum), true
+	return sha256.Sum256(buf), true
 }
 
 // AuthCacheCredHeadersFromEnv reads `<PREFIX>_AUTH_CACHE_CRED_HEADERS`

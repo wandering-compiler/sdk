@@ -62,11 +62,11 @@ func (c *AuthLookupCache) Get(r *http.Request, into proto.Message) bool {
 	if c == nil || into == nil {
 		return false
 	}
-	key, cacheable := hashHeaders(r.Header, c.keyHeaders, c.sorted)
+	sum, cacheable := hashHeaders(r.Header, c.keyHeaders, c.sorted)
 	if !cacheable {
 		return false
 	}
-	key = addrKeyed(r, key)
+	key := addrKeyed(r, authCacheKey{sum: sum})
 	raw, ok := c.c.get(key)
 	if !ok {
 		return false
@@ -90,11 +90,11 @@ func (c *AuthLookupCache) Put(r *http.Request, msg proto.Message) {
 	if c == nil || msg == nil {
 		return
 	}
-	key, cacheable := hashHeaders(r.Header, c.keyHeaders, c.sorted)
+	sum, cacheable := hashHeaders(r.Header, c.keyHeaders, c.sorted)
 	if !cacheable {
 		return
 	}
-	key = addrKeyed(r, key)
+	key := addrKeyed(r, authCacheKey{sum: sum})
 	raw, err := proto.Marshal(msg)
 	if err != nil {
 		return

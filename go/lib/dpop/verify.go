@@ -222,6 +222,10 @@ type Request struct {
 	// not verify never costs the lookup (typically a call to the auth
 	// backend). Its error is returned as it is.
 	BindingLookup func(ctx context.Context) (string, error)
+	// TokenBindingLookup is BindingLookup handed AccessToken, consulted the
+	// same way when BindingLookup is nil: a caller can pass one lookup made
+	// once instead of a closure over each request's token.
+	TokenBindingLookup func(ctx context.Context, accessToken string) (string, error)
 	// BindingFromProof, when Binding is empty, takes the binding from the
 	// proof itself: the RFC 7638 thumbprint of the `jwk` its header names,
 	// computed from the members as the header writes them. The verifier
@@ -573,8 +577,14 @@ func (v *Verifier) bindAndRecord(ctx context.Context, req Request, thumb string,
 	if binding == "" && req.BindingFromProof {
 		binding = c.headerThumb
 	}
-	if binding == "" && req.AccessToken != "" && req.BindingLookup != nil {
-		if binding, err = req.BindingLookup(ctx); err != nil {
+	if binding == "" && req.AccessToken != "" {
+		switch {
+		case req.BindingLookup != nil:
+			binding, err = req.BindingLookup(ctx)
+		case req.TokenBindingLookup != nil:
+			binding, err = req.TokenBindingLookup(ctx, req.AccessToken)
+		}
+		if err != nil {
 			return "", false, err
 		}
 	}

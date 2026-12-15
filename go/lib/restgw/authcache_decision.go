@@ -3,7 +3,6 @@ package restgw
 import (
 	"context"
 	"net/http"
-	"strconv"
 	"time"
 )
 
@@ -16,11 +15,19 @@ type AuthCacheDecision struct {
 	// Namespace, when set, keys the request apart from every other namespace
 	// and from requests with none: an entry stored under one namespace is
 	// never read under another. A caller that verified something about the
-	// request (a proof-of-possession thumbprint, say) puts it here.
+	// request (a proof-of-possession thumbprint, say) puts it here, or names
+	// what it verified here and puts the value in Subject.
 	Namespace string
+	// Subject keys the request apart within its Namespace: an entry is read
+	// only by a request whose Namespace AND Subject are both the stored
+	// one's. A constant Namespace ("dpop") with the verified value as the
+	// Subject keys exactly as the two joined into one Namespace would,
+	// without building that string on every request.
+	Subject string
 	// IgnoreHeader names one request header (any case) that is neither keyed
 	// on nor treated as an unknown, possibly-credentialed header — one whose
-	// content the caller already verified and folded into Namespace.
+	// content the caller already verified and folded into Namespace (and
+	// Subject).
 	IgnoreHeader string
 }
 
@@ -47,21 +54,16 @@ func CachedAuthFuncWithDecision(inner AuthFunc, ttl time.Duration, extraCredHead
 		if d.Bypass {
 			return inner(ctx, r)
 		}
-		ignore := ""
-		if d.IgnoreHeader != "" {
-			ignore = http.CanonicalHeaderKey(d.IgnoreHeader)
+		ignore := d.IgnoreHeader
+		if ignore != "" {
+			// Free for a name given canonical (dpopgw passes "Dpop").
+			ignore = http.CanonicalHeaderKey(ignore)
 		}
-		key, cacheable := hashHeadersExcept(r.Header, keyHeaders, sortedKeyNames, ignore)
+		sum, cacheable := hashHeadersExcept(r.Header, keyHeaders, sortedKeyNames, ignore)
 		if !cacheable {
 			return inner(ctx, r)
 		}
-		if d.Namespace != "" {
-			// The header key is base64 (no ':'); a length-prefixed namespace
-			// can therefore never collide with a plain key or another
-			// namespace.
-			key = strconv.Itoa(len(d.Namespace)) + ":" + d.Namespace + ":" + key
-		}
-		key = addrKeyed(r, key)
+		key := addrKeyed(r, authCacheKey{namespace: d.Namespace, subject: d.Subject, sum: sum})
 		if !freshAuth(ctx) {
 			if data, ok := c.get(key); ok {
 				return data, nil

@@ -5,7 +5,6 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
-	"strconv"
 	"strings"
 
 	"google.golang.org/grpc/metadata"
@@ -231,18 +230,49 @@ func RecordedPrincipalKind(ctx context.Context) string {
 	return ""
 }
 
-// addrKeyed puts the request's client address and host in front of a cache
-// key, so an entry is never answered to another address (an auth method may
+// addrKeyed is key answered only for the request's client address and host,
+// so an entry is never answered to another address (an auth method may
 // decide by address — a machine account's allowlist) or another host (an
-// audience may take the organization from the host). The header keys are
-// base64 (no '@' or '#'), and each prefix is length-delimited, so a prefixed
-// key never collides with a plain one or with another prefix.
-func addrKeyed(r *http.Request, key string) string {
-	if addr := ClientAddrFrom(r.Context()); addr != "" {
-		key = "@" + strconv.Itoa(len(addr)) + ":" + addr + ":" + key
-	}
-	if host := RequestHostFrom(r.Context()); host != "" {
-		key = "#" + strconv.Itoa(len(host)) + ":" + host + ":" + key
-	}
+// audience may take the organization from the host). Both are read where
+// [ClientAddrFrom] and [RequestHostFrom] read them, and neither is formatted:
+// the address the per-request state holds is keyed as the address, unmapped
+// and without a zone — the text ClientAddrFrom answers, which the string key
+// wrote out. A request without them keys none, as before.
+func addrKeyed(r *http.Request, key authCacheKey) authCacheKey {
+	ctx := r.Context()
+	key.addr, key.addrText = clientAddrKey(ctx)
+	key.host = RequestHostFrom(ctx)
 	return key
+}
+
+// clientAddrKey is [ClientAddrFrom] as a key part: the address, or its text
+// when that text is not an address's own. Two requests get the same part
+// exactly when ClientAddrFrom answers both the same text. A context value (a
+// second ClientAddrMiddleware) holds the text its address was written as,
+// which parses back to that address; the state holds the address itself.
+// The zero address with no text is "none" (ClientAddrFrom's ""), and the
+// state's address is answered as text only when it is invalid, which
+// ClientAddrMiddleware never records for a peer that was an address.
+func clientAddrKey(ctx context.Context) (netip.Addr, string) {
+	if s, ok := ctx.Value(clientAddrCtxKey{}).(string); ok {
+		if s == "" {
+			return netip.Addr{}, ""
+		}
+		// Only the address's own text stands for the address (what the
+		// state's address is written as); any other spelling stays text.
+		if a, err := netip.ParseAddr(s); err == nil {
+			var b [64]byte
+			if string(a.AppendTo(b[:0])) == s {
+				return a, ""
+			}
+		}
+		return netip.Addr{}, s
+	}
+	if st := reqstate.From(ctx); st != nil && st.ClientSet && st.PeerOK {
+		if a := st.Client.Unmap().WithZone(""); a.IsValid() {
+			return a, ""
+		}
+		return netip.Addr{}, st.ClientText()
+	}
+	return netip.Addr{}, ""
 }

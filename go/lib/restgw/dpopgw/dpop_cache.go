@@ -69,7 +69,10 @@ func CachedAuthFuncWithPossession(inner restgw.AuthFunc, ttl time.Duration, extr
 		}
 		switch {
 		case verified:
-			return restgw.AuthCacheDecision{Namespace: "dpop:" + thumb, IgnoreHeader: dpop.HeaderProof}
+			// The key the request proved keys it apart, under a constant
+			// namespace (no string built per request); the proof header is
+			// named in its canonical form, which needs no canonicalising.
+			return restgw.AuthCacheDecision{Namespace: "dpop", Subject: thumb, IgnoreHeader: dpop.HeaderProofKey}
 		case carriesDPoP(r):
 			return restgw.AuthCacheDecision{Bypass: true}
 		}

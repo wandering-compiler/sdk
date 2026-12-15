@@ -68,6 +68,9 @@ type Gate struct {
 	v        *dpop.Verifier
 	binding  BindingFunc
 	required bool
+	// lookup is lookupBinding as the verifier's TokenBindingLookup, made
+	// once (NewGate) rather than as a closure over each request's token.
+	lookup func(context.Context, string) (string, error)
 }
 
 // Option configures [NewGate].
@@ -97,6 +100,7 @@ func NewGate(v *dpop.Verifier, opts ...Option) (*Gate, error) {
 	for _, o := range opts {
 		o(g)
 	}
+	g.lookup = g.lookupBinding
 	return g, nil
 }
 
@@ -208,21 +212,24 @@ func (g *Gate) verify(r *http.Request) (Verified, string, error) {
 	case !isDPoP && len(authz) > 0:
 		return Verified{}, "", fmt.Errorf("%w: a proof next to a non-DPoP Authorization scheme", dpop.ErrMalformed)
 	}
-	var lookup func(context.Context) (string, error)
+	var lookup func(context.Context, string) (string, error)
 	if isDPoP {
 		if len(proofs) == 0 {
 			return Verified{}, "", dpop.ErrMissingProof
 		}
 		// Asked only once the proof verified: a junk proof costs the gate
-		// its own checks, never an auth-backend round trip.
-		lookup = func(ctx context.Context) (string, error) { return g.lookupBinding(ctx, token) }
+		// its own checks, never an auth-backend round trip. The verifier
+		// hands it the token.
+		if lookup = g.lookup; lookup == nil {
+			lookup = g.lookupBinding
+		}
 	}
 	res, err := g.v.VerifyResult(ctx, dpop.Request{
-		Method:        r.Method,
-		Path:          r.URL.EscapedPath(),
-		Proofs:        proofs,
-		AccessToken:   token,
-		BindingLookup: lookup,
+		Method:             r.Method,
+		Path:               r.URL.EscapedPath(),
+		Proofs:             proofs,
+		AccessToken:        token,
+		TokenBindingLookup: lookup,
 	})
 	if err != nil {
 		return Verified{}, "", err
