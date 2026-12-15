@@ -12,8 +12,30 @@ import (
 // here are its storage.
 
 // builtKey marks a context whose outgoing metadata carries a state's MD:
-// its value is that *State.
+// its value is the *built node that marks it.
 type builtKey struct{}
+
+// built is the mark itself, one context node: the state whose metadata the
+// context's outgoing metadata carries, and the map a build attached
+// (Builder.Attach), nil when the build attached a copy or none was named.
+type built struct {
+	context.Context
+	st *State
+	md metadata.MD
+}
+
+func (c *built) Value(k any) any {
+	if _, ok := k.(builtKey); ok {
+		return c
+	}
+	return c.Context.Value(k)
+}
+
+// mark is the nearest mark ctx carries, nil when none.
+func mark(ctx context.Context) *built {
+	m, _ := ctx.Value(builtKey{}).(*built)
+	return m
+}
 
 // Pending is the state whose metadata ctx's outgoing metadata does not
 // carry yet: ctx's state when it keeps any (MD holds pairs, or MDOn), unless
@@ -28,7 +50,7 @@ func Pending(ctx context.Context) *State {
 	if st == nil || (!st.MDOn && len(st.MD) == 0) {
 		return nil
 	}
-	if m, _ := ctx.Value(builtKey{}).(*State); m == st {
+	if m := mark(ctx); m != nil && m.st == st {
 		return nil
 	}
 	return st
@@ -37,14 +59,35 @@ func Pending(ctx context.Context) *State {
 // MarkBuilt returns ctx recording that its outgoing metadata now carries
 // st's metadata, so no later build adds it again.
 func MarkBuilt(ctx context.Context, st *State) context.Context {
-	return context.WithValue(ctx, builtKey{}, st)
+	return &built{Context: ctx, st: st}
+}
+
+// MarkBuiltMD is [MarkBuilt] naming md, the map the build attaches to the
+// returned context's child as its outgoing metadata (lib/reqmd's
+// Builder.Attach): a map no one writes into again, which a composed
+// binary's in-process hop may hand its callee as the incoming metadata
+// instead of copying it ([BuiltMD]).
+func MarkBuiltMD(ctx context.Context, st *State, md metadata.MD) context.Context {
+	return &built{Context: ctx, st: st, md: md}
+}
+
+// BuiltMD is the map the nearest build on ctx attached (MarkBuiltMD), nil
+// when none. It says nothing about whether ctx's outgoing metadata is still
+// that map — a later NewOutgoingContext or AppendToOutgoingContext replaces
+// it — which the caller checks (internal/mdview.IsOutgoing). Read-only: the
+// map is on a context.
+func BuiltMD(ctx context.Context) metadata.MD {
+	if m := mark(ctx); m != nil {
+		return m.md
+	}
+	return nil
 }
 
 // Built reports whether ctx's outgoing metadata carries st's metadata
 // (MarkBuilt).
 func Built(ctx context.Context, st *State) bool {
-	m, _ := ctx.Value(builtKey{}).(*State)
-	return m == st
+	m := mark(ctx)
+	return m != nil && m.st == st
 }
 
 // mdPairs is s.MD ready to append to: backed by MDBuf until it outgrows it.

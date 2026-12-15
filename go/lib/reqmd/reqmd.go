@@ -39,6 +39,13 @@
 // descending from it (the backend call's, the callee's in a composed
 // binary, a stream's re-auth probe — [Builder.AttachCopy]) carries the
 // request's metadata already, and nothing adds it again.
+//
+// The map a build attaches is never written again — a builder write after
+// Attach goes to a copy — and the mark names it, so the receiving side of a
+// composed binary's in-process hop (service/inprocgrpc) hands that very map
+// to the callee as its incoming metadata when the call's outgoing side is
+// still exactly it, and the callee's readers read it in place
+// (internal/mdview) instead of copying it.
 package reqmd
 
 import (
@@ -261,11 +268,18 @@ func callKeys(ctx context.Context, st *reqstate.State) (tp, origins string) {
 // carved out of one backing array sized for the call, each slice capped at
 // its values so an append to it copies and never writes into its
 // neighbour's. MD is the metadata built so far.
+//
+// A map the builder attached is never written again: the context it went on
+// may be read by anyone holding it — a composed binary's callee reads it in
+// place as its incoming metadata (service/inprocgrpc) — so a write after
+// [Builder.Attach] (Set, Append, Delete) first moves the builder onto a copy
+// of its own. Write MD only through those methods.
 type Builder struct {
-	MD   metadata.MD
-	vals []string
-	st   *reqstate.State
-	ok   bool
+	MD       metadata.MD
+	vals     []string
+	st       *reqstate.State
+	ok       bool
+	attached bool // MD is on a context: copy it before the next write
 }
 
 // NewBuilder starts the metadata of a backend call made with ctx, with room
@@ -360,6 +374,16 @@ outer:
 	}
 }
 
+// own makes b.MD the builder's to write: a copy of the map it attached
+// (the lists are shared: every one is capped, and a write replaces a key's
+// list instead of writing into it).
+func (b *Builder) own() {
+	if b.attached {
+		b.MD = maps.Clone(b.MD)
+		b.attached = false
+	}
+}
+
 func (b *Builder) one(v string) []string {
 	if len(b.vals) == cap(b.vals) {
 		b.vals = make([]string, 0, max(cap(b.vals), 4))
@@ -372,6 +396,7 @@ func (b *Builder) one(v string) []string {
 // Set makes v key's only value, as md.Set(key, v) does (key as given: the
 // gateway's keys are lower-case).
 func (b *Builder) Set(key, v string) {
+	b.own()
 	if b.MD == nil {
 		b.MD = metadata.MD{}
 	}
@@ -380,6 +405,7 @@ func (b *Builder) Set(key, v string) {
 
 // Delete removes key, as md.Delete does.
 func (b *Builder) Delete(key string) {
+	b.own()
 	delete(b.MD, key)
 }
 
@@ -387,6 +413,7 @@ func (b *Builder) Delete(key string) {
 // metadata does. A key with values gets a new list; the old one is never
 // written into.
 func (b *Builder) Append(key, v string) {
+	b.own()
 	if b.MD == nil {
 		b.MD = metadata.MD{}
 	}
@@ -401,14 +428,20 @@ func (b *Builder) Append(key, v string) {
 // Attach returns ctx carrying the metadata built, recording that it carries
 // the request's metadata so no later build adds it again — ctx itself when
 // there is nothing to carry (no request metadata, no outgoing metadata on
-// ctx, nothing set). The builder's metadata must not be changed after.
+// ctx, nothing set).
+//
+// The map attached is final: the builder's later writes go to a copy (see
+// [Builder]), and the mark names the map, so a composed binary's in-process
+// hop can hand it to the callee as its incoming metadata without copying it
+// (service/inprocgrpc).
 func (b *Builder) Attach(ctx context.Context) context.Context {
 	if !b.ok && len(b.MD) == 0 {
 		return ctx
 	}
 	if b.st != nil && !reqstate.Built(ctx, b.st) {
-		ctx = reqstate.MarkBuilt(ctx, b.st)
+		ctx = reqstate.MarkBuiltMD(ctx, b.st, b.MD)
 	}
+	b.attached = true
 	return metadata.NewOutgoingContext(ctx, b.MD)
 }
 

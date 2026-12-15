@@ -209,3 +209,46 @@ func TestAttachCopy(t *testing.T) {
 		t.Fatalf("call: %v", got)
 	}
 }
+
+// Attach names the map it attaches in its mark, and the map is final: the
+// builder's writes after it — Set, Append, Delete — go to a copy, so a
+// callee reading it by reference (service/inprocgrpc) never sees one. A
+// copy attached (AttachCopy) is named by no mark.
+func TestAttach_NamesItsMapAndKeepsIt(t *testing.T) {
+	ctx, _ := onCtx(t)
+	Set(ctx, "w17-language", "cs")
+	b := NewBuilder(ctx, 4)
+	b.Set("x-w17-user", "u")
+	b.Append("w17-language", "de")
+	probe := b.AttachCopy(ctx)
+	if reqstate.BuiltMD(probe) != nil {
+		t.Error("AttachCopy's mark names a map")
+	}
+	call := b.Attach(ctx)
+	attached := reqstate.BuiltMD(call)
+	if attached == nil || reflect.ValueOf(attached).Pointer() != reflect.ValueOf(b.MD).Pointer() {
+		t.Fatal("Attach's mark does not name the map it attached")
+	}
+	before := attached.Copy()
+	b.Set("x-w17-user", "other")
+	b.Append("w17-language", "en")
+	b.Delete("w17-language")
+	b.Append("x-new", "1")
+	if !reflect.DeepEqual(attached, before) {
+		t.Errorf("a write after Attach changed the attached map: %v, was %v", attached, before)
+	}
+	if got, _ := metadata.FromOutgoingContext(call); !reflect.DeepEqual(got, before) {
+		t.Errorf("the call's metadata changed: %v", got)
+	}
+	if b.MD.Get("x-w17-user")[0] != "other" || len(b.MD.Get("w17-language")) != 0 || len(b.MD.Get("x-new")) != 1 {
+		t.Errorf("the builder lost its writes: %v", b.MD)
+	}
+	// Attaching again attaches the builder's copy; the first stays as it was.
+	again := b.Attach(context.Background())
+	if got, _ := metadata.FromOutgoingContext(again); !reflect.DeepEqual(got, b.MD) {
+		t.Errorf("the second attach: %v", got)
+	}
+	if !reflect.DeepEqual(attached, before) {
+		t.Error("the second attach changed the first")
+	}
+}

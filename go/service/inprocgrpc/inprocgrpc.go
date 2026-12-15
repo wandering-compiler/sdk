@@ -80,7 +80,9 @@ import (
 
 	grpcerrgen "github.com/wandering-compiler/sdk/go/core/grpcerr/gen"
 	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
+	"github.com/wandering-compiler/sdk/go/internal/mdview"
 	"github.com/wandering-compiler/sdk/go/internal/otelhook"
+	"github.com/wandering-compiler/sdk/go/internal/reqstate"
 	"github.com/wandering-compiler/sdk/go/lib/paging"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 	"github.com/wandering-compiler/sdk/go/service/tx/txscope"
@@ -573,9 +575,53 @@ func serverContext(ctx context.Context) context.Context {
 	// calls relay nothing unless it forwards the page itself.
 	ctx = paging.WithoutForward(ctx)
 	ctx = principal.ForwardToOutgoing(ctx)
+	// Steps 2 and 3 in one context: the caller's outgoing metadata as the
+	// incoming side, and no outgoing side (internal/mdview.Server answers
+	// exactly what NewOutgoingContext(NewIncomingContext(ctx, md), nil)
+	// answers).
+	return mdview.Server(ctx, delivered(ctx))
+}
+
+// delivered is the incoming metadata the callee is handed: what
+// metadata.FromOutgoingContext makes of the caller's outgoing side — a
+// copy, every key lower-case — except when that side is a map a gateway
+// build attached (lib/reqmd's Builder.Attach) and is already exactly what
+// the copy would be. Then the callee gets that very map.
+//
+// Handing it over is safe because nothing can write into it again:
+//
+//   - the builder copies its map before any later write (reqmd.Builder),
+//     and the build's mark names the map it attached (reqstate.BuiltMD);
+//   - it is still the caller's outgoing side, as stored: not replaced by a
+//     later NewOutgoingContext (principal.ForwardToOutgoing makes one when
+//     it relays a principal), with nothing appended after it
+//     (AppendToOutgoingContext keeps the map and adds lists beside it, which
+//     a copy would merge) — mdview.IsOutgoing checks both on the context;
+//   - every reader of the callee's incoming side either copies
+//     (metadata.FromIncomingContext, ValueFromIncomingContext) or reads in
+//     place without a way to write (internal/mdview), and the callee's own
+//     outgoing side starts empty, so the map never reaches a writer through
+//     a nested call either.
+//
+// The copy also lower-cases every key and gives a key without values an
+// empty list; a map with either is copied as before.
+func delivered(ctx context.Context) metadata.MD {
+	if md := reqstate.BuiltMD(ctx); md != nil && mdview.IsOutgoing(ctx, md) && asDelivered(md) {
+		return md
+	}
 	md, _ := metadata.FromOutgoingContext(ctx)
-	ctx = metadata.NewIncomingContext(ctx, md)
-	return metadata.NewOutgoingContext(ctx, nil)
+	return md
+}
+
+// asDelivered reports whether md is already what metadata.FromOutgoingContext
+// makes of it: every key lower-case, every key with a value.
+func asDelivered(md metadata.MD) bool {
+	for k, v := range md {
+		if len(v) == 0 || !mdview.IsLower(k) {
+			return false
+		}
+	}
+	return true
 }
 
 // NewStream implements grpc.ClientConnInterface for streaming methods. It

@@ -454,6 +454,9 @@ the order written, the context's own outgoing metadata after them, and the call-
 a nested span names that span and each callee makes its own. A chain without the middleware
 (admin, a hand-made chain) writes the context exactly as before. Business-side helpers
 (`principal.ActAs`, the scope and user setters) are not part of it: they write the context.
+A build's attached map is final (a builder write after `Attach` goes to a copy) and its mark
+names it, so a composed binary's in-process hop hands it to the callee as the incoming
+metadata without copying it (S21).
 
 **Shares.** i18n locale resolution (the last value of `w17-language` wins), E5,
 `go/lib/principal`.

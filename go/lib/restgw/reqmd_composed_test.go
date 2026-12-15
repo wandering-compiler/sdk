@@ -1,0 +1,121 @@
+package restgw_test
+
+// The composed request path end to end: the generated gateway's chain and
+// route build (reqmd_route_test.go's harness), the in-process hop of a
+// composed binary (service/inprocgrpc), and a storage handler reading what
+// a generated create and a generated list read off the incoming metadata
+// (the transaction it may join, the sort selector, the page limit and the
+// cached total). Its allocation ceiling covers the receiving side of the
+// hop: the callee's context, its incoming metadata and every reader.
+
+import (
+	"context"
+	"net/http"
+	"testing"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/protobuf/types/known/wrapperspb"
+
+	"github.com/wandering-compiler/sdk/go/lib/listsort"
+	"github.com/wandering-compiler/sdk/go/lib/paging"
+	"github.com/wandering-compiler/sdk/go/lib/restgw"
+	"github.com/wandering-compiler/sdk/go/service/inprocgrpc"
+	"github.com/wandering-compiler/sdk/go/service/tx/grpcrollback"
+	"github.com/wandering-compiler/sdk/go/service/tx/txregistry"
+)
+
+const composedMethod = "/test.Notes/Call"
+
+// composedRegistry is a transaction registry no call of these tests
+// reaches: none carries a transaction to join.
+type composedRegistry struct{ txregistry.Registry }
+
+// composedConn is a composed binary's storage tier: one unary method behind
+// the rollback interceptor, whose handler reads what the generated create
+// (list=false) or list (list=true) reads off its incoming metadata.
+func composedConn(list bool, seen *metadata.MD) *inprocgrpc.Conn {
+	var reg txregistry.Registry = composedRegistry{}
+	handle := func(ctx context.Context) {
+		if list {
+			_, _ = listsort.SortByFromIncomingMD(ctx)
+			_, _ = paging.LimitFromIncomingMD(ctx)
+			_, _ = paging.TotalFromIncomingMD(ctx)
+		}
+		_, _, release, _ := txregistry.AdoptTx(ctx, reg, "app-postgres")
+		release()
+		if seen != nil {
+			*seen, _ = metadata.FromIncomingContext(ctx)
+		}
+	}
+	desc := &grpc.ServiceDesc{
+		ServiceName: "test.Notes",
+		HandlerType: (*any)(nil),
+		Methods: []grpc.MethodDesc{{
+			MethodName: "Call",
+			Handler: func(_ any, ctx context.Context, dec func(any) error, ic grpc.UnaryServerInterceptor) (any, error) {
+				in := new(wrapperspb.StringValue)
+				if err := dec(in); err != nil {
+					return nil, err
+				}
+				h := func(ctx context.Context, _ any) (any, error) {
+					handle(ctx)
+					return in, nil
+				}
+				if ic == nil {
+					return h(ctx, in)
+				}
+				return ic(ctx, in, &grpc.UnaryServerInfo{FullMethod: composedMethod}, h)
+			},
+		}},
+	}
+	conn := inprocgrpc.New(inprocgrpc.WithUnaryInterceptor(grpcrollback.Interceptor(nil)))
+	conn.RegisterService(desc, struct{}{})
+	return conn
+}
+
+var composedReply = new(wrapperspb.StringValue)
+
+func composedAllocs(t *testing.T, list bool) float64 {
+	rec := newMDRecorder(t)
+	conn := composedConn(list, nil)
+	req := wrapperspb.String("n")
+	s := routeShape{auth: true, extras: true}
+	h := mdChain(rec, true, nil, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx, _ := routeCtx(r.Context(), s)
+		if err := conn.Invoke(ctx, composedMethod, req, composedReply); err != nil {
+			t.Fatalf("Invoke: %v", err)
+		}
+	}))
+	hr := mdRequest(false)
+	w := &mdWriter{h: http.Header{}}
+	return testing.AllocsPerRun(300, func() {
+		clear(w.h)
+		h.ServeHTTP(w, hr)
+	})
+}
+
+// TestReqMD_ComposedAllocCeiling: one composed REST create and one list,
+// gateway chain → route build → in-process hop → storage readers. Before
+// the receiving side read the gateway's build in place (the hop copying it
+// into the callee's incoming metadata, each reader copying that again) the
+// same paths cost 68 (create) and 120 (list).
+func TestReqMD_ComposedAllocCeiling(t *testing.T) {
+	if restgw.RaceEnabled {
+		t.Skip("the race detector's instrumentation allocates")
+	}
+	for _, c := range []struct {
+		name    string
+		list    bool
+		ceiling float64
+	}{
+		{"create", false, 41},
+		{"list", true, 41},
+	} {
+		n := composedAllocs(t, c.list)
+		t.Logf("%s: %v allocs", c.name, n)
+		if n > c.ceiling {
+			t.Errorf("%s: %v allocs, ceiling %v", c.name, n, c.ceiling)
+		}
+	}
+}
