@@ -3,6 +3,7 @@ package restgw
 import (
 	"math"
 	"math/rand"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -253,7 +254,13 @@ func TestJSONDecoder_Discriminator(t *testing.T) {
 		{`{"email":"x"}`, "", false},
 		{`{"w17_discriminator":1}`, "", false},
 		{`{"w17_discriminator":"c\u006f"}`, "", false},
-		{`{"w17_discriminator":"contact",}`, "", false},
+		// The pre-read stops at the discriminator: what follows it is the
+		// decode's to read (and to decline, as it declines this comma).
+		{`{"w17_discriminator":"contact",}`, "contact", true},
+		{`{"email":"x\"}","w17_discriminator":"contact"}`, "contact", true},
+		{`{"a":{"w17_discriminator":"no"},"b":["}",{"c":1}],"w17_discriminator":"contact"}`, "contact", true},
+		{`{"email":"x`, "", false},
+		{`{"a":{"b":1`, "", false},
 	} {
 		d := NewJSONDecoder([]byte(c.body))
 		got, ok := d.Discriminator()
@@ -363,4 +370,126 @@ func TestUnmarshalProto_GeneratedAllocations(t *testing.T) {
 	}
 	t.Logf("allocs: reflective %v, generated %v", refl, fast)
 	_ = strconv.Itoa
+}
+
+// nodeJSON is a hand-written unmarshaler of the shape the generator emits
+// for a message whose collapsed oneof has a message arm of its own type,
+//
+//	message Node { string text = 1; oneof sel { Node node = 2; } }
+//
+// so a body nests arms in arms, each found by its Discriminator pre-read.
+func nodeJSON(d *JSONDecoder, disc bool) {
+	if !d.ObjectStart() {
+		return
+	}
+	for d.NextKey() {
+		switch d.Key() {
+		case "text":
+			if d.Null() {
+				continue
+			}
+			_ = d.String()
+		case "sel":
+			if d.Null() {
+				continue
+			}
+			switch d.Peek() {
+			case '{':
+				switch arm, _ := d.Discriminator(); arm {
+				case "node":
+					nodeJSON(d, true)
+				default:
+					d.Fail()
+				}
+			default:
+				d.Fail()
+			}
+		default:
+			if disc && d.Key() == DiscriminatorKey {
+				d.SkipValue()
+				continue
+			}
+			d.Fail()
+		}
+	}
+}
+
+// nodeBody is depth Nodes nested arm in arm, the innermost carrying a
+// string of n escaped characters; the discriminator first or last.
+func nodeBody(depth, n int, discLast bool) []byte {
+	var b strings.Builder
+	for i := 0; i < depth; i++ {
+		switch {
+		case i == 0:
+			b.WriteString(`{"sel":`)
+		case discLast:
+			b.WriteString(`{"text":"t","sel":`)
+		default:
+			b.WriteString(`{"w17_discriminator":"node","text":"t","sel":`)
+		}
+	}
+	b.WriteString(`{"text":"` + strings.Repeat(`\u00e9`, n) + `"`)
+	if depth > 0 {
+		b.WriteString(`,"w17_discriminator":"node"`)
+	}
+	b.WriteString("}")
+	for i := 0; i < depth; i++ {
+		if i < depth-1 && discLast {
+			b.WriteString(`,"w17_discriminator":"node"`)
+		}
+		b.WriteString("}")
+	}
+	return []byte(b.String())
+}
+
+// decodeNode decodes body, reporting whether it was taken, the bytes the
+// pre-reads stepped over, and the bytes the decode allocated.
+func decodeNode(body []byte) (taken bool, scanned int, alloc uint64) {
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	d := NewJSONDecoder(body)
+	nodeJSON(&d, false)
+	taken = d.End() == nil
+	runtime.ReadMemStats(&after)
+	return taken, d.scanned, after.TotalAlloc - before.TotalAlloc
+}
+
+// TestJSONDecoder_DiscriminatorIsLinear: a body of collapsed arms nested
+// in arms — up to the fast path's depth limit, with a long escaped string
+// at the bottom — costs the decode work and allocation in proportion to
+// the body, not to the body times its depth. The pre-reads step over at
+// most maxDiscriminatorScan times the body together, allocate nothing (the
+// innermost string's unescape and copy are the decode's own), and a body
+// that would need more is declined to the reflective path; one a client
+// writes (a few levels, the discriminator first or last) is still taken.
+func TestJSONDecoder_DiscriminatorIsLinear(t *testing.T) {
+	if raceEnabled {
+		t.Skip("the race detector's instrumentation allocates")
+	}
+	for _, n := range []int{1 << 16, 1 << 18} {
+		for _, discLast := range []bool{false, true} {
+			body := nodeBody(maxFastDepth-2, n, discLast)
+			taken, scanned, alloc := decodeNode(body)
+			t.Logf("n=%d last=%v: %d bytes, taken %v, pre-reads stepped over %d, allocated %d", n, discLast, len(body), taken, scanned, alloc)
+			if scanned > (maxDiscriminatorScan+1)*len(body) {
+				t.Errorf("n=%d last=%v: the pre-reads stepped over %d bytes of a %d-byte body", n, discLast, scanned, len(body))
+			}
+			// The innermost string, unescaped (a third of its text) into a
+			// growing array and copied once: under twice the body. (Before
+			// the bound, each level's pre-read unescaped it again: the
+			// depth times that.)
+			if ceiling := 2*uint64(len(body)) + 64<<10; alloc > ceiling {
+				t.Errorf("n=%d last=%v: the decode allocated %d bytes for a %d-byte body (ceiling %d)", n, discLast, alloc, len(body), ceiling)
+			}
+			if !discLast && !taken {
+				t.Errorf("n=%d: the discriminator-first body was declined", n)
+			}
+		}
+	}
+	for depth := 1; depth <= 3; depth++ {
+		if taken, _, _ := decodeNode(nodeBody(depth, 1<<12, true)); !taken {
+			t.Errorf("depth %d, discriminator last: declined", depth)
+		}
+	}
 }

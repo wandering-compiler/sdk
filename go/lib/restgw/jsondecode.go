@@ -131,6 +131,9 @@ type JSONDecoder struct {
 	first bool
 	bad   bool
 	key   string // the current object key: a view of buf
+	// scanned: the bytes every Discriminator pre-read so far has stepped
+	// over, held under maxDiscriminatorScan times the body.
+	scanned int
 }
 
 // NewJSONDecoder starts a decoder on data.
@@ -685,7 +688,9 @@ func (d *JSONDecoder) Float64() float64 { return d.float(64) }
 
 // Bytes reads base64 as protojson does: standard or URL alphabet (URL when
 // '-' or '_' appears), padded or not (not when the length is no multiple of
-// four). Never nil: an empty string is an empty value.
+// four). Never nil: an empty string is an empty value, as protojson keeps it
+// in a proto3 optional field, a oneof arm, a list or a map ([ImplicitBytes]
+// is the singular field without presence).
 func (d *JSONDecoder) Bytes() []byte {
 	if d.bad {
 		return nil
@@ -709,6 +714,17 @@ func (d *JSONDecoder) Bytes() []byte {
 		return nil
 	}
 	return out[:n]
+}
+
+// ImplicitBytes is Bytes for a singular bytes field without presence and
+// for a BytesValue's value: nil for an empty value, as protojson leaves
+// such a field (its setter drops an empty slice; proto.Equal cannot tell,
+// a caller testing for nil can).
+func (d *JSONDecoder) ImplicitBytes() []byte {
+	if b := d.Bytes(); len(b) > 0 {
+		return b
+	}
+	return nil
 }
 
 // Enum reads an enum value: its number, the name of one of ed's values, or a
@@ -762,36 +778,109 @@ func (d *JSONDecoder) PeekString() (string, bool) {
 	return s, ok
 }
 
+// maxDiscriminatorScan bounds the Discriminator pre-reads of one body
+// together: they step over at most this many times the body's length. Each
+// pre-read steps over the arm object up to its discriminator, and an arm
+// nested in an arm is stepped over again by its own pre-read, so without a
+// bound a body of arms nested d deep costs d times its length. A body that
+// would need more is declined (the reflective path answers it), which keeps
+// the fast path linear in the body. Four is room for the arms a client
+// writes — w17_discriminator often comes last (encoding/json sorts it
+// there), so each level of nesting costs about the arm's size once more.
+const maxDiscriminatorScan = 4
+
 // Discriminator is the w17_discriminator of the object that comes next,
 // without consuming it: the value of that key when it is a plain string
-// (false when it is missing, or not one, or the object is not JSON — the
-// generated code then declines).
+// (false when it is missing, or not one, or the object is not JSON, or the
+// pre-reads of the body went past maxDiscriminatorScan — the generated code
+// then declines).
+//
+// It reads the object's keys up to the discriminator and steps over their
+// values without reading them (skipRaw): it allocates nothing, and what it
+// steps over is read, and checked, by the decode that follows.
 func (d *JSONDecoder) Discriminator() (string, bool) {
 	if d.bad {
 		return "", false
 	}
 	start, depth := d.pos, d.depth
+	budget := maxDiscriminatorScan*len(d.buf) - d.scanned
 	disc, found := "", false
 	if d.ObjectStart() {
 		for d.NextKey() {
 			if d.key == DiscriminatorKey {
-				s, ok := d.plainString()
-				if !ok {
-					d.bad = true
-					break
-				}
-				disc, found = s, true
-				continue
+				disc, found = d.plainString()
+				break
 			}
-			d.SkipValue()
+			d.skipRaw()
+			if d.pos-start > budget {
+				break
+			}
 		}
 	}
-	ok := found && !d.bad
+	d.scanned += d.pos - start
+	ok := found && !d.bad && d.pos-start <= budget
 	d.pos, d.depth, d.bad, d.first = start, depth, false, false
 	if !ok {
 		return "", false
 	}
 	return disc, true
+}
+
+// skipRaw steps over the value that comes next without reading it: a
+// string to its closing quote, an object or an array to its matching
+// close, anything else to the delimiter after it. It allocates nothing and
+// checks nothing (Discriminator's pre-read: the decode that follows reads
+// every value it steps over); an unterminated string or nesting fails the
+// decoder.
+func (d *JSONDecoder) skipRaw() {
+	if d.Peek() == 0 {
+		d.bad = true
+		return
+	}
+	nest := 0
+	for i := d.pos; i < len(d.buf); i++ {
+		switch d.buf[i] {
+		case '"':
+			j := i + 1
+			for j < len(d.buf) && d.buf[j] != '"' {
+				if d.buf[j] == '\\' {
+					j++
+				}
+				j++
+			}
+			if j >= len(d.buf) {
+				d.bad = true
+				return
+			}
+			i = j
+			if nest == 0 {
+				d.pos = i + 1
+				return
+			}
+		case '{', '[':
+			nest++
+		case '}', ']':
+			if nest == 0 {
+				d.pos = i
+				return
+			}
+			nest--
+			if nest == 0 {
+				d.pos = i + 1
+				return
+			}
+		case ',', ':', ' ', '\t', '\n', '\r':
+			if nest == 0 {
+				d.pos = i
+				return
+			}
+		}
+	}
+	if nest != 0 {
+		d.bad = true
+		return
+	}
+	d.pos = len(d.buf)
 }
 
 // SkipValue steps over the value that comes next, checking it is JSON as
@@ -968,7 +1057,7 @@ func (d *JSONDecoder) StringValue() *wrapperspb.StringValue {
 	return &wrapperspb.StringValue{Value: d.String()}
 }
 func (d *JSONDecoder) BytesValue() *wrapperspb.BytesValue {
-	return &wrapperspb.BytesValue{Value: d.Bytes()}
+	return &wrapperspb.BytesValue{Value: d.ImplicitBytes()}
 }
 func (d *JSONDecoder) BoolValue() *wrapperspb.BoolValue {
 	return &wrapperspb.BoolValue{Value: d.Bool()}

@@ -52,10 +52,10 @@ func (w *mdWriter) WriteHeader(int)             {}
 
 // routeShape is what a generated route stamps on its backend call.
 type routeShape struct {
-	stream  bool // the re-auth shape: stamps attached, then the extras appended on the context
+	stream  bool // the re-auth shape: the watchdog started on the identity, the call's own keys after it
 	auth    bool // x-w17-user, scopes, labels, principal kind, device
 	extras  bool // data scope, a metadata binding, paging limit
-	oldMode bool // the route's old build (OutgoingMetadata + NewMDStamp + WithOutgoingMetadata)
+	oldMode bool // the route's build before 0.4 (rest_handler.ftmpl on main): a copy of the context's metadata, the identity stamped on it, everything else appended after the watchdog
 }
 
 var (
@@ -63,50 +63,73 @@ var (
 	routeLabels = map[string]string{"org": "o1"}
 )
 
-func stampAuth(st *restgw.MDStamp) {
+// stampIdentity is what a route stamps before a stream's watchdog starts:
+// the edge's device, the principal kind and x-w17-user.
+func stampIdentity(st *restgw.MDStamp) {
 	st.Set("x-w17-device", "dev")
 	st.Delete("x-w17-dpop-jkt")
 	st.Set("x-w17-principal-kind", "bearer")
 	st.User([]byte("abc"))
-	st.Scopes(routeScopes)
-	st.Labels(routeLabels)
 }
 
-// routeCtx builds the backend call's context the way the route does.
-func routeCtx(ctx context.Context, s routeShape) context.Context {
-	if s.oldMode {
-		md, ok := restgw.OutgoingMetadata(ctx)
-		if !ok {
-			md = metadata.MD{}
-		}
-		st := restgw.NewMDStamp(md, 4+len(routeScopes)+len(routeLabels))
-		if s.auth {
-			stampAuth(&st)
-		}
-		ctx = restgw.WithOutgoingMetadata(ctx, st.MD)
-		if s.extras {
-			ctx = metadata.AppendToOutgoingContext(ctx, "x-w17-data-scope", "owner")
-			ctx = metadata.AppendToOutgoingContext(ctx, "w17-language", "de")
-			ctx = metadata.AppendToOutgoingContext(ctx, "x-w17-paging-limit", "20")
-		}
-		return ctx
-	}
-	st := restgw.NewOutgoingStamp(ctx, 4+len(routeScopes)+len(routeLabels)+3)
+// appendOnContext appends the caller's scopes and labels, and the extras,
+// on the context, as every route did before 0.4 (a stream's after its
+// watchdog started).
+func appendOnContext(ctx context.Context, s routeShape) context.Context {
 	if s.auth {
-		stampAuth(&st)
+		for n, v := range routeScopes {
+			ctx = metadata.AppendToOutgoingContext(ctx, restgw.ScopeKey(n), v)
+		}
+		for n, v := range routeLabels {
+			ctx = metadata.AppendToOutgoingContext(ctx, "w17-label-"+n, v)
+		}
 	}
-	if s.extras && !s.stream {
-		st.Append("x-w17-data-scope", "owner")
-		st.Append("w17-language", "de")
-		st.Append("x-w17-paging-limit", "20")
-	}
-	ctx = st.Attach(ctx)
-	if s.extras && s.stream {
+	if s.extras {
 		ctx = metadata.AppendToOutgoingContext(ctx, "x-w17-data-scope", "owner")
 		ctx = metadata.AppendToOutgoingContext(ctx, "w17-language", "de")
 		ctx = metadata.AppendToOutgoingContext(ctx, "x-w17-paging-limit", "20")
 	}
 	return ctx
+}
+
+// routeCtx builds the backend call's context the way the route does, and
+// for a stream the context its re-auth watchdog is started with (the
+// probe authenticates with it), nil for a unary route.
+func routeCtx(ctx context.Context, s routeShape) (call, probe context.Context) {
+	if s.oldMode {
+		md, ok := restgw.OutgoingMetadata(ctx)
+		if !ok {
+			md = metadata.MD{}
+		}
+		st := restgw.NewMDStamp(md, 4)
+		if s.auth {
+			stampIdentity(&st)
+		}
+		ctx = restgw.WithOutgoingMetadata(ctx, st.MD)
+		if s.stream {
+			probe = ctx
+		}
+		return appendOnContext(ctx, s), probe
+	}
+	st := restgw.NewOutgoingStamp(ctx, 4+len(routeScopes)+len(routeLabels)+3)
+	if s.auth {
+		stampIdentity(&st)
+	}
+	if s.stream {
+		// The watchdog's context: the build so far (rest_handler.ftmpl).
+		probe = st.AttachCopy(ctx)
+		ctx = probe
+	}
+	if s.auth {
+		st.Scopes(routeScopes)
+		st.Labels(routeLabels)
+	}
+	if s.extras {
+		st.Append("x-w17-data-scope", "owner")
+		st.Append("w17-language", "de")
+		st.Append("x-w17-paging-limit", "20")
+	}
+	return st.Attach(ctx), probe
 }
 
 // captured is what one request's backend calls carried.
@@ -184,11 +207,14 @@ func serveMD(t *testing.T, deferred, sysEvents, lang bool, s routeShape) capture
 	}
 	h := mdChain(rec, deferred, func(ctx context.Context) { c.authAtEdge = auth(ctx) }, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c.authAtRoute = auth(r.Context())
-		rpc := routeCtx(r.Context(), s)
+		rpc, probe := routeCtx(r.Context(), s)
 		c.route, _ = metadata.FromOutgoingContext(rpc)
 		c.routeTrace, _ = tracectx.FromContext(rpc)
-		// A stream's re-auth probe authenticates with the route's context.
-		c.probe = auth(context.WithoutCancel(rpc))
+		// A stream's re-auth probe authenticates with the context its
+		// watchdog was started with (restgw.WatchStreamAuth detaches it).
+		if probe != nil {
+			c.probe = auth(context.WithoutCancel(probe))
+		}
 		// The record gate: the old one on the propagated context, the new
 		// one on its own build.
 		if s.oldMode {
@@ -275,7 +301,7 @@ func TestReqMD_WireIdentity(t *testing.T) {
 					{"record gate", was.gate, now.gate, true},
 					{"auth at the edge", was.authAtEdge, now.authAtEdge, false},
 				} {
-					if p.trace && sysEvents {
+					if p.trace && sysEvents && p.was != nil {
 						normTrace(t, p.name+" (old)", p.was, was.routeTrace.Traceparent())
 						normTrace(t, p.name+" (new)", p.now, now.routeTrace.Traceparent())
 					}
@@ -321,12 +347,57 @@ func TestReqMD_WireIdentityPinned(t *testing.T) {
 	}
 }
 
+// TestReqMD_ReauthProbePinned pins what a stream's re-auth probe carries,
+// independently of any old build: the layers' keys, the forwarded headers,
+// the call's trace context, and of the route's own keys only the identity
+// it authenticates — the device, the principal kind and x-w17-user, as
+// before 0.4. The caller's scopes and labels and the route's extras are the
+// backend call's, never the auth backend's.
+//
+// The differential test above missed the probe carrying the scopes and
+// labels: its old build was the one just before the library, which had
+// already moved them in front of the watchdog, and its probe was taken from
+// the route's finished context instead of the watchdog's.
+func TestReqMD_ReauthProbePinned(t *testing.T) {
+	for _, s := range []routeShape{{stream: true, auth: true, extras: true}, {stream: true, auth: true, extras: true, oldMode: true}} {
+		c := serveMD(t, !s.oldMode, true, true, s)
+		want := metadata.MD{
+			"x-w17-audience":         {"client"},
+			"x-w17-membership-kinds": {"client"},
+			"x-w17-host":             {"gw.example"},
+			"x-request-id":           {"rid-1"},
+			"traceparent":            {c.routeTrace.Traceparent()},
+			"baggage":                {"b=1"},
+			"x-forwarded-user-agent": {"probe/1"},
+			"x-forwarded-for":        {"203.0.113.7"},
+			"x-forwarded-host":       {"gw.example"},
+			"w17-language":           {"en"},
+			"x-tenant-id":            {"t-9"},
+			"w17-format-locale":      {"cs-CZ"},
+			"x-w17-rest-prefix":      {"/client/v1"},
+			"w17-origins":            {"rest"},
+			"x-w17-device":           {"dev"},
+			"x-w17-principal-kind":   {"bearer"},
+			"x-w17-user":             {"YWJj"},
+		}
+		if !reflect.DeepEqual(c.probe, want) {
+			t.Errorf("old=%v: re-auth probe metadata: %s", s.oldMode, diffMD(c.probe, want))
+		}
+		// The stream's backend call still carries everything.
+		for _, k := range []string{"x-w17-scope-org_id", "w17-label-org", "x-w17-data-scope", "x-w17-paging-limit"} {
+			if len(c.route.Get(k)) != 1 {
+				t.Errorf("old=%v: the stream's call lacks %s: %v", s.oldMode, k, c.route)
+			}
+		}
+	}
+}
+
 var mdCtxSink context.Context
 
 func routeAllocs(t *testing.T, s routeShape) float64 {
 	rec := newMDRecorder(t)
 	h := mdChain(rec, true, nil, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		mdCtxSink = routeCtx(r.Context(), s)
+		mdCtxSink, _ = routeCtx(r.Context(), s)
 	}))
 	req := mdRequest(false)
 	w := &mdWriter{h: http.Header{}}
@@ -339,7 +410,9 @@ func routeAllocs(t *testing.T, s routeShape) float64 {
 // TestReqMD_RouteAllocCeiling: the chain's metadata layers and the route's
 // build, end to end, for a unary and a stream route. Before the library
 // (every layer copying the context's metadata, the route copying it once
-// more) the same paths cost 112 (unary) and 114 (stream).
+// more) the same paths cost 112 (unary) and 114 (stream); the stream's call
+// keys moved from the context into its one build (Builder.AttachCopy for
+// the watchdog) took it from 42 to 37.
 func TestReqMD_RouteAllocCeiling(t *testing.T) {
 	if restgw.RaceEnabled {
 		t.Skip("the race detector's instrumentation allocates")
@@ -350,7 +423,7 @@ func TestReqMD_RouteAllocCeiling(t *testing.T) {
 		ceiling float64
 	}{
 		{"unary", routeShape{auth: true, extras: true}, 31},
-		{"stream", routeShape{stream: true, auth: true, extras: true}, 42},
+		{"stream", routeShape{stream: true, auth: true, extras: true}, 37},
 	} {
 		n := routeAllocs(t, c.s)
 		t.Logf("%s: %v allocs", c.name, n)

@@ -181,3 +181,31 @@ func TestBuildWithoutTheMiddleware(t *testing.T) {
 		t.Fatal("metadata out of nothing")
 	}
 }
+
+// AttachCopy: the context it returns carries the build so far and is
+// marked built; what the builder adds after it (a Set, an Append to a key
+// the copy has, a Delete) reaches the final Attach and never the copy.
+func TestAttachCopy(t *testing.T) {
+	ctx, _ := onCtx(t)
+	Append(ctx, "a", "1")
+	b := NewBuilder(ctx, 3)
+	b.Set("id", "u")
+	early := b.AttachCopy(ctx)
+	b.Append("a", "2")
+	b.Set("id", "v")
+	b.Set("s", "x")
+	b.Delete("a")
+	b.Append("a", "3")
+	call := b.Attach(early)
+	got, _ := metadata.FromOutgoingContext(early)
+	if want := (metadata.MD{"a": {"1"}, "id": {"u"}}); !reflect.DeepEqual(got, want) {
+		t.Fatalf("copy: %v", got)
+	}
+	if On(early) || On(call) {
+		t.Fatal("a context carrying a build still writes the state")
+	}
+	got, _ = metadata.FromOutgoingContext(call)
+	if want := (metadata.MD{"a": {"3"}, "id": {"v"}, "s": {"x"}}); !reflect.DeepEqual(got, want) {
+		t.Fatalf("call: %v", got)
+	}
+}

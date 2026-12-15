@@ -32,12 +32,13 @@
 //
 // A build attaches its metadata with a mark ([Builder.Attach]): a context
 // descending from it (the backend call's, the callee's in a composed
-// binary, a stream's re-auth probe) carries the request's metadata already,
-// and nothing adds it again.
+// binary, a stream's re-auth probe — [Builder.AttachCopy]) carries the
+// request's metadata already, and nothing adds it again.
 package reqmd
 
 import (
 	"context"
+	"maps"
 	"net/http"
 	"strings"
 
@@ -392,10 +393,27 @@ func (b *Builder) Attach(ctx context.Context) context.Context {
 	if !b.ok && len(b.MD) == 0 {
 		return ctx
 	}
-	if b.st != nil {
+	if b.st != nil && !reqstate.Built(ctx, b.st) {
 		ctx = reqstate.MarkBuilt(ctx, b.st)
 	}
 	return metadata.NewOutgoingContext(ctx, b.MD)
+}
+
+// AttachCopy is [Builder.Attach] of a copy of the metadata built so far,
+// and the builder goes on: a stream route hands its re-auth watchdog the
+// request's metadata and the identity it authenticates, then adds the
+// call's own keys (the caller's scopes and labels, the data scope, the
+// bindings) and attaches the whole build to the watchdog's context for
+// the call. The copy shares no list the builder writes into: every list
+// is capped, and Set and Append replace a key's list in the builder's map.
+func (b *Builder) AttachCopy(ctx context.Context) context.Context {
+	if !b.ok && len(b.MD) == 0 {
+		return ctx
+	}
+	if b.st != nil {
+		ctx = reqstate.MarkBuilt(ctx, b.st)
+	}
+	return metadata.NewOutgoingContext(ctx, maps.Clone(b.MD))
 }
 
 // Outgoing returns ctx carrying the metadata a backend call made with it
