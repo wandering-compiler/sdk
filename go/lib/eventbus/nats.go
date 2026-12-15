@@ -200,6 +200,20 @@ type NatsBus struct {
 	// schedRecovering marks the channels whose forward is being re-created
 	// after the broker lost it (recoverSchedForward); guarded by mu.
 	schedRecovering map[string]bool
+
+	// subjects is the `<channel>.<topic>` of the topics this bus published
+	// on, so a publish does not concatenate it again (bounded: subjectCache).
+	subjects subjectCache
+
+	// domainHeader is the Domain header every publish carries, built once
+	// and SHARED by every message: nil without a Domain. Sharing is sound
+	// only because nothing writes to it after construction — dispatch calls
+	// PublishMsg with no options, and without options nats.go only reads a
+	// message's headers (encodes them into its own buffer); a publish option
+	// (a message id, an expected sequence) would WRITE to the map, so one
+	// added to the call must copy the header first.
+	// TestNatsBus_SharedDomainHeader_Embedded holds it, under -race.
+	domainHeader natsgo.Header
 }
 
 // natsInFlightKey identifies one delivery within the consumer identity that
@@ -326,12 +340,16 @@ func NewNatsBus(opts NatsBusOptions) (*NatsBus, error) {
 		nc.Close()
 		return nil, fmt.Errorf("jetstream context: %w", err)
 	}
-	return &NatsBus{
+	b := &NatsBus{
 		opts:    opts,
 		conn:    nc,
 		js:      js,
 		streams: map[string]bool{},
-	}, nil
+	}
+	if opts.Domain != "" {
+		b.domainHeader = natsgo.Header{DomainHeader: []string{opts.Domain}}
+	}
+	return b, nil
 }
 
 // connectNats dials the broker, retrying for up to wait while it cannot be
@@ -430,17 +448,21 @@ func (b *NatsBus) dispatch(ctx context.Context, channel, topic string, envelope 
 		return err
 	}
 	if envelope != nil {
-		var err error
-		if raw, err = proto.Marshal(envelope); err != nil {
+		// Encoded into a pooled buffer, returned to the pool only when this
+		// function returns — after every PublishMsg below has returned, and
+		// a synchronous publish has copied the payload into the connection's
+		// write buffer before it returns (it then waits for the ack, which
+		// does not read it). Nothing of nats.go holds it afterwards.
+		bp := envelopeBufs.Get().(*[]byte)
+		buf, err := proto.MarshalOptions{}.MarshalAppend((*bp)[:0], envelope)
+		defer putEnvelopeBuf(bp, buf)
+		if err != nil {
 			b.opts.Observer.OnEmitFailure(channel, topic, err)
 			return err
 		}
+		raw = buf
 	}
-	subject := natsSubject(channel, topic)
-	msg := &natsgo.Msg{Subject: subject, Data: raw}
-	if b.opts.Domain != "" {
-		msg.Header = natsgo.Header{DomainHeader: []string{b.opts.Domain}}
-	}
+	msg := &natsgo.Msg{Subject: b.subjects.subject(channel, topic), Data: raw, Header: b.domainHeader}
 	_, err := b.js.PublishMsg(pubCtx, msg)
 	if err != nil && natsStreamMissing(err) {
 		// The stream cache says the stream exists, but no stream answered:
@@ -1724,6 +1746,68 @@ func (s *natsSubscriber) Drain(ctx context.Context) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
+
+// envelopeBufs holds the buffers envelopes are encoded into for a publish.
+var envelopeBufs = sync.Pool{New: func() any {
+	b := make([]byte, 0, 1024)
+	return &b
+}}
+
+// maxPooledEnvelope is the largest buffer kept for reuse: one huge event
+// must not pin its buffer in the pool for the life of the process.
+const maxPooledEnvelope = 64 << 10
+
+func putEnvelopeBuf(bp *[]byte, buf []byte) {
+	if cap(buf) > maxPooledEnvelope {
+		return
+	}
+	*bp = buf[:0]
+	envelopeBufs.Put(bp)
+}
+
+// maxCachedSubjects bounds [subjectCache]: topics can be named at run time
+// (from input), so the cache is a fixed-size convenience, never a map that
+// grows with what callers send. Past it a subject is concatenated per
+// publish, as it always was.
+const maxCachedSubjects = 1024
+
+// subjectCache maps a (channel, topic) this bus published on to its subject.
+// Reads take no lock: the map is replaced, never written, so a reader holds
+// an immutable snapshot (copy on write, bounded by maxCachedSubjects).
+type subjectCache struct {
+	mu sync.Mutex // serialises writers
+	m  atomic.Pointer[map[subjectKey]string]
+}
+
+type subjectKey struct{ channel, topic string }
+
+// subject returns `<channel>.<topic>` (natsSubject), from the cache when
+// the pair was seen before. Callers validate channel and topic first.
+func (c *subjectCache) subject(channel, topic string) string {
+	k := subjectKey{channel, topic}
+	if m := c.m.Load(); m != nil {
+		if s, ok := (*m)[k]; ok {
+			return s
+		}
+	}
+	s := natsSubject(channel, topic)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	old := c.m.Load()
+	if old != nil && len(*old) >= maxCachedSubjects {
+		return s
+	}
+	next := make(map[subjectKey]string, 1)
+	if old != nil {
+		next = make(map[subjectKey]string, len(*old)+1)
+		for ok, ov := range *old {
+			next[ok] = ov
+		}
+	}
+	next[k] = s
+	c.m.Store(&next)
+	return s
 }
 
 // natsSubject composes the per-emit NATS subject from channel

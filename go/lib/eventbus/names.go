@@ -66,15 +66,28 @@ func ValidateTopic(topic string) error {
 	if topic == "" {
 		return fmt.Errorf("%w: empty", ErrInvalidTopic)
 	}
-	for _, tok := range strings.Split(topic, ".") {
-		if tok == "" {
-			return fmt.Errorf("%w: %q has an empty segment", ErrInvalidTopic, topic)
-		}
-		for _, r := range tok {
-			if r == '*' || r == '>' || unicode.IsSpace(r) || unicode.IsControl(r) {
-				return fmt.Errorf("%w: %q contains %q", ErrInvalidTopic, topic, r)
+	// One pass over the topic, segment by segment, in the order a split
+	// would visit them: a segment's characters are checked before the `.`
+	// that ends it, and an empty segment is reported at that `.` (or at the
+	// end). So the first fault found — and the error — is the one a split
+	// finds first. `.` is ASCII and never inside a multi-byte sequence, so
+	// the runes decoded are the same as per-segment decoding yields.
+	segLen := 0
+	for _, r := range topic {
+		if r == '.' {
+			if segLen == 0 {
+				return fmt.Errorf("%w: %q has an empty segment", ErrInvalidTopic, topic)
 			}
+			segLen = 0
+			continue
 		}
+		if r == '*' || r == '>' || unicode.IsSpace(r) || unicode.IsControl(r) {
+			return fmt.Errorf("%w: %q contains %q", ErrInvalidTopic, topic, r)
+		}
+		segLen++
+	}
+	if segLen == 0 {
+		return fmt.Errorf("%w: %q has an empty segment", ErrInvalidTopic, topic)
 	}
 	return nil
 }
