@@ -102,7 +102,11 @@ export function makeTranslator(
     }
     const source = sources?.[msgid];
     if (source !== undefined && typeof source !== "string") {
-      return formatMF2(source, { locale: defaultLanguage || "en", args: mf2Args(params), bidi: bidiFor(defaultLanguage || "en") }).text;
+      return formatMF2(source, {
+        locale: defaultLanguage || "en",
+        args: mf2Args(params),
+        bidi: bidiFor(defaultLanguage || "en"),
+      }).text;
     }
     return params ? substitute(msgid, params) : msgid;
   };
