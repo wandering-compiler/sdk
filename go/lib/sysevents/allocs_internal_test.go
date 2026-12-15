@@ -13,31 +13,6 @@ import (
 	"google.golang.org/protobuf/types/known/wrapperspb"
 )
 
-// allocRecorder is a Recorder with one queue and no writer goroutine: a
-// test drains the queue itself, so the allocations of the request path and
-// of the writer's work on one event are counted on one goroutine.
-func allocRecorder() (*Recorder, *queue) {
-	cfg := Config{Service: "allocs", Origin: OriginStorage}.withDefaults()
-	q := &queue{items: make(chan *pending, 4), slots: make(chan struct{}, 4), capacity: 4, start: 4}
-	core := &recorderCore{cfg: cfg, in: newInstruments(cfg.Service), queues: []*queue{q}, done: make(chan struct{})}
-	core.abortCtx, core.abort = context.WithCancel(context.Background())
-	return &Recorder{recorderCore: core, origin: cfg.Origin}, q
-}
-
-// allocMD is the verified metadata a gateway stamps for a backend call.
-func allocMD() metadata.MD {
-	return metadata.MD{
-		"x-w17-user":        {"dXNlcg=="},
-		"x-w17-scope-org":   {"org-1"},
-		"w17-label-org":     {"org-1"},
-		"w17-language":      {"cs"},
-		"x-request-id":      {"rid-1"},
-		"traceparent":       {"00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"},
-		"authorization":     {"Bearer secret"},
-		"w17-format-locale": {"cs-CZ"},
-	}
-}
-
 // writeOne is the writer's work on one queued call: built and encoded.
 func writeOne(r *Recorder, q *queue, enc *eventEncoder, arena []byte) []byte {
 	p := <-q.items
@@ -53,9 +28,9 @@ const echoMethod = "/allocs.Svc/Echo"
 // writer together, including what the test itself builds per call (the
 // handler's metadata map, the request's context).
 const (
-	ceilHTTP      = 33
-	ceilUnary     = 28
-	ceilStartEdge = 34
+	ceilHTTP      = 28
+	ceilUnary     = 27
+	ceilStartEdge = 27
 )
 
 func TestAllocs_TraceparentHeader(t *testing.T) {

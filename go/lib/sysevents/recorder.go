@@ -201,6 +201,9 @@ type pending struct {
 	// ev is an event built already (a metrics snapshot, an outbound
 	// call); the writer takes it as it is.
 	ev *syseventspb.SystemEvent
+	// built is where the writer builds the event of a call (Recorder.event):
+	// the record's own, so it is no allocation of its own.
+	built syseventspb.SystemEvent
 }
 
 // metricsLoop records the metrics snapshot every MetricsInterval until

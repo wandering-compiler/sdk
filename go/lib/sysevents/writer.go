@@ -128,21 +128,21 @@ func (r *Recorder) event(p *pending) *syseventspb.SystemEvent {
 	if p.ev != nil {
 		return p.ev
 	}
-	ev := &syseventspb.SystemEvent{
-		TypeId:        p.typeID,
-		Kind:          p.kind,
-		StartUnixNano: p.start.UnixNano(),
-		DurationNanos: int64(p.dur),
-		Request:       marshal(p.req),
-		Response:      p.response(),
-		TraceId:       p.trace.TraceID[:],
-		SpanId:        p.trace.SpanID[:],
-		MessagesIn:    p.in,
-		MessagesOut:   p.out,
-		Origin:        p.origin,
-		Edge:          p.edge.proto(),
-		Chain:         p.chain,
-	}
+	// Built in the record's own message: event runs once per record.
+	ev := &p.built
+	ev.TypeId = p.typeID
+	ev.Kind = p.kind
+	ev.StartUnixNano = p.start.UnixNano()
+	ev.DurationNanos = int64(p.dur)
+	ev.Request = marshal(p.req)
+	ev.Response = p.response()
+	ev.TraceId = p.trace.TraceID[:]
+	ev.SpanId = p.trace.SpanID[:]
+	ev.MessagesIn = p.in
+	ev.MessagesOut = p.out
+	ev.Origin = p.origin
+	ev.Edge = p.edge.proto()
+	ev.Chain = p.chain
 	if !p.trace.IsRoot() {
 		ev.ParentSpanId = p.trace.ParentSpanID[:]
 	}

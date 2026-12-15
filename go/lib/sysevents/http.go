@@ -94,11 +94,11 @@ type Call struct {
 	// sync: the described method is answered only once its event is stored
 	// (Finish).
 	sync bool
-	// finish records the event now, with the HTTP status given (0 on a
-	// gRPC edge), and returns where its batch's outcome arrives; set by the
-	// edge that recorded the request. finished: it ran, so the edge's own
-	// end records nothing more.
-	finish   func(httpStatus int) <-chan error
+	// rec is the edge's record of the call, whose finish records the
+	// event now (Finish); nil on a Call no edge recorded. finished: the
+	// call's event was claimed — by Finish or by the edge's own end — so
+	// it is recorded once, whoever comes second records nothing.
+	rec      *callRec
 	syncWait time.Duration
 	finished atomic.Bool
 }
@@ -116,12 +116,12 @@ func (c *Call) Finish(ctx context.Context, httpStatus int) {
 		return
 	}
 	c.mu.Lock()
-	isSync, finish, method := c.sync, c.finish, c.method
+	isSync, rec, method := c.sync, c.rec, c.method
 	c.mu.Unlock()
-	if !isSync || finish == nil || c.finished.Swap(true) {
+	if !isSync || rec == nil || c.finished.Swap(true) {
 		return
 	}
-	done := finish(httpStatus)
+	done := rec.finish(httpStatus)
 	wait := c.syncWait
 	t := time.NewTimer(wait)
 	defer t.Stop()
@@ -153,12 +153,10 @@ func CallFrom(ctx context.Context) *Call {
 }
 
 // httpCall is what HTTPMiddleware keeps for one request, in one allocation:
-// the Call its handler describes, the edge's own fields, and the status
-// writer.
+// the call's record and the status writer.
 type httpCall struct {
-	call Call
-	edge edgeCall
-	sw   statusWriter
+	callRec
+	sw statusWriter
 }
 
 // SetMetadata is the call's verified context, as the handler built it after
@@ -282,8 +280,9 @@ func (c *Call) CountOut() {
 }
 
 // edgeCall is what an HTTP request hands the writer: strings, scalars and
-// the client's utm map, read before the handler; marshalled into an Edge
-// in the background.
+// the client's utm map, read before the handler; built into an Edge in the
+// background, in its own pb and client (the call's record holds them, so
+// they are no allocation of their own).
 type edgeCall struct {
 	route, ip, userAgent, referrer, requestID string
 	httpMethod                                string
@@ -293,24 +292,29 @@ type edgeCall struct {
 	purposes                                  []Purpose
 	refused                                   bool
 	code                                      codes.Code
+
+	pb     syseventspb.Edge
+	client syseventspb.Client
 }
 
-// proto builds the event's Edge; nil on a gRPC call.
+// proto builds the event's Edge; nil on a gRPC call. Called once per
+// call, by the writer.
 func (e *edgeCall) proto() *syseventspb.Edge {
 	if e == nil {
 		return nil
 	}
-	out := &syseventspb.Edge{
-		Route:            e.route,
-		HttpStatus:       uint32(e.status), //nolint:gosec // G115: an HTTP status is a small positive int.
-		MarketingConsent: e.consent,
-		Purposes:         e.purposes,
-		Refused:          e.refused,
-		RequestId:        e.requestID,
-		HttpMethod:       e.httpMethod,
-	}
+	out := &e.pb
+	out.Route = e.route
+	out.HttpStatus = uint32(e.status) //nolint:gosec // G115: an HTTP status is a small positive int.
+	out.MarketingConsent = e.consent
+	out.Purposes = e.purposes
+	out.Refused = e.refused
+	out.RequestId = e.requestID
+	out.HttpMethod = e.httpMethod
 	if e.ip != "" || e.userAgent != "" || e.referrer != "" || len(e.utm) > 0 {
-		out.Client = &syseventspb.Client{Ip: e.ip, UserAgent: e.userAgent, Referrer: e.referrer, Utm: e.utm}
+		cl := &e.client
+		cl.Ip, cl.UserAgent, cl.Referrer, cl.Utm = e.ip, e.userAgent, e.referrer, e.utm
+		out.Client = cl
 	}
 	return out
 }
@@ -357,15 +361,13 @@ func (r *Recorder) HTTPMiddleware(opts HTTPOptions) func(http.Handler) http.Hand
 			}
 			hc := &httpCall{}
 			e := &hc.edge
-			*e = edgeCall{
-				ip:        clientIP(req, opts.TrustedProxies),
-				userAgent: req.UserAgent(),
-				referrer:  req.Referer(),
-				utm:       utmOf(req),
-				// The method is one of a handful of tokens; anything else
-				// a client sends is not carried (it would be a label).
-				httpMethod: knownHTTPMethod(req.Method),
-			}
+			e.ip = clientIP(req, opts.TrustedProxies)
+			e.userAgent = req.UserAgent()
+			e.referrer = req.Referer()
+			e.utm = utmOf(req)
+			// The method is one of a handful of tokens; anything else a
+			// client sends is not carried (it would be a label).
+			e.httpMethod = knownHTTPMethod(req.Method)
 			if opts.RequestIDFrom != nil {
 				e.requestID = opts.RequestIDFrom(ctx)
 			}
@@ -383,12 +385,10 @@ func (r *Recorder) HTTPMiddleware(opts HTTPOptions) func(http.Handler) http.Hand
 			}
 			md, _ := metadata.FromIncomingContext(ctx)
 			t := newTrace(traceparentHeader(req.Header))
+			hc.r, hc.q, hc.slot, hc.md, hc.start, hc.t, hc.origin = r, q, slot, md, start, t, reqOrigin
 			c := &hc.call
 			c.syncWait = r.cfg.SyncWait
-			c.finish = func(status int) <-chan error {
-				e.status = status
-				return r.enqueueSync(q, c.pending(md, start, t, reqOrigin, e), slot)
-			}
+			c.rec = &hc.callRec
 			sw := &hc.sw
 			sw.ResponseWriter, sw.call = w, c
 			// An edge starts the chain: a client's `w17-origins` is not read.
@@ -406,7 +406,7 @@ func (r *Recorder) HTTPMiddleware(opts HTTPOptions) func(http.Handler) http.Hand
 			// on unrecovered to whatever answers it.
 			returned := false
 			defer func() {
-				if c.finished.Load() {
+				if c.finished.Swap(true) {
 					// A sync call: Finish recorded it before the answer.
 					return
 				}
@@ -418,7 +418,7 @@ func (r *Recorder) HTTPMiddleware(opts HTTPOptions) func(http.Handler) http.Hand
 				default:
 					e.status = http.StatusInternalServerError
 				}
-				r.enqueue(q, c.pending(md, start, t, reqOrigin, e), slot)
+				r.enqueue(q, hc.pending(), slot)
 			}()
 			next.ServeHTTP(sw, req.WithContext(hctx))
 			returned = true

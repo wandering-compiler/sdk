@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/netip"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"google.golang.org/grpc"
@@ -201,10 +200,55 @@ func (s *edgeStream) SendMsg(m any) error {
 	return err
 }
 
-// pending turns the request's Call into the queued event, once the request
-// ended: what the handler handed over, over what the edge saw.
-func (c *Call) pending(md metadata.MD, start time.Time, t Trace, origin string, e *edgeCall) *pending {
-	p := &pending{kind: syseventspb.Kind_KIND_UNARY, md: md, start: start, dur: time.Since(start), trace: t, origin: origin, edge: e}
+// callRec is one call an edge records, in one allocation: the Call its
+// handler describes, the edge's own fields, the queued record (with its
+// event), and what recording it takes.
+type callRec struct {
+	call   Call
+	edge   edgeCall
+	p      pending
+	r      *Recorder
+	q      *queue
+	slot   bool
+	md     metadata.MD
+	start  time.Time
+	t      Trace
+	origin string
+}
+
+// finish records the call now, with the HTTP status given (0 on a gRPC
+// edge), and returns where its batch's outcome arrives: [Call.Finish],
+// once it claimed the call.
+func (rec *callRec) finish(httpStatus int) <-chan error {
+	rec.edge.status = httpStatus
+	return rec.r.enqueueSync(rec.q, rec.pending(), rec.slot)
+}
+
+// pending is the call's queued record, filled in once the request ended:
+// what the handler handed over, over what the edge saw. Called once, by
+// whoever claimed the call (Call.finished).
+func (rec *callRec) pending() *pending {
+	return rec.call.fill(&rec.p, rec.md, rec.start, rec.t, rec.origin, &rec.edge)
+}
+
+// end is a StartEdge call's end: it records the call unless that was done
+// already — by a sync call's Finish, or by an earlier end.
+func (rec *callRec) end() {
+	c := &rec.call
+	// A sync call is stored before it is answered: end runs before the
+	// gRPC answer, so it waits here (Finish; nothing when a backend call
+	// already finished it).
+	c.Finish(context.Background(), 0)
+	if c.finished.Swap(true) {
+		return
+	}
+	rec.r.enqueue(rec.q, rec.pending(), rec.slot)
+}
+
+// fill turns the request's Call into the queued record p: what the
+// handler handed over, over what the edge saw.
+func (c *Call) fill(p *pending, md metadata.MD, start time.Time, t Trace, origin string, e *edgeCall) *pending {
+	p.kind, p.md, p.start, p.dur, p.trace, p.origin, p.edge = syseventspb.Kind_KIND_UNARY, md, start, time.Since(start), t, origin, e
 	c.mu.Lock()
 	p.typeID = c.typeID
 	e.route, e.consent, e.code = c.route, c.consent, c.code
@@ -276,28 +320,14 @@ func (r *Recorder) StartEdge(ctx context.Context, s EdgeStart) (context.Context,
 		return ctx, func() {}, err
 	}
 	t := callTrace(md)
-	c := &Call{syncWait: r.cfg.SyncWait}
-	e := &edgeCall{ip: s.ClientIP, userAgent: s.UserAgent, referrer: s.Referrer, requestID: s.RequestID, purposes: s.Purposes}
-	c.finish = func(int) <-chan error {
-		return r.enqueueSync(q, c.pending(md, start, t, origin, e), slot)
-	}
-	var once atomic.Bool
-	end := func() {
-		if once.Swap(true) {
-			return
-		}
-		// A sync call is stored before it is answered: end runs before
-		// the gRPC answer, so it waits here (Finish; nothing when a
-		// backend call already finished it).
-		c.Finish(context.Background(), 0)
-		if c.finished.Load() {
-			return
-		}
-		r.enqueue(q, c.pending(md, start, t, origin, e), slot)
-	}
+	rec := &callRec{r: r, q: q, slot: slot, md: md, start: start, t: t, origin: origin}
+	c := &rec.call
+	c.syncWait, c.rec = r.cfg.SyncWait, rec
+	e := &rec.edge
+	e.ip, e.userAgent, e.referrer, e.requestID, e.purposes = s.ClientIP, s.UserAgent, s.Referrer, s.RequestID, s.Purposes
 	// An edge starts the chain: whatever `w17-origins` a client sent is
 	// not read.
-	return context.WithValue(withEdgeTraceChain(ctx, t, under(nil, origin)), callKey{}, c), end, nil
+	return context.WithValue(withEdgeTraceChain(ctx, t, under(nil, origin)), callKey{}, c), rec.end, nil
 }
 
 // GRPCClient is the client of a gRPC call as an edge reads it: the peer's

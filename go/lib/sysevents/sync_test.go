@@ -103,3 +103,29 @@ func TestConfigFromEnv_SyncWait(t *testing.T) {
 		t.Fatalf("default: %s", cfg.withDefaults().SyncWait)
 	}
 }
+
+// A call is recorded once, by whoever claims it first: a sync call's
+// Finish made after the request ended — from a goroutine the handler left
+// behind, racing the middleware's own end — records nothing more (and,
+// under -race, shares nothing with it unguarded).
+func TestSync_FinishAfterTheRequestRecordsOnce(t *testing.T) {
+	for range 20 {
+		sink := newCollect()
+		r := New(Config{Service: "gw", Sink: sink})
+		done := make(chan struct{})
+		h := r.HTTPMiddleware(HTTPOptions{})(http.HandlerFunc(func(_ http.ResponseWriter, req *http.Request) {
+			c := CallFrom(req.Context())
+			c.Describe(&Method{FullMethod: method, Sync: true})
+			go func() {
+				defer close(done)
+				c.Finish(context.Background(), http.StatusAccepted)
+			}()
+		}))
+		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/x", nil))
+		<-done
+		closeOK(t, r)
+		if evs := sink.events(); len(evs) != 1 {
+			t.Fatalf("%d events, want 1", len(evs))
+		}
+	}
+}
