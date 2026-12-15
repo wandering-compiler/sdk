@@ -8,7 +8,20 @@ import (
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 )
 
-// lowerClassify is ClassifyAuthScheme as it was: the scheme lower-cased.
+// asciiLower lower-cases the ASCII letters of s and nothing else: the
+// reference AuthSchemeIs answers as (an auth scheme is an ASCII token).
+func asciiLower(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if 'A' <= c && c <= 'Z' {
+			b[i] = c + 'a' - 'A'
+		}
+	}
+	return string(b)
+}
+
+// lowerClassify is ClassifyAuthScheme by the reference: the scheme
+// lower-cased in ASCII.
 func lowerClassify(r *http.Request) string {
 	if r == nil {
 		return restgw.AuthSchemeNone
@@ -21,7 +34,7 @@ func lowerClassify(r *http.Request) string {
 	if sep <= 0 {
 		return restgw.AuthSchemeNone
 	}
-	switch strings.ToLower(auth[:sep]) {
+	switch asciiLower(auth[:sep]) {
 	case "bearer":
 		return restgw.AuthSchemeBearer
 	case "basic":
@@ -32,9 +45,9 @@ func lowerClassify(r *http.Request) string {
 
 var authSchemeWants = []string{"bearer", "basic", "dpop", "k"}
 
-// AuthSchemeIs answers what lower-casing answered — strings.EqualFold
-// would not: it also folds "ſ" (U+017F) onto "s" and the Kelvin sign onto "k" —
-// including the two runes strings.ToLower maps onto ASCII.
+// AuthSchemeIs compares in pure ASCII: no rune outside it matches, neither
+// what strings.EqualFold folds ("ſ" U+017F onto "s", the Kelvin sign onto
+// "k") nor what strings.ToLower maps onto ASCII ("İ" U+0130 onto "i").
 func TestAuthSchemeIs(t *testing.T) {
 	for _, tc := range []struct {
 		scheme, want string
@@ -55,10 +68,10 @@ func TestAuthSchemeIs(t *testing.T) {
 		{"Bearer", "basic", false},
 		{"ba\u017fic", "basic", false}, // U+017F: EqualFold says "basic"
 		{"BA\u017fIC", "basic", false},
-		{"bas\u0130c", "basic", true},  // U+0130 lower-cases to "i"
-		{"BAS\u0130C", "basic", true},  // ...
-		{"\u0130", "i", true},          // ...
-		{"\u212a", "k", true},          // the Kelvin sign lower-cases to "k"
+		{"bas\u0130c", "basic", false}, // U+0130: ToLower says "basic"
+		{"BAS\u0130C", "basic", false}, // ...
+		{"\u0130", "i", false},         // ...
+		{"\u212a", "k", false},         // the Kelvin sign: ToLower says "k"
 		{"\u212a", "bearer", false},    //
 		{"bas\u0131c", "basic", false}, // dotless \u0131 stays \u0131
 		{"bas\xc4c", "basic", false},   // a lone lead byte
@@ -70,8 +83,8 @@ func TestAuthSchemeIs(t *testing.T) {
 		if got := restgw.AuthSchemeIs(tc.scheme, tc.want); got != tc.is {
 			t.Errorf("AuthSchemeIs(%q, %q) = %v, want %v", tc.scheme, tc.want, got, tc.is)
 		}
-		if old := strings.ToLower(tc.scheme) == tc.want; old != tc.is {
-			t.Errorf("the table is wrong: ToLower(%q) == %q is %v", tc.scheme, tc.want, old)
+		if ref := asciiLower(tc.scheme) == tc.want; ref != tc.is {
+			t.Errorf("the table is wrong: asciiLower(%q) == %q is %v", tc.scheme, tc.want, ref)
 		}
 	}
 }
@@ -79,7 +92,7 @@ func TestAuthSchemeIs(t *testing.T) {
 // Every scheme one rune away from a known one — each rune of the Basic
 // Multilingual Plane and a few beyond, invalid bytes too, put in place of
 // each byte, before it and after it — and every case spelling of each:
-// the same answer as lower-casing.
+// the same answer as ASCII lower-casing.
 func TestAuthSchemeIs_Sweep(t *testing.T) {
 	var runes []string
 	for r := rune(0); r < 0x10000; r++ {
@@ -87,8 +100,8 @@ func TestAuthSchemeIs_Sweep(t *testing.T) {
 	}
 	runes = append(runes, "\U0001F600", "\U00010400", "\xc4", "\xb0", "\xe2\x84", "\xff", "\xc4\xb0\xb0")
 	check := func(scheme, want string) {
-		if got, old := restgw.AuthSchemeIs(scheme, want), strings.ToLower(scheme) == want; got != old {
-			t.Fatalf("AuthSchemeIs(%q, %q) = %v, lower-casing says %v", scheme, want, got, old)
+		if got, ref := restgw.AuthSchemeIs(scheme, want), asciiLower(scheme) == want; got != ref {
+			t.Fatalf("AuthSchemeIs(%q, %q) = %v, ASCII lower-casing says %v", scheme, want, got, ref)
 		}
 	}
 	for _, want := range authSchemeWants {
@@ -118,11 +131,30 @@ func FuzzAuthSchemeIs(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, scheme string) {
 		for _, want := range authSchemeWants {
-			if got, old := restgw.AuthSchemeIs(scheme, want), strings.ToLower(scheme) == want; got != old {
-				t.Fatalf("AuthSchemeIs(%q, %q) = %v, lower-casing says %v", scheme, want, got, old)
+			if got, ref := restgw.AuthSchemeIs(scheme, want), asciiLower(scheme) == want; got != ref {
+				t.Fatalf("AuthSchemeIs(%q, %q) = %v, ASCII lower-casing says %v", scheme, want, got, ref)
 			}
 		}
 	})
+}
+
+// A scheme with a non-ASCII rune is no known scheme, whatever
+// strings.ToLower makes of it.
+func TestClassifyAuthScheme_ASCIIOnly(t *testing.T) {
+	for auth, want := range map[string]string{
+		"BAS\u0130C x":   restgw.AuthSchemeNone,
+		"bas\u0130c x":   restgw.AuthSchemeNone,
+		"ba\u017fic x":   restgw.AuthSchemeNone,
+		"BEARER t":       restgw.AuthSchemeBearer,
+		"bAsIc x":        restgw.AuthSchemeBasic,
+		"bearer\u212a t": restgw.AuthSchemeNone,
+	} {
+		r, _ := http.NewRequest(http.MethodGet, "http://gw.example/", nil)
+		r.Header.Set("Authorization", auth)
+		if got := restgw.ClassifyAuthScheme(r); got != want {
+			t.Errorf("ClassifyAuthScheme(%q) = %q, want %q", auth, got, want)
+		}
+	}
 }
 
 func FuzzClassifyAuthScheme(f *testing.F) {
@@ -135,8 +167,8 @@ func FuzzClassifyAuthScheme(f *testing.F) {
 		if second {
 			r.Header["Authorization"] = append(r.Header["Authorization"], "Bearer t")
 		}
-		if got, old := restgw.ClassifyAuthScheme(r), lowerClassify(r); got != old {
-			t.Fatalf("ClassifyAuthScheme(%q) = %q, lower-casing says %q", r.Header["Authorization"], got, old)
+		if got, ref := restgw.ClassifyAuthScheme(r), lowerClassify(r); got != ref {
+			t.Fatalf("ClassifyAuthScheme(%q) = %q, ASCII lower-casing says %q", r.Header["Authorization"], got, ref)
 		}
 	})
 }

@@ -45,8 +45,11 @@ const scopeKeyPrefix = "x-w17-scope-"
 // Caller is responsible for passing a snake_case identifier;
 // the parser validates the annotation upstream so this
 // function doesn't re-check.
+//
+// Each name's key is made once and kept (the names are the project's
+// fixed set), so a request does not concatenate it again.
 func ScopeKey(name string) string {
-	return scopeKeyPrefix + name
+	return scopeKeys.get(name)
 }
 
 // WriteMissingScope writes the canonical 403 envelope for the fail-closed

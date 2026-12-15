@@ -22,6 +22,7 @@
 package reqstate
 
 import (
+	"bytes"
 	"context"
 	"net/http"
 	"net/netip"
@@ -91,6 +92,41 @@ type State struct {
 	// (PendingPropagated, MergePropagated). PropagatedBuf backs it.
 	Propagated    []string
 	PropagatedBuf [12]string
+
+	// Auth is the request's decoded auth response (restgw.AuthRespOf),
+	// with the bytes it was decoded from.
+	Auth AuthSlot
+}
+
+// AuthSlot holds one decoded auth response and the exact bytes it came
+// from, under its own lock: a stream's re-auth probe writes a new answer
+// from the watchdog's goroutine while the handler's reads the old one.
+//
+// The message is READ-ONLY. It is shared by every reader of the request
+// (and, through restgw's per-encoding memo, by other requests that present
+// the same bytes): read it through its getters, never set a field on it.
+type AuthSlot struct {
+	mu   sync.Mutex
+	data []byte
+	msg  any
+}
+
+// Get is the message decoded from data, when the slot holds a decode of
+// exactly these bytes; nil, false otherwise.
+func (a *AuthSlot) Get(data []byte) (any, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.msg == nil || !bytes.Equal(a.data, data) {
+		return nil, false
+	}
+	return a.msg, true
+}
+
+// Put records msg as the decode of data, replacing what the slot held.
+func (a *AuthSlot) Put(data []byte, msg any) {
+	a.mu.Lock()
+	a.data, a.msg = data, msg
+	a.mu.Unlock()
 }
 
 // Verdict mirrors restgw/dpopgw.Verified, which this package cannot import.

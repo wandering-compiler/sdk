@@ -342,6 +342,12 @@ func StampDeviceMetadata(md metadata.MD, v Verified) {
 	principal.SetDeviceID(md, v.DeviceID())
 }
 
+// StampDevice is [StampDeviceMetadata] through a stamp that carves the
+// value out of its shared backing (restgw.MDStamp).
+func StampDevice(s *restgw.MDStamp, v Verified) {
+	s.Device(v.DeviceID())
+}
+
 // VerifyOnce gives every request a [dpop.WithVerifyOnce] slot, so a proof
 // checked by the edge before the auth call is not parsed and verified again
 // when [Gate.Verify] records its jti: the gate reuses the edge's checks of

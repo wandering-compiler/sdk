@@ -43,7 +43,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-	"unicode/utf8"
 
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/proto"
@@ -178,43 +177,29 @@ func ClassifyAuthScheme(r *http.Request) string {
 
 // AuthSchemeIs reports whether scheme, the scheme token of an Authorization
 // value, is want — a scheme name in lower-case ASCII ("bearer", "basic",
-// "dpop") — ignoring case: exactly what strings.ToLower(scheme) == want
-// answers, without lower-casing (and allocating) a copy of scheme. The
-// gateway's classifications of a credential call it (ClassifyAuthScheme,
-// the generated principal kind).
+// "dpop") — ignoring ASCII case, without lower-casing (and allocating) a
+// copy of scheme. The gateway's classifications of a credential call it
+// (ClassifyAuthScheme, the generated principal kind).
 //
-// The folding is ASCII, not strings.EqualFold's: EqualFold also matches
-// "ſ" (U+017F) with "s" and the Kelvin sign (U+212A) with "k", which
-// lower-casing never did, so "baſic" is not "basic". What strings.ToLower
-// does map onto ASCII is kept, for the same answers as before on every
-// input: "İ" (U+0130) lower-cases to "i" and the Kelvin sign to "k".
+// An auth scheme is a token (RFC 9110 §11.1): ASCII only. The comparison
+// is pure ASCII, so a scheme holding any other byte is no known scheme:
+// not strings.EqualFold's folding ("ſ" U+017F as "s", the Kelvin sign as
+// "k"), and not what strings.ToLower maps onto ASCII either ("İ" U+0130 as
+// "i") — "BASİC" is not "basic".
 func AuthSchemeIs(scheme, want string) bool {
-	j := 0
-	for i := 0; i < len(scheme); j++ {
-		if j >= len(want) {
-			return false
-		}
+	if len(scheme) != len(want) {
+		return false
+	}
+	for i := 0; i < len(scheme); i++ {
 		c := scheme[i]
-		switch {
-		case c < utf8.RuneSelf:
-			if 'A' <= c && c <= 'Z' {
-				c += 'a' - 'A'
-			}
-			i++
-		case strings.HasPrefix(scheme[i:], "\u0130"):
-			c, i = 'i', i+len("\u0130")
-		case strings.HasPrefix(scheme[i:], "\u212a"):
-			c, i = 'k', i+len("\u212a")
-		default:
-			// Any other rune lower-cases to a non-ASCII rune (an invalid
-			// byte to U+FFFD), which no ASCII want holds.
-			return false
+		if 'A' <= c && c <= 'Z' {
+			c += 'a' - 'A'
 		}
-		if c != want[j] {
+		if c != want[i] {
 			return false
 		}
 	}
-	return j == len(want)
+	return true
 }
 
 // WriteForbidden writes the canonical 403 PERMISSION_DENIED

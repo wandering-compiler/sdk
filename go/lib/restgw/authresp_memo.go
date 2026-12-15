@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"reflect"
 	"sync"
+	"sync/atomic"
 
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/proto"
@@ -73,6 +74,10 @@ func StampUserMetadata(md metadata.MD, userData []byte) {
 	md.Set(userMetadataKey, userMetadataValue(userData))
 }
 
+// authRespDecodes counts the decodes DecodeAuthResp made (the tests' count
+// of decodes per request).
+var authRespDecodes atomic.Uint64
+
 // authRespMemos holds one memo per AuthResp type (*bytesMemo[T]).
 var authRespMemos sync.Map // reflect.Type → any
 
@@ -86,6 +91,7 @@ func DecodeAuthResp[T proto.Message](userData []byte, newT func() T) (T, error) 
 		return v, nil
 	}
 	v := newT()
+	authRespDecodes.Add(1)
 	if err := proto.Unmarshal(userData, v); err != nil {
 		var zero T
 		return zero, err

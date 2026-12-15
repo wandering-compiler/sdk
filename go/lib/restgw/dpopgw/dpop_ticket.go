@@ -62,6 +62,11 @@ type WSAuth struct {
 	acceptTicket bool
 	param        string
 	marker       string
+	// markerVals is the promotedHeader value list, made once: every
+	// accepted request's header map holds this one slice. It is never
+	// written into — its one element is capped, so an Add to the header
+	// copies — and nothing else may write into it.
+	markerVals []string
 }
 
 // thumbprintHeader carries the thumbprint this wrapper established, beside
@@ -93,6 +98,7 @@ func NewWSAuth(cfg WSAuthConfig) *WSAuth {
 	// NewWSAuth validates the shared fields and panics the same way.
 	_ = restgw.NewWSAuth(cfg.WSAuthConfig)
 	a := &WSAuth{cfg: cfg, param: cfg.TicketParam, marker: randomMarker()}
+	a.markerVals = []string{a.marker}[:1:1]
 	if a.param == "" {
 		a.param = "ticket"
 	}
@@ -234,10 +240,14 @@ func (a *WSAuth) innerThenMark(ctx context.Context, r *http.Request, thumb strin
 	if err != nil {
 		return nil, err
 	}
+	// Canonical constant keys, assigned directly: what Set does, without
+	// canonicalising them again. The marker's list is the wrapper's shared
+	// one (markerVals). They stay headers: a stream's re-auth reads them
+	// there (Thumbprint, promoted).
 	if thumb != "" {
-		r.Header.Set(thumbprintHeader, thumb)
+		r.Header[thumbprintHeader] = []string{thumb}
 	}
-	r.Header.Set(promotedHeader, a.marker)
+	r.Header[promotedHeader] = a.markerVals
 	return data, nil
 }
 

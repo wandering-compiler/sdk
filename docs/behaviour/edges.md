@@ -262,7 +262,7 @@ upload msgids); `observx.ReportRefusal`
 
 ## E5. Authentication hook and principal threading
 
-**Code.** `go/lib/restgw/auth.go` — `MakeAuthFunc`, `NoAuth`, `ClassifyAuthScheme`, `RequireAuth`, `SetUserMetadata`, `GetUserMetadata`, `WriteAuthError`; `go/lib/restgw/authcontext.go` — `ClientAddrMiddleware`, `ClientAddrFrom`, `RequestHostFrom`, `WithAuthMethod`, `AuthMethodFrom`, `AudienceContextMiddleware`.
+**Code.** `go/lib/restgw/auth.go` — `MakeAuthFunc`, `NoAuth`, `ClassifyAuthScheme`, `RequireAuth`, `SetUserMetadata`, `GetUserMetadata`, `WriteAuthError`; `go/lib/restgw/authresp_state.go` — `DecodedAuth`, `AuthRespOf`; `go/lib/restgw/stamp.go` — `MDStamp`; `go/lib/restgw/authcontext.go` — `ClientAddrMiddleware`, `ClientAddrFrom`, `RequestHostFrom`, `WithAuthMethod`, `AuthMethodFrom`, `AudienceContextMiddleware`.
 
 **Purpose.** Runs the surface's auth RPC with all request headers and stores the marshalled
 auth response in outgoing metadata (`x-w17-user`, base64) and on the request context.
@@ -273,8 +273,11 @@ auth response in outgoing metadata (`x-w17-user`, base64) and on the request con
 |---|---|---|
 | `MakeAuthFunc(caller)` | — | Forwards the first value of every header, keyed by lower-case name; gateway-owned keys (`principal.IsEdgeReservedKey`) are dropped except the URL-credential slot `x-w17-credential` (E7) |
 | `NoAuth()` | — | Always succeeds with nil user data |
-| `ClassifyAuthScheme(r)` | `""` | `Bearer` / `Basic`, case-insensitive as `strings.ToLower` compares (`AuthSchemeIs`: ASCII folding, plus the two runes `ToLower` maps onto ASCII; never `EqualFold`'s `ſ` → `s`) |
+| `ClassifyAuthScheme(r)` | `""` | `Bearer` / `Basic`, ignoring ASCII case only (`AuthSchemeIs`: an auth scheme is an ASCII token, RFC 9110 §11.1 — a scheme with any non-ASCII byte is none: not `EqualFold`'s `ſ` → `s`, not `ToLower`'s `İ` → `i`, so `BASİC x` is not Basic) |
 | `RequireAuth(authFn, next)` | — | Gate for routes mounted outside per-RPC handlers (SSE, WS) |
+| `DecodedAuth(authFn, newT)` | — | The auth step: every answer `authFn` accepts is decoded once (`AuthRespOf`) into the request's state; an answer that does not decode passes on unchanged, for its readers to refuse |
+| `AuthRespOf(ctx, data, newT)` | — | The one decode of an auth response: the request state's decode of exactly `data` (keyed by the bytes, so a re-auth's new answer replaces it), else `DecodeAuthResp`, recorded in the state; without a state it is `DecodeAuthResp`. The message is READ-ONLY: getters only, `proto.Clone` to change it |
+| `NewMDStamp(md, n)` | — | The gateway's keys on a backend call's outgoing metadata (`User`, `Device`, `Set`, `Scopes`, `Labels`), each single-value list carved from one backing of `n`; the same keys, values and order as `md.Set` / `AppendToOutgoingContext` |
 | `ClientAddrMiddleware(trusted)` | — | Records the client address (`ratelimit.HTTPClientAddr` behind `trusted`) and the request host: the first `X-Forwarded-Host` only from a trusted peer, else `Host`; lower-case, without port or trailing dot. Without it both read `""` |
 | `WithAuthMethod(ctx, fullMethod)` | — | The backing RPC a route calls, for the auth method (`AuthMethodFrom`); carried in the context, not a header |
 | `AudienceContextMiddleware(stamps, withHost)` | — | An audience gateway's constant `x-w17-*` stamps (and, with `withHost`, the recorded host) on every request's outgoing metadata; must run inside `ClientAddrMiddleware` |
@@ -299,6 +302,9 @@ re-auth (E17), `w17-events` label filtering (E18), and `go/lib/principal`, which
 | E5.10 | `AudienceContextMiddleware` MUST put the gateway's stamps — and, inside `ClientAddrMiddleware` with `withHost`, the recorded host under `principal.HostKey` — on the outgoing metadata of every request, auth-excluded ones included, whatever the client sent | `TestAudienceContextMiddleware` |
 | E5.11 | `WithAuthMethod` MUST round-trip the method through the context | `TestAuthMethod_RoundTrips` |
 | E5.12 | `MakeAuthFunc` MUST hand the auth caller lower-case keys and no gateway-owned key a client sent (`x-w17-*`, `w17-label-*`, `w17-tx-id`, `w17-conn-id`, `grpcgateway-*`, the `Grpc-Metadata-` form), keeping only the URL-credential slot | `TestAuth_MakeAuthFunc_KeysAreLowerCaseAndReservedFree`, `TestAuth_MakeAuthFunc_HeadersForwarded` |
+| E5.13 | A request MUST decode its auth response at most once per distinct answer: every reader of the same bytes on that request gets the message `DecodedAuth` / `AuthRespOf` recorded, with the same getters' values as a decode of its own | `TestAuthRespOf_DecodesOncePerRequest`, `TestAuthRespOf_SameAnswersAsADecode` |
+| E5.14 | A new answer on the same request (a stream's re-auth, a fresh step-up call) MUST be decoded afresh and replace the recorded one; a reader of the earlier bytes MUST NOT get the newer message | `TestAuthRespOf_NewAnswerIsDecodedAfresh` |
+| E5.15 | `MDStamp` MUST leave the same metadata as `md.Set` per key and `AppendToOutgoingContext` per scope and label, and no write through one carved list may reach another | `TestMDStamp_SameMetadataAsSetAndAppend`, `TestMDStamp_ListsDoNotAlias` |
 
 **Deliberate limits.**
 - `RequireAuth`'s non-ticket errors use the context-free writer (source locale).
