@@ -10,6 +10,8 @@ import (
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/rueidis"
+
+	"github.com/wandering-compiler/sdk/go/internal/redisclient"
 )
 
 // A server that will not say its eviction policy (a managed Redis with
@@ -33,7 +35,7 @@ func TestWarnIfEvicting_UnreadablePolicyLogsAtDebugOnly(t *testing.T) {
 
 	done := make(chan struct{})
 	go func() {
-		WarnIfEvicting(context.Background(), "catalog-redis", client)
+		WarnIfEvicting(context.Background(), "catalog-redis", redisclient.Wrap(client))
 		close(done)
 	}()
 	select {

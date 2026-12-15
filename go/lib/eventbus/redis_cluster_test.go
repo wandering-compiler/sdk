@@ -12,8 +12,8 @@ import (
 	"github.com/redis/rueidis"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
+	"github.com/wandering-compiler/sdk/go/internal/redisclient"
 	"github.com/wandering-compiler/sdk/go/lib/eventbus"
-	"github.com/wandering-compiler/sdk/go/lib/redisdsn"
 )
 
 // clusterDSN is a cluster-mode Redis (`...?cluster=true`), set in CI's
@@ -50,7 +50,7 @@ func TestRedisBus_Cluster_EveryChannelOnEveryShard(t *testing.T) {
 
 	// Channels until three different shards hold one: the test is about
 	// the shards the client did not dial.
-	probe, err := redisdsn.Open(dsn)
+	probe, err := redisclient.OpenDriver(dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,7 +185,7 @@ func TestRedisBus_Cluster_ASingleServerDSNSaysToAddCluster(t *testing.T) {
 	if refused == nil {
 		t.Fatal("20 channels all on the dialled shard: no MOVED to check")
 	}
-	if !errors.Is(refused, redisdsn.ErrClusterServer) {
+	if !errors.Is(refused, redisclient.ErrClusterServer) {
 		t.Errorf("Dispatch error %v does not say to add cluster=true", refused)
 	}
 }

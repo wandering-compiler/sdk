@@ -15,14 +15,15 @@ import (
 	"github.com/google/uuid"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
-	"github.com/redis/rueidis"
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/reflect/protoregistry"
 
 	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
+	"github.com/wandering-compiler/sdk/go/internal/redisclient"
 	"github.com/wandering-compiler/sdk/go/lib/dsnredact"
+	"github.com/wandering-compiler/sdk/go/lib/redis"
 	w17pb "github.com/wandering-compiler/sdk/go/pb/w17"
 )
 
@@ -152,7 +153,7 @@ type ConsumerConfig struct {
 	JS jetstream.JetStream
 	// Redis, instead of JS, consumes the Redis request stream: one consumer
 	// group per registered consumer, named as the durable would be.
-	Redis rueidis.Client
+	Redis *redis.Client
 	// ServiceBus, instead of JS, consumes the Service Bus request topic: one
 	// subscription per registered consumer, named as the durable would be.
 	// ServiceBusAdmin creates them (nil: not ours to create — the emulator).
@@ -575,7 +576,7 @@ func (cs *Consumers) Serve(ctx context.Context, dsn string, cfg ConsumerConfig) 
 			return err
 		}
 		defer c.Close()
-		cfg.Redis = c
+		cfg.Redis = redisclient.Wrap(c)
 		return cs.serveLoop(ctx, cfg)
 	}
 	nc, err := nats.Connect(dsn,

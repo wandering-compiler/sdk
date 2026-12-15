@@ -669,7 +669,7 @@ class _RedisPublisher:
     @classmethod
     async def connect(cls, dsn: str, **kw: Any) -> _RedisPublisher:
         """``redis://`` / ``rediss://``; ``cluster=true`` selects a cluster client
-        (lib/redisdsn)."""
+        (lib/redis)."""
         from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
 
         u = urlsplit(dsn)

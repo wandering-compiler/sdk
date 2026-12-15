@@ -15,8 +15,8 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
+	"github.com/wandering-compiler/sdk/go/internal/redisclient"
 	"github.com/wandering-compiler/sdk/go/lib/eventbus"
-	"github.com/wandering-compiler/sdk/go/lib/redisdsn"
 )
 
 // A delayed event on a cluster-mode Redis is delivered: the mover's script
@@ -50,7 +50,7 @@ func legacyDelayedKey(channel string) string { return "_w17:delayed:" + channel 
 // delivered, and the subscriber says it moved it.
 func testLegacyDelayedDrained(t *testing.T, dsn, channel string) {
 	t.Helper()
-	raw, err := redisdsn.Open(dsn)
+	raw, err := redisclient.OpenDriver(dsn)
 	if err != nil {
 		t.Fatal(err)
 	}

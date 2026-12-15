@@ -157,7 +157,7 @@ jobs:
               for i in $(seq 1 60); do wget -q -O /dev/null http://azurite:10000/devstoreaccount1?comp=list 2>/dev/null; [ $? -ne 4 ] && break; sleep 1; done
               go test -race -count=1 ./lib/storage/... ./lib/ssr/'
 
-  # The Redis bus, the request stream, lib/redisdsn, lib/storage's
+  # The Redis bus, the request stream, lib/redis, lib/storage's
   # per-master eviction check and the DPoP replay store against a live
   # 3-shard Redis Cluster: what a cluster-mode ElastiCache / MemoryDB is. The
   # cluster announces 127.0.0.1, so the tests share its network namespace.
@@ -176,7 +176,7 @@ jobs:
             -e GOFLAGS=-buildvcs=false -e W17_REQUIRE_LIVE_REDIS_CLUSTER=1 \
             -e W17_TEST_REDIS_CLUSTER_DSN='redis://127.0.0.1:7000?cluster=true' \
             -v "$PWD/go:/w" -w /w golang:1.27 \
-            go test -race -count=1 -run Cluster ./lib/eventbus/ ./lib/eventlog/ ./lib/redisdsn/ ./lib/storage/ ./lib/dpop/dpopstore/
+            go test -race -count=1 -run Cluster ./lib/eventbus/ ./lib/eventlog/ ./internal/redisclient/ ./lib/storage/ ./lib/dpop/dpopstore/
 
   # The event bus and the request stream on Azure Service Bus, against the
   # official emulator (its entities from lib/eventbus/testdata/servicebus-emulator.json;

@@ -15,10 +15,10 @@ import (
 
 	"github.com/redis/rueidis"
 
+	"github.com/wandering-compiler/sdk/go/internal/redisclient"
 	"github.com/wandering-compiler/sdk/go/lib/dsnredact"
 	"github.com/wandering-compiler/sdk/go/lib/kvfs"
 	kvfsstore "github.com/wandering-compiler/sdk/go/lib/kvfs/store"
-	"github.com/wandering-compiler/sdk/go/lib/redisdsn"
 	"github.com/wandering-compiler/sdk/go/lib/storage/internal/sysaccess"
 )
 
@@ -114,6 +114,8 @@ type openedStore struct {
 	// local is a local object store's directory ("" otherwise).
 	local string
 	redis rueidis.Client
+	// client is redis as a system feature receives it.
+	client *redisclient.Client
 }
 
 // Open checks cfg, reads each store's variable, opens the stores and builds
@@ -158,7 +160,7 @@ func Open(ctx context.Context, cfg Config) (*Registry, error) {
 				r.sysErr[a.Feature] = notConfigured(o.spec.Name, o.env)
 				continue
 			}
-			raw := sysaccess.Raw{Alias: a.Key, Store: a.Store, Env: o.env, Object: o.spec.Kind == KindObject, Path: a.Path, Redis: o.redis}
+			raw := sysaccess.Raw{Alias: a.Key, Store: a.Store, Env: o.env, Object: o.spec.Kind == KindObject, Path: a.Path, Redis: o.client}
 			if o.object != nil {
 				raw.Objects = &confinedDriver{confinedReader{d: o.object, path: a.Path, alias: a.Key, root: o.local}}
 			}
@@ -331,7 +333,7 @@ func (r *Registry) openStore(ctx context.Context, cfg Config, spec StoreSpec, al
 		o.object = d
 		o.local = localDir(dsn)
 	case KindKV:
-		c, err := redisdsn.Open(dsn)
+		c, err := redisclient.OpenDriver(dsn)
 		if err != nil {
 			return nil, storeErr(spec.Name, o.from, dsn, err)
 		}
@@ -340,6 +342,7 @@ func (r *Registry) openStore(ctx context.Context, cfg Config, spec StoreSpec, al
 			return nil, err
 		}
 		o.redis = c
+		o.client = redisclient.Wrap(c)
 	}
 	return o, nil
 }

@@ -6,8 +6,8 @@ import (
 
 	"github.com/redis/rueidis"
 
+	"github.com/wandering-compiler/sdk/go/internal/redisclient"
 	"github.com/wandering-compiler/sdk/go/lib/dsnredact"
-	"github.com/wandering-compiler/sdk/go/lib/redisdsn"
 )
 
 // Config is the parsed + validated redis DSN, expressed as the
@@ -20,7 +20,7 @@ type Config struct {
 
 	// Options is the rueidis client options shape (InitAddress,
 	// Username, Password, SelectDB, TLSConfig). Built from DSN via
-	// `redisdsn.Parse`, which validates the options the same way
+	// `redisclient.Parse`, which validates the options the same way
 	// every Redis client of the SDK does.
 	Options rueidis.ClientOption
 }
@@ -28,14 +28,14 @@ type Config struct {
 // errCluster refuses a DSN that names a cluster: the apply tool SCANs,
 // locks and snapshots ONE server, so on a cluster it would see and lock
 // only the shard the DSN's host is.
-var errCluster = errors.New("redis: " + redisdsn.ClusterParam + "=true is not supported: the migration tool scans, locks and snapshots one server, not a cluster")
+var errCluster = errors.New("redis: " + redisclient.ClusterParam + "=true is not supported: the migration tool scans, locks and snapshots one server, not a cluster")
 
 // ParseDSN turns a redis URL DSN into Config.
 func ParseDSN(dsn string) (Config, error) {
 	if dsn == "" {
 		return Config{}, fmt.Errorf("redis: dsn is empty")
 	}
-	opts, cluster, err := redisdsn.Parse(dsn)
+	opts, cluster, err := redisclient.Parse(dsn)
 	if err != nil {
 		return Config{}, fmt.Errorf("redis: %w", dsnredact.Err(err))
 	}
@@ -45,7 +45,7 @@ func ParseDSN(dsn string) (Config, error) {
 	return Config{DSN: dsn, Options: opts}, nil
 }
 
-// Validate enforces invariants on a parsed Config. redisdsn.Parse
+// Validate enforces invariants on a parsed Config. redisclient.Parse
 // already validates scheme + host + options; this layer just guards
 // the empty corner.
 func Validate(cfg Config) error {

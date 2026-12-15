@@ -795,7 +795,7 @@ export class RedisPublisher implements Dispatcher {
     this.#clock = opts.clock ?? Date.now;
   }
 
-  /** `redis://` / `rediss://`; `cluster=true` selects a cluster client (lib/redisdsn). */
+  /** `redis://` / `rediss://`; `cluster=true` selects a cluster client (lib/redis). */
   static async connect(dsn: string, opts: { publishTimeoutMs?: number; maxAgeMs?: number; domain?: string } = {}): Promise<RedisPublisher> {
     const u = new URL(dsn);
     if (u.protocol !== "redis:" && u.protocol !== "rediss:") {

@@ -14,6 +14,7 @@ import (
 
 	"github.com/redis/rueidis"
 
+	"github.com/wandering-compiler/sdk/go/internal/redisclient"
 	"github.com/wandering-compiler/sdk/go/lib/dpop"
 )
 
@@ -41,7 +42,7 @@ func TestCompactRound_Allocations(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(c.Close)
-	s, err := NewCompactRedisJTIStore(c, WithRedisTotalFlushInterval(time.Hour),
+	s, err := NewCompactRedisJTIStore(redisclient.Wrap(c), WithRedisTotalFlushInterval(time.Hour),
 		WithRedisPrefix("w17:test:alloc:"+strconv.FormatInt(time.Now().UnixNano(), 36)+":"))
 	if err != nil {
 		t.Fatal(err)

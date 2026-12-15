@@ -1,4 +1,4 @@
-package redisdsn
+package redisclient
 
 import (
 	"context"
@@ -127,7 +127,7 @@ func TestRetryDelay_StopsAfterMaxAndBacksOff(t *testing.T) {
 
 func TestOpen_PicksTheClientTheDSNNames(t *testing.T) {
 	m := miniredis.RunT(t)
-	c, err := Open("redis://" + m.Addr() + "/0")
+	c, err := OpenDriver("redis://" + m.Addr() + "/0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +141,7 @@ func TestOpen_PicksTheClientTheDSNNames(t *testing.T) {
 	c.Close()
 	// A server that cannot be reached yet still gives a single client: it
 	// dials again on use.
-	c, err = Open("redis://127.0.0.1:1/0")
+	c, err = OpenDriver("redis://127.0.0.1:1/0")
 	if err != nil {
 		t.Fatalf("unreachable single server: %v", err)
 	}
@@ -182,7 +182,7 @@ func TestHint_SaysToAddClusterOnMOVEDOnly(t *testing.T) {
 // opening) a connection; the client serves the next live call.
 func TestOpen_ADoneContextFailsAtOnce(t *testing.T) {
 	m := miniredis.RunT(t)
-	c, err := Open("redis://" + m.Addr())
+	c, err := OpenDriver("redis://" + m.Addr())
 	if err != nil {
 		t.Fatal(err)
 	}

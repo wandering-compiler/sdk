@@ -10,7 +10,7 @@
 //
 // Its scheme picks the driver — `file://` or an absolute path, `s3://`,
 // `azblob://` for an object store (lib/kvfs/store), `redis://` / `rediss://`
-// for a KV store (lib/redisdsn) — and must fit the store's declared kind.
+// for a KV store (lib/redis) — and must fit the store's declared kind.
 //
 // An ALIAS is a namespace on a store: a path and one writer. Generated
 // wiring builds one [Registry] per tier it hosts, from the aliases that tier

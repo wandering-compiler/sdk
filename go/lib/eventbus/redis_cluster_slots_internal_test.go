@@ -10,7 +10,7 @@ import (
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/rueidis"
-	"github.com/wandering-compiler/sdk/go/lib/redisdsn"
+	"github.com/wandering-compiler/sdk/go/internal/redisclient"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 )
 
@@ -36,7 +36,7 @@ func TestRedisBus_Cluster_EveryCommandRunsOnALiveCluster(t *testing.T) {
 	if dsn == "" {
 		t.Skip("W17_TEST_REDIS_CLUSTER_DSN is not set (a cluster-mode Redis, cluster=true)")
 	}
-	cc, err := redisdsn.Open(dsn)
+	cc, err := redisclient.OpenDriver(dsn)
 	if err != nil {
 		t.Fatal(err)
 	}

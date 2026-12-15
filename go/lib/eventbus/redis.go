@@ -14,14 +14,14 @@ import (
 	"time"
 
 	"github.com/redis/rueidis"
+	"github.com/wandering-compiler/sdk/go/internal/redisclient"
 	"github.com/wandering-compiler/sdk/go/lib/dsnredact"
-	"github.com/wandering-compiler/sdk/go/lib/redisdsn"
 	"google.golang.org/protobuf/proto"
 )
 
 // RedisBusOptions configures the Redis Streams-backed eventbus
 // adapter. DSN is the standard `redis://[user:pass@]host:port[/db]`
-// shape parsed by [redisdsn.Parse]. GroupPrefix scopes
+// shape lib/redis reads (its Open). GroupPrefix scopes
 // every consumer-group name so multiple subscriber surfaces
 // sharing one Redis don't collide; ConsumerName disambiguates
 // replicas within one group (defaults to the binary's hostname).
@@ -252,7 +252,7 @@ func newRedisBus(opts RedisBusOptions) (*RedisBus, error) {
 	if opts.GroupPrefix == "" {
 		return nil, errors.New("RedisBusOptions: GroupPrefix is empty")
 	}
-	// One server, or a cluster with `cluster=true` (lib/redisdsn): each
+	// One server, or a cluster with `cluster=true` (lib/redis): each
 	// channel is one stream key, so every command stays in one slot (the
 	// mover's script also touches the delayed set, hash-tagged into the
 	// channel's slot: redisDelayedKey).
@@ -260,7 +260,7 @@ func newRedisBus(opts RedisBusOptions) (*RedisBus, error) {
 	// The client honours a context deadline on every command, which is
 	// what makes PublishTimeout bound a Dispatch on the committing
 	// goroutine when the broker stops answering.
-	client, err := redisdsn.Open(opts.DSN)
+	client, err := redisclient.OpenDriver(opts.DSN)
 	if err != nil {
 		return nil, fmt.Errorf("RedisBusOptions: DSN %q: %w", dsnredact.String(opts.DSN), dsnredact.Err(err))
 	}
@@ -333,7 +333,7 @@ func (b *RedisBus) Close(ctx context.Context) error {
 		// A failure that is not the server's answer is tried once more: the
 		// subscribers just drained may have cancelled a call that was
 		// reconnecting the client's shared connection, and every call waiting
-		// on that reconnect fails with it once (lib/redisdsn, D21).
+		// on that reconnect fails with it once (lib/redis, D21).
 		for _, g := range groups {
 			destroy := client.B().XgroupDestroy().Key(g.channel).Group(g.group).Build()
 			r1 := client.Do(ctx, destroy)

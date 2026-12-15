@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/redis/rueidis"
+
+	"github.com/wandering-compiler/sdk/go/internal/redisclient"
 )
 
 // liveRedis connects to the Redis W17_REDIS_ADDR names. W17_REQUIRE_LIVE_REDIS=1
@@ -59,7 +61,7 @@ func TestWarnIfEvicting_ReadsTheServersPolicy_Live(t *testing.T) {
 			var buf bytes.Buffer
 			prev := slog.Default()
 			slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
-			WarnIfEvicting(ctx, "catalog-redis", client)
+			WarnIfEvicting(ctx, "catalog-redis", redisclient.Wrap(client))
 			slog.SetDefault(prev)
 
 			out := buf.String()

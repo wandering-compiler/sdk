@@ -10,7 +10,7 @@ Packages: `go/lib/dbsession`, `go/lib/dbwait`, `go/service/tx/distx`,
 `go/lib/dqlbind`, `go/lib/paging`, `go/lib/listsort`, `go/lib/materialize`,
 `go/lib/sqlitecollate`, `go/lib/kvfs`, `go/lib/storage` (with `go/lib/storage/system` and
 `go/lib/storage/storagegrpc`), `go/lib/kvhash`, `go/lib/kvposture`,
-`go/lib/fieldcrypt`, `go/service/secret`, `go/lib/secretseal`, `go/lib/redisdsn`.
+`go/lib/fieldcrypt`, `go/service/secret`, `go/lib/secretseal`, `go/lib/redis`.
 
 ## Features
 
@@ -36,7 +36,7 @@ Packages: `go/lib/dbsession`, `go/lib/dbwait`, `go/service/tx/distx`,
 | D18 | Business companion file server | `go/lib/kvfs/kvfsgrpc` — `NewServer`, `Conn`, `Placement` |
 | D19 | Named stores and aliases | `go/lib/storage` — `Open`, `Registry`, `ObjectReader`, `ObjectWriter`, `KVReader`, `KVWriter`; `go/lib/storage/system` — `Open` |
 | D20 | Business companion store server | `go/lib/storage/storagegrpc` — `NewServer`, `Placement`; `go/service/companion` — `StoreSection` |
-| D21 | Redis client from a DSN | `go/lib/redisdsn/redisdsn.go` — `Open`, `Parse`, `IsCluster` |
+| D21 | Redis client from a DSN | `go/lib/redis` — `Open`, `IsCluster`, `Client`; `go/internal/redisclient` — `Parse`, `Driver` |
 
 ## D1. Per-dialect session pins
 
@@ -664,7 +664,7 @@ SSR page cache, the GeoIP cache) receive their alias's raw driver client by feat
 
 | Setting | Effect | Invalid / edge |
 |---|---|---|
-| `W17_STORE_<NAME>_DSN` | Where the store is, the same variable in every process: `file:///<dir>` or an absolute path, `s3://…[/<prefix>]`, `azblob://…[/<prefix>]` (an object store, D13's `store.Open`); `redis://`, `rediss://`, `?cluster=true` (a KV store, `lib/redisdsn`). `<NAME>` is the store name upper-cased, every other character `_` | unset → "store `<name>` is not configured: set W17_STORE_<NAME>_DSN"; a scheme of the other kind → refused naming the store, the variable and the scheme |
+| `W17_STORE_<NAME>_DSN` | Where the store is, the same variable in every process: `file:///<dir>` or an absolute path, `s3://…[/<prefix>]`, `azblob://…[/<prefix>]` (an object store, D13's `store.Open`); `redis://`, `rediss://`, `?cluster=true` (a KV store, `lib/redis`). `<NAME>` is the store name upper-cased, every other character `_` | unset → "store `<name>` is not configured: set W17_STORE_<NAME>_DSN"; a scheme of the other kind → refused naming the store, the variable and the scheme |
 | `StoreSpec.Legacy` | The 0.2 variables read when the store's own is unset, in order, with one warning | two set ones that differ → refused |
 | `StoreSpec.DevOptional` + `Config.Dev` | Under `W17_ENV=dev` the store may stay unset; its system alias answers `ErrNotConfigured` | outside dev, as any unset store |
 | `Config.ProjectStores` | Every store name of the project, the implicit `w17-dpop` included: a `W17_STORE_*` variable naming none of them is logged once with the declared names | a list without `w17-dpop` logs a shared env file's `W17_STORE_W17_DPOP_DSN` as a typo in every tier that does not open it |
@@ -678,7 +678,7 @@ are refused (D19.11). `ProjectStores` (and a companion manifest's `project_store
 store of the project including `w17-dpop`; the companion's `stores[]` and `aliases[]` never do
 (`w17*` is reserved there, D20.5).
 
-**Shares.** The kvfs drivers and `store.Open` (D13); `lib/redisdsn`; D15 judges an entity
+**Shares.** The kvfs drivers and `store.Open` (D13); `lib/redis`; D15 judges an entity
 connection's Redis, D19 a store's declared eviction. Warnings are de-duplicated per process, so
 two tiers of one composed process log each once.
 
@@ -753,11 +753,17 @@ alias's path), which requires `"stores"` in the manifest's `requires`.
 
 ## D21. Redis client from a DSN
 
-**Code.** `go/lib/redisdsn/redisdsn.go` — `Open`, `Parse`, `IsCluster`, `ErrClusterServer`.
+**Code.** `go/lib/redis/redis.go` — `Open`, `IsCluster`, `Client`, `Tx`, `ErrNil`, `ErrClusterServer`;
+`go/internal/redisclient` — `client.go` (the `Client` and its operations, `Wrap`, `Driver`), `dsn.go` (`Parse`).
 
 **Purpose.** Every Redis the runtime talks to — a KV store (D19), a generated KV connection, the
 DPoP replay stores, the Redis bus and the request stream — is opened from one DSN by one parser,
-into a `rueidis.Client`. Commands that goroutines issue at once are pipelined onto a few shared
+into a `redis.Client`: w17's own type over the driver (rueidis). Generated code and every exported
+SDK signature see only that type and its operations (GET, SET, DEL, EXPIRE, PERSIST, the hash
+commands, MGET, a pipelined HGETALL batch, a MULTI … EXEC transaction); the SDK's own packages
+that need more of Redis reach the driver through `redisclient.Driver`, which nothing outside the
+SDK can import. A driver upgrade or replacement is therefore a change inside the SDK, never a
+regeneration. Commands that goroutines issue at once are pipelined onto a few shared
 connections (rueidis's auto-pipelining); a blocking read (`XREADGROUP BLOCK`) takes a connection of
 its own from a bounded pool.
 
@@ -793,6 +799,7 @@ Each connection has 128 KiB read and write buffers. Client-side caching is off.
 | D21.3 | A single-server client MUST be returned even while the server is unreachable (it dials again on use); a cluster client MUST fail `Open` when no seed answers. | `TestOpen_PicksTheClientTheDSNNames` |
 | D21.4 | A read-only command MUST be retried at most `max_retries` times with the backoff; a write (a script included) MUST NOT be retried. | `TestRetryDelay_StopsAfterMaxAndBacksOff` |
 | D21.5 | A context's deadline and its cancellation MUST end a call, a blocking read included; a call whose context is done already MUST fail at once without reaching a connection, and the next live call MUST be served. | `TestOpen_ADoneContextFailsAtOnce`, `TestRedisBus_FanOutGroupDestroyedOnClose_Embedded` |
+| D21.6 | No exported SDK declaration MUST name a Redis driver type, and each `Client` operation MUST allocate no more than the driver calls it stands for. | `TestPublicAPI_NamesNoRedisDriverType`, `TestFacade_AllocatesNoMoreThanTheDriverCalls`, `TestClient_Operations` |
 
 **Deliberate limits.**
 - One multiplexed pipe per server is shared by every caller of a client: a large reply delays the

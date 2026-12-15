@@ -13,7 +13,7 @@ package otelfree
 // 0.3 imports, by what imports them:
 //
 //   - storage main and its tiers: bootstrap, runtime, grpcserver,
-//     healthcheck, secret, the transactions, dbsession, dbwait, kvposture,
+//     healthcheck, secret, the transactions, dbsession, dbwait, kvposture, redis,
 //     sqlitecollate, fieldcrypt, kvfs, eventbus, queuedwrite, batchwrite,
 //     materialize, adaptive, pluginhook, i18n, sysevents, its subscriber,
 //     eventlog (the system-event adapter), the telemetry consumer,
@@ -23,7 +23,7 @@ package otelfree
 //   - gateway (REST, rpc, MCP): restgw, dpopgw, grpcclient, grpcx, mcp,
 //     acllock, captcha, dpop, dpopstore, fileref, geoip, imagevariant,
 //     oauthas, paging, principal, privatesurface, ratelimit, secheaders,
-//     redisdsn, lifecycle, healthz, envcompat, grpcerr, companion;
+//     redis, lifecycle, healthz, envcompat, grpcerr, companion;
 //   - admin: restgw, listsort, paging, randstr, typere, redact;
 //   - eventbus subscriber binary: bootstrap, eventbus, grpcclient;
 //   - the e2e runner bundle: tooling/e2e/runner.
@@ -77,7 +77,7 @@ var V03Packages = []string{
 	"lib/randstr",
 	"lib/ratelimit",
 	"lib/redact",
-	"lib/redisdsn",
+	"lib/redis",
 	"lib/restgw",
 	"lib/restgw/dpopgw",
 	"lib/secheaders",

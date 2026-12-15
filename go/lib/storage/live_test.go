@@ -25,11 +25,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/wandering-compiler/sdk/go/internal/redisclient"
 	"github.com/wandering-compiler/sdk/go/lib/dpop"
 	"github.com/wandering-compiler/sdk/go/lib/dpop/dpopstore"
 	"github.com/wandering-compiler/sdk/go/lib/kvfs"
 	kvfsstore "github.com/wandering-compiler/sdk/go/lib/kvfs/store"
-	"github.com/wandering-compiler/sdk/go/lib/redisdsn"
 	"github.com/wandering-compiler/sdk/go/lib/storage"
 	"github.com/wandering-compiler/sdk/go/lib/storage/system"
 )
@@ -208,7 +208,7 @@ func TestLive_RedisKVAndDPoP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, err := redisdsn.Open(dsn)
+	raw, err := redisclient.OpenDriver(dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -234,7 +234,7 @@ func TestLive_RedisKVAndDPoP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	old, err := dpopstore.NewRedisJTIStore(raw, dpopstore.WithRedisPrefix("w17:dpop:"+sub))
+	old, err := dpopstore.NewRedisJTIStore(redisclient.Wrap(raw), dpopstore.WithRedisPrefix("w17:dpop:"+sub))
 	if err != nil {
 		t.Fatal(err)
 	}

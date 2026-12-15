@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+
+	"github.com/wandering-compiler/sdk/go/internal/redisclient"
 )
 
 // The organizations header names a batch's organizations so a consumer can
@@ -37,7 +39,7 @@ func TestSinks_CarryTheBoundedOrgs(t *testing.T) {
 	b := &Batch{ID: uuid.New(), Wire: []byte("x"), Tags: []string{"org-1", "a,b"}}
 
 	_, c := redisFixture(t)
-	if err := (&RedisSink{Client: c, Subject: "w17.requests.tasks.rest"}).Sink(context.Background(), b); err != nil {
+	if err := (&RedisSink{Client: redisclient.Wrap(c), Subject: "w17.requests.tasks.rest"}).Sink(context.Background(), b); err != nil {
 		t.Fatal(err)
 	}
 	entries := xrange(t, c, RedisStreamKey)

@@ -12808,11 +12808,10 @@ type DepVersions struct {
 	// then moves independently per module.
 	SdkGo string `protobuf:"bytes,13,opt,name=sdk_go,json=sdkGo,proto3" json:"sdk_go,omitempty"` // github.com/wandering-compiler/sdk/go
 	Pgx   string `protobuf:"bytes,14,opt,name=pgx,proto3" json:"pgx,omitempty"`                  // github.com/jackc/pgx/v5 (the PostgreSQL driver, through database/sql)
-	// The Redis client of the generated KV connections, the DPoP edge and the
-	// Redis bus (and of the SDK packages they call: lib/redisdsn,
-	// lib/dpop/dpopstore, lib/eventbus). Pin source is sdk/go/go.mod: the
-	// generated code passes its clients to those packages, so the version
-	// that must agree is the SDK's.
+	// The Redis driver behind lib/redis, the SDK's own client type. Generated
+	// code uses lib/redis only — it names no driver type, and its go.mod does
+	// not require the driver — so the version is the SDK's (pin source
+	// sdk/go/go.mod), reported for the version set alone.
 	Rueidis       string `protobuf:"bytes,15,opt,name=rueidis,proto3" json:"rueidis,omitempty"` // github.com/redis/rueidis
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

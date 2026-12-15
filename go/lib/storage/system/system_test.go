@@ -11,10 +11,10 @@ import (
 
 	"github.com/alicebob/miniredis/v2"
 
+	"github.com/wandering-compiler/sdk/go/internal/redisclient"
 	"github.com/wandering-compiler/sdk/go/lib/dpop"
 	"github.com/wandering-compiler/sdk/go/lib/dpop/dpopstore"
 	"github.com/wandering-compiler/sdk/go/lib/kvfs"
-	"github.com/wandering-compiler/sdk/go/lib/redisdsn"
 	"github.com/wandering-compiler/sdk/go/lib/storage"
 	"github.com/wandering-compiler/sdk/go/lib/storage/system"
 )
@@ -74,12 +74,12 @@ func TestDPoPOnTheImplicitAliasKeepsTheKeys(t *testing.T) {
 	newKeys := mr.Keys()
 
 	mr2 := miniredis.RunT(t)
-	c2, err := redisdsn.Open("redis://" + mr2.Addr())
+	c2, err := redisclient.OpenDriver("redis://" + mr2.Addr())
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(c2.Close)
-	oldStore, err := dpopstore.NewRedisJTIStore(c2, dpopstore.WithRedisPrefix("w17:dpop:"+strings.ToLower("APP_GATEWAY_")+":rest"+":bound:"))
+	oldStore, err := dpopstore.NewRedisJTIStore(redisclient.Wrap(c2), dpopstore.WithRedisPrefix("w17:dpop:"+strings.ToLower("APP_GATEWAY_")+":rest"+":bound:"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,12 +94,12 @@ func TestDPoPOnTheImplicitAliasKeepsTheKeys(t *testing.T) {
 	}
 	// And on one Redis the 0.2 store answers the alias store's record as a
 	// repeat.
-	c1, err := redisdsn.Open("redis://" + mr.Addr())
+	c1, err := redisclient.OpenDriver("redis://" + mr.Addr())
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(c1.Close)
-	old1, _ := dpopstore.NewRedisJTIStore(c1, dpopstore.WithRedisPrefix("w17:dpop:app_gateway_:rest:bound:"))
+	old1, _ := dpopstore.NewRedisJTIStore(redisclient.Wrap(c1), dpopstore.WithRedisPrefix("w17:dpop:app_gateway_:rest:bound:"))
 	if _, stored, err := old1.Record(context.Background(), "jti-1", rec, time.Minute); err != nil || stored {
 		t.Errorf("the 0.2 store did not see the alias store's jti: stored=%v err=%v", stored, err)
 	}

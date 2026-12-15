@@ -14,9 +14,10 @@ import (
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/rueidis"
 
+	"github.com/wandering-compiler/sdk/go/internal/redisclient"
 	"github.com/wandering-compiler/sdk/go/lib/dpop"
 	"github.com/wandering-compiler/sdk/go/lib/dpop/dpopstore"
-	"github.com/wandering-compiler/sdk/go/lib/redisdsn"
+	"github.com/wandering-compiler/sdk/go/lib/redis"
 )
 
 func compactHarness(client rueidis.Client, advance func(t *testing.T, d time.Duration)) harness {
@@ -30,7 +31,7 @@ func compactHarness(client rueidis.Client, advance func(t *testing.T, d time.Dur
 
 func newCompact(t *testing.T, client rueidis.Client, prefix string, maxPerKey, maxTotal int, opts ...dpopstore.RedisOption) *dpopstore.CompactRedisJTIStore {
 	t.Helper()
-	s, err := dpopstore.NewCompactRedisJTIStore(client, append([]dpopstore.RedisOption{
+	s, err := dpopstore.NewCompactRedisJTIStore(redisclient.Wrap(client), append([]dpopstore.RedisOption{
 		dpopstore.WithRedisPrefix(prefix),
 		dpopstore.WithRedisMaxPerKey(maxPerKey),
 		dpopstore.WithRedisMaxEntries(maxTotal)}, opts...)...)
@@ -47,7 +48,7 @@ func miniClient(t *testing.T) (*miniredis.Miniredis, rueidis.Client) {
 	return mr, newClient(t, mr.Addr())
 }
 
-// newClient is a client of the one Redis at addr, as lib/redisdsn opens
+// newClient is a client of the one Redis at addr, as lib/redis opens
 // it; query adds DSN options.
 func newClient(t *testing.T, addr string, query ...string) rueidis.Client {
 	t.Helper()
@@ -55,7 +56,7 @@ func newClient(t *testing.T, addr string, query ...string) rueidis.Client {
 	if len(query) > 0 {
 		dsn += "?" + strings.Join(query, "&")
 	}
-	client, err := redisdsn.Open(dsn)
+	client, err := redisclient.OpenDriver(dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -499,7 +500,7 @@ func TestCompactRedisJTIStore_Cluster_Live(t *testing.T) {
 		}
 		t.Skip("W17_TEST_REDIS_CLUSTER_DSN not set — live Redis Cluster test skipped")
 	}
-	client, err := redisdsn.Open(dsn)
+	client, err := redisclient.OpenDriver(dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -531,7 +532,9 @@ type fakeAlias struct {
 	prefix string
 }
 
-func (a fakeAlias) Redis() (rueidis.Client, string, error) { return a.c, a.prefix, nil }
+func (a fakeAlias) Redis() (*redis.Client, string, error) {
+	return redisclient.Wrap(a.c), a.prefix, nil
+}
 
 // On an alias the keys are the alias's prefix and the sub-prefix; a bad
 // sub-prefix is refused.

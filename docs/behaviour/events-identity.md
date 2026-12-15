@@ -332,7 +332,7 @@ a timeout, before returning. Each append trims its stream to the retention limit
 
 | Setting | Default | Invalid or edge values |
 |---|---|---|
-| `DSN` | required | `redis://…` / `rediss://…`, opened by `go/lib/redisdsn`: with `cluster=true` a cluster client that follows the slots from the DSN's host and any `addr=`, else a single-server client. A single-server DSN at a cluster fails on the first key another shard holds with an error that says to add `cluster=true` |
+| `DSN` | required | `redis://…` / `rediss://…`, opened by `go/lib/redis`: with `cluster=true` a cluster client that follows the slots from the DSN's host and any `addr=`, else a single-server client. A single-server DSN at a cluster fails on the first key another shard holds with an error that says to add `cluster=true` |
 | Server | Redis ≥ 7.0 | the claim loop relies on `XCLAIM` of an entry the stream has trimmed returning nothing and removing it from the pending list; Redis 6 keeps such a row, and the claim loop would offer it again on every tick |
 | `GroupPrefix` | required | — |
 | `Domain` | empty | as I5: set → every entry carries field `domain`, an entry stamped with another domain is acknowledged without calling the handler |
@@ -858,7 +858,7 @@ it; the batcher builds the envelope: the request and response by their redaction
 | `RecordCeiling` | 64 KiB per record; the request and response share it |
 | `Stream` | the stream's limits when it creates it: 7 days, 10 GiB (halved, down to 64 MiB, while the server has no room for it, and logged), 1 replica, 2-minute duplicate window; an existing stream keeps its own |
 | `Fail` | default: each undelivered record as numbered log lines (base64, under 16 KiB a line), and a report at most once a second |
-| `Open(dsn)` | dials NATS (retries forever, logs every drop and return) and owns the connection; a `redis://` / `rediss://` DSN stores the stream on Redis Streams instead (`{w17:requests}`), opened by `go/lib/redisdsn` (`cluster=true` → a cluster client). Every key of the request stream — the stream, its dead letters and the duplicate-window keys — carries the `{w17:requests}` hash tag, so the publish script and each consumer command stay on one slot |
+| `Open(dsn)` | dials NATS (retries forever, logs every drop and return) and owns the connection; a `redis://` / `rediss://` DSN stores the stream on Redis Streams instead (`{w17:requests}`), opened by `go/lib/redis` (`cluster=true` → a cluster client). Every key of the request stream — the stream, its dead letters and the duplicate-window keys — carries the `{w17:requests}` hash tag, so the publish script and each consumer command stay on one slot |
 | `Redis` | instead of `JS` / `NC`: the Redis client the batches are stored through, for a project whose bus is Redis alone; the stream is bounded by `Stream.MaxAge` (trimmed on publish) — Redis has no byte cap of its own |
 
 **Guarantees.**

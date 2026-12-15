@@ -17,7 +17,9 @@ import (
 
 	"github.com/redis/rueidis"
 
+	"github.com/wandering-compiler/sdk/go/internal/redisclient"
 	"github.com/wandering-compiler/sdk/go/lib/dpop"
+	"github.com/wandering-compiler/sdk/go/lib/redis"
 )
 
 // CompactBuckets is how many counter buckets a [CompactRedisJTIStore]
@@ -144,16 +146,16 @@ type compactTag struct {
 const maxCompactTags = 65536
 
 // NewCompactRedisJTIStore returns a store over rdb (one server or a
-// cluster, as lib/redisdsn opens it). The options are
+// cluster, as lib/redis opens it). The options are
 // those of [NewRedisJTIStore], and [WithRedisTotalFlushInterval]. Its
 // background flush starts with the first Record; [CompactRedisJTIStore.Close]
 // stops it and flushes what is left.
-func NewCompactRedisJTIStore(rdb rueidis.Client, opts ...RedisOption) (*CompactRedisJTIStore, error) {
+func NewCompactRedisJTIStore(rdb *redis.Client, opts ...RedisOption) (*CompactRedisJTIStore, error) {
 	if rdb == nil {
 		return nil, errors.New("dpopstore: NewCompactRedisJTIStore needs a client")
 	}
 	s := &CompactRedisJTIStore{
-		rdb:         rdb,
+		rdb:         redisclient.Driver(rdb),
 		redisConfig: newRedisConfig(opts),
 		kick:        make(chan struct{}, 1),
 		stop:        make(chan struct{}),

@@ -24,8 +24,8 @@ import (
 	"github.com/redis/rueidis"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
+	"github.com/wandering-compiler/sdk/go/internal/redisclient"
 	"github.com/wandering-compiler/sdk/go/lib/eventbus"
-	"github.com/wandering-compiler/sdk/go/lib/redisdsn"
 )
 
 // startEmbeddedRedis runs an in-process miniredis server (torn
@@ -41,7 +41,7 @@ func startEmbeddedRedis(t *testing.T) string {
 // bus surface intentionally hides its underlying client.
 func rawRedisClient(t *testing.T, dsn string) rueidis.Client {
 	t.Helper()
-	c, err := redisdsn.Open(dsn)
+	c, err := redisclient.OpenDriver(dsn)
 	if err != nil {
 		t.Fatalf("open redis dsn %q: %v", dsn, err)
 	}

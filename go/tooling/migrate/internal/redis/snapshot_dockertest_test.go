@@ -14,7 +14,7 @@ import (
 
 	"github.com/redis/rueidis"
 
-	"github.com/wandering-compiler/sdk/go/lib/redisdsn"
+	"github.com/wandering-compiler/sdk/go/internal/redisclient"
 	applyfetchpb "github.com/wandering-compiler/sdk/go/pb/applyfetch"
 	"github.com/wandering-compiler/sdk/go/tooling/migrate"
 	"github.com/wandering-compiler/sdk/go/tooling/migrate/internal/redis"
@@ -86,7 +86,7 @@ func TestSnapshotter_RoundTrip(t *testing.T) {
 
 func mustOpen(t *testing.T, dsn string) rueidis.Client {
 	t.Helper()
-	c, err := redisdsn.Open(dsn)
+	c, err := redisclient.OpenDriver(dsn)
 	if err != nil {
 		t.Fatalf("open %s: %v", dsn, err)
 	}

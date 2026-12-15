@@ -16,8 +16,9 @@ import (
 	"github.com/redis/rueidis"
 
 	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
+	"github.com/wandering-compiler/sdk/go/internal/redisclient"
 	"github.com/wandering-compiler/sdk/go/lib/dsnredact"
-	"github.com/wandering-compiler/sdk/go/lib/redisdsn"
+	"github.com/wandering-compiler/sdk/go/lib/redis"
 )
 
 // The request stream on Redis Streams, for a project whose bus is Redis and
@@ -87,7 +88,7 @@ return id
 // RedisSink stores each batch on the Redis request stream, under the subject
 // a JetStream sink would publish on.
 type RedisSink struct {
-	Client  rueidis.Client
+	Client  *redis.Client
 	Subject string
 	Stream  StreamLimits
 	// Timeout bounds one publish. Default 5s.
@@ -115,7 +116,7 @@ func (s *RedisSink) Sink(ctx context.Context, b *Batch) error {
 	pctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	id := b.ID.String()
-	err := redisPublish.Exec(pctx, s.Client,
+	err := redisPublish.Exec(pctx, redisclient.Driver(s.Client),
 		[]string{RedisStreamKey, redisBatchSeenKey + id},
 		[]string{
 			strconv.FormatInt(int64(l.Duplicates/time.Second), 10), minID,
@@ -152,10 +153,10 @@ func IsRedisDSN(dsn string) bool {
 }
 
 // dialRedis opens one server, or a cluster with `cluster=true`
-// (lib/redisdsn): the stream's keys share the {w17:requests} hash tag, so
+// (lib/redis): the stream's keys share the {w17:requests} hash tag, so
 // every command and the publish script stay in one slot.
 func dialRedis(ctx context.Context, dsn string) (rueidis.Client, error) {
-	c, err := redisdsn.Open(dsn)
+	c, err := redisclient.OpenDriver(dsn)
 	if err != nil {
 		return nil, fmt.Errorf("eventlog: redis DSN %q: %w", dsnredact.String(dsn), dsnredact.Err(err))
 	}
@@ -176,13 +177,14 @@ func (cs *Consumers) runRedis(ctx context.Context, cfg ConsumerConfig, list []re
 	// created fails Run with none started, so the caller's retry (serveLoop)
 	// does not start a second set of loops beside ones still running.
 	rcs := make([]*redisConsumer, 0, len(list))
+	rdb := redisclient.Driver(cfg.Redis)
 	for _, r := range list {
 		purpose := purposeName(r.purpose)
 		group := cfg.DurablePrefix + "-" + purpose + "-" + r.name
-		if err := ensureRedisGroup(ctx, cfg.Redis, group); err != nil {
+		if err := ensureRedisGroup(ctx, rdb, group); err != nil {
 			return err
 		}
-		rcs = append(rcs, &redisConsumer{cfg: cfg, r: r, group: group, consumer: consumer, from: purpose + "." + r.name, inflight: map[string]struct{}{}})
+		rcs = append(rcs, &redisConsumer{cfg: cfg, rdb: rdb, r: r, group: group, consumer: consumer, from: purpose + "." + r.name, inflight: map[string]struct{}{}})
 	}
 	var wg sync.WaitGroup
 	errs := make(chan error, 2*len(rcs)) // a read and a claim loop each
@@ -233,6 +235,7 @@ func purposeName(p interface{ String() string }) string {
 
 type redisConsumer struct {
 	cfg      ConsumerConfig
+	rdb      rueidis.Client // cfg.Redis's driver
 	r        registered
 	group    string
 	consumer string
@@ -280,7 +283,7 @@ func (rc *redisConsumer) offer(ctx context.Context, m rueidis.XRangeEntry, attem
 // readLoop takes the batches no consumer of the group has seen.
 func (rc *redisConsumer) readLoop(ctx context.Context) error {
 	for ctx.Err() == nil {
-		c := rc.cfg.Redis
+		c := rc.rdb
 		// One entry per read: every entry a read returns is pending, and
 		// ages, from that read, so entries queued behind a slow Consume
 		// reached AckWait unstarted and another process's claimLoop took
@@ -302,7 +305,7 @@ func (rc *redisConsumer) readLoop(ctx context.Context) error {
 				// stream, but nothing recreates the group, and every read
 				// would fail on it for good. Create it again.
 				log.Printf("eventlog: consumer %s: group %s is gone, creating it again", rc.r.name, rc.group)
-				cerr := ensureRedisGroup(ctx, rc.cfg.Redis, rc.group)
+				cerr := ensureRedisGroup(ctx, rc.rdb, rc.group)
 				if cerr == nil {
 					continue
 				}
@@ -352,7 +355,7 @@ const claimPage = 64
 func (rc *redisConsumer) claimDue(ctx context.Context) {
 	start := "-"
 	for ctx.Err() == nil {
-		pending, err := xpendingExt(ctx, rc.cfg.Redis, rc.group, start, claimPage)
+		pending, err := xpendingExt(ctx, rc.rdb, rc.group, start, claimPage)
 		if err != nil {
 			if !rueidis.IsRedisNil(err) && ctx.Err() == nil {
 				log.Printf("eventlog: consumer %s: pending: %v", rc.r.name, err)
@@ -458,7 +461,7 @@ func (rc *redisConsumer) claimPending(ctx context.Context, pending []redisPendin
 		}
 		// MinIdle makes the claim conditional: another replica that
 		// claimed the entry meanwhile reset its idle time.
-		c := rc.cfg.Redis
+		c := rc.rdb
 		msgs, err := c.Do(ctx, c.B().Xclaim().Key(RedisStreamKey).Group(rc.group).Consumer(rc.consumer).
 			MinIdleTime(strconv.FormatInt(wait.Milliseconds(), 10)).Id(p.ID).Build()).AsXRange()
 		if err != nil {
@@ -509,7 +512,7 @@ func (rc *redisConsumer) handle(ctx context.Context, m rueidis.XRangeEntry, atte
 }
 
 func (rc *redisConsumer) ack(ctx context.Context, id string) {
-	c := rc.cfg.Redis
+	c := rc.rdb
 	if err := c.Do(ctx, c.B().Xack().Key(RedisStreamKey).Group(rc.group).Id(id).Build()).Error(); err != nil && ctx.Err() == nil {
 		log.Printf("eventlog: consumer %s: ack %s: %v", rc.r.name, id, err)
 	}
@@ -524,7 +527,7 @@ func (rc *redisConsumer) deadLetter(ctx context.Context, m rueidis.XRangeEntry, 
 	l := redisLimits(rc.cfg.Stream)
 	pctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	c := rc.cfg.Redis
+	c := rc.rdb
 	fv := c.B().Xadd().Key(RedisDeadLetterKey).
 		Minid().Almost().Threshold(strconv.FormatInt(time.Now().Add(-l.MaxAge).UnixMilli(), 10)).
 		Id("*").FieldValue()

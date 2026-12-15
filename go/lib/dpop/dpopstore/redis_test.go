@@ -15,6 +15,7 @@ import (
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/rueidis"
 
+	"github.com/wandering-compiler/sdk/go/internal/redisclient"
 	"github.com/wandering-compiler/sdk/go/lib/dpop"
 	"github.com/wandering-compiler/sdk/go/lib/dpop/dpopstore"
 )
@@ -31,7 +32,7 @@ func randomSuffix(t *testing.T) string {
 func redisHarness(client rueidis.Client, advance func(t *testing.T, d time.Duration)) harness {
 	return harness{
 		newStore: func(t *testing.T, maxPerKey, maxTotal int) dpop.JTIStore {
-			s, err := dpopstore.NewRedisJTIStore(client,
+			s, err := dpopstore.NewRedisJTIStore(redisclient.Wrap(client),
 				dpopstore.WithRedisPrefix("w17:test:dpop:"+randomSuffix(t)+":"),
 				dpopstore.WithRedisMaxPerKey(maxPerKey),
 				dpopstore.WithRedisMaxEntries(maxTotal))
@@ -55,7 +56,7 @@ func TestRedisJTIStore_Contract(t *testing.T) {
 func TestRedisJTIStore_KeysCarryTheTTL(t *testing.T) {
 	mr := miniredis.RunT(t)
 	client := newClient(t, mr.Addr())
-	s, err := dpopstore.NewRedisJTIStore(client)
+	s, err := dpopstore.NewRedisJTIStore(redisclient.Wrap(client))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +85,7 @@ func TestRedisJTIStore_KeysCarryTheTTL(t *testing.T) {
 func TestRedisJTIStore_PerKeyShareFollowsTheTTL(t *testing.T) {
 	mr := miniredis.RunT(t)
 	client := newClient(t, mr.Addr())
-	s, err := dpopstore.NewRedisJTIStore(client, dpopstore.WithRedisMaxPerKey(2))
+	s, err := dpopstore.NewRedisJTIStore(redisclient.Wrap(client), dpopstore.WithRedisMaxPerKey(2))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,11 +117,11 @@ func TestRedisJTIStore_FloodStaysWithinTheCap(t *testing.T) {
 	mr := miniredis.RunT(t)
 	client := newClient(t, mr.Addr())
 	const mintCap = 50
-	mint, err := dpopstore.NewRedisJTIStore(client, dpopstore.WithRedisPrefix("w17:mint:"), dpopstore.WithRedisMaxEntries(mintCap))
+	mint, err := dpopstore.NewRedisJTIStore(redisclient.Wrap(client), dpopstore.WithRedisPrefix("w17:mint:"), dpopstore.WithRedisMaxEntries(mintCap))
 	if err != nil {
 		t.Fatal(err)
 	}
-	bound, err := dpopstore.NewRedisJTIStore(client, dpopstore.WithRedisPrefix("w17:bound:"))
+	bound, err := dpopstore.NewRedisJTIStore(redisclient.Wrap(client), dpopstore.WithRedisPrefix("w17:bound:"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +166,7 @@ func TestRedisJTIStore_FloodStaysWithinTheCap(t *testing.T) {
 func TestRedisJTIStore_FullStoreStillAnswersForARecordedJTI(t *testing.T) {
 	mr := miniredis.RunT(t)
 	client := newClient(t, mr.Addr())
-	s, err := dpopstore.NewRedisJTIStore(client, dpopstore.WithRedisPrefix("w17:t:"), dpopstore.WithRedisMaxEntries(1))
+	s, err := dpopstore.NewRedisJTIStore(redisclient.Wrap(client), dpopstore.WithRedisPrefix("w17:t:"), dpopstore.WithRedisMaxEntries(1))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,7 +196,7 @@ func TestRedisJTIStore_FullStoreStillAnswersForARecordedJTI(t *testing.T) {
 
 	// Through the verifier with MintFullAcceptUnrecorded: a replay, not an
 	// unrecorded acceptance.
-	mint, err := dpopstore.NewRedisJTIStore(client, dpopstore.WithRedisPrefix("w17:m:"), dpopstore.WithRedisMaxEntries(1))
+	mint, err := dpopstore.NewRedisJTIStore(redisclient.Wrap(client), dpopstore.WithRedisPrefix("w17:m:"), dpopstore.WithRedisMaxEntries(1))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,7 +239,7 @@ func TestRedisJTIStore_FullStoreStillAnswersForARecordedJTI(t *testing.T) {
 func TestRedisJTIStore_RepeatReleasesItsReservation(t *testing.T) {
 	mr := miniredis.RunT(t)
 	client := newClient(t, mr.Addr())
-	s, err := dpopstore.NewRedisJTIStore(client, dpopstore.WithRedisPrefix("w17:t:"))
+	s, err := dpopstore.NewRedisJTIStore(redisclient.Wrap(client), dpopstore.WithRedisPrefix("w17:t:"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -275,7 +276,7 @@ func mustMember(t *testing.T, mr *miniredis.Miniredis) string {
 func TestRedisJTIStore_FailingBackendFailsClosed(t *testing.T) {
 	mr := miniredis.RunT(t)
 	client := newClient(t, mr.Addr(), "max_retries=0")
-	s, err := dpopstore.NewRedisJTIStore(client)
+	s, err := dpopstore.NewRedisJTIStore(redisclient.Wrap(client))
 	if err != nil {
 		t.Fatal(err)
 	}

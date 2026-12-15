@@ -35,7 +35,9 @@ import (
 
 	"github.com/redis/rueidis"
 
+	"github.com/wandering-compiler/sdk/go/internal/redisclient"
 	"github.com/wandering-compiler/sdk/go/lib/dpop"
+	"github.com/wandering-compiler/sdk/go/lib/redis"
 )
 
 // DefaultRedisPrefix is the key prefix of a [RedisJTIStore].
@@ -139,19 +141,19 @@ func WithRedisTotalFlushInterval(d time.Duration) RedisOption {
 }
 
 // NewRedisJTIStore returns a store over rdb (one server or a cluster, as
-// lib/redisdsn opens it).
-func NewRedisJTIStore(rdb rueidis.Client, opts ...RedisOption) (*RedisJTIStore, error) {
+// lib/redis opens it).
+func NewRedisJTIStore(rdb *redis.Client, opts ...RedisOption) (*RedisJTIStore, error) {
 	if rdb == nil {
 		return nil, errors.New("dpopstore: NewRedisJTIStore needs a client")
 	}
-	return &RedisJTIStore{rdb: rdb, redisConfig: newRedisConfig(opts)}, nil
+	return &RedisJTIStore{rdb: redisclient.Driver(rdb), redisConfig: newRedisConfig(opts)}, nil
 }
 
 // RedisAlias is a store alias as a system feature receives it: the KV
 // store's client and the alias's key prefix (`<path>:`). lib/storage/system's
 // Store is one.
 type RedisAlias interface {
-	Redis() (rueidis.Client, string, error)
+	Redis() (*redis.Client, string, error)
 }
 
 // NewRedisJTIStoreOnAlias returns a store on a DPoP replay alias: its keys
@@ -176,7 +178,7 @@ func NewRedisJTIStoreOnAlias(a RedisAlias, sub string, opts ...RedisOption) (*Re
 
 // onAlias opens a store alias for a replay store: its client, and the key
 // prefix of the store (the alias's prefix followed by sub).
-func onAlias(fn string, a RedisAlias, sub string) (rueidis.Client, string, error) {
+func onAlias(fn string, a RedisAlias, sub string) (*redis.Client, string, error) {
 	if a == nil {
 		return nil, "", fmt.Errorf("dpopstore: %s needs an alias", fn)
 	}

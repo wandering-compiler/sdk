@@ -14,6 +14,7 @@ import (
 	"github.com/redis/rueidis"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 
+	"github.com/wandering-compiler/sdk/go/internal/redisclient"
 	w17pb "github.com/wandering-compiler/sdk/go/pb/w17"
 )
 
@@ -75,7 +76,7 @@ func recordTwoRedis(t *testing.T, c rueidis.Client) {
 	t.Helper()
 	r, err := NewRecorder(context.Background(), RecorderConfig{
 		Domain:   "tasks",
-		Redis:    c,
+		Redis:    redisclient.Wrap(c),
 		Surfaces: map[w17pb.RequestApi]Purposes{w17pb.RequestApi_REQUEST_API_REST: {Marketing: true, Audit: true}},
 		Auth:     AuthFields{Scopes: scopesField, MarketingConsent: consentField},
 	})
@@ -96,7 +97,7 @@ func recordTwoRedis(t *testing.T, c rueidis.Client) {
 
 func runRedisConsumers(t *testing.T, cs *Consumers, c rueidis.Client, cfg ConsumerConfig) (stop func()) {
 	t.Helper()
-	cfg.Redis = c
+	cfg.Redis = redisclient.Wrap(c)
 	if cfg.DurablePrefix == "" {
 		cfg.DurablePrefix = "test"
 	}
@@ -139,7 +140,7 @@ func TestRedisSink_StoresTheBatchWithItsSubjectAndOrgs(t *testing.T) {
 // the batch id is held for the duplicate window, as JetStream's Nats-Msg-Id.
 func TestRedisSink_ARetriedBatchIsStoredOnce(t *testing.T) {
 	mr, c := redisFixture(t)
-	s := &RedisSink{Client: c, Subject: "w17.requests.tasks.rest", Stream: StreamLimits{Duplicates: time.Minute}}
+	s := &RedisSink{Client: redisclient.Wrap(c), Subject: "w17.requests.tasks.rest", Stream: StreamLimits{Duplicates: time.Minute}}
 	b := &Batch{ID: uuid.New(), Wire: []byte("x")}
 	for range 2 {
 		if err := s.Sink(context.Background(), b); err != nil {
@@ -162,7 +163,7 @@ func TestRedisSink_ARetriedBatchIsStoredOnce(t *testing.T) {
 func TestRedisSink_TrimsPastMaxAge(t *testing.T) {
 	_, c := redisFixture(t)
 	old := time.Now().Add(-48 * time.Hour)
-	s := &RedisSink{Client: c, Subject: "w17.requests.tasks.rest", Stream: StreamLimits{MaxAge: 24 * time.Hour}}
+	s := &RedisSink{Client: redisclient.Wrap(c), Subject: "w17.requests.tasks.rest", Stream: StreamLimits{MaxAge: 24 * time.Hour}}
 	xadd(t, c, RedisStreamKey, formatMs(old), map[string]string{"wire": "old"})
 	if err := s.Sink(context.Background(), &Batch{ID: uuid.New(), Wire: []byte("new")}); err != nil {
 		t.Fatal(err)

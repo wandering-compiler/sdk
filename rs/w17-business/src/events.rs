@@ -1156,7 +1156,7 @@ pub struct RedisPublisher {
 
 impl RedisPublisher {
     /// `redis://` / `rediss://`; `cluster=true` selects a cluster client
-    /// (lib/redisdsn).
+    /// (lib/redis).
     pub async fn connect(dsn: &str) -> Result<Self, String> {
         let mut u = url::Url::parse(dsn).map_err(|e| format!("redis DSN: {e}"))?;
         if u.scheme() != "redis" && u.scheme() != "rediss" {

@@ -12,7 +12,7 @@
 // is the canonical shape.
 //
 // DSN form: `redis://[user:pass@]host[:port][/db][?param=value]`
-// (or `rediss://…` for TLS). `redisdsn` parses it — userinfo,
+// (or `rediss://…` for TLS). `lib/redis` parses it — userinfo,
 // options, db index — and validates the options the same way for
 // every Redis client of the SDK. A DSN with `cluster=true` is
 // refused: the tool scans, locks and snapshots one server.
@@ -31,8 +31,8 @@ import (
 
 	"github.com/redis/rueidis"
 
+	"github.com/wandering-compiler/sdk/go/internal/redisclient"
 	"github.com/wandering-compiler/sdk/go/lib/dsnredact"
-	"github.com/wandering-compiler/sdk/go/lib/redisdsn"
 	applyfetchpb "github.com/wandering-compiler/sdk/go/pb/applyfetch"
 	"github.com/wandering-compiler/sdk/go/tooling/datamigrate"
 	"github.com/wandering-compiler/sdk/go/tooling/migrate"
@@ -82,7 +82,7 @@ func New(_ context.Context, dsn string) (*Applier, error) {
 	if _, err := ParseDSN(dsn); err != nil {
 		return nil, fmt.Errorf("redis.New: %w", err)
 	}
-	client, err := redisdsn.Open(dsn)
+	client, err := redisclient.OpenDriver(dsn)
 	if err != nil {
 		return nil, fmt.Errorf("redis.New: %w", dsnredact.Err(err))
 	}

@@ -1,5 +1,13 @@
-// Package redisdsn opens a Redis client from a DSN: one server, or a
-// cluster.
+// Package redisclient is the SDK's one door to its Redis driver (rueidis).
+//
+// Generated code and the SDK's public API never name a driver type: they see
+// [Client] (re-exported as lib/redis.Client) and its operations. Only the
+// SDK's own packages reach the driver behind it, through [Driver] — this
+// package is internal, so nothing outside the SDK can. Upgrading the driver,
+// or replacing it, changes this package and the SDK packages that use
+// [Driver], never a generated tree.
+//
+// This file opens a client from a DSN: one server, or a cluster.
 //
 // A DSN is `redis://` or `rediss://` (TLS), `[user:password@]host[:port]`,
 // an optional database path `/N`, and options. One option is this
@@ -14,15 +22,16 @@
 //
 // A cluster has database 0 only, so a cluster DSN names no other.
 //
-// The client is rueidis's: commands that goroutines issue at the same time
-// are pipelined onto a few shared connections, and a blocking read
-// (XREADGROUP BLOCK) takes a connection of its own from a bounded pool.
+// The driver is rueidis: commands that goroutines issue at the same time
+// are pipelined onto a few shared connections (auto-pipelining), and a
+// blocking read (XREADGROUP BLOCK) takes a connection of its own from a
+// bounded pool.
 //
 // The options are the ones the go-redis DSN accepted, each mapped onto the
 // multiplexed client (see Parse). An option that has no meaning for it — a
 // connection-pool knob of go-redis — or that this package does not know is
 // refused, naming it: rueidis's own parser would drop it silently.
-package redisdsn
+package redisclient
 
 import (
 	"context"
@@ -88,7 +97,16 @@ func IsCluster(dsn string) (bool, error) {
 // reached yet: it dials again on use, and the first command reports the
 // failure. A cluster client needs the cluster's slots, so Open fails when
 // none of its seed addresses answers.
-func Open(dsn string) (rueidis.Client, error) {
+func Open(dsn string) (*Client, error) {
+	d, err := OpenDriver(dsn)
+	if err != nil {
+		return nil, err
+	}
+	return &Client{c: d}, nil
+}
+
+// OpenDriver is Open's driver client, for the SDK's own packages.
+func OpenDriver(dsn string) (rueidis.Client, error) {
 	opt, cluster, err := Parse(dsn)
 	if err != nil {
 		return nil, err

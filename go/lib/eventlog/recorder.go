@@ -28,8 +28,10 @@ import (
 
 	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
 	"github.com/wandering-compiler/sdk/go/internal/otelhook"
+	"github.com/wandering-compiler/sdk/go/internal/redisclient"
 	"github.com/wandering-compiler/sdk/go/lib/dsnredact"
 	"github.com/wandering-compiler/sdk/go/lib/redact"
+	"github.com/wandering-compiler/sdk/go/lib/redis"
 	w17pb "github.com/wandering-compiler/sdk/go/pb/w17"
 )
 
@@ -96,7 +98,7 @@ type RecorderConfig struct {
 	NC *nats.Conn
 	// Redis, instead of JS and NC, stores the batches on the Redis request
 	// stream ([RedisStreamKey]) — a project whose bus is Redis Streams.
-	Redis rueidis.Client
+	Redis *redis.Client
 	// ServiceBus, instead of JS and NC, sends the batches to the Service Bus
 	// request topic ([ServiceBusRequestTopic]); ServiceBusAdmin creates the
 	// topic (nil: it is not ours to create — the emulator).
@@ -353,7 +355,7 @@ func Open(ctx context.Context, dsn string, cfg RecorderConfig) (*Recorder, error
 		if err != nil {
 			return nil, err
 		}
-		cfg.Redis = c
+		cfg.Redis = redisclient.Wrap(c)
 		r, err := NewRecorder(ctx, cfg)
 		if err != nil {
 			c.Close()

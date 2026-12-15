@@ -75,7 +75,7 @@ func TestParseDSN_TLS(t *testing.T) {
 	}
 }
 
-// TestParseDSN_NonNumericDB — redisdsn refuses non-numeric
+// TestParseDSN_NonNumericDB — lib/redis refuses non-numeric
 // DB segments.
 func TestParseDSN_NonNumericDB(t *testing.T) {
 	_, err := redis.ParseDSN("redis://localhost/notnumeric")

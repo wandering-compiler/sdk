@@ -21,9 +21,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/redis/rueidis"
-
 	"github.com/wandering-compiler/sdk/go/lib/kvfs"
+	"github.com/wandering-compiler/sdk/go/lib/redis"
 	"github.com/wandering-compiler/sdk/go/lib/storage"
 	"github.com/wandering-compiler/sdk/go/lib/storage/internal/sysaccess"
 )
@@ -63,7 +62,7 @@ func (s *Store) StoreName() string { return s.raw.Store }
 
 // Redis returns the KV store's client and the alias's key prefix,
 // `<path>:`: the feature appends its own keys to it.
-func (s *Store) Redis() (rueidis.Client, string, error) {
+func (s *Store) Redis() (*redis.Client, string, error) {
 	if s == nil {
 		return nil, "", errNilStore
 	}
