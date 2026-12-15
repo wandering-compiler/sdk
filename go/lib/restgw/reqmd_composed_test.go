@@ -12,7 +12,6 @@ import (
 	"context"
 	"net/http"
 	"testing"
-	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
@@ -87,16 +86,11 @@ var composedReply = new(wrapperspb.StringValue)
 // measured, as in the gateway-only cases.
 func composedAllocs(t *testing.T, list, events bool) float64 {
 	rec := newMDRecorder(t)
+	recs := []*sysevents.Recorder{rec}
 	var conn *inprocgrpc.Conn
 	if events {
-		sink := mdSink{release: make(chan struct{})}
-		storage := sysevents.New(sysevents.Config{Sink: sink, HardMax: 4, BatchBytes: 1, Origin: sysevents.OriginStorage})
-		t.Cleanup(func() {
-			close(sink.release)
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			_ = storage.Close(ctx)
-		})
+		storage := newMDRecorderFor(t, sysevents.OriginStorage)
+		recs = append(recs, storage)
 		conn = composedConn(list, nil, storage.UnaryServerInterceptor())
 	} else {
 		conn = composedConn(list, nil)
@@ -114,17 +108,15 @@ func composedAllocs(t *testing.T, list, events bool) float64 {
 	}))
 	hr := mdRequest(false)
 	w := &mdWriter{h: http.Header{}}
-	// Fill the recorders' queues first (their sinks hold the first batch):
-	// every measured call then has its event dropped, not some queued and
-	// some dropped as the writers happen to have taken them.
-	for range 20 {
+	serve := func() {
 		clear(w.h)
 		h.ServeHTTP(w, hr)
 	}
-	return testing.AllocsPerRun(300, func() {
-		clear(w.h)
-		h.ServeHTTP(w, hr)
-	})
+	// Writers parked, queues full (settleRecorders): every measured call has
+	// its event dropped, not some queued and some dropped as the writers
+	// happen to have been scheduled.
+	settleRecorders(t, serve, recs...)
+	return testing.AllocsPerRun(300, serve)
 }
 
 // TestReqMD_ComposedAllocCeiling: one composed REST create and one list,

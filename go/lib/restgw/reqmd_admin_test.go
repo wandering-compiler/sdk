@@ -190,13 +190,16 @@ func TestReqMD_AdminListAllocCeiling(t *testing.T) {
 		t.Skip("the race detector's instrumentation allocates")
 	}
 	for _, deferred := range []bool{false, true} {
-		h := adminChain(newMDRecorder(t), deferred, nil, adminList(nil))
+		rec := newMDRecorder(t)
+		h := adminChain(rec, deferred, nil, adminList(nil))
 		req := adminRequest()
 		w := &mdWriter{h: http.Header{}}
-		n := testing.AllocsPerRun(300, func() {
+		serve := func() {
 			clear(w.h)
 			h.ServeHTTP(w, req)
-		})
+		}
+		settleRecorders(t, serve, rec)
+		n := testing.AllocsPerRun(300, serve)
 		t.Logf("deferred=%v: %v allocs", deferred, n)
 		// Before: 76 (the old shape above).
 		if deferred && n > 45 {

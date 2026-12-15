@@ -22,6 +22,7 @@ import (
 	"reflect"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -34,9 +35,21 @@ import (
 	syseventspb "github.com/wandering-compiler/sdk/go/pb/w17/sysevents"
 )
 
-type mdSink struct{ release chan struct{} }
+// mdSink holds the first batch its recorder writes until the test ends, so
+// the recorder's writer parks in Write and its queue fills: from then on
+// every event is dropped on the caller's goroutine. entered is closed when
+// the writer first enters Write.
+type mdSink struct {
+	release, entered chan struct{}
+	once             *sync.Once
+}
+
+func newMDSink() mdSink {
+	return mdSink{release: make(chan struct{}), entered: make(chan struct{}), once: new(sync.Once)}
+}
 
 func (s mdSink) Write(ctx context.Context, _ *syseventspb.SystemEvents) error {
+	s.once.Do(func() { close(s.entered) })
 	select {
 	case <-s.release:
 	case <-ctx.Done():
@@ -162,16 +175,74 @@ func mdChain(rec *sysevents.Recorder, deferred bool, atEdge func(context.Context
 	return restgw.RecoverPanicMiddleware(h)
 }
 
+// mdHardMax is the queue capacity of the harness's recorders (one queue).
+const mdHardMax = 4
+
+// mdSinks maps each harness recorder to its sink, for settleRecorders.
+var mdSinks sync.Map // *sysevents.Recorder → mdSink
+
 func newMDRecorder(t testing.TB) *sysevents.Recorder {
-	sink := mdSink{release: make(chan struct{})}
-	rec := sysevents.New(sysevents.Config{Sink: sink, HardMax: 4, BatchBytes: 1, Origin: sysevents.OriginREST})
+	return newMDRecorderFor(t, sysevents.OriginREST)
+}
+
+func newMDRecorderFor(t testing.TB, origin string) *sysevents.Recorder {
+	sink := newMDSink()
+	rec := sysevents.New(sysevents.Config{Sink: sink, HardMax: mdHardMax, BatchBytes: 1, Origin: origin})
+	mdSinks.Store(rec, sink)
 	t.Cleanup(func() {
+		mdSinks.Delete(rec)
 		close(sink.release)
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_ = rec.Close(ctx)
 	})
 	return rec
+}
+
+// settleRecorders serves requests until every recorder is in the state an
+// allocation ceiling measures: its writer parked in the sink's Write on the
+// first batch (BatchBytes 1 closes a batch at its first event, so the writer
+// took exactly one) and its queue full (1 + mdHardMax enqueued). From then
+// on each event is dropped on the request's own goroutine and no other
+// goroutine runs.
+//
+// Without it the measurement followed the scheduler. A writer goroutine
+// runs only when the test's goroutine yields; when it had not run by the
+// end of the warm-up, the queue was full of four events nobody had taken,
+// and a preemption during AllocsPerRun (which holds GOMAXPROCS at 1) let
+// the writer take one: it built and flushed that event's batch, a slot came
+// free, and the next request enqueued instead of dropping. All of that is
+// allocation the process makes during the measured runs, so a list now and
+// then cost 46 against a ceiling of 44 (about 1 run in 300 under -cpu
+// 1,2,8). Nothing is excluded from the count: the measured runs simply
+// start from the one state every run of the request path is in.
+func settleRecorders(t testing.TB, serve func(), recs ...*sysevents.Recorder) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for _, rec := range recs {
+		v, ok := mdSinks.Load(rec)
+		if !ok {
+			t.Fatal("settleRecorders: not a harness recorder")
+		}
+		sink := v.(mdSink)
+		for parked := false; !parked; {
+			serve()
+			select {
+			case <-sink.entered:
+				parked = true
+			case <-time.After(time.Millisecond): // lets the writer run
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("settleRecorders: the writer never reached the sink")
+			}
+		}
+		for rec.Stats().Enqueued < 1+mdHardMax {
+			serve()
+			if time.Now().After(deadline) {
+				t.Fatalf("settleRecorders: the queue did not fill: %+v", rec.Stats())
+			}
+		}
+	}
 }
 
 func mdRequest(lang bool) *http.Request {
@@ -397,10 +468,12 @@ func routeAllocs(t *testing.T, s routeShape) float64 {
 	}))
 	req := mdRequest(false)
 	w := &mdWriter{h: http.Header{}}
-	return testing.AllocsPerRun(300, func() {
+	serve := func() {
 		clear(w.h)
 		h.ServeHTTP(w, req)
-	})
+	}
+	settleRecorders(t, serve, rec)
+	return testing.AllocsPerRun(300, serve)
 }
 
 // TestReqMD_RouteAllocCeiling: the chain's metadata layers and the route's
