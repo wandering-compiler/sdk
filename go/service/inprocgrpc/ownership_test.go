@@ -4,15 +4,20 @@ import (
 	"bytes"
 	"context"
 	"testing"
+	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
+	"github.com/wandering-compiler/sdk/go/lib/sysevents"
+	syseventspb "github.com/wandering-compiler/sdk/go/pb/w17/sysevents"
 	"github.com/wandering-compiler/sdk/go/service/inprocgrpc"
 )
 
 // keepServer answers with a message it keeps, and keeps the request it got,
-// so the test can mutate both after the call returned.
+// so the test can look at both after the call returned.
 type keepServer struct {
 	gotReq  *wrapperspb.BytesValue
 	sentRes *wrapperspb.BytesValue
@@ -38,11 +43,11 @@ func keepServiceDesc() *grpc.ServiceDesc {
 	}
 }
 
-// Over the wire each side has its own bytes. In process the bridge must
-// deep-copy both ways: a caller reusing its request buffer after the call,
-// or a handler mutating the message it returned (a cached value it keeps
-// updating), must not change what the other side holds.
-func TestConn_MessagesAreDeepCopiedBothWays(t *testing.T) {
+// The ownership contract (package doc, "Who owns a message"): the request is
+// deep-copied — the caller may reuse its buffer the moment the call returns —
+// and the response is MOVED into the reply: the reply is its own struct, but
+// its nested values are the ones the handler returned and gave up.
+func TestConn_RequestIsCopiedResponseIsMoved(t *testing.T) {
 	conn := inprocgrpc.New()
 	srv := &keepServer{}
 	conn.RegisterService(keepServiceDesc(), srv)
@@ -53,11 +58,120 @@ func TestConn_MessagesAreDeepCopiedBothWays(t *testing.T) {
 		t.Fatal(err)
 	}
 	args.Value[0] = 'X'
-	srv.sentRes.Value[0] = 'Y'
 	if !bytes.Equal(srv.gotReq.GetValue(), []byte("abc")) {
 		t.Errorf("the handler's request changed with the caller's buffer: %q", srv.gotReq.GetValue())
 	}
 	if !bytes.Equal(reply.GetValue(), []byte("echo:abc")) {
-		t.Errorf("the caller's reply changed with the handler's message: %q", reply.GetValue())
+		t.Fatalf("reply = %q", reply.GetValue())
 	}
+	if reply == srv.sentRes {
+		t.Fatal("the reply is the handler's message itself, not the caller's")
+	}
+	if &reply.Value[0] != &srv.sentRes.Value[0] {
+		t.Error("the response was copied, not moved")
+	}
+	// The reply's top level is the caller's: replacing a field of it leaves
+	// what the handler returned alone.
+	reply.Value = []byte("mine")
+	if !bytes.Equal(srv.sentRes.GetValue(), []byte("echo:abc")) {
+		t.Errorf("replacing the reply's field changed the handler's message: %q", srv.sentRes.GetValue())
+	}
+}
+
+type collectSink struct {
+	ch chan *syseventspb.SystemEvents
+}
+
+func (s collectSink) Write(_ context.Context, b *syseventspb.SystemEvents) error {
+	s.ch <- b
+	return nil
+}
+
+// A composed binary records every call its storage and business tiers serve
+// (the system-events interceptor on the Conn) while the caller goes on with
+// the reply — the gateway filling in the page envelope, reversing a backward
+// page's rows, translating the auth reply's scopes. The reply's nested values
+// are the handler's response's, so the recorder must have encoded the
+// response before the caller got it: run with -race, this is the caller
+// writing into every kind of nested value (message, list, map) while the
+// recorder's writer runs. Each recorded response is the one the handler
+// returned.
+func TestConn_CallerMutatesTheReplyWhileTheRecorderRuns(t *testing.T) {
+	sink := collectSink{ch: make(chan *syseventspb.SystemEvents, 1024)}
+	rec := sysevents.New(sysevents.Config{Service: "storage", BatchBytes: 1, BatchWait: time.Millisecond, Sink: sink})
+	conn := inprocgrpc.New(inprocgrpc.WithUnaryInterceptor(rec.UnaryServerInterceptor()))
+	conn.RegisterService(&grpc.ServiceDesc{
+		ServiceName: "test.Rows",
+		HandlerType: (*any)(nil),
+		Methods: []grpc.MethodDesc{{
+			MethodName: "List",
+			Handler: func(_ any, ctx context.Context, dec func(any) error, ic grpc.UnaryServerInterceptor) (any, error) {
+				in := new(structpb.Struct)
+				if err := dec(in); err != nil {
+					return nil, err
+				}
+				h := func(context.Context, any) (any, error) { return page(), nil }
+				return ic(ctx, in, &grpc.UnaryServerInfo{FullMethod: "/test.Rows/List"}, h)
+			},
+		}},
+	}, struct{}{})
+
+	const calls = 200
+	for range calls {
+		reply := new(structpb.Struct)
+		if err := conn.Invoke(context.Background(), "/test.Rows/List", &structpb.Struct{}, reply); err != nil {
+			t.Fatal(err)
+		}
+		// The paging envelope: a nested message, written into.
+		reply.Fields["paging"].GetStructValue().Fields["next_cursor"] = structpb.NewStringValue("minted")
+		// A backward page: the rows reversed in place.
+		rows := reply.Fields["items"].GetListValue().Values
+		for i, j := 0, len(rows)-1; i < j; i, j = i+1, j-1 {
+			rows[i], rows[j] = rows[j], rows[i]
+		}
+		// The scopes: a nested map, entries deleted and added.
+		scopes := reply.Fields["scopes"].GetStructValue().Fields
+		delete(scopes, "org_product_roles")
+		scopes["org_permissions"] = structpb.NewStringValue("2,3")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := rec.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	close(sink.ch)
+	want := page()
+	n := 0
+	for b := range sink.ch {
+		for _, ev := range b.GetEvents() {
+			got := new(structpb.Struct)
+			if err := proto.Unmarshal(ev.GetResponse(), got); err != nil {
+				t.Fatal(err)
+			}
+			if !proto.Equal(got, want) {
+				t.Fatalf("event %d recorded the caller's changes: %v", n, got)
+			}
+			n++
+		}
+	}
+	if n != calls {
+		t.Fatalf("%d events recorded, want %d", n, calls)
+	}
+}
+
+// page is a list response: a paging envelope, ten rows, a scopes map.
+func page() *structpb.Struct {
+	rows := make([]any, 10)
+	for i := range rows {
+		rows[i] = map[string]any{"id": float64(i), "title": "row"}
+	}
+	s, err := structpb.NewStruct(map[string]any{
+		"paging": map[string]any{"limit": float64(10), "total": float64(100)},
+		"items":  rows,
+		"scopes": map[string]any{"org_id": "o1", "org_product_roles": "notes.read"},
+	})
+	if err != nil {
+		panic(err)
+	}
+	return s
 }

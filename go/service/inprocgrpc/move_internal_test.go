@@ -6,12 +6,14 @@ import (
 	"strings"
 	"testing"
 
+	"google.golang.org/grpc"
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/reflect/protoregistry"
 	"google.golang.org/protobuf/types/descriptorpb"
 	"google.golang.org/protobuf/types/dynamicpb"
+	"google.golang.org/protobuf/types/known/emptypb"
 	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 	"google.golang.org/protobuf/types/known/wrapperspb"
@@ -44,7 +46,6 @@ import (
 	_ "google.golang.org/protobuf/types/known/anypb"
 	_ "google.golang.org/protobuf/types/known/apipb"
 	_ "google.golang.org/protobuf/types/known/durationpb"
-	_ "google.golang.org/protobuf/types/known/emptypb"
 	_ "google.golang.org/protobuf/types/known/fieldmaskpb"
 	_ "google.golang.org/protobuf/types/known/sourcecontextpb"
 	_ "google.golang.org/protobuf/types/known/typepb"
@@ -312,5 +313,52 @@ func TestStreamRecv_MovesTheSentClone(t *testing.T) {
 	})
 	if n > 0 {
 		t.Errorf("the handler receiving a 100-row list: %.0f allocations, ceiling 0", n)
+	}
+}
+
+// A unary call's response is moved into the reply, so what a call costs does
+// not grow with the size of what it answers: a 100-row list costs what a
+// single row costs. (The deep copy this replaced cost one allocation per
+// nested message: about 2 per row here, ~208 for the list.)
+func TestInvoke_AllocCeilings(t *testing.T) {
+	get := secretRow(1)
+	list := &secretspb.ListSecretKeysResp{}
+	for i := 0; i < 100; i++ {
+		list.Keys = append(list.Keys, secretRow(i))
+	}
+	conn := New()
+	// The handlers answer prebuilt messages so that only the bridge's own
+	// allocations are counted. (A real handler must not return a message it
+	// keeps — the contract in the package doc; the test never changes them.)
+	conn.RegisterService(&grpc.ServiceDesc{
+		ServiceName: "test.Alloc",
+		HandlerType: (*any)(nil),
+		Methods: []grpc.MethodDesc{
+			{MethodName: "Get", Handler: func(_ any, _ context.Context, dec func(any) error, _ grpc.UnaryServerInterceptor) (any, error) {
+				return get, dec(new(emptypb.Empty))
+			}},
+			{MethodName: "List", Handler: func(_ any, _ context.Context, dec func(any) error, _ grpc.UnaryServerInterceptor) (any, error) {
+				return list, dec(new(emptypb.Empty))
+			}},
+		},
+	}, struct{}{})
+	ctx, in := context.Background(), new(emptypb.Empty)
+	gotGet, gotList := new(secretspb.SecretKey), new(secretspb.ListSecretKeysResp)
+	nGet := testing.AllocsPerRun(200, func() {
+		if err := conn.Invoke(ctx, "/test.Alloc/Get", in, gotGet); err != nil {
+			t.Fatal(err)
+		}
+	})
+	nList := testing.AllocsPerRun(200, func() {
+		if err := conn.Invoke(ctx, "/test.Alloc/List", in, gotList); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Logf("allocations per call: get %.0f, list100 %.0f", nGet, nList)
+	if nList > nGet {
+		t.Errorf("list100 costs %.0f allocations, get %.0f: the response is copied per row", nList, nGet)
+	}
+	if !proto.Equal(gotList, list) || !proto.Equal(gotGet, get) {
+		t.Error("the replies differ from the responses")
 	}
 }

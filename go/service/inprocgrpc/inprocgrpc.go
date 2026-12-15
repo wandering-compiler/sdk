@@ -33,6 +33,34 @@
 // caller carried rides into a NESTED in-process call uninvited. See
 // [serverContext] for what "observationally equivalent to a wire hop"
 // means here and why it is not optional.
+//
+// # Who owns a message
+//
+// Over the wire each side has its own bytes. In process the bridge keeps
+// that where it costs little and is needed, and gives it up where it would
+// cost a copy of every row of every list:
+//
+//   - The REQUEST is deep-copied into the handler's own message: the caller
+//     may reuse its value the moment the call returns, and the handler may
+//     keep or change what it got.
+//   - The RESPONSE is moved: the caller's reply takes the handler's
+//     response's top-level fields as they are, so its nested messages,
+//     repeated fields, maps and bytes ARE the handler's (a generated
+//     open-struct message; any other type is deep-copied — see moveProto).
+//     So the handler must not keep, cache or touch its response — nor any
+//     part of it — once it returned it, and must not return a message it
+//     shares with anyone (a cached value, a package-level one, a part of its
+//     request it still holds). That is gRPC's own contract for a server
+//     response; here it is load-bearing. The caller owns the reply
+//     outright, nested values included, and may change any of it, as it
+//     may over the wire.
+//   - Whatever reads the response after the handler returned must have read
+//     it by then: the system-events recorder marshals it before its
+//     interceptor returns (lib/sysevents), and the event_emit wrapper
+//     snapshots what it emits before the commit.
+//   - A STREAM message is cloned when it is sent, since a handler commonly
+//     reuses one message for every Send; the receiver then gets that clone
+//     moved into its message, which nothing else holds.
 package inprocgrpc
 
 import (
@@ -360,10 +388,9 @@ func (c *Conn) invoke(ctx context.Context, method string, args, reply any, opts 
 		span.SetError(err.Error())
 		return err
 	}
-	if err := copyProto(reply, resp); err != nil {
-		return err
-	}
-	return nil
+	// The response is MOVED into the reply, not copied: see "Who owns a
+	// message" in the package doc.
+	return moveProto(reply, resp)
 }
 
 // refuseDoneContext refuses a call whose context is already done, the way the
@@ -905,9 +932,8 @@ func cloneMsg(m any) (proto.Message, error) {
 }
 
 // copyProto deep-copies src into dst (both proto messages). Used to
-// honour the grpc handler contract (the handler owns its request value)
-// and to land the response in the caller's reply value — a struct copy,
-// NOT a wire (de)serialization round-trip.
+// honour the grpc handler contract (the handler owns its request value) — a
+// struct copy, NOT a wire (de)serialization round-trip.
 func copyProto(dst, src any) error {
 	dm, ok := dst.(proto.Message)
 	if !ok {

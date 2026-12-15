@@ -17,18 +17,18 @@ import (
 // a deep copy allocates every nested message of the tree (a list of 100 rows
 // is 100 rows, plus each row's own nested messages).
 //
-// It is for a src nobody else holds and nobody touches again: a stream
-// message the bridge cloned when it was sent ([cloneMsg]) — that clone is the
-// bridge's own until it is received, so handing it over shares it with no
-// one. Where the sender may still hold the value, use [copyProto].
+// It is for a src nobody touches again: a unary handler's response, which
+// the handler gave up by returning it (the contract in the package doc), and
+// a stream message the bridge cloned when it was sent ([cloneMsg]), which is
+// the bridge's own until it is received. Where the sender may still use the
+// value — a request, a message a handler Sends — use [copyProto].
 //
 // The move covers the messages protoc-gen-go generates with the open struct
 // API: their state is the exported fields plus the unknown fields, which
 // move too. A type with any other state — extensions, the opaque or hybrid
 // API's hidden fields and presence bits, a dynamicpb message, a hand-written
 // proto.Message — is deep-copied instead ([movePlanOf] decides once per
-// type). dst and src must be the same concrete type; a mismatch is an error,
-// as it is for [copyProto].
+// type). dst and src must be the same concrete type; a mismatch is an error.
 func moveProto(dst, src any) error {
 	dm, ok := dst.(proto.Message)
 	if !ok {
