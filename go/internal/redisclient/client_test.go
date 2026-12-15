@@ -118,7 +118,9 @@ func TestClient_Operations(t *testing.T) {
 	}
 
 	// A command that fails while EXEC runs it fails Exec.
-	m.Set("str", "x")
+	if err := m.Set("str", "x"); err != nil {
+		t.Fatal(err)
+	}
 	tx = c.Multi()
 	tx.HSet("str", []string{"a", "1"})
 	if err := tx.Exec(ctx); err == nil {

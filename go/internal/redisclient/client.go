@@ -24,7 +24,7 @@ type Client struct {
 var ErrNil = errors.New("redis: nil")
 
 // IsNil reports whether err is [ErrNil].
-func IsNil(err error) bool { return err == ErrNil || errors.Is(err, ErrNil) }
+func IsNil(err error) bool { return errors.Is(err, ErrNil) }
 
 // Wrap returns the Client over a driver client (nil for nil). SDK-internal:
 // tests and the SDK's own packages that built a driver client themselves.
