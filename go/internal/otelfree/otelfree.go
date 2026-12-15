@@ -13,7 +13,8 @@ package otelfree
 // 0.3 imports, by what imports them:
 //
 //   - storage main and its tiers: bootstrap, runtime, grpcserver,
-//     healthcheck, secret, the transactions, dbsession, dbwait, kvposture, redis,
+//     healthcheck, secret, the transactions, dbsession, dbwait, pgdriver,
+//     kvposture, redis,
 //     sqlitecollate, fieldcrypt, kvfs, eventbus, queuedwrite, batchwrite,
 //     materialize, adaptive, pluginhook, i18n, sysevents, its subscriber,
 //     eventlog (the system-event adapter), the telemetry consumer,
@@ -70,6 +71,7 @@ var V03Packages = []string{
 	"lib/metrics",
 	"lib/oauthas",
 	"lib/paging",
+	"lib/pgdriver",
 	"lib/pluginhook",
 	"lib/principal",
 	"lib/privatesurface",
