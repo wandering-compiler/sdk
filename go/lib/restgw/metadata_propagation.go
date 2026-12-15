@@ -36,6 +36,7 @@ import (
 
 	"github.com/wandering-compiler/sdk/go/internal/reqstate"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
+	"github.com/wandering-compiler/sdk/go/lib/reqmd"
 )
 
 // MetadataPropagationMiddleware forwards a configured set of
@@ -117,16 +118,23 @@ func DeferredMetadataPropagationMiddleware(headers []string, next http.Handler) 
 		return next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		st := reqstate.From(r.Context())
-		if st == nil || len(st.Propagated) > 0 {
+		ctx := r.Context()
+		st := reqstate.From(ctx)
+		switch {
+		case st != nil && st.MDOn && !reqstate.Built(ctx, st):
+			// The request keeps its whole outgoing metadata in the state
+			// (lib/reqmd): the pairs go after what the layers outside wrote.
+			st.MD = p.read(r, st.MD)
+		case st == nil || len(st.MD) > 0:
 			next.ServeHTTP(w, p.attach(r))
 			return
+		default:
+			buf := st.MDBuf[:0]
+			if 2*len(p.headers) > len(st.MDBuf) {
+				buf = make([]string, 0, 2*len(p.headers))
+			}
+			st.MD = p.read(r, buf)
 		}
-		buf := st.PropagatedBuf[:0]
-		if 2*len(p.headers) > len(st.PropagatedBuf) {
-			buf = make([]string, 0, 2*len(p.headers))
-		}
-		st.Propagated = p.read(r, buf)
 		next.ServeHTTP(w, r)
 	})
 }
@@ -199,43 +207,46 @@ func (p *propagation) value(r *http.Request, i int) string {
 }
 
 // OutgoingMetadata is a copy of the outgoing metadata a backend call made
-// with ctx carries: metadata.FromOutgoingContext(ctx), with the headers a
-// [DeferredMetadataPropagationMiddleware] kept in the request's state in
-// front of each key's values. ok is true when either holds anything. A
-// caller that sets keys on md and attaches it with [WithOutgoingMetadata]
-// builds the call's metadata once, as the generated handler does.
+// with ctx carries: metadata.FromOutgoingContext(ctx), with the request's
+// metadata kept in its state (a [DeferredMetadataPropagationMiddleware]'s
+// headers, everything the layers wrote under [RequestMetadataMiddleware],
+// and then the call-scoped keys) in front of each key's values
+// (lib/reqmd). ok is true when either holds anything. A caller that sets
+// keys on md and attaches it with [WithOutgoingMetadata] builds the call's
+// metadata once; [NewOutgoingStamp] does the same in one step, sized
+// exactly.
 func OutgoingMetadata(ctx context.Context) (metadata.MD, bool) {
-	md, ok := metadata.FromOutgoingContext(ctx)
-	if _, pending := reqstate.PendingPropagated(ctx); pending != nil {
-		return reqstate.MergePropagated(md, pending), true
-	}
-	return md, ok
+	return reqmd.Metadata(ctx)
 }
 
 // WithOutgoingMetadata is metadata.NewOutgoingContext(ctx, md) for an md
 // built on [OutgoingMetadata](ctx): it also records that the context now
-// carries the propagated headers, so no later build adds them twice.
+// carries the request's metadata, so no later build adds it twice.
 func WithOutgoingMetadata(ctx context.Context, md metadata.MD) context.Context {
-	if st, pending := reqstate.PendingPropagated(ctx); pending != nil {
-		ctx = reqstate.MarkPropagated(ctx, st)
+	if st := reqstate.Pending(ctx); st != nil {
+		ctx = reqstate.MarkBuilt(ctx, st)
 	}
 	return metadata.NewOutgoingContext(ctx, md)
 }
 
 // WithPropagatedMetadata returns ctx carrying on its outgoing metadata the
-// headers a [DeferredMetadataPropagationMiddleware] kept in the request's
-// state — ctx itself when it carries them already, or there are none. A
-// backend call made with a request's context outside the generated
+// request's metadata kept in its state (lib/reqmd: the headers a
+// [DeferredMetadataPropagationMiddleware] kept, and under
+// [RequestMetadataMiddleware] everything the layers wrote and the
+// call-scoped keys) — ctx itself when it carries it already, or there is
+// none. A backend call made with a request's context outside the generated
 // handler's build (an auth call, a download's record gate) is made with
-// it, so the call carries what the propagation layer used to put on the
-// context.
+// it, so the call carries what the layers used to put on the context.
 func WithPropagatedMetadata(ctx context.Context) context.Context {
-	st, pending := reqstate.PendingPropagated(ctx)
-	if pending == nil {
-		return ctx
-	}
-	md, _ := metadata.FromOutgoingContext(ctx)
-	return metadata.NewOutgoingContext(reqstate.MarkPropagated(ctx, st), reqstate.MergePropagated(md, pending))
+	return reqmd.Outgoing(ctx)
+}
+
+// RequestMetadataMiddleware makes every layer inside it keep the request's
+// outgoing metadata in its per-request state, built once per backend call
+// (lib/reqmd.Middleware). The generated gateway mounts it right inside
+// [ClientAddrMiddleware], outside every layer that writes the metadata.
+func RequestMetadataMiddleware(next http.Handler) http.Handler {
+	return reqmd.Middleware(next)
 }
 
 // metadataKeyFor is the gRPC metadata key a forwarded header travels under:

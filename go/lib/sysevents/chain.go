@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	"google.golang.org/grpc/metadata"
+
+	"github.com/wandering-compiler/sdk/go/internal/callchain"
 )
 
 // OriginsKey is the metadata a node passes its chain on in: the origins of
@@ -20,11 +22,6 @@ const OriginsKey = "w17-origins"
 // MaxChain bounds a chain: a longer incoming one keeps its first MaxChain
 // origins (the edge and the nodes nearest to it).
 const MaxChain = 16
-
-// chainKey carries the chain of the call being served — its incoming
-// chain and its own origin — on the handler's ctx: what the calls the
-// handler makes, and its outbound calls, are made under.
-type chainKey struct{}
 
 // incomingChain is the chain md names: its `w17-origins`, each origin a
 // lower-case token ([validOrigin]); an origin that is not one ends the
@@ -74,7 +71,10 @@ func under(chain []string, origin string) []string {
 // withChain puts the chain the handler's calls are made under on ctx and
 // on its outgoing metadata (`w17-origins`), replacing any value there.
 func withChain(ctx context.Context, chain []string) context.Context {
-	ctx = context.WithValue(ctx, chainKey{}, chain)
+	// The chain of the call being served — its incoming chain and its own
+	// origin — on the handler's ctx (internal/callchain): what the calls
+	// the handler makes, and its outbound calls, are made under.
+	ctx = callchain.With(ctx, chain)
 	if len(chain) == 0 {
 		return ctx
 	}
@@ -90,6 +90,5 @@ func withChain(ctx context.Context, chain []string) context.Context {
 // the served call's chain with its origin added ([] outside a recorded
 // call).
 func ChainFromContext(ctx context.Context) []string {
-	c, _ := ctx.Value(chainKey{}).([]string)
-	return c
+	return callchain.From(ctx)
 }

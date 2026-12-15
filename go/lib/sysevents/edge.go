@@ -18,6 +18,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/wandering-compiler/sdk/go/lib/ratelimit"
+	"github.com/wandering-compiler/sdk/go/lib/reqmd"
 	syseventspb "github.com/wandering-compiler/sdk/go/pb/w17/sysevents"
 )
 
@@ -116,7 +117,9 @@ func (c *Call) SetCaller(ctx context.Context, consentField int32) {
 	if c == nil {
 		return
 	}
-	md, ok := metadata.FromOutgoingContext(ctx)
+	// What a backend call made with ctx carries — built from the request's
+	// metadata when the gateway keeps it in its state (lib/reqmd).
+	md, ok := reqmd.Metadata(ctx)
 	if !ok {
 		md, ok = metadata.FromIncomingContext(ctx)
 	}

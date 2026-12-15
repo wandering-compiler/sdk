@@ -106,6 +106,14 @@ type DownloadField struct {
 // failure to ask, not a "no".
 type RecordGate func(ctx context.Context, key string) (bool, error)
 
+// ScopedRecordGate is a [RecordGate] that builds its call's outgoing
+// metadata itself, once: it is handed the request's context as it is (not
+// yet carrying the request's metadata — lib/reqmd) and the range of rows
+// the bucket's field declares (dataScope, principal.DataScopeMetadataKey;
+// "" for none), and stamps both with its own keys on one build
+// ([NewOutgoingStamp]).
+type ScopedRecordGate func(ctx context.Context, key, dataScope string) (bool, error)
+
 // NewDownloadConfig sorts the field list by descending bucket-
 // path length and returns the result. Use when assembling a
 // DownloadConfig in generated code so the handler doesn't pay
@@ -157,6 +165,17 @@ func ServeDownload(w http.ResponseWriter, r *http.Request, cfg DownloadConfig) {
 // whenever (an object stored before the gate existed is served to its
 // record's readers like any other). A nil gate serves no gated object.
 func ServeDownloadGated(w http.ResponseWriter, r *http.Request, cfg DownloadConfig, gate RecordGate) {
+	serveDownload(w, r, cfg, gate, nil)
+}
+
+// ServeDownloadScoped is [ServeDownloadGated] with a gate that builds its
+// call's metadata once ([ScopedRecordGate]): what the generated gateway
+// mounts.
+func ServeDownloadScoped(w http.ResponseWriter, r *http.Request, cfg DownloadConfig, gate ScopedRecordGate) {
+	serveDownload(w, r, cfg, nil, gate)
+}
+
+func serveDownload(w http.ResponseWriter, r *http.Request, cfg DownloadConfig, gate RecordGate, scoped ScopedRecordGate) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
 		writeRefusalStatus(r.Context(), w, http.StatusMethodNotAllowed, codes.Unimplemented, "")
@@ -194,17 +213,23 @@ func ServeDownloadGated(w http.ResponseWriter, r *http.Request, cfg DownloadConf
 	// confirm the key exists. A failure to ask is the operator's 500, not
 	// a 404 that would read as "no such file".
 	if field.Gated {
-		if gate == nil {
+		var readable bool
+		var err error
+		switch {
+		case scoped != nil:
+			readable, err = scoped(r.Context(), key, field.DataScope)
+		case gate != nil:
+			// The gate asks the storage tier: its call carries the request's
+			// metadata kept in its state (lib/reqmd).
+			gctx := WithPropagatedMetadata(r.Context())
+			if field.DataScope != "" {
+				gctx = metadata.AppendToOutgoingContext(gctx, principal.DataScopeMetadataKey, field.DataScope)
+			}
+			readable, err = gate(gctx, key)
+		default:
 			notFound()
 			return
 		}
-		// The gate asks the storage tier: its call carries the headers a
-		// deferred propagation layer kept in the request's state.
-		gctx := WithPropagatedMetadata(r.Context())
-		if field.DataScope != "" {
-			gctx = metadata.AppendToOutgoingContext(gctx, principal.DataScopeMetadataKey, field.DataScope)
-		}
-		readable, err := gate(gctx, key)
 		switch {
 		case err != nil && gateRefusal(err):
 			notFound()

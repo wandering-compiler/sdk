@@ -53,6 +53,7 @@ import (
 
 	"github.com/wandering-compiler/sdk/go/internal/reqstate"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
+	"github.com/wandering-compiler/sdk/go/lib/reqmd"
 )
 
 // HeaderRenameRule is one HTTP header → gRPC metadata key
@@ -93,6 +94,16 @@ func MetadataRenameMiddleware(rules []HeaderRenameRule, next http.Handler) http.
 		return next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if ctx := r.Context(); reqmd.On(ctx) {
+			// The request keeps its metadata in its state (lib/reqmd).
+			for _, rule := range rules {
+				if v := r.Header.Get(rule.HTTP); v != "" {
+					reqmd.Append(ctx, rule.Metadata, v)
+				}
+			}
+			next.ServeHTTP(w, r)
+			return
+		}
 		var pairs []string
 		for _, rule := range rules {
 			v := r.Header.Get(rule.HTTP)
@@ -149,13 +160,37 @@ func MetadataDefaultStampMiddleware(stamps []DefaultMetadataStamp, next http.Han
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
+		if reqmd.On(ctx) {
+			// The request keeps its metadata in its state (lib/reqmd): the
+			// guard reads it through the library's view, and every stamp is
+			// decided against what the layers outside wrote before any is
+			// added, as the context's copy decided them.
+			var miss [8]bool
+			missing := miss[:0]
+			if len(stamps) > len(miss) {
+				missing = make([]bool, 0, len(stamps))
+			}
+			for _, s := range stamps {
+				missing = append(missing, !reqmd.Has(ctx, s.Key))
+			}
+			for i, s := range stamps {
+				if missing[i] {
+					reqmd.Append(ctx, s.Key, s.Value)
+				}
+			}
+			next.ServeHTTP(w, r)
+			return
+		}
 		md, _ := metadata.FromOutgoingContext(ctx)
 		// The headers a deferred propagation layer kept in the request's
 		// state are written too, as if they were on the context.
-		_, propagated := reqstate.PendingPropagated(ctx)
+		var propagated []string
+		if st := reqstate.Pending(ctx); st != nil {
+			propagated = st.MD
+		}
 		var pairs []string
 		for _, s := range stamps {
-			if len(md.Get(s.Key)) == 0 && !reqstate.HasPropagated(propagated, s.Key) {
+			if len(md.Get(s.Key)) == 0 && !reqstate.HasKey(propagated, s.Key) {
 				pairs = append(pairs, s.Key, s.Value)
 			}
 		}

@@ -1,0 +1,143 @@
+package reqstate
+
+import (
+	"context"
+	"strings"
+
+	"google.golang.org/grpc/metadata"
+)
+
+// The request's outgoing metadata (State.MD): the pairs the gateway's
+// layers wrote, in order. lib/reqmd is the library over it; the operations
+// here are its storage.
+
+// builtKey marks a context whose outgoing metadata carries a state's MD:
+// its value is that *State.
+type builtKey struct{}
+
+// Pending is the state whose metadata ctx's outgoing metadata does not
+// carry yet: ctx's state when it keeps any (MD holds pairs, or MDOn), unless
+// ctx descends from the context a build attached it to (MarkBuilt). nil
+// otherwise.
+//
+// The mark is a context value, not a flag on the state: a context made
+// before the build (an outer layer's, a goroutine's) still lacks the
+// metadata, and still answers it as pending.
+func Pending(ctx context.Context) *State {
+	st := From(ctx)
+	if st == nil || (!st.MDOn && len(st.MD) == 0) {
+		return nil
+	}
+	if m, _ := ctx.Value(builtKey{}).(*State); m == st {
+		return nil
+	}
+	return st
+}
+
+// MarkBuilt returns ctx recording that its outgoing metadata now carries
+// st's metadata, so no later build adds it again.
+func MarkBuilt(ctx context.Context, st *State) context.Context {
+	return context.WithValue(ctx, builtKey{}, st)
+}
+
+// Built reports whether ctx's outgoing metadata carries st's metadata
+// (MarkBuilt).
+func Built(ctx context.Context, st *State) bool {
+	m, _ := ctx.Value(builtKey{}).(*State)
+	return m == st
+}
+
+// mdPairs is s.MD ready to append to: backed by MDBuf until it outgrows it.
+func (s *State) mdPairs() []string {
+	if s.MD == nil {
+		return s.MDBuf[:0]
+	}
+	return s.MD
+}
+
+// MDAppendPairs adds kv (key, value, …; keys lower-case) after what the
+// metadata holds.
+func (s *State) MDAppendPairs(kv ...string) {
+	s.MD = append(s.mdPairs(), kv...)
+}
+
+// MDAppend adds v after key's values (key lower-case).
+func (s *State) MDAppend(key, v string) {
+	s.MD = append(s.mdPairs(), key, v)
+}
+
+// MDSet makes vals key's only values (key lower-case): its earlier pairs go,
+// and vals are added after everything else.
+func (s *State) MDSet(key string, vals ...string) {
+	s.MDDelete(key)
+	pairs := s.mdPairs()
+	for _, v := range vals {
+		pairs = append(pairs, key, v)
+	}
+	s.MD = pairs
+}
+
+// MDDelete removes key's pairs (compared ignoring case), in place.
+func (s *State) MDDelete(key string) {
+	pairs := s.MD
+	j := 0
+	for i := 0; i+1 < len(pairs); i += 2 {
+		if strings.EqualFold(pairs[i], key) {
+			continue
+		}
+		pairs[j], pairs[j+1] = pairs[i], pairs[i+1]
+		j += 2
+	}
+	clear(pairs[j:])
+	s.MD = pairs[:j]
+}
+
+// MergePairs puts pairs (key, value, …; keys lower-case) in front of md's
+// values, key by key and in their order: the metadata the context would
+// carry had the pairs been appended to it before any of md's. md may be nil
+// (a new MD is made) and is changed in place; it is returned. The values of
+// keys md does not hold share one backing array, each capped at its one
+// element so an append to it copies.
+func MergePairs(md metadata.MD, pairs []string) metadata.MD {
+	n := len(pairs) / 2
+	if md == nil {
+		md = make(metadata.MD, n)
+	}
+	vals := make([]string, n)
+	j := 0
+	// Backwards, each value prepended: the pairs keep their order, in
+	// front of what md held.
+	for i := 2*n - 2; i >= 0; i -= 2 {
+		k, v := pairs[i], pairs[i+1]
+		cur := md[k]
+		if len(cur) == 0 {
+			vals[j] = v
+			md[k] = vals[j : j+1 : j+1]
+			j++
+			continue
+		}
+		md[k] = append([]string{v}, cur...)
+	}
+	return md
+}
+
+// LastValue is the last non-blank value pairs give key (compared ignoring
+// case), "" when none.
+func LastValue(pairs []string, key string) string {
+	for i := len(pairs) - 2; i >= 0; i -= 2 {
+		if strings.EqualFold(pairs[i], key) && strings.TrimSpace(pairs[i+1]) != "" {
+			return pairs[i+1]
+		}
+	}
+	return ""
+}
+
+// HasKey reports whether pairs give key (compared ignoring case) a value.
+func HasKey(pairs []string, key string) bool {
+	for i := 0; i+1 < len(pairs); i += 2 {
+		if strings.EqualFold(pairs[i], key) {
+			return true
+		}
+	}
+	return false
+}

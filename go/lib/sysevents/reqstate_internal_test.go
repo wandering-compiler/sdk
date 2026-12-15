@@ -12,6 +12,7 @@ import (
 	"google.golang.org/grpc/metadata"
 
 	"github.com/wandering-compiler/sdk/go/internal/reqstate"
+	"github.com/wandering-compiler/sdk/go/lib/reqmd"
 )
 
 func TestHTTP_CallInRequestState(t *testing.T) {
@@ -72,33 +73,49 @@ func TestClientIP_FromRequestState(t *testing.T) {
 // context, exactly the metadata it made when they were on the context.
 func TestHTTP_EdgeAttachesPropagatedHeaders(t *testing.T) {
 	pairs := []string{"x-request-id", "rid-1", "traceparent", "00-client-span-01", "baggage", "b=1"}
-	serve := func(deferred bool) (md metadata.MD, pending []string) {
+	const (
+		onContext = iota
+		propagatedInState
+		allInState // lib/reqmd's middleware: every layer writes the state
+	)
+	serve := func(mode int) (md metadata.MD, pending bool, onCtx bool) {
 		sink := newCollect()
 		r := New(Config{Sink: sink})
 		st := &reqstate.State{}
 		req := httptest.NewRequest(http.MethodGet, "/p", nil)
 		req.Header.Set(TraceparentKey, "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01")
 		ctx := reqstate.With(req.Context(), st)
-		if deferred {
-			st.Propagated = append(st.PropagatedBuf[:0], pairs...)
-		} else {
+		switch mode {
+		case onContext:
 			ctx = metadata.AppendToOutgoingContext(ctx, pairs...)
+			ctx = metadata.AppendToOutgoingContext(ctx, "x-request-id", "renamed")
+		case propagatedInState:
+			st.MDAppendPairs(pairs...)
+			ctx = metadata.AppendToOutgoingContext(ctx, "x-request-id", "renamed")
+		case allInState:
+			st.MDOn = true
+			st.MDAppendPairs(pairs...)
+			st.MDAppend("x-request-id", "renamed")
 		}
-		ctx = metadata.AppendToOutgoingContext(ctx, "x-request-id", "renamed")
 		r.HTTPMiddleware(HTTPOptions{Origin: "web"})(http.HandlerFunc(func(_ http.ResponseWriter, h *http.Request) {
-			md, _ = metadata.FromOutgoingContext(h.Context())
-			_, pending = reqstate.PendingPropagated(h.Context())
+			_, onCtx = metadata.FromOutgoingContext(h.Context())
+			md, _ = reqmd.Metadata(h.Context())
+			pending = reqstate.Pending(h.Context()) != nil
 		})).ServeHTTP(httptest.NewRecorder(), req.WithContext(ctx))
 		closeOK(t, r)
-		return md, pending
+		return md, pending, onCtx
 	}
-	attached, _ := serve(false)
-	deferred, pending := serve(true)
-	if pending != nil {
-		t.Errorf("the edge's context still reports %q pending", pending)
+	attached, _, _ := serve(onContext)
+	deferred, pending, _ := serve(propagatedInState)
+	if pending {
+		t.Errorf("the edge's context still reports the propagated pairs pending")
+	}
+	inState, pendingAll, onCtx := serve(allInState)
+	if !pendingAll || onCtx {
+		t.Errorf("with the whole metadata in the state the edge copied it onto the context (pending %v, on the context %v)", pendingAll, onCtx)
 	}
 	// The span id is the edge's own (random): compare the trace id.
-	for _, md := range []metadata.MD{attached, deferred} {
+	for _, md := range []metadata.MD{attached, deferred, inState} {
 		tp := md.Get(TraceparentKey)
 		if len(tp) != 1 || !strings.Contains(tp[0], "4bf92f3577b34da6a3ce929d0e0e4736") {
 			t.Fatalf("traceparent = %q, want the edge's one value", tp)
@@ -107,6 +124,9 @@ func TestHTTP_EdgeAttachesPropagatedHeaders(t *testing.T) {
 	}
 	if !reflect.DeepEqual(attached, deferred) {
 		t.Errorf("edge metadata:\n deferred %v\n attached %v", deferred, attached)
+	}
+	if !reflect.DeepEqual(attached, inState) {
+		t.Errorf("edge metadata:\n in the state %v\n attached %v", inState, attached)
 	}
 	if got := deferred.Get("x-request-id"); len(got) != 2 || got[0] != "rid-1" || got[1] != "renamed" {
 		t.Errorf("x-request-id = %q, want [rid-1 renamed]", got)

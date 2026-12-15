@@ -6,6 +6,7 @@ import (
 	"google.golang.org/grpc/metadata"
 
 	"github.com/wandering-compiler/sdk/go/lib/principal"
+	"github.com/wandering-compiler/sdk/go/lib/reqmd"
 )
 
 // GatewayStamp is a value the gateway itself writes on every request it
@@ -46,6 +47,14 @@ func GatewayStampMiddleware(stamps []GatewayStamp, next http.Handler) http.Handl
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
+		if reqmd.On(ctx) {
+			// The request keeps its metadata in its state (lib/reqmd).
+			for _, s := range kept {
+				reqmd.Set(ctx, s.Key, s.Value)
+			}
+			next.ServeHTTP(w, r)
+			return
+		}
 		// FromOutgoingContext already returns a fresh copy the caller owns;
 		// copying it again cost a map and one slice per key on every request.
 		md, ok := metadata.FromOutgoingContext(ctx)

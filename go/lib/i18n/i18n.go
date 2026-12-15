@@ -678,20 +678,25 @@ func LocaleFromContext(ctx context.Context) string {
 			}
 		}
 	}
-	// The outgoing side also holds the headers restgw's deferred
-	// propagation layer kept in the request's state: they sit in front of
-	// every value above, so they are consulted last.
+	// The outgoing side also holds the request's metadata kept in its state
+	// (lib/reqmd: the headers restgw's deferred propagation layer kept, and
+	// under its middleware every layer's writes, in the order written):
+	// they sit in front of every value above, so they are consulted last.
 	if v := propagatedValue(ctx, LanguageMetadataKey); v != "" {
 		return v
 	}
 	return DefaultLanguage()
 }
 
-// propagatedValue is the last non-blank value the request's propagated
-// headers (reqstate.Propagated, not yet on the outgoing context) give key.
+// propagatedValue is the last non-blank value the request's metadata kept
+// in its state (reqstate.State.MD, not yet on the outgoing context) gives
+// key.
 func propagatedValue(ctx context.Context, key string) string {
-	_, pending := reqstate.PendingPropagated(ctx)
-	return reqstate.LastPropagated(pending, key)
+	st := reqstate.Pending(ctx)
+	if st == nil {
+		return ""
+	}
+	return reqstate.LastValue(st.MD, key)
 }
 
 // incomingMD / outgoingMD return the request metadata of each direction,

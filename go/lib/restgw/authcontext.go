@@ -12,6 +12,7 @@ import (
 	"github.com/wandering-compiler/sdk/go/internal/reqstate"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 	"github.com/wandering-compiler/sdk/go/lib/ratelimit"
+	"github.com/wandering-compiler/sdk/go/lib/reqmd"
 )
 
 type clientAddrCtxKey struct{}
@@ -86,6 +87,17 @@ func AudienceContextMiddleware(stamps map[string]string, withHost bool) func(htt
 	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if ctx := r.Context(); reqmd.On(ctx) {
+				// The request keeps its metadata in its state (lib/reqmd).
+				reqmd.AppendPairs(ctx, pairs...)
+				if withHost {
+					if h := RequestHostFrom(ctx); h != "" {
+						reqmd.Append(ctx, principal.HostKey, h)
+					}
+				}
+				next.ServeHTTP(w, r)
+				return
+			}
 			kv := pairs
 			if withHost {
 				if h := RequestHostFrom(r.Context()); h != "" {

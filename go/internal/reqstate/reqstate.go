@@ -28,6 +28,8 @@ import (
 	"net/netip"
 	"sync"
 	"sync/atomic"
+
+	"github.com/wandering-compiler/sdk/go/core/tracectx"
 )
 
 type key struct{}
@@ -85,13 +87,32 @@ type State struct {
 	// Call is the request's system-events call (lib/sysevents).
 	Call any
 
-	// Propagated is the outgoing metadata restgw's deferred
-	// MetadataPropagation layer read from the request (key, value, …; keys
-	// lower-case), left off the context: the backend call's metadata is
-	// the context's with these in front of each key's values
-	// (PendingPropagated, MergePropagated). PropagatedBuf backs it.
-	Propagated    []string
-	PropagatedBuf [12]string
+	// MD is the outgoing metadata the gateway's layers wrote for the
+	// request's backend calls (key, value, …; keys lower-case, in the order
+	// written), left off the context: a backend call's metadata is the
+	// context's with these in front of each key's values, built once per
+	// call (lib/reqmd). MDBuf backs it.
+	//
+	// MDOn is set by lib/reqmd's middleware: every layer of the chain
+	// writes here (lib/reqmd's writers), and the call-scoped keys
+	// (traceparent, w17-origins) are written by each build from the
+	// context of the call. Without it only restgw's deferred propagation
+	// layer writes here (its pairs alone), and every other layer writes the
+	// context as it always did.
+	//
+	// Written only by the middlewares, before they call the next handler;
+	// read by every build after them, from any goroutine of the request.
+	MDOn  bool
+	MD    []string
+	MDBuf [32]string
+
+	// EdgeTrace is the trace lib/sysevents' HTTP edge made for the request,
+	// with its traceparent formatted once (EdgeTraceparent): a build whose
+	// context carries exactly that trace writes it without formatting it
+	// again. Set by the edge before it calls the next handler.
+	EdgeTraceSet    bool
+	EdgeTrace       tracectx.Trace
+	EdgeTraceparent string
 
 	// Auth is the request's decoded auth response (restgw.AuthRespOf),
 	// with the bytes it was decoded from.

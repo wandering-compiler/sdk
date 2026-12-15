@@ -7,7 +7,9 @@ import (
 	"google.golang.org/grpc/metadata"
 
 	"github.com/wandering-compiler/sdk/go/core/tracectx"
+	"github.com/wandering-compiler/sdk/go/internal/callchain"
 	"github.com/wandering-compiler/sdk/go/internal/reqstate"
+	"github.com/wandering-compiler/sdk/go/lib/reqmd"
 )
 
 // TraceparentKey is the W3C trace context header, as gRPC metadata.
@@ -66,26 +68,39 @@ func withTraceChain(ctx context.Context, t Trace, chain []string) context.Contex
 }
 
 // withEdgeTraceChain is withTraceChain for the HTTP edge: the outgoing
-// metadata it copies includes the headers restgw's deferred propagation
-// layer kept in the request's state (reqstate.Propagated), which it would
-// have found on the context had they been appended there, and the context
-// it returns records that it carries them. Its traceparent and w17-origins
-// replace a forwarded copy, as they replace one on the context.
+// metadata it copies includes the request's metadata restgw kept in its
+// state (lib/reqmd: the deferred propagation layer's headers), which it
+// would have found on the context had they been appended there, and the
+// context it returns records that it carries them. Its traceparent and
+// w17-origins replace a forwarded copy, as they replace one on the context.
+//
+// A request that keeps its whole metadata in the state (lib/reqmd's
+// middleware) gets neither copy: the trace and the chain go on the context
+// alone, and every backend call's build writes them from the context of
+// that call (the span it is made under — this edge's, or a nested one).
+// The edge's traceparent is formatted once, for those builds.
 func withEdgeTraceChain(ctx context.Context, t Trace, chain []string) context.Context {
+	if reqmd.On(ctx) {
+		st := reqstate.From(ctx)
+		if !st.EdgeTraceSet {
+			st.EdgeTrace, st.EdgeTraceparent, st.EdgeTraceSet = t, t.Traceparent(), true
+		}
+		return callchain.With(tracectx.NewContext(ctx, t), chain)
+	}
 	return withTraceChainMD(ctx, t, chain, true)
 }
 
 func withTraceChainMD(ctx context.Context, t Trace, chain []string, edge bool) context.Context {
-	ctx = context.WithValue(tracectx.NewContext(ctx, t), chainKey{}, chain)
+	ctx = callchain.With(tracectx.NewContext(ctx, t), chain)
 	out, ok := metadata.FromOutgoingContext(ctx)
 	if edge {
-		if st, pending := reqstate.PendingPropagated(ctx); pending != nil {
+		if st := reqstate.Pending(ctx); st != nil && len(st.MD) > 0 {
 			if !ok {
-				out = make(metadata.MD, 2+len(pending)/2)
+				out = make(metadata.MD, 2+len(st.MD)/2)
 				ok = true
 			}
-			out = reqstate.MergePropagated(out, pending)
-			ctx = reqstate.MarkPropagated(ctx, st)
+			out = reqstate.MergePairs(out, st.MD)
+			ctx = reqstate.MarkBuilt(ctx, st)
 		}
 	}
 	if !ok {

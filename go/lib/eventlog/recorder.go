@@ -32,6 +32,7 @@ import (
 	"github.com/wandering-compiler/sdk/go/lib/dsnredact"
 	"github.com/wandering-compiler/sdk/go/lib/redact"
 	"github.com/wandering-compiler/sdk/go/lib/redis"
+	"github.com/wandering-compiler/sdk/go/lib/reqmd"
 	w17pb "github.com/wandering-compiler/sdk/go/pb/w17"
 )
 
@@ -669,7 +670,9 @@ func (rec *Record) SetCallerOutgoing(ctx context.Context) {
 	if rec == nil || rec.finished {
 		return
 	}
-	if md, ok := metadata.FromOutgoingContext(ctx); ok {
+	// What a backend call made with ctx carries — built from the request's
+	// metadata when the gateway keeps it in its state (lib/reqmd).
+	if md, ok := reqmd.Metadata(ctx); ok {
 		rec.readCaller(md)
 	}
 }

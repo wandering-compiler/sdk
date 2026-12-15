@@ -1,0 +1,361 @@
+package restgw_test
+
+// The REST request path the generated gateway serves, with its metadata
+// kept in the request's state (lib/reqmd): the chain's metadata layers in
+// the generated order, and a route that builds its backend call's outgoing
+// metadata once (rest_handler.ftmpl). Two things are pinned here:
+//
+//   - wire identity: the metadata the backend receives is exactly what the
+//     same chain made when every layer wrote the context (the chain without
+//     RequestMetadataMiddleware, and the route's old build: OutgoingMetadata,
+//     NewMDStamp, WithOutgoingMetadata, AppendToOutgoingContext), key by key
+//     and value by value, on every path that builds a call — a unary route,
+//     a stream route (its re-auth probe included), an auth call at the
+//     route and at the DPoP edge's position, a download's record gate;
+//   - the allocation ceilings of the unary and the stream path, middlewares
+//     and route build together.
+
+import (
+	"context"
+	"net/http"
+	"net/netip"
+	"reflect"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+
+	"google.golang.org/grpc/metadata"
+
+	"github.com/wandering-compiler/sdk/go/core/tracectx"
+	"github.com/wandering-compiler/sdk/go/lib/principal"
+	"github.com/wandering-compiler/sdk/go/lib/restgw"
+	"github.com/wandering-compiler/sdk/go/lib/sysevents"
+	syseventspb "github.com/wandering-compiler/sdk/go/pb/w17/sysevents"
+)
+
+type mdSink struct{ release chan struct{} }
+
+func (s mdSink) Write(ctx context.Context, _ *syseventspb.SystemEvents) error {
+	select {
+	case <-s.release:
+	case <-ctx.Done():
+	}
+	return nil
+}
+
+type mdWriter struct{ h http.Header }
+
+func (w *mdWriter) Header() http.Header         { return w.h }
+func (w *mdWriter) Write(b []byte) (int, error) { return len(b), nil }
+func (w *mdWriter) WriteHeader(int)             {}
+
+// routeShape is what a generated route stamps on its backend call.
+type routeShape struct {
+	stream  bool // the re-auth shape: stamps attached, then the extras appended on the context
+	auth    bool // x-w17-user, scopes, labels, principal kind, device
+	extras  bool // data scope, a metadata binding, paging limit
+	oldMode bool // the route's old build (OutgoingMetadata + NewMDStamp + WithOutgoingMetadata)
+}
+
+var (
+	routeScopes = map[string]string{"org_id": "o1"}
+	routeLabels = map[string]string{"org": "o1"}
+)
+
+func stampAuth(st *restgw.MDStamp) {
+	st.Set("x-w17-device", "dev")
+	st.Delete("x-w17-dpop-jkt")
+	st.Set("x-w17-principal-kind", "bearer")
+	st.User([]byte("abc"))
+	st.Scopes(routeScopes)
+	st.Labels(routeLabels)
+}
+
+// routeCtx builds the backend call's context the way the route does.
+func routeCtx(ctx context.Context, s routeShape) context.Context {
+	if s.oldMode {
+		md, ok := restgw.OutgoingMetadata(ctx)
+		if !ok {
+			md = metadata.MD{}
+		}
+		st := restgw.NewMDStamp(md, 4+len(routeScopes)+len(routeLabels))
+		if s.auth {
+			stampAuth(&st)
+		}
+		ctx = restgw.WithOutgoingMetadata(ctx, st.MD)
+		if s.extras {
+			ctx = metadata.AppendToOutgoingContext(ctx, "x-w17-data-scope", "owner")
+			ctx = metadata.AppendToOutgoingContext(ctx, "w17-language", "de")
+			ctx = metadata.AppendToOutgoingContext(ctx, "x-w17-paging-limit", "20")
+		}
+		return ctx
+	}
+	st := restgw.NewOutgoingStamp(ctx, 4+len(routeScopes)+len(routeLabels)+3)
+	if s.auth {
+		stampAuth(&st)
+	}
+	if s.extras && !s.stream {
+		st.Append("x-w17-data-scope", "owner")
+		st.Append("w17-language", "de")
+		st.Append("x-w17-paging-limit", "20")
+	}
+	ctx = st.Attach(ctx)
+	if s.extras && s.stream {
+		ctx = metadata.AppendToOutgoingContext(ctx, "x-w17-data-scope", "owner")
+		ctx = metadata.AppendToOutgoingContext(ctx, "w17-language", "de")
+		ctx = metadata.AppendToOutgoingContext(ctx, "x-w17-paging-limit", "20")
+	}
+	return ctx
+}
+
+// captured is what one request's backend calls carried.
+type captured struct {
+	route, authAtRoute, authAtEdge, probe, gate metadata.MD
+	routeTrace                                  tracectx.Trace
+}
+
+// mdChain is the generated chain's metadata layers around next, outer →
+// inner: ClientAddr → [RequestMetadata] → Audience → Propagation → Rename →
+// DefaultStamp → (the DPoP edge's position) → GatewayStamp → system events
+// edge → next.
+func mdChain(rec *sysevents.Recorder, deferred bool, atEdge func(context.Context), next http.Handler) http.Handler {
+	h := next
+	if rec != nil {
+		h = rec.HTTPMiddleware(sysevents.HTTPOptions{Origin: sysevents.OriginREST, RequestIDFrom: restgw.RequestIDFromContext})(h)
+	}
+	h = restgw.GatewayStampMiddleware([]restgw.GatewayStamp{{Key: principal.RestPrefixKey, Value: "/client/v1"}}, h)
+	if atEdge != nil {
+		inner := h
+		h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			atEdge(r.Context())
+			inner.ServeHTTP(w, r)
+		})
+	}
+	h = restgw.MetadataDefaultStampMiddleware([]restgw.DefaultMetadataStamp{{Key: "w17-language", Value: "cs"}, {Key: "w17-format-locale", Value: "cs-CZ"}}, h)
+	h = restgw.MetadataRenameMiddleware([]restgw.HeaderRenameRule{{HTTP: "Accept-Language", Metadata: "w17-language"}, {HTTP: "X-Tenant", Metadata: "X-Tenant-Id"}}, h)
+	h = restgw.DeferredMetadataPropagationMiddleware([]string{"X-Request-Id", "traceparent", "tracestate", "baggage", "User-Agent", "X-Forwarded-For", "Host"}, h)
+	h = restgw.AudienceContextMiddleware(map[string]string{principal.AudienceKey: "client", principal.MembershipKindsKey: "client"}, true)(h)
+	if deferred {
+		h = restgw.RequestMetadataMiddleware(h)
+	}
+	h = restgw.ClientAddrMiddleware([]netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")})(h)
+	return restgw.RecoverPanicMiddleware(h)
+}
+
+func newMDRecorder(t testing.TB) *sysevents.Recorder {
+	sink := mdSink{release: make(chan struct{})}
+	rec := sysevents.New(sysevents.Config{Sink: sink, HardMax: 4, BatchBytes: 1, Origin: sysevents.OriginREST})
+	t.Cleanup(func() {
+		close(sink.release)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = rec.Close(ctx)
+	})
+	return rec
+}
+
+func mdRequest(lang bool) *http.Request {
+	req, _ := http.NewRequest(http.MethodGet, "http://gw.example/client/v1/notes", nil)
+	req.RemoteAddr = "203.0.113.7:41000"
+	req.Header.Set("User-Agent", "probe/1")
+	req.Header.Set("X-Request-Id", "rid-1")
+	req.Header.Set("Traceparent", "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01")
+	req.Header.Set("Baggage", "b=1")
+	req.Header.Set("X-Tenant", "t-9")
+	if lang {
+		req.Header.Set("Accept-Language", "en")
+	}
+	return req
+}
+
+// serveMD runs one request through the chain and records what each backend
+// call carried.
+func serveMD(t *testing.T, deferred, sysEvents, lang bool, s routeShape) captured {
+	t.Helper()
+	var rec *sysevents.Recorder
+	if sysEvents {
+		rec = newMDRecorder(t)
+	}
+	var c captured
+	auth := func(ctx context.Context) metadata.MD {
+		md, _ := metadata.FromOutgoingContext(restgw.WithPropagatedMetadata(ctx))
+		return md
+	}
+	h := mdChain(rec, deferred, func(ctx context.Context) { c.authAtEdge = auth(ctx) }, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c.authAtRoute = auth(r.Context())
+		rpc := routeCtx(r.Context(), s)
+		c.route, _ = metadata.FromOutgoingContext(rpc)
+		c.routeTrace, _ = tracectx.FromContext(rpc)
+		// A stream's re-auth probe authenticates with the route's context.
+		c.probe = auth(context.WithoutCancel(rpc))
+		// The record gate: the old one on the propagated context, the new
+		// one on its own build.
+		if s.oldMode {
+			gctx := restgw.WithPropagatedMetadata(r.Context())
+			gctx = metadata.AppendToOutgoingContext(gctx, principal.DataScopeMetadataKey, "owner")
+			gctx = restgw.SetUserMetadata(gctx, []byte("abc"))
+			for n, v := range routeScopes {
+				gctx = metadata.AppendToOutgoingContext(gctx, restgw.ScopeKey(n), v)
+			}
+			c.gate, _ = metadata.FromOutgoingContext(gctx)
+		} else {
+			st := restgw.NewOutgoingStamp(r.Context(), 2+len(routeScopes))
+			st.Append(principal.DataScopeMetadataKey, "owner")
+			st.User([]byte("abc"))
+			st.Scopes(routeScopes)
+			c.gate, _ = metadata.FromOutgoingContext(st.Attach(r.Context()))
+		}
+	}))
+	h.ServeHTTP(&mdWriter{h: http.Header{}}, mdRequest(lang))
+	return c
+}
+
+// normTrace checks the traceparent md carries names trace (the span the
+// call is made under) and removes it, so two runs (each with its own random
+// span) compare equal.
+func normTrace(t *testing.T, what string, md metadata.MD, want string) {
+	t.Helper()
+	got := md.Get("traceparent")
+	if want == "" {
+		return
+	}
+	if len(got) != 1 || got[0] != want {
+		t.Fatalf("%s: traceparent %q, want %q", what, got, want)
+	}
+	md.Delete("traceparent")
+}
+
+func diffMD(a, b metadata.MD) string {
+	keys := map[string]bool{}
+	for k := range a {
+		keys[k] = true
+	}
+	for k := range b {
+		keys[k] = true
+	}
+	var out []string
+	for k := range keys {
+		if !reflect.DeepEqual(a[k], b[k]) {
+			out = append(out, k+": "+strings.Join(a[k], "|")+" vs "+strings.Join(b[k], "|"))
+		}
+	}
+	sort.Strings(out)
+	return strings.Join(out, "; ")
+}
+
+// TestReqMD_WireIdentity: the backend calls of a request whose metadata is
+// kept in the state carry exactly what they carried when every layer wrote
+// the context — on every path that builds a call, with and without the
+// system-events edge, with and without the headers the rename and default
+// layers react to.
+func TestReqMD_WireIdentity(t *testing.T) {
+	for _, sysEvents := range []bool{false, true} {
+		for _, lang := range []bool{false, true} {
+			for _, s := range []routeShape{
+				{},
+				{auth: true},
+				{auth: true, extras: true},
+				{stream: true, auth: true},
+				{stream: true, auth: true, extras: true},
+				{extras: true},
+			} {
+				old := s
+				old.oldMode = true
+				was := serveMD(t, false, sysEvents, lang, old)
+				now := serveMD(t, true, sysEvents, lang, s)
+				for _, p := range []struct {
+					name     string
+					was, now metadata.MD
+					trace    bool
+				}{
+					{"route", was.route, now.route, true},
+					{"auth at the route", was.authAtRoute, now.authAtRoute, true},
+					{"re-auth probe", was.probe, now.probe, true},
+					{"record gate", was.gate, now.gate, true},
+					{"auth at the edge", was.authAtEdge, now.authAtEdge, false},
+				} {
+					if p.trace && sysEvents {
+						normTrace(t, p.name+" (old)", p.was, was.routeTrace.Traceparent())
+						normTrace(t, p.name+" (new)", p.now, now.routeTrace.Traceparent())
+					}
+					if !reflect.DeepEqual(p.was, p.now) {
+						t.Errorf("sysevents=%v lang=%v %+v %s: %s", sysEvents, lang, s, p.name, diffMD(p.was, p.now))
+					}
+				}
+			}
+		}
+	}
+}
+
+// TestReqMD_WireIdentityPinned pins the metadata itself for the fullest
+// unary shape: the layers' keys, the forwarded headers (in front), the
+// route's stamps and extras after them, and the call-scoped keys.
+func TestReqMD_WireIdentityPinned(t *testing.T) {
+	c := serveMD(t, true, true, true, routeShape{auth: true, extras: true})
+	want := metadata.MD{
+		"x-w17-audience":         {"client"},
+		"x-w17-membership-kinds": {"client"},
+		"x-w17-host":             {"gw.example"},
+		"x-request-id":           {"rid-1"},
+		"traceparent":            {c.routeTrace.Traceparent()},
+		"baggage":                {"b=1"},
+		"x-forwarded-user-agent": {"probe/1"},
+		"x-forwarded-for":        {"203.0.113.7"},
+		"x-forwarded-host":       {"gw.example"},
+		"w17-language":           {"en", "de"},
+		"x-tenant-id":            {"t-9"},
+		"w17-format-locale":      {"cs-CZ"},
+		"x-w17-rest-prefix":      {"/client/v1"},
+		"w17-origins":            {"rest"},
+		"x-w17-device":           {"dev"},
+		"x-w17-principal-kind":   {"bearer"},
+		"x-w17-user":             {"YWJj"},
+		"x-w17-scope-org_id":     {"o1"},
+		"w17-label-org":          {"o1"},
+		"x-w17-data-scope":       {"owner"},
+		"x-w17-paging-limit":     {"20"},
+	}
+	if !reflect.DeepEqual(c.route, want) {
+		t.Fatalf("route metadata: %s", diffMD(c.route, want))
+	}
+}
+
+var mdCtxSink context.Context
+
+func routeAllocs(t *testing.T, s routeShape) float64 {
+	rec := newMDRecorder(t)
+	h := mdChain(rec, true, nil, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mdCtxSink = routeCtx(r.Context(), s)
+	}))
+	req := mdRequest(false)
+	w := &mdWriter{h: http.Header{}}
+	return testing.AllocsPerRun(300, func() {
+		clear(w.h)
+		h.ServeHTTP(w, req)
+	})
+}
+
+// TestReqMD_RouteAllocCeiling: the chain's metadata layers and the route's
+// build, end to end, for a unary and a stream route. Before the library
+// (every layer copying the context's metadata, the route copying it once
+// more) the same paths cost 112 (unary) and 114 (stream).
+func TestReqMD_RouteAllocCeiling(t *testing.T) {
+	if restgw.RaceEnabled {
+		t.Skip("the race detector's instrumentation allocates")
+	}
+	for _, c := range []struct {
+		name    string
+		s       routeShape
+		ceiling float64
+	}{
+		{"unary", routeShape{auth: true, extras: true}, 31},
+		{"stream", routeShape{stream: true, auth: true, extras: true}, 42},
+	} {
+		n := routeAllocs(t, c.s)
+		t.Logf("%s: %v allocs", c.name, n)
+		if n > c.ceiling {
+			t.Errorf("%s: %v allocs, ceiling %v", c.name, n, c.ceiling)
+		}
+	}
+}

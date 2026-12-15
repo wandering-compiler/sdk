@@ -424,7 +424,7 @@ normal auth path by copying the URL value into a reserved header slot that clien
 
 ## E10. Header → metadata propagation, rename, default stamp
 
-**Code.** `go/lib/restgw/metadata_propagation.go` — `MetadataPropagationMiddleware`, `DeferredMetadataPropagationMiddleware`, `OutgoingMetadata`, `WithOutgoingMetadata`, `WithPropagatedMetadata`; `go/lib/restgw/metadata_rename.go` — `MetadataRenameMiddleware`, `MetadataDefaultStampMiddleware`; `go/internal/reqstate/propagated.go`.
+**Code.** `go/lib/restgw/metadata_propagation.go` — `MetadataPropagationMiddleware`, `DeferredMetadataPropagationMiddleware`, `OutgoingMetadata`, `WithOutgoingMetadata`, `WithPropagatedMetadata`; `go/lib/restgw/metadata_rename.go` — `MetadataRenameMiddleware`, `MetadataDefaultStampMiddleware`; `go/lib/reqmd` (the request-metadata library), `go/internal/reqstate/md.go`.
 
 **Purpose.** Forwards a configured header set to the backend as gRPC metadata, renames headers
 to other keys (for example `Accept-Language` → `w17-language`), and stamps defaults only where
@@ -443,6 +443,18 @@ readers see them too. A context that received them is marked, so no later build 
 twice. Without the state, or for a second propagation layer, the pairs are appended to the
 context as before.
 
+**The request-metadata library.** Under `RequestMetadataMiddleware` (`go/lib/reqmd`, mounted
+by the generated REST chain right inside the client-address layer) every layer keeps its
+writes in that state too — the audience's context, the propagation, the renames, the default
+stamps, the gateway stamps — and no layer copies the context's metadata or the request. The
+system-events HTTP edge puts its trace and chain on the context only. Each backend call builds
+its metadata once (`NewOutgoingStamp` … `Attach`, sized exactly): the request's pairs by key in
+the order written, the context's own outgoing metadata after them, and the call-scoped keys —
+`traceparent` and `w17-origins` — written from the context of that call, so a call made under
+a nested span names that span and each callee makes its own. A chain without the middleware
+(admin, a hand-made chain) writes the context exactly as before. Business-side helpers
+(`principal.ActAs`, the scope and user setters) are not part of it: they write the context.
+
 **Shares.** i18n locale resolution (the last value of `w17-language` wins), E5,
 `go/lib/principal`.
 
@@ -456,6 +468,7 @@ context as before.
 | E10.4 | Host and User-Agent MUST reach the backend under their forwarded names | `TestMetadataPropagationMiddleware_HostAndUserAgentTravelForwarded` |
 | E10.5 | A gateway-owned key (`x-w17-*`, `w17-label-*`, `w17-tx-id`, `w17-conn-id`, `grpcgateway-*`, also in the `Grpc-Metadata-` form) MUST NOT be forwarded from a client header on any edge (REST, MCP, rpc gateway), including through a configured propagation, rename or default-stamp entry | `TestEdge_ClientCannotSetReservedMetadataOnAnySurface`, `TestMetadataMiddlewares_RefuseReservedKeysWithoutTheScrub`, `TestServeStreamableHTTP_ClientCannotSetReservedMetadata`, `TestCollectAuthHeaders_DropsReservedKeysFromEverySource`, `TestIsEdgeReservedKey`, `TestSanitizeGatewayMD_StripsTransactionKeys`, `TestHeaderName_IsGatewayOwned`, `TestConnIDHeader_IsGatewayOwned` |
 | E10.6 | The deferred form MUST give the backend the same metadata (keys, values, per-key order, precedence against renames, the default stamp and the gateway's own keys) as appending to the context, in process and over the wire, for the route's call and for an auth call before and after its build | `TestDeferredPropagation_BackendMetadataUnchanged`, `TestDeferredPropagation_WithoutStateAppendsToContext`, `TestDeferredPropagation_AttachedOnce`, `TestDeferredPropagation_LocaleFromForwardedHeader`, `TestHTTP_EdgeAttachesPropagatedHeaders` |
+| E10.7 | Under the request-metadata library every backend call (route, stream and its re-auth probe, an auth call at the route and at the DPoP edge's position, a record gate) MUST carry exactly the metadata the chain made when every layer wrote the context; every call MUST name the span it is made under (siblings get their own callee spans, a nested call names its enclosing span), composed and split | `TestReqMD_WireIdentity`, `TestReqMD_WireIdentityPinned`, `TestReqMD_EveryCallIsItsOwnSpan`, `TestHTTP_EdgeAttachesPropagatedHeaders`, `TestBuild` |
 
 **Deliberate limits.**
 - Only the first header value is forwarded.

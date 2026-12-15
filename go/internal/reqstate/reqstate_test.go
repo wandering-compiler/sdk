@@ -88,54 +88,86 @@ func TestLockedAndRedactorConcurrent(t *testing.T) {
 	}
 }
 
-func TestMergePropagated(t *testing.T) {
+func TestMergePairs(t *testing.T) {
 	pairs := []string{"a", "1", "b", "2", "a", "3"}
-	if got := MergePropagated(nil, pairs); !reflect.DeepEqual(got, metadata.MD{"a": {"1", "3"}, "b": {"2"}}) {
+	if got := MergePairs(nil, pairs); !reflect.DeepEqual(got, metadata.MD{"a": {"1", "3"}, "b": {"2"}}) {
 		t.Fatalf("into nil: %v", got)
 	}
 	md := metadata.MD{"a": {"x"}, "c": {"y"}}
-	got := MergePropagated(md, pairs)
+	got := MergePairs(md, pairs)
 	if !reflect.DeepEqual(got, metadata.MD{"a": {"1", "3", "x"}, "b": {"2"}, "c": {"y"}}) {
 		t.Fatalf("in front: %v", got)
 	}
-	// A value slice MergePropagated made is capped: appending copies.
+	// A value slice MergePairs made is capped: appending copies.
 	if cap(got["b"]) != 1 {
 		t.Fatalf("uncapped: %v", got)
 	}
-	if got2 := MergePropagated(nil, []string{"p", "1", "q", "2"}); len(got2["p"]) != 1 || cap(got2["p"]) != 1 {
+	if got2 := MergePairs(nil, []string{"p", "1", "q", "2"}); len(got2["p"]) != 1 || cap(got2["p"]) != 1 {
 		t.Fatalf("uncapped: %v", got2)
 	}
-	if LastPropagated(pairs, "A") != "3" || LastPropagated(pairs, "z") != "" || LastPropagated([]string{"a", " "}, "a") != "" {
-		t.Fatal("LastPropagated")
+	if LastValue(pairs, "A") != "3" || LastValue(pairs, "z") != "" || LastValue([]string{"a", " "}, "a") != "" {
+		t.Fatal("LastValue")
 	}
-	if !HasPropagated(pairs, "B") || HasPropagated(pairs, "z") || HasPropagated(nil, "a") {
-		t.Fatal("HasPropagated")
+	if !HasKey(pairs, "B") || HasKey(pairs, "z") || HasKey(nil, "a") {
+		t.Fatal("HasKey")
 	}
 }
 
-func TestPendingPropagatedMark(t *testing.T) {
+func TestMDOps(t *testing.T) {
+	st := &State{}
+	st.MDAppend("a", "1")
+	st.MDAppendPairs("b", "2", "a", "3")
+	st.MDSet("b", "4", "5")
+	if want := []string{"a", "1", "a", "3", "b", "4", "b", "5"}; !reflect.DeepEqual(st.MD, want) {
+		t.Fatalf("set: %v", st.MD)
+	}
+	st.MDDelete("A")
+	if want := []string{"b", "4", "b", "5"}; !reflect.DeepEqual(st.MD, want) {
+		t.Fatalf("delete: %v", st.MD)
+	}
+	if &st.MD[0] != &st.MDBuf[0] {
+		t.Fatal("the pairs left their inline backing")
+	}
+	if n := testing.AllocsPerRun(100, func() {
+		s := &st.MDBuf
+		_ = s
+		st.MDDelete("b")
+		st.MDAppend("x", "1")
+		st.MDSet("x", "2")
+	}); n != 0 {
+		t.Fatalf("writes allocate: %v", n)
+	}
+}
+
+func TestPendingMark(t *testing.T) {
 	st := &State{}
 	ctx := With(context.Background(), st)
-	if s, p := PendingPropagated(ctx); s != nil || p != nil {
+	if Pending(ctx) != nil {
 		t.Fatal("pending without pairs")
 	}
-	st.Propagated = append(st.PropagatedBuf[:0], "k", "v")
-	if s, p := PendingPropagated(ctx); s != st || len(p) != 2 {
+	st.MDAppend("k", "v")
+	if Pending(ctx) != st {
 		t.Fatal("not pending")
 	}
-	marked := MarkPropagated(ctx, st)
-	if _, p := PendingPropagated(marked); p != nil {
+	marked := MarkBuilt(ctx, st)
+	if Pending(marked) != nil || !Built(marked, st) {
 		t.Fatal("pending after the mark")
 	}
-	if _, p := PendingPropagated(ctx); p == nil {
+	if Pending(ctx) == nil {
 		t.Fatal("the context made before the mark lost its pending pairs")
 	}
 	// Another request's mark does not count.
-	other := MarkPropagated(ctx, &State{})
-	if _, p := PendingPropagated(other); p == nil {
+	other := MarkBuilt(ctx, &State{})
+	if Pending(other) == nil {
 		t.Fatal("another state's mark hid the pairs")
 	}
-	if s, p := PendingPropagated(context.Background()); s != nil || p != nil {
+	if Pending(context.Background()) != nil {
 		t.Fatal("pending without a state")
+	}
+	// MDOn keeps a state pending with no pairs: its builds write the
+	// call-scoped keys.
+	on := &State{MDOn: true}
+	if Pending(With(context.Background(), on)) != on {
+		t.Fatal("an MDOn state without pairs is not pending")
 	}
 }

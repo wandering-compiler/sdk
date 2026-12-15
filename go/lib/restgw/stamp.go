@@ -1,6 +1,7 @@
 package restgw
 
 import (
+	"context"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -8,68 +9,37 @@ import (
 	"google.golang.org/grpc/metadata"
 
 	"github.com/wandering-compiler/sdk/go/lib/principal"
+	"github.com/wandering-compiler/sdk/go/lib/reqmd"
 )
 
 // MDStamp sets the gateway's own keys on the outgoing metadata of one
 // backend call, carving every single-value slice out of one backing array
-// sized for the call (NewMDStamp) instead of making one slice per key as
-// metadata.MD.Set does. The metadata is the same: each key's values, in the
-// same order, as Set (and AppendToOutgoingContext, for the scopes and
-// labels) left them.
+// sized for the call instead of making one slice per key as
+// metadata.MD.Set does (a lib/reqmd builder). The metadata is the same:
+// each key's values, in the same order, as Set (and AppendToOutgoingContext,
+// for the scopes and labels) left them.
 //
 // Every carved slice is capped at its one element, so an append to it
 // copies and never writes into its neighbour's. Keys are written as given:
 // the gateway's constants are lower-case; scope and label names are
 // lower-cased once, when their key is first made.
 type MDStamp struct {
-	MD   metadata.MD
-	vals []string
+	reqmd.Builder
 }
 
 // NewMDStamp is a stamp onto md (made when nil) with room for n values in
 // one backing array; more are carved from a further one.
 func NewMDStamp(md metadata.MD, n int) MDStamp {
-	if md == nil {
-		md = metadata.MD{}
-	}
-	return MDStamp{MD: md, vals: make([]string, 0, max(n, 1))}
+	return MDStamp{reqmd.NewBuilderOn(md, n)}
 }
 
-func (s *MDStamp) one(v string) []string {
-	if len(s.vals) == cap(s.vals) {
-		s.vals = make([]string, 0, max(cap(s.vals), 4))
-	}
-	i := len(s.vals)
-	s.vals = append(s.vals, v)
-	return s.vals[i : i+1 : i+1]
-}
-
-// Set makes v key's only value, as md.Set(key, v) does.
-func (s *MDStamp) Set(key, v string) {
-	if s.MD == nil {
-		s.MD = metadata.MD{}
-	}
-	s.MD[key] = s.one(v)
-}
-
-// Delete removes key, as md.Delete does.
-func (s *MDStamp) Delete(key string) {
-	delete(s.MD, key)
-}
-
-// Append adds v after key's values, as AppendToOutgoingContext over the
-// metadata does. A key with values gets a new list; the old one is never
-// written into.
-func (s *MDStamp) Append(key, v string) {
-	if s.MD == nil {
-		s.MD = metadata.MD{}
-	}
-	cur := s.MD[key]
-	if len(cur) == 0 {
-		s.MD[key] = s.one(v)
-		return
-	}
-	s.MD[key] = append(cur[:len(cur):len(cur)], v)
+// NewOutgoingStamp is the stamp of one backend call made with ctx, built
+// once: the request's metadata (its state's pairs, the context's outgoing
+// metadata, the call-scoped keys — lib/reqmd.NewBuilder) with room for n
+// values of the call's own, in one map and one backing array sized
+// exactly. [MDStamp.Attach] puts it on the call's context.
+func NewOutgoingStamp(ctx context.Context, n int) MDStamp {
+	return MDStamp{reqmd.NewBuilder(ctx, n)}
 }
 
 // User sets x-w17-user to userData's encoding, as [StampUserMetadata] does;
