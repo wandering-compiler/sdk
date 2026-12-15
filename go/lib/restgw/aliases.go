@@ -285,15 +285,16 @@ func restoreForRequest(node any, desc protoreflect.MessageDescriptor) (any, erro
 	// key, so merging them depends on map-iteration order (randomized) — the
 	// surviving value would be nondeterministic. Ambiguous input is a client
 	// error, so fail loudly instead of silently picking one at random.
+	// An alias equal to the proto or json name is the same key, never a second one.
 	for alias, proto := range reverse {
 		if _, hasAlias := obj[alias]; !hasAlias {
 			continue
 		}
-		if _, dup := obj[proto]; dup {
+		if _, dup := obj[proto]; dup && proto != alias {
 			return nil, fmt.Errorf("field %q given twice: as its rest_alias %q and its proto name %q", proto, alias, proto)
 		}
 		if pfd := fields.ByName(protoreflect.Name(proto)); pfd != nil {
-			if jn := pfd.JSONName(); jn != proto {
+			if jn := pfd.JSONName(); jn != proto && jn != alias {
 				if _, dup := obj[jn]; dup {
 					return nil, fmt.Errorf("field %q given twice: as its rest_alias %q and its json name %q", proto, alias, jn)
 				}

@@ -314,3 +314,39 @@ func buildMessageDescriptor(t testing.TB, file *descriptorpb.FileDescriptorProto
 	}
 	return mt
 }
+
+// A rest_alias equal to the field's json name (or proto name) is one key, not
+// two: the gateway writes that key in its responses, so a client sending it
+// back must be accepted. The other spelling next to it is still a collision.
+func TestRestoreAliasesOnRequestJSON_AliasEqualToCanonicalName(t *testing.T) {
+	for _, alias := range []string{"armLabel", "arm_label"} {
+		fileProto := &descriptorpb.FileDescriptorProto{
+			Name:       proto.String("alias_same_" + alias + ".proto"),
+			Package:    proto.String("aliastest"),
+			Syntax:     proto.String("proto3"),
+			Dependency: []string{"w17/field.proto"},
+			MessageType: []*descriptorpb.DescriptorProto{{
+				Name: proto.String("Req"),
+				Field: []*descriptorpb.FieldDescriptorProto{{
+					Name:     proto.String("arm_label"),
+					Number:   proto.Int32(1),
+					Label:    descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL.Enum(),
+					Type:     descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum(),
+					JsonName: proto.String("armLabel"),
+					Options:  fieldOptionsWithAlias(alias),
+				}},
+			}},
+		}
+		desc := buildMessageDescriptor(t, fileProto, "aliastest.Req")
+		got, err := restoreAliasesOnRequestJSON([]byte(`{"`+alias+`":"x"}`), desc)
+		if err != nil {
+			t.Fatalf("alias %q alone: %v", alias, err)
+		}
+		if !strings.Contains(string(got), `"arm_label":"x"`) {
+			t.Errorf("alias %q: want the proto-name key, got %s", alias, got)
+		}
+		if _, err := restoreAliasesOnRequestJSON([]byte(`{"armLabel":"a","arm_label":"b"}`), desc); err == nil {
+			t.Errorf("alias %q: both spellings must still be rejected", alias)
+		}
+	}
+}
