@@ -5,9 +5,12 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
+	"sync"
 
 	"github.com/wandering-compiler/sdk/go/lib/adaptive"
+	"github.com/wandering-compiler/sdk/go/lib/dqlbind"
 )
 
 // SQLInsert is the [FlushFunc] the storage codegen wires for a relational
@@ -46,7 +49,7 @@ func (s SQLInsert) Flush(ctx context.Context, rows []Row) ([]error, error) {
 	if len(rows) == 0 {
 		return nil, nil
 	}
-	stmt, err := s.Expand(s.Insert+" ON CONFLICT ("+s.Key+") DO NOTHING RETURNING "+s.Key, s.TupleSize, len(rows))
+	stmt, err := s.statement(len(rows))
 	if err != nil {
 		return nil, err
 	}
@@ -73,6 +76,96 @@ func (s SQLInsert) Flush(ctx context.Context, rows []Row) ([]error, error) {
 		perRow[i] = s.conflict(ctx, r)
 	}
 	return perRow, nil
+}
+
+// statement is the batch statement for n rows: Insert with the conflict
+// clause, its VALUES tuple expanded n times. Built once per (statement, n)
+// and kept in [batchStatements].
+func (s SQLInsert) statement(n int) (string, error) {
+	k, cacheable := s.cacheKey(n)
+	if cacheable {
+		if stmt, ok := batchStatements.get(k); ok {
+			return stmt, nil
+		}
+	}
+	stmt, err := s.Expand(s.Insert+" ON CONFLICT ("+s.Key+") DO NOTHING RETURNING "+s.Key, s.TupleSize, n)
+	if err != nil {
+		return "", err
+	}
+	if cacheable {
+		batchStatements.put(k, stmt)
+	}
+	return stmt, nil
+}
+
+// cacheKey is the key of n rows' statement, and whether it may be cached at
+// all: only when Expand is one of dqlbind's own expansions, whose result is
+// a pure function of the key. Another Expand — a closure, say, whose code is
+// shared by instances that behave differently — is called every time.
+func (s SQLInsert) cacheKey(n int) (stmtKey, bool) {
+	if s.Expand == nil {
+		return stmtKey{}, false
+	}
+	var dialect uint8
+	switch reflect.ValueOf(s.Expand).Pointer() {
+	case expandPG:
+		dialect = 1
+	case expandQM:
+		dialect = 2
+	default:
+		return stmtKey{}, false
+	}
+	return stmtKey{insert: s.Insert, key: s.Key, tupleSize: s.TupleSize, n: n, dialect: dialect}, true
+}
+
+var (
+	expandPG = reflect.ValueOf(dqlbind.ExpandValuesPGChecked).Pointer()
+	expandQM = reflect.ValueOf(dqlbind.ExpandValuesQMChecked).Pointer()
+)
+
+// stmtKey names one expanded batch statement.
+type stmtKey struct {
+	insert, key  string
+	tupleSize, n int
+	dialect      uint8
+}
+
+// maxCachedStatementBytes bounds [batchStatements]. A batched method's row
+// count is bounded by its configured max_rows, and its statements are the
+// generator's constants, so the set of keys is bounded by the deployment;
+// the byte cap is what makes that bound explicit, whatever it is. Past it a
+// statement is built per flush, as it always was.
+const maxCachedStatementBytes = 8 << 20
+
+// batchStatements is every batched method's expanded statements, by row
+// count.
+var batchStatements stmtCache
+
+type stmtCache struct {
+	mu    sync.RWMutex
+	m     map[stmtKey]string
+	bytes int
+}
+
+func (c *stmtCache) get(k stmtKey) (string, bool) {
+	c.mu.RLock()
+	stmt, ok := c.m[k]
+	c.mu.RUnlock()
+	return stmt, ok
+}
+
+// put keeps stmt unless that would take the cache past its byte cap.
+func (c *stmtCache) put(k stmtKey, stmt string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, ok := c.m[k]; ok || c.bytes+len(stmt) > maxCachedStatementBytes {
+		return
+	}
+	if c.m == nil {
+		c.m = map[stmtKey]string{}
+	}
+	c.m[k] = stmt
+	c.bytes += len(stmt)
 }
 
 // write runs the batch statement and counts the ids it returned.

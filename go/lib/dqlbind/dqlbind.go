@@ -243,13 +243,20 @@ func ExpandValuesPG(sql string, tupleSize, n int) string {
 		return sql
 	}
 	tuple := sql[tupleStart : tupleEnd+1]
+	// Every cloned tuple is renumbered straight into b: one allocation for
+	// the statement, not one more per row. The size is an upper bound — each
+	// `$k` of a clone can grow to as many digits as the highest index has.
+	digits := 1
+	for v := n * tupleSize; v >= 10; v /= 10 {
+		digits++
+	}
 	var b strings.Builder
-	b.Grow(len(sql) + (n-1)*len(tuple))
+	b.Grow(len(sql) + (n-1)*(len(tuple)+2+strings.Count(tuple, "$")*digits))
 	b.WriteString(sql[:tupleStart])
 	b.WriteString(tuple)
 	for i := 1; i < n; i++ {
 		b.WriteString(", ")
-		b.WriteString(renumberPG(tuple, i*tupleSize))
+		appendRenumberedPG(&b, tuple, i*tupleSize)
 	}
 	b.WriteString(sql[tupleEnd+1:])
 	return b.String()
@@ -317,7 +324,7 @@ func ExpandValuesQM(sql string, tupleSize, n int) string {
 //     lists expanded onto each other's placeholders, arg count still
 //     matched, and real SQLite returned a DIFFERENT ROW. No error.
 //   - a `$<digit>` inside a literal (`note = 'fee $2 extra'`) was
-//     renumbered by renumberPG into every cloned VALUES tuple, so a
+//     renumbered by the PG renumbering into every cloned VALUES tuple, so a
 //     multi-row INSERT STORED a different string in rows 2..n. No error.
 //
 // A fourth scanner must not be writable blind: add it here, not next to
@@ -401,15 +408,14 @@ func findValuesTuple(sql string) (start, end int, ok bool) {
 	return start, end, true
 }
 
-// renumberPG returns a copy of `tuple` with every `$<digits>`
+// appendRenumberedPG writes `tuple` into b with every `$<digits>`
 // placeholder shifted by `offset`. Non-placeholder content
 // (commas, identifiers, function calls) passes through
 // verbatim — INCLUDING a `$<digits>` inside a string literal,
 // which is data the statement stores, not a placeholder
 // (see [scanSQL]).
-func renumberPG(tuple string, offset int) string {
-	var b strings.Builder
-	b.Grow(len(tuple))
+func appendRenumberedPG(b *strings.Builder, tuple string, offset int) {
+	var num [20]byte
 	skipTo := -1
 	scanSQL(tuple, func(i int, c byte, code bool) bool {
 		if i < skipTo {
@@ -424,14 +430,13 @@ func renumberPG(tuple string, offset int) string {
 			}
 			n, _ := strconv.Atoi(tuple[i+1 : j])
 			b.WriteByte('$')
-			b.WriteString(strconv.Itoa(n + offset))
+			b.Write(strconv.AppendInt(num[:0], int64(n+offset), 10))
 			skipTo = j
 			return true
 		}
 		b.WriteByte(c)
 		return true
 	})
-	return b.String()
 }
 
 func isDigit(c byte) bool { return c >= '0' && c <= '9' }
