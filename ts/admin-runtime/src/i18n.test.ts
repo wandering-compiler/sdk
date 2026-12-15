@@ -205,7 +205,13 @@ describe("MF2 catalogs", () => {
 
 describe("bidi isolation by the language's direction", () => {
   const echo: AdminCatalogs = {
-    "": { "{x}": { type: "message", declarations: [], pattern: [{ type: "expression", arg: { type: "variable", name: "x" } }] } },
+    "": {
+      "{x}": {
+        type: "message",
+        declarations: [],
+        pattern: [{ type: "expression", arg: { type: "variable", name: "x" } }],
+      },
+    },
   };
   it("keeps the isolating controls in a right-to-left language only", () => {
     expect(makeTranslator(echo, "ar", "ar")("{x}", { x: "a" })).toBe("\u2068a\u2069");
