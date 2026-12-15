@@ -26,6 +26,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/wandering-compiler/sdk/go/lib/pgdsn"
 )
 
 // The types.
@@ -227,13 +229,26 @@ func (s Spec) url(v string) error {
 		}
 		return fmt.Errorf("has a {placeholder} other than %s", "{"+strings.Join(s.Placeholders, "}, {")+"}")
 	}
-	u, err := url.Parse(filled)
-	if err != nil || u.Scheme == "" {
-		return errors.New("not a URL")
-	}
 	schemes := s.Schemes
 	if len(schemes) == 0 {
 		schemes = []string{"http", "https"}
+	}
+	if s.Type == DSN && pgdsn.IsURL(filled) {
+		// A PostgreSQL DSN is checked by the rules pgx reads it with (libpq's),
+		// not net/url's: a multi-host URL is valid there, a raw `=` inside a
+		// query value or an inner space is not.
+		scheme, _, _ := strings.Cut(filled, "://")
+		if !slices.Contains(schemes, scheme) {
+			return fmt.Errorf("scheme %s:// is not %s", scheme, strings.Join(schemes, ":// or ")+"://")
+		}
+		if _, err := pgdsn.Parse(filled); err != nil {
+			return fmt.Errorf("not a PostgreSQL URL: %w", err)
+		}
+		return nil
+	}
+	u, err := url.Parse(filled)
+	if err != nil || u.Scheme == "" {
+		return errors.New("not a URL")
 	}
 	if !slices.Contains(schemes, strings.ToLower(u.Scheme)) {
 		return fmt.Errorf("scheme %s:// is not %s", u.Scheme, strings.Join(schemes, ":// or ")+"://")

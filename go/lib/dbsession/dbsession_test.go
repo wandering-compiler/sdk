@@ -39,7 +39,7 @@ func TestApply_NameInsideAPasswordDoesNotSuppressThePin(t *testing.T) {
 	}
 
 	got = ApplyPGDSNParams("host=db user=u password=search_path=x dbname=app")
-	named, ok := pgKeywords(got)
+	named, ok := pgNamed(got)
 	if !ok || named["search_path"] != "public" || named["password"] != "search_path=x" {
 		t.Errorf("PostgreSQL keyword form: a password containing `search_path=` suppressed the pin: %q", got)
 	}
@@ -85,12 +85,15 @@ func TestApplyPGDSNParams_SearchPathInOptionsIsKept(t *testing.T) {
 
 // PostgreSQL: an operator's parameter keeps its value in both forms.
 func TestApplyPGDSNParams_KeepsAnOperatorParameter(t *testing.T) {
-	got := ApplyPGDSNParams("postgres://u:pw@db/app?search_path=org#frag")
-	if strings.Count(got, "search_path=") != 1 || !strings.Contains(got, "search_path=org") {
+	got := ApplyPGDSNParams("postgres://u:pw@db/app?search_path=org")
+	if strings.Count(got, "search_path=") != 1 || !strings.HasPrefix(got, "postgres://u:pw@db/app?search_path=org&") {
 		t.Errorf("URL form: %q", got)
 	}
-	if !strings.HasSuffix(got, "#frag") {
-		t.Errorf("URL form: the fragment no longer ends the DSN: %q", got)
+	// libpq (and pgx since v5.11) has no fragment: `#` is part of the value,
+	// and the pins go after it.
+	got = ApplyPGDSNParams("postgres://u:pw@db/app?search_path=org#frag")
+	if named, _ := pgNamed(got); named["search_path"] != "org#frag" || named["standard_conforming_strings"] != "on" {
+		t.Errorf("URL form with #: %q", got)
 	}
 	got = ApplyPGDSNParams("host=db search_path = 'org' dbname=app")
 	if strings.Count(got, "search_path") != 1 {
@@ -166,4 +169,48 @@ func captureLogs(t *testing.T) *bytes.Buffer {
 		logMu.Unlock()
 	})
 	return &buf
+}
+
+// A URL DSN is read the way pgx reads it since v5.11 (libpq's rules): `+`
+// is a literal plus, so `options=-c+search_path=org` names no search_path and
+// the pin is appended; the last of a repeated parameter wins; a raw `=` inside
+// a value makes the DSN unparseable, and it is returned unchanged.
+func TestApplyPGDSNParams_ReadsTheURLAsPgxDoes(t *testing.T) {
+	t.Setenv("PGSSLMODE", "disable")
+	for _, tc := range []struct {
+		dsn        string
+		wantSearch string // search_path pgNamed reads from the result
+	}{
+		{"postgres://u:pw@db/app?options=-c+search_path%3Dorg", "public"},
+		{"postgres://u:pw@db/app?options=-c%20search_path%3Dorg", "org"},
+		{"postgres://u:pw@db/app?search_path=a&search_path=org", "org"},
+		{"postgres://u:pw@db/app?search_path=a+b", "a+b"},
+		{"postgres://u:a+b@db/app", "public"},
+		{"postgres://u:pw@h1:5432,h2:5433/app", "public"},
+		{"postgres://u:p%3Fw@db", "public"},
+		{"postgres://u:pw@db/app?", "public"},
+		{"postgres://u:pw@db/app?sslmode=disable&", "public"},
+	} {
+		got := ApplyPGDSNParams(tc.dsn)
+		if !strings.HasPrefix(got, tc.dsn) {
+			t.Errorf("%q: the operator's text changed: %q", tc.dsn, got)
+		}
+		named, ok := pgNamed(got)
+		if !ok {
+			t.Errorf("%q: result does not parse: %q", tc.dsn, got)
+			continue
+		}
+		if named["search_path"] != tc.wantSearch || named["standard_conforming_strings"] != "on" {
+			t.Errorf("%q: got %q, search_path %q (want %q)", tc.dsn, got, named["search_path"], tc.wantSearch)
+		}
+	}
+	for _, bad := range []string{
+		"postgres://u:pw@db/app?options=-c search_path=org",
+		"postgres://u:pw@db/app?options=-c%20search_path=org",
+		"postgres://u:pw@db/app?x=%zz",
+	} {
+		if got := ApplyPGDSNParams(bad); got != bad {
+			t.Errorf("%q: an unparseable DSN was rewritten: %q", bad, got)
+		}
+	}
 }

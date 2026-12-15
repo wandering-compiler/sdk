@@ -5,12 +5,12 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"net/url"
 	"os"
 	"os/exec"
 	"strings"
 
 	"github.com/wandering-compiler/sdk/go/lib/dbsession"
+	"github.com/wandering-compiler/sdk/go/lib/pgdsn"
 	"github.com/wandering-compiler/sdk/go/tooling/migrate"
 )
 
@@ -76,12 +76,12 @@ func NewSnapshotter(dsn string) (*Snapshotter, error) {
 // connection string.
 func (s *Snapshotter) conn() (dbname string, env []string) {
 	dbname = s.dsn
-	if u, err := url.Parse(s.dsn); err == nil && u.User != nil {
-		if pw, ok := u.User.Password(); ok {
-			u.User = url.User(u.User.Username())
-			dbname = u.String()
-			env = append(os.Environ(), "PGPASSWORD="+pw)
-		}
+	// Read as libpq (and pgx) read it, not by net/url: `+` in a password is a
+	// plus, `#` is no fragment, and a multi-host URL is still a URL. The rest
+	// of the DSN is passed on byte for byte.
+	if stripped, pw, ok := pgdsn.WithoutPassword(s.dsn); ok {
+		dbname = stripped
+		env = append(os.Environ(), "PGPASSWORD="+pw)
 	}
 	if mode := dbsession.PGDefaultSSLMode(s.dsn); mode != "" {
 		if env == nil {

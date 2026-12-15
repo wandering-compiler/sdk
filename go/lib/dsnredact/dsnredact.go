@@ -30,8 +30,11 @@ var (
 	// connect would otherwise land in the log whole.
 	natsToken = regexp.MustCompile(`((?i:nats|tls)://)[^:/@\s]+@`)
 	// `password=secret` in a libpq keyword DSN or a URL query, and the
-	// other parameter names drivers use for a secret (secretParams).
-	keyword = regexp.MustCompile(`(?i)\b(` + strings.Join(secretParams, "|") + `)=('[^']*'|[^&\s]*)`)
+	// other parameter names drivers use for a secret (secretParams). A
+	// libpq value takes a backslash-escaped character literally, quoted
+	// (`'it\'s'`) or bare (`a\ b`), so an escaped quote or space does not
+	// end the mask early; an unterminated quote masks to the end.
+	keyword = regexp.MustCompile(`(?i)\b(` + strings.Join(secretParams, "|") + `)=('(?:[^'\\]|\\.)*(?:'|\\?$)|(?:\\.|[^&\s\\])*\\?)`)
 )
 
 // secretParams are the parameter names whose value is a credential: a

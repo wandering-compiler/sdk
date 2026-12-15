@@ -5,7 +5,7 @@ settings, boot-time readiness, distributed and nested transactions, SQL shape he
 paging, bounded materialization, SQLite collation, blob and Redis entity storage, column
 encryption and secrets. PostgreSQL, MySQL and SQLite are all reachable from this area;
 the tests listed here run against in-process SQLite or fakes unless stated otherwise.
-Packages: `go/lib/dbsession`, `go/lib/dbwait`, `go/service/tx/distx`,
+Packages: `go/lib/dbsession`, `go/lib/pgdsn`, `go/lib/dbwait`, `go/service/tx/distx`,
 `go/service/tx/txregistry`, `go/service/tx/txscope`, `go/service/tx/grpcrollback`,
 `go/lib/dqlbind`, `go/lib/paging`, `go/lib/listsort`, `go/lib/materialize`,
 `go/lib/sqlitecollate`, `go/lib/kvfs`, `go/lib/storage` (with `go/lib/storage/system` and
@@ -16,7 +16,7 @@ Packages: `go/lib/dbsession`, `go/lib/dbwait`, `go/service/tx/distx`,
 
 | ID | Feature | Code |
 |---|---|---|
-| D1 | Per-dialect session pins | `go/lib/dbsession/dbsession.go` |
+| D1 | Per-dialect session pins | `go/lib/dbsession/dbsession.go`; `go/lib/pgdsn/pgdsn.go` — `Parse`, `Append`, `WithoutPassword` |
 | D2 | Wait for the database at boot | `go/lib/dbwait/dbwait.go` — `Ping` |
 | D3 | Transaction lifecycle (`distx.Run`) | `go/service/tx/distx/run.go` — `Run` |
 | D4 | Nested transactions | `go/service/tx/distx/client.go` — `Begin`, `TxHandle`; `go/service/tx/txscope/txscope.go` |
@@ -52,7 +52,28 @@ it, so all of them open the database the same way.
 |---|---|---|
 | SQLite | `_pragma=case_sensitive_like(1)`, `_pragma=foreign_keys(1)`, `_time_format=sqlite` | appends a pin unless the DSN already runs that pragma (keyed by the pragma's name, whatever its spelling: `foreign_keys(0)`, `foreign_keys=0`, `main.foreign_keys = off`) or sets `_time_format` |
 | MySQL | `sql_mode=REPLACE(@@sql_mode,'NO_BACKSLASH_ESCAPES','')`, `parseTime=true`, `collation_connection=utf8mb4_0900_as_cs` | appends a pin unless the operator already set that parameter (an operator `collation` counts as setting `collation_connection`); parameters are read from the list after the first `?` that follows the last `/` (the database name), as the driver reads them |
-| PostgreSQL | `standard_conforming_strings=on`, `search_path=public` | as MySQL; URL form (`postgres://…?k=v`, query plus `-c k=v` entries in `options`, encoded or not) and libpq keyword form (`host=… user=…`, quoted values honoured) |
+| PostgreSQL | `standard_conforming_strings=on`, `search_path=public` | as MySQL; URL form (`postgres://…?k=v`, query plus `-c k=v` entries in `options`) and libpq keyword form (`host=… user=…`, quoted values honoured), both read by `go/lib/pgdsn` exactly as pgx v5.13 reads them (see below) |
+
+**PostgreSQL DSN rules (pgx ≥ v5.11, libpq's).** pgx parses a connection URI with a port of
+libpq's parser, and `go/lib/pgdsn` mirrors it, so what w17 reads and rewrites is what pgx sees:
+
+- `+` is a literal plus sign, never a space. Write a space as `%20`:
+  `options=-c%20search_path%3Dapp`, not `options=-c+search_path=app` (pgx sends that as
+  `-c+search_path=app` and the server refuses the connection).
+- A query value may hold no raw `=`; encode it as `%3D`. A raw space inside a component is
+  refused; leading and trailing spaces are dropped.
+- A parameter named twice takes its LAST value.
+- `#` starts no fragment; it is part of the component it is in. `ssl=true` means
+  `sslmode=require`.
+- The userinfo ends at the first `@` before the first `/`; `postgres://h1:5432,h2:5433/db`
+  names two hosts.
+- Keyword/value form: a backslash takes the next character literally, bare or quoted, so a
+  Windows path is `sslrootcert=C:\\certs\\ca.pem` or `sslrootcert='C:\\certs\\ca.pem'`.
+
+Pins are appended after everything the operator wrote, percent-encoded in a URL and quoted
+when needed in keyword form, so the operator's text stays byte for byte. A DSN pgx would refuse
+to parse is passed through unchanged, and pgx reports it. The same reading strips the password
+for `pg_dump`/`psql` (`PGPASSWORD`) and validates a declared PostgreSQL `dsn` config value.
 
 The DSN is parsed the way its driver parses it, never searched as text. An operator's value is
 kept on every dialect. When it differs from the pin, one warning per process and parameter is
@@ -74,6 +95,7 @@ logged, naming the dialect, the parameter and the pinned value, never the DSN.
 | D1.8 | PostgreSQL: single-quote-doubling escaping MUST stay correct and bare table names MUST resolve in `public`. | `TestPGPins_LiveServer` |
 | D1.9 | The helpers MUST NOT log the DSN. A kept operator value that differs from the pin MUST be logged once per process and parameter, naming the parameter only. | `TestApplySQLitePragmas_OperatorPragmaWinsAndIsLogged` |
 | D1.10 | SQLite: a pragma the operator set MUST keep the operator's value on the live connection, whatever its spelling; an equal value spelled differently is not a difference. | `TestApplySQLitePragmas_OperatorPragmaWinsAndIsLogged`, `TestApplySQLitePragmas_LiveConnection` |
+| D1.11 | PostgreSQL: every setting the pin applier reads from a DSN MUST be the value pgx v5.13 reads (`+` literal, last repeated parameter wins, no fragment, libpq backslash escapes), a DSN pgx refuses MUST be refused, and an appended setting MUST read back exactly through pgx without changing the connection target. | `TestParse_AgreesWithPgx`, `FuzzParse_AgreesWithPgx`, `TestAppend_PgxReadsItBack`, `TestWithoutPassword` (`go/lib/pgdsn`), `TestApplyPGDSNParams_ReadsTheURLAsPgxDoes` |
 
 ## D2. Wait for the database at boot
 

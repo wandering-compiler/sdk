@@ -28,6 +28,10 @@ func TestString_MasksCredentials(t *testing.T) {
 		"s3://b?access_key=AKIA&secret_key=s3cret":    "s3://b?access_key=xxxxx&secret_key=xxxxx",
 		"AccountName=a;AccountKey=s3cret":             "AccountName=a;AccountKey=xxxxx",
 		"monkey=banana":                               "monkey=banana",
+		`host=db password='it\'s 3' dbname=x`:         "host=db password=xxxxx dbname=x",
+		`host=db password=s\ 3cret dbname=x`:          "host=db password=xxxxx dbname=x",
+		`host=db password='unterminated 3cret`:        "host=db password=xxxxx",
+		`host=db password=tail\`:                      "host=db password=xxxxx",
 	}
 	for in, want := range cases {
 		if got := String(in); got != want {

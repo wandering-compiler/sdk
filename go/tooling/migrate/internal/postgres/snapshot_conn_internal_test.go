@@ -48,6 +48,19 @@ func TestSnapshotterConn(t *testing.T) {
 		}
 	})
 
+	// The password is read as libpq reads it: `+` stays a plus, `#` is no
+	// fragment, and a multi-host URL is a URL; the rest stays byte for byte.
+	t.Run("url password read as libpq reads it", func(t *testing.T) {
+		s := &Snapshotter{dsn: "postgres://alice:a+b#c%40d@h1:5432,h2:5433/app?sslmode=disable"}
+		dbname, env := s.conn()
+		if dbname != "postgres://alice@h1:5432,h2:5433/app?sslmode=disable" {
+			t.Errorf("dbname = %q", dbname)
+		}
+		if !slicesContains(env, "PGPASSWORD=a+b#c@d") {
+			t.Errorf("PGPASSWORD not the decoded password: %v", env)
+		}
+	})
+
 	t.Run("libpq keyword/value DSN passes through", func(t *testing.T) {
 		s := &Snapshotter{dsn: "host=db.local user=bob dbname=app"}
 		if dbname, _ := s.conn(); dbname != s.dsn {

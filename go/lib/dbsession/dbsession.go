@@ -37,6 +37,8 @@ import (
 	"os"
 	"strings"
 	"sync"
+
+	"github.com/wandering-compiler/sdk/go/lib/pgdsn"
 )
 
 // SQLitePragmas returns the modernc.org/sqlite DSN pragmas every process
@@ -339,24 +341,34 @@ func PGConnectError(dsn string, err error) error {
 
 // pgNamesParam reports a DSN (URL or keyword form) that names the parameter.
 func pgNamesParam(dsn, name string) bool {
-	if strings.Contains(dsn, "://") {
-		u, err := url.Parse(dsn)
-		if err != nil {
-			return false
-		}
-		q, err := url.ParseQuery(u.RawQuery)
-		if err != nil {
-			return false
-		}
-		_, ok := q[name]
-		return ok
-	}
-	named, ok := pgKeywords(dsn)
+	named, ok := pgNamed(dsn)
 	if !ok {
 		return false
 	}
 	_, ok = named[name]
 	return ok
+}
+
+// pgNamed returns the settings a PostgreSQL DSN names — read by [pgdsn],
+// which parses a DSN exactly as pgx does (in a URL `+` is a literal plus,
+// a repeated parameter takes its last value, `#` starts no fragment) — plus
+// every run-time parameter its `options` sets, under that parameter's own
+// name. A parameter named directly wins over the same one set in `options`:
+// the server applies the startup parameters after the options. ok is false
+// for a DSN pgx refuses to parse.
+func pgNamed(dsn string) (map[string]string, bool) {
+	named, err := pgdsn.Parse(dsn)
+	if err != nil {
+		return nil, false
+	}
+	if opts, ok := named["options"]; ok {
+		for k, v := range pgOptions(opts) {
+			if _, direct := named[k]; !direct {
+				named[k] = v
+			}
+		}
+	}
+	return named, true
 }
 
 // ApplyPGDSNParams appends every parameter from [PGDSNParams] the DSN does
@@ -365,17 +377,18 @@ func pgNamesParam(dsn, name string) bool {
 // DSN does not name. Handles both the URL form (`postgres://…?k=v`) and
 // the keyword form (`host=… user=…`). Idempotent.
 //
-// The DSN is parsed, not searched: a password that contains
-// `search_path=` does not suppress the pin, and a parameter the operator set
-// through `options` (`options=-c search_path=app`, URL-encoded or not) counts
-// as named — appending a second `search_path` startup parameter next to it
-// left the effective value to driver ordering. A DSN that does not parse is
-// returned unchanged; the driver reports it.
+// The DSN is parsed exactly the way pgx parses it ([pgdsn]), not searched:
+// a password that contains `search_path=` does not suppress the pin, and a
+// parameter the operator set through `options` (`options=-c%20search_path%3Dapp`,
+// or `options='-c search_path=app'` in keyword form) counts as named —
+// appending a second `search_path` startup parameter next to it left the
+// effective value to driver ordering. In a URL `+` is a literal plus, as in
+// libpq: `options=-c+search_path=app` sets no search_path (the server refuses
+// it), and a space is written `%20`. New parameters go after everything the
+// operator wrote, so the operator's text stays byte for byte. A DSN that does
+// not parse is returned unchanged; the driver reports it.
 func ApplyPGDSNParams(dsn string) string {
-	if strings.Contains(dsn, "://") {
-		return applyPGURL(dsn)
-	}
-	named, ok := pgKeywords(dsn)
+	named, ok := pgNamed(dsn)
 	if !ok {
 		return dsn
 	}
@@ -387,145 +400,20 @@ func ApplyPGDSNParams(dsn string) string {
 			}
 			continue
 		}
-		// libpq keyword/value form: space-separated, and a value with
-		// no spaces needs no quoting (both of ours qualify).
-		if dsn != "" {
-			dsn += " "
+		if next, ok := pgdsn.Append(dsn, name, value); ok {
+			dsn = next
 		}
-		dsn += name + "=" + value
 	}
 	for _, p := range pgDefaultParams() {
-		name, _, _ := strings.Cut(p, "=")
+		name, value, _ := strings.Cut(p, "=")
 		if _, ok := named[name]; ok {
 			continue
 		}
-		if dsn != "" {
-			dsn += " "
+		if next, ok := pgdsn.Append(dsn, name, value); ok {
+			dsn = next
 		}
-		dsn += p
 	}
 	return dsn
-}
-
-func applyPGURL(dsn string) string {
-	u, err := url.Parse(dsn)
-	if err != nil {
-		return dsn
-	}
-	q, err := url.ParseQuery(u.RawQuery)
-	if err != nil {
-		return dsn
-	}
-	named := map[string]string{}
-	for k, vs := range q {
-		if len(vs) > 0 {
-			named[k] = vs[0]
-		}
-	}
-	if opts, ok := named["options"]; ok {
-		for k, v := range pgOptions(opts) {
-			named[k] = v
-		}
-	}
-	// Appended textually, before any fragment, so everything the operator
-	// wrote stays byte for byte.
-	head, frag := dsn, ""
-	if i := strings.IndexByte(dsn, '#'); i >= 0 {
-		head, frag = dsn[:i], dsn[i:]
-	}
-	hasQuery := strings.IndexByte(head, '?') >= 0
-	for _, p := range PGDSNParams() {
-		name, value, _ := strings.Cut(p, "=")
-		if have, ok := named[name]; ok {
-			if have != value {
-				reportKept("postgres", name, value)
-			}
-			continue
-		}
-		head = appendQuery(head, hasQuery, p)
-		hasQuery = true
-	}
-	for _, p := range pgDefaultParams() {
-		name, _, _ := strings.Cut(p, "=")
-		if _, ok := named[name]; ok {
-			continue
-		}
-		head = appendQuery(head, hasQuery, p)
-		hasQuery = true
-	}
-	return head + frag
-}
-
-// pgKeywords parses a libpq keyword/value connection string: `key = value`
-// pairs separated by whitespace, a value either bare or single-quoted, with
-// backslash escaping the next character in both. Settings passed through
-// `options` are added under their own names. ok is false for a string that
-// does not parse.
-func pgKeywords(dsn string) (map[string]string, bool) {
-	out := map[string]string{}
-	i, n := 0, len(dsn)
-	skip := func() {
-		for i < n && isSpace(dsn[i]) {
-			i++
-		}
-	}
-	for {
-		skip()
-		if i >= n {
-			break
-		}
-		start := i
-		for i < n && dsn[i] != '=' && !isSpace(dsn[i]) {
-			i++
-		}
-		key := dsn[start:i]
-		skip()
-		if key == "" || i >= n || dsn[i] != '=' {
-			return nil, false
-		}
-		i++
-		skip()
-		var val strings.Builder
-		if i < n && dsn[i] == '\'' {
-			i++
-			closed := false
-			for i < n {
-				c := dsn[i]
-				i++
-				if c == '\\' && i < n {
-					val.WriteByte(dsn[i])
-					i++
-					continue
-				}
-				if c == '\'' {
-					closed = true
-					break
-				}
-				val.WriteByte(c)
-			}
-			if !closed {
-				return nil, false
-			}
-		} else {
-			for i < n && !isSpace(dsn[i]) {
-				c := dsn[i]
-				i++
-				if c == '\\' && i < n {
-					val.WriteByte(dsn[i])
-					i++
-					continue
-				}
-				val.WriteByte(c)
-			}
-		}
-		out[key] = val.String()
-	}
-	if opts, ok := out["options"]; ok {
-		for k, v := range pgOptions(opts) {
-			out[k] = v
-		}
-	}
-	return out, true
 }
 
 // pgOptions returns the run-time parameters a libpq `options` value sets:
