@@ -1,44 +1,55 @@
 package redis
 
 import (
+	"errors"
 	"fmt"
 
-	goredis "github.com/redis/go-redis/v9"
+	"github.com/redis/rueidis"
 
 	"github.com/wandering-compiler/sdk/go/lib/dsnredact"
+	"github.com/wandering-compiler/sdk/go/lib/redisdsn"
 )
 
 // Config is the parsed + validated redis DSN, expressed as the
-// go-redis `Options` the typed client accepts. Tests can inspect
-// Options directly without re-deriving from a string.
+// rueidis `ClientOption` the client is opened with. Tests can
+// inspect Options directly without re-deriving from a string.
 type Config struct {
 	// DSN is the input shape (`redis://[user:pass@]host[:port]
 	// [/db]` or `rediss://…` for TLS).
 	DSN string
 
-	// Options is the go-redis options shape (Addr, Username,
-	// Password, DB, TLSConfig). Built from DSN via
-	// `goredis.ParseURL`.
-	Options *goredis.Options
+	// Options is the rueidis client options shape (InitAddress,
+	// Username, Password, SelectDB, TLSConfig). Built from DSN via
+	// `redisdsn.Parse`, which validates the options the same way
+	// every Redis client of the SDK does.
+	Options rueidis.ClientOption
 }
+
+// errCluster refuses a DSN that names a cluster: the apply tool SCANs,
+// locks and snapshots ONE server, so on a cluster it would see and lock
+// only the shard the DSN's host is.
+var errCluster = errors.New("redis: " + redisdsn.ClusterParam + "=true is not supported: the migration tool scans, locks and snapshots one server, not a cluster")
 
 // ParseDSN turns a redis URL DSN into Config.
 func ParseDSN(dsn string) (Config, error) {
 	if dsn == "" {
 		return Config{}, fmt.Errorf("redis: dsn is empty")
 	}
-	opts, err := goredis.ParseURL(dsn)
+	opts, cluster, err := redisdsn.Parse(dsn)
 	if err != nil {
 		return Config{}, fmt.Errorf("redis: %w", dsnredact.Err(err))
+	}
+	if cluster {
+		return Config{}, errCluster
 	}
 	return Config{DSN: dsn, Options: opts}, nil
 }
 
-// Validate enforces invariants on a parsed Config. ParseURL
-// already validates scheme + host; this layer just guards the
-// empty-string corner.
+// Validate enforces invariants on a parsed Config. redisdsn.Parse
+// already validates scheme + host + options; this layer just guards
+// the empty corner.
 func Validate(cfg Config) error {
-	if cfg.DSN == "" || cfg.Options == nil {
+	if cfg.DSN == "" || len(cfg.Options.InitAddress) == 0 {
 		return fmt.Errorf("redis: empty DSN")
 	}
 	return nil

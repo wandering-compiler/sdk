@@ -1,20 +1,21 @@
 // Package redis is the production Redis Applier. Talks to Redis
-// via the native Go client (`github.com/redis/go-redis/v9`); no
+// via the native Go client (`github.com/redis/rueidis`); no
 // shell-out, no `redis-cli` dep on the deploy host.
 //
 // The migrator's `emit/redis` produces redis-cli-style command
 // text — one command per line, with bare tokens / double-quoted
 // Lua scripts / single-quoted key patterns. The Applier
-// tokenises each line via `ParseArgv` and dispatches it through
-// the typed client's `Do(ctx, args...)` low-level call, which
-// accepts any Redis command as a variadic argv. EVAL scripts go
-// through the same path — `Do(ctx, "EVAL", script, numkeys,
-// keys..., args...)` is the canonical shape.
+// tokenises each line via `ParseArgv` and dispatches it as an
+// arbitrary command (`B().Arbitrary(argv[0]).Args(argv[1:]...)`),
+// which accepts any Redis command as an argv. EVAL scripts go
+// through the same path — `EVAL script numkeys keys... args...`
+// is the canonical shape.
 //
 // DSN form: `redis://[user:pass@]host[:port][/db][?param=value]`
-// (or `rediss://…` for TLS). `redis.ParseURL` from go-redis
-// handles every nuance — userinfo, query params, db index — so
-// we don't roll our own parsing.
+// (or `rediss://…` for TLS). `redisdsn` parses it — userinfo,
+// options, db index — and validates the options the same way for
+// every Redis client of the SDK. A DSN with `cluster=true` is
+// refused: the tool scans, locks and snapshots one server.
 //
 // Comment filtering: emit drops `# w17:` markers as no-op
 // audit-trail entries. Redis would reject them as commands; we
@@ -28,21 +29,22 @@ import (
 	"strings"
 	"time"
 
-	goredis "github.com/redis/go-redis/v9"
+	"github.com/redis/rueidis"
 
 	"github.com/wandering-compiler/sdk/go/lib/dsnredact"
+	"github.com/wandering-compiler/sdk/go/lib/redisdsn"
 	applyfetchpb "github.com/wandering-compiler/sdk/go/pb/applyfetch"
 	"github.com/wandering-compiler/sdk/go/tooling/datamigrate"
 	"github.com/wandering-compiler/sdk/go/tooling/migrate"
 )
 
-// Applier wraps a single go-redis client. Lazy-connect: New
-// parses the DSN + builds the client (which doesn't open a
-// connection until first command), so `--dry-run` flows that
+// Applier wraps a single-server rueidis client. Lazy-connect: New
+// parses the DSN + builds the client (which, when the server
+// cannot be reached yet, dials again on the first command), so `--dry-run` flows that
 // build the Applier but never call Apply don't require live
 // connectivity.
 type Applier struct {
-	client *goredis.Client
+	client rueidis.Client
 
 	// parallelOverride is the operator-supplied
 	// `--parallel <N>` from the CLI. 0 = no override; YAML
@@ -68,7 +70,7 @@ var _ migrate.Applier = (*Applier)(nil)
 var _ migrate.Schemaless = (*Applier)(nil)
 var _ migrate.Wiper = (*Applier)(nil)
 
-// New parses the DSN into go-redis options + builds the client.
+// New parses the DSN (refusing `cluster=true`) + builds the client.
 // Returns a usable Applier even when the server is unreachable
 // — the first Apply / AppliedHead surfaces the connection error
 // (matches the previous redis-cli shape, where the exec failed
@@ -77,11 +79,14 @@ func New(_ context.Context, dsn string) (*Applier, error) {
 	if dsn == "" {
 		return nil, fmt.Errorf("redis.New: dsn is empty")
 	}
-	opts, err := goredis.ParseURL(dsn)
+	if _, err := ParseDSN(dsn); err != nil {
+		return nil, fmt.Errorf("redis.New: %w", err)
+	}
+	client, err := redisdsn.Open(dsn)
 	if err != nil {
 		return nil, fmt.Errorf("redis.New: %w", dsnredact.Err(err))
 	}
-	return &Applier{client: goredis.NewClient(opts)}, nil
+	return &Applier{client: client}, nil
 }
 
 // AppliedHead returns the newest applied-migration timestamp by
@@ -94,7 +99,7 @@ func New(_ context.Context, dsn string) (*Applier, error) {
 // migration". w17's YYYYMMDDTHHMMSSZ id format is lex-sortable
 // == chrono-sortable, so max-lex == newest.
 func (a *Applier) AppliedHead(ctx context.Context) (string, error) {
-	keys, err := a.client.HKeys(ctx, "w17:migrations").Result()
+	keys, err := a.client.Do(ctx, a.client.B().Hkeys().Key("w17:migrations").Build()).AsStrSlice()
 	if err != nil {
 		// HKeys against a missing key yields an empty slice, not
 		// an error — anything coming through here is a real
@@ -162,18 +167,19 @@ func (a *Applier) Rollback(ctx context.Context, m *applyfetchpb.Migration) error
 // fresh-build primitive. FLUSHDB drops every key in this DB only (not
 // the whole server), leaving it empty.
 func (a *Applier) Wipe(ctx context.Context, _ []string) error {
-	if err := a.client.FlushDB(ctx).Err(); err != nil {
+	if err := a.client.Do(ctx, a.client.B().Flushdb().Build()).Error(); err != nil {
 		return fmt.Errorf("redis Wipe: %w", err)
 	}
 	return nil
 }
 
-// Close shuts the go-redis client + its connection pool.
+// Close shuts the client + its connections.
 func (a *Applier) Close() error {
 	if a.client == nil {
 		return nil
 	}
-	return a.client.Close()
+	a.client.Close()
+	return nil
 }
 
 // SetParallelOverride installs the operator's `--parallel <N>`
@@ -187,8 +193,8 @@ func (a *Applier) SetParallelOverride(n int) {
 	a.parallelOverride = n
 }
 
-// run tokenises script line-by-line and dispatches each via the
-// generic Do(ctx, args...) call. Empty / comment-only lines are
+// run tokenises script line-by-line and dispatches each as an
+// arbitrary command. Empty / comment-only lines are
 // skipped (matches the redis-cli stdin behaviour: blank lines
 // are no-ops). Unbalanced-quote errors from ParseArgv surface
 // as Apply errors with the offending line included.
@@ -216,23 +222,29 @@ func (a *Applier) run(ctx context.Context, script string) error {
 	return nil
 }
 
-// do dispatches one argv to the typed client. go-redis's
-// generic Do accepts `...interface{}` — we wrap each string
-// token in an interface so the variadic call lines up.
+// do dispatches one argv to the client as an arbitrary command:
+// the name is argv[0], the rest are its arguments. The client is a
+// single-server one, so the command needs no key slot (Keys).
 //
-// `Nil` results are treated as success: e.g. `HDEL` on a
-// missing field returns redis.Nil from the client, which is the
-// expected "nothing to delete" path.
+// The command is a write as far as the client knows, so it is
+// never retried: a line that may have run must not run twice.
+//
+// `Nil` results are treated as success: e.g. a GET of a missing
+// key replies nil, which is not a failure of the migration.
 func (a *Applier) do(ctx context.Context, argv []string) error {
 	if err := a.stillHeld(); err != nil {
 		return err
 	}
-	args := make([]any, len(argv))
-	for i, s := range argv {
-		args[i] = s
+	// The command builder panics on these two; refuse them as errors.
+	if argv[0] == "" {
+		return errors.New("empty command name")
 	}
-	if err := a.client.Do(ctx, args...).Err(); err != nil {
-		if errors.Is(err, goredis.Nil) {
+	if strings.HasSuffix(strings.ToUpper(argv[0]), "SUBSCRIBE") {
+		return fmt.Errorf("%s is not a migration command", argv[0])
+	}
+	cmd := a.client.B().Arbitrary(argv[0]).Args(argv[1:]...).Build()
+	if err := a.client.Do(ctx, cmd).Error(); err != nil {
+		if rueidis.IsRedisNil(err) {
 			return nil
 		}
 		return err

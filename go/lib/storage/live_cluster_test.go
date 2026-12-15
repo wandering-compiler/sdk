@@ -5,11 +5,10 @@ import (
 	"os"
 	"sort"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
-	"github.com/redis/go-redis/v9"
+	"github.com/redis/rueidis"
 
 	"github.com/wandering-compiler/sdk/go/lib/redisdsn"
 	"github.com/wandering-compiler/sdk/go/lib/storage"
@@ -33,25 +32,24 @@ func TestLive_RedisClusterEviction(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	c, err := redisdsn.Open(dsn, redisdsn.Options{})
+	c, err := redisdsn.Open(dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// A cleanup, not a defer: the restore below needs the client open.
-	t.Cleanup(func() { _ = c.Close() })
-	cc, ok := c.(*redis.ClusterClient)
-	if !ok {
+	t.Cleanup(c.Close)
+	if c.Mode() != rueidis.ClientModeCluster {
 		t.Fatalf("%s is not a cluster DSN (add cluster=true)", dsn)
 	}
-	var mu sync.Mutex
-	masters := map[string]*redis.Client{}
-	if err := cc.ForEachMaster(ctx, func(_ context.Context, m *redis.Client) error {
-		mu.Lock()
-		defer mu.Unlock()
-		masters[m.Options().Addr] = m
-		return nil
-	}); err != nil {
-		t.Fatal(err)
+	masters := map[string]rueidis.Client{}
+	for addr, n := range c.Nodes() {
+		role, err := n.Do(ctx, n.B().Role().Build()).ToArray()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r, _ := role[0].ToString(); r == "master" {
+			masters[addr] = n
+		}
 	}
 	if len(masters) < 2 {
 		t.Fatalf("the cluster has %d masters; the test needs two or more", len(masters))
@@ -62,20 +60,23 @@ func TestLive_RedisClusterEviction(t *testing.T) {
 	}
 	sort.Strings(addrs)
 	evicting := masters[addrs[len(addrs)-1]]
-	before, err := evicting.ConfigGet(ctx, "maxmemory*").Result()
+	before, err := evicting.Do(ctx, evicting.B().ConfigGet().Parameter("maxmemory*").Build()).AsStrMap()
 	if err != nil {
 		t.Fatal(err)
+	}
+	set := func(ctx context.Context, k, v string) error {
+		return evicting.Do(ctx, evicting.B().ConfigSet().ParameterValue().ParameterValue(k, v).Build()).Error()
 	}
 	t.Cleanup(func() {
 		ctx := context.Background()
 		for _, k := range []string{"maxmemory-policy", "maxmemory"} {
-			if err := evicting.ConfigSet(ctx, k, before[k]).Err(); err != nil {
+			if err := set(ctx, k, before[k]); err != nil {
 				t.Errorf("restoring %s on the cluster: %v", k, err)
 			}
 		}
 	})
 	for _, kv := range [][2]string{{"maxmemory", "67108864"}, {"maxmemory-policy", "allkeys-lru"}} {
-		if err := evicting.ConfigSet(ctx, kv[0], kv[1]).Err(); err != nil {
+		if err := set(ctx, kv[0], kv[1]); err != nil {
 			t.Fatal(err)
 		}
 	}

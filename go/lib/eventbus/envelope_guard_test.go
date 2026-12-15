@@ -232,7 +232,7 @@ func TestEnvelopeGuard_RefusedEnvelopeIsDeadLettered_Redis(t *testing.T) {
 		_, _, _, _, drop := obs.snapshots()
 		return drop >= 1
 	})
-	if n, err := rawRedisClient(t, dsn).XLen(context.Background(), "default.dlq").Result(); err != nil || n < 1 {
+	if n, err := streamLen(rawRedisClient(t, dsn), "default.dlq"); err != nil || n < 1 {
 		t.Fatalf("default.dlq has %d entries (%v), want >= 1", n, err)
 	}
 	select {

@@ -15,7 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/redis/go-redis/v9"
+	"github.com/redis/rueidis"
 
 	"github.com/wandering-compiler/sdk/go/lib/dpop"
 )
@@ -82,17 +82,13 @@ const CompactBuckets = 8
 // [dpop.ErrJTIStoreFull], which the verifier refuses with 503, as for a
 // full store.
 type CompactRedisJTIStore struct {
-	rdb redis.Cmdable
-	// proc sends a prepared command: the client's Process, so the
-	// script's arguments are built once into the command itself. nil for
-	// a Cmdable without it, which goes through EvalSha.
-	proc compactProcessor
+	rdb rueidis.Client
 	redisConfig
-	// argMaxKey is maxKey boxed once for the script's arguments.
-	argMaxKey any
+	// argMaxKey is maxKey formatted once for the script's arguments.
+	argMaxKey string
 	// total is the estimate of the store's entries in the current bucket.
 	total atomic.Pointer[compactTotal]
-	// width holds the key names and boxed script arguments that depend
+	// width holds the key names and formatted script arguments that depend
 	// only on the bucket width, the ttl and the current bucket; tags the
 	// per-thumbprint ones. Both are what every Record of a device repeats
 	// (compactKeyNames).
@@ -123,12 +119,6 @@ const DefaultTotalFlushInterval = time.Second
 // compactFlushTimeout bounds one flush's round trips.
 const compactFlushTimeout = 5 * time.Second
 
-// compactProcessor is what a go-redis client (*redis.Client,
-// *redis.ClusterClient, *redis.Ring) sends a prepared command with.
-type compactProcessor interface {
-	Process(ctx context.Context, cmd redis.Cmder) error
-}
-
 // compactWidth is the cached names and arguments of one bucket width, ttl
 // and bucket.
 type compactWidth struct {
@@ -136,10 +126,10 @@ type compactWidth struct {
 	w, idx, ttl   int64
 	ws, totalBase string // ":<w>", <prefix>{t}:<w>:
 	total0        string // the current bucket's total counter
-	// The script's arguments of this bucket, boxed once: the ttl and the
-	// counters' ttl in ms, the current bucket and the oldest still
+	// The script's arguments of this bucket, formatted once: the ttl and
+	// the counters' ttl in ms, the current bucket and the oldest still
 	// counted.
-	argTTL, argCtrTTL, argIdx, argOldest any
+	argTTL, argCtrTTL, argIdx, argOldest string
 }
 
 // compactTag is the cached names of one thumbprint.
@@ -147,19 +137,18 @@ type compactTag struct {
 	prefix           string
 	w                int64
 	tagged, counters string // <prefix>{<tag>}, and with :<w>
-	argCounters      any    // counters, boxed once
 }
 
 // maxCompactTags bounds the per-thumbprint name cache; past it, the cache
 // starts over.
 const maxCompactTags = 65536
 
-// NewCompactRedisJTIStore returns a store over rdb (a *redis.Client,
-// *redis.ClusterClient or any redis.UniversalClient). The options are
+// NewCompactRedisJTIStore returns a store over rdb (one server or a
+// cluster, as lib/redisdsn opens it). The options are
 // those of [NewRedisJTIStore], and [WithRedisTotalFlushInterval]. Its
 // background flush starts with the first Record; [CompactRedisJTIStore.Close]
 // stops it and flushes what is left.
-func NewCompactRedisJTIStore(rdb redis.Cmdable, opts ...RedisOption) (*CompactRedisJTIStore, error) {
+func NewCompactRedisJTIStore(rdb rueidis.Client, opts ...RedisOption) (*CompactRedisJTIStore, error) {
 	if rdb == nil {
 		return nil, errors.New("dpopstore: NewCompactRedisJTIStore needs a client")
 	}
@@ -170,8 +159,7 @@ func NewCompactRedisJTIStore(rdb redis.Cmdable, opts ...RedisOption) (*CompactRe
 		stop:        make(chan struct{}),
 		done:        make(chan struct{}),
 	}
-	s.proc, _ = rdb.(compactProcessor)
-	s.argMaxKey = int64(s.maxKey)
+	s.argMaxKey = strconv.Itoa(s.maxKey)
 	s.flushEvery = s.totalFlush
 	if s.flushEvery <= 0 {
 		s.flushEvery = DefaultTotalFlushInterval
@@ -201,7 +189,7 @@ func NewCompactRedisJTIStoreOnAlias(a RedisAlias, sub string, opts ...RedisOptio
 // key, the counters' ttl ms, 1 when the store is full, the current bucket,
 // the oldest bucket still counted. Returns {0, v} stored already, {1}
 // recorded, {2} the key's share is full, {3} the store is full.
-var compactScript = redis.NewScript(`
+var compactScript = rueidis.NewLuaScript(`
 local v = redis.call('GET', KEYS[1])
 if v then return {0, v} end
 if ARGV[5] == '1' then return {3} end
@@ -228,8 +216,7 @@ type compactKeys struct {
 	totalBase       string // the store's counters, without the bucket
 	total0          string // total(0), the current bucket's counter
 	w, idx          int64
-	wd              *compactWidth // the bucket's names and boxed arguments
-	argCounters     any           // counters, boxed
+	wd              *compactWidth // the bucket's names and formatted arguments
 }
 
 func (s *CompactRedisJTIStore) keys(key string, rec dpop.JTIRecord, ttl time.Duration) compactKeys {
@@ -250,14 +237,13 @@ func (s *CompactRedisJTIStore) keys(key string, rec dpop.JTIRecord, ttl time.Dur
 	base64.RawURLEncoding.Encode(enc[:], id[:16])
 	b.Write(enc[:])
 	return compactKeys{
-		entry:       b.String(),
-		counters:    tag.counters,
-		totalBase:   wd.totalBase,
-		total0:      wd.total0,
-		w:           w,
-		idx:         idx,
-		wd:          wd,
-		argCounters: tag.argCounters,
+		entry:     b.String(),
+		counters:  tag.counters,
+		totalBase: wd.totalBase,
+		total0:    wd.total0,
+		w:         w,
+		idx:       idx,
+		wd:        wd,
 	}
 }
 
@@ -265,7 +251,7 @@ func (s *CompactRedisJTIStore) keys(key string, rec dpop.JTIRecord, ttl time.Dur
 // a Record: bucket idx is counted until bucket idx+CompactBuckets ends, and
 // one bucket more covers a clock difference. Counted from the Record (in
 // bucket idx, never before its start), it is the same for the whole
-// bucket, so its argument is boxed once; the counters live at most one
+// bucket, so its argument is formatted once; the counters live at most one
 // bucket longer than they are counted for.
 const compactCtrTTL = CompactBuckets + 2
 
@@ -279,7 +265,8 @@ func (s *CompactRedisJTIStore) widthNames(w, idx, ttlMS int64) *compactWidth {
 	ws := ":" + strconv.FormatInt(w, 36)
 	c := &compactWidth{prefix: s.prefix, w: w, idx: idx, ttl: ttlMS, ws: ws, totalBase: s.prefix + "{t}" + ws + ":"}
 	c.total0 = c.totalBase + strconv.FormatInt(idx, 36)
-	c.argTTL, c.argCtrTTL, c.argIdx, c.argOldest = ttlMS, compactCtrTTL*w, idx, idx-CompactBuckets
+	c.argTTL, c.argCtrTTL = strconv.FormatInt(ttlMS, 10), strconv.FormatInt(compactCtrTTL*w, 10)
+	c.argIdx, c.argOldest = strconv.FormatInt(idx, 10), strconv.FormatInt(idx-CompactBuckets, 10)
 	s.width.Store(c)
 	return c
 }
@@ -297,7 +284,6 @@ func (s *CompactRedisJTIStore) tagNames(thumbprint string, wd *compactWidth) com
 	tp := sha256.Sum256([]byte(thumbprint))
 	tagged := s.prefix + "{" + base64.RawURLEncoding.EncodeToString(tp[:9]) + "}"
 	t = compactTag{prefix: wd.prefix, w: wd.w, tagged: tagged, counters: tagged + wd.ws}
-	t.argCounters = t.counters
 	s.tagsMu.Lock()
 	if s.tags == nil || len(s.tags) >= maxCompactTags {
 		s.tags = make(map[string]compactTag)
@@ -430,74 +416,48 @@ func (s *CompactRedisJTIStore) Record(ctx context.Context, key string, rec dpop.
 	val := encodeCompact(rec)
 	t := s.currentTotal(k.wd)
 	full := t.estimate() >= int64(s.maxTotal)
-	loaded := false
-	for {
-		code, stored, err := s.round(ctx, k, val, full)
-		if err != nil {
-			if !loaded && redis.HasErrorPrefix(err, "NOSCRIPT") {
-				// The Redis lost its script cache (a restart, SCRIPT FLUSH).
-				loaded = true
-				if err := compactScript.Load(ctx, s.rdb).Err(); err != nil {
-					return dpop.JTIRecord{}, false, s.fail("script load", err)
-				}
-				continue
-			}
-			return dpop.JTIRecord{}, false, s.fail("record", err)
-		}
-		switch code {
-		case 1:
-			t.pending.Add(1)
-			return rec, true, nil
-		case 0:
-			return decodeCompact(stored, rec)
-		case 2, 3:
-			// 2: the key's share is full; 3: the store, by its estimate.
-			return dpop.JTIRecord{}, false, dpop.ErrJTIStoreFull
-		}
-		return dpop.JTIRecord{}, false, fmt.Errorf("dpopstore: redis record: unexpected reply %d", code)
+	code, stored, err := s.round(ctx, k, val, full)
+	if err != nil {
+		return dpop.JTIRecord{}, false, s.fail("record", err)
 	}
+	switch code {
+	case 1:
+		t.pending.Add(1)
+		return rec, true, nil
+	case 0:
+		return decodeCompact(stored, rec)
+	case 2, 3:
+		// 2: the key's share is full; 3: the store, by its estimate.
+		return dpop.JTIRecord{}, false, dpop.ErrJTIStoreFull
+	}
+	return dpop.JTIRecord{}, false, fmt.Errorf("dpopstore: redis record: unexpected reply %d", code)
 }
 
-// Boxed once: the script's sha, its number of keys and the full flag.
-var (
-	argCompactSHA any = compactScript.Hash()
-	argTwo        any = 2
-	argFalse      any = 0
-	argTrue       any = 1
-)
-
-// round sends the script, alone: the request path's only command.
+// round sends the script, alone: the request path's only command. It is
+// EVALSHA, and EVAL once when the Redis lost its script cache (a restart,
+// SCRIPT FLUSH) and answers NOSCRIPT, which ran nothing. It is never
+// retried otherwise: a Record that may have run must not run twice.
 func (s *CompactRedisJTIStore) round(ctx context.Context, k compactKeys, val string, full bool) (code int64, stored string, err error) {
-	isFull := argFalse
+	isFull := "0"
 	if full {
-		isFull = argTrue
+		isFull = "1"
 	}
-	var cmd *redis.Cmd
-	if s.proc != nil {
-		// EVALSHA sha 2 entry counters | value ttl max-per-key
-		// counters-ttl full bucket oldest: the arguments go into the
-		// command as they are, the constant ones boxed already.
-		cmd = redis.NewCmd(ctx, "evalsha", argCompactSHA, argTwo, k.entry, k.argCounters,
-			val, k.wd.argTTL, s.argMaxKey, k.wd.argCtrTTL, isFull, k.wd.argIdx, k.wd.argOldest)
-		cmd.SetFirstKeyPos(3) // the entry: its slot on a Redis Cluster
-		_ = s.proc.Process(ctx, cmd)
-	} else {
-		cmd = compactScript.EvalSha(ctx, s.rdb, []string{k.entry, k.counters},
-			val, k.wd.argTTL, s.argMaxKey, k.wd.argCtrTTL, isFull, k.wd.argIdx, k.wd.argOldest)
-	}
-	res, err := cmd.Slice()
+	// KEYS entry counters | ARGV value ttl max-per-key counters-ttl full
+	// bucket oldest. Both keys share the thumbprint's hash tag: one slot.
+	res, err := compactScript.Exec(ctx, s.rdb, []string{k.entry, k.counters},
+		[]string{val, k.wd.argTTL, s.argMaxKey, k.wd.argCtrTTL, isFull, k.wd.argIdx, k.wd.argOldest}).ToArray()
 	if err != nil {
 		return 0, "", err
 	}
 	if len(res) == 0 {
 		return 0, "", errors.New("empty reply")
 	}
-	code, _ = res[0].(int64)
+	code, _ = res[0].AsInt64()
 	if code == 0 {
 		if len(res) < 2 {
 			return 0, "", errors.New("no stored record")
 		}
-		stored, _ = res[1].(string)
+		stored, _ = res[1].ToString()
 	}
 	return code, stored, nil
 }
@@ -604,18 +564,19 @@ func (s *CompactRedisJTIStore) flushTotal(ctx context.Context, t *compactTotal) 
 	// lives that long and one bucket more (compactCtrTTL). Only memory
 	// rides on it: a counter past the window is no longer read.
 	ttl := compactCtrTTL * t.w
-	pipe := s.rdb.Pipeline()
-	inc := pipe.IncrBy(ctx, t.key, p)
-	exp := pipe.PExpire(ctx, t.key, time.Duration(ttl)*time.Millisecond)
-	_, _ = pipe.Exec(ctx) // each command carries its own error
-	if err := inc.Err(); err != nil {
+	// One key: one slot. Each command carries its own error.
+	res := s.rdb.DoMulti(ctx,
+		s.rdb.B().Incrby().Key(t.key).Increment(p).Build(),
+		s.rdb.B().Pexpire().Key(t.key).Milliseconds(ttl).Build())
+	n, err := res[0].AsInt64()
+	if err != nil {
 		return false, s.fail("flush total", err)
 	}
 	// The counter now holds the count: it moves from pending to cur
 	// (counted twice for a moment, never missing).
-	t.cur.Store(inc.Val())
+	t.cur.Store(n)
 	t.pending.Add(-p)
-	if err := exp.Err(); err != nil {
+	if err := res[1].Error(); err != nil {
 		return true, s.fail("flush total ttl", err) // set again on the next flush
 	}
 	return true, nil
@@ -623,7 +584,8 @@ func (s *CompactRedisJTIStore) flushTotal(ctx context.Context, t *compactTotal) 
 
 // readTotal reads the counters still counted into t.
 func (s *CompactRedisJTIStore) readTotal(ctx context.Context, t *compactTotal) error {
-	vals, err := s.rdb.MGet(ctx, t.windowKeys()...).Result()
+	// The counters share the {t} hash tag: one slot.
+	vals, err := s.rdb.Do(ctx, s.rdb.B().Mget().Key(t.windowKeys()...).Build()).ToArray()
 	if err != nil {
 		return s.fail("read total", err)
 	}
@@ -690,18 +652,21 @@ func (s *CompactRedisJTIStore) Close() error {
 // fail wraps a Redis error; a write refused for the Redis's memory is a
 // full store.
 func (s *CompactRedisJTIStore) fail(step string, err error) error {
-	if redis.HasErrorPrefix(err, "OOM") || strings.Contains(err.Error(), "OOM command not allowed") {
+	if re, ok := rueidis.IsRedisErr(err); (ok && strings.HasPrefix(re.Error(), "OOM")) || strings.Contains(err.Error(), "OOM command not allowed") {
 		return fmt.Errorf("%w: redis %s: %w", dpop.ErrJTIStoreFull, step, err)
 	}
 	return fmt.Errorf("dpopstore: redis %s: %w", step, err)
 }
 
 // sumCounters adds the counters MGET returned (nil for an absent one).
-func sumCounters(vals []any) (int64, error) {
+func sumCounters(vals []rueidis.RedisMessage) (int64, error) {
 	var n int64
 	for _, v := range vals {
-		str, ok := v.(string)
-		if !ok {
+		if v.IsNil() {
+			continue
+		}
+		str, err := v.ToString()
+		if err != nil {
 			continue
 		}
 		c, err := strconv.ParseInt(str, 10, 64)

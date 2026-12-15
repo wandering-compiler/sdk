@@ -147,7 +147,7 @@ func TestRedisSubscriber_ProcessMessage_Success(t *testing.T) {
 			return nil
 		},
 		"1-0",
-		map[string]any{redisFieldTopic: "user.created", redisFieldPayload: "body"},
+		map[string]string{redisFieldTopic: "user.created", redisFieldPayload: "body"},
 		0,
 	)
 	if gotTopic != "user.created" || gotPayload != "body" {
@@ -168,7 +168,7 @@ func TestRedisSubscriber_ProcessMessage_Failure(t *testing.T) {
 	sub.subscription(sub.group, "**").processMessage(context.Background(),
 		func(context.Context, string, []byte) error { return context.Canceled },
 		"1-0",
-		map[string]any{redisFieldTopic: "user.created", redisFieldPayload: "body"},
+		map[string]string{redisFieldTopic: "user.created", redisFieldPayload: "body"},
 		0,
 	)
 	if obs.delFail.Load() != 1 || obs.delOK.Load() != 0 {
@@ -191,7 +191,7 @@ func TestRedisSubscriber_ProcessMessage_MissingFields(t *testing.T) {
 			return nil
 		},
 		"1-0",
-		map[string]any{}, // neither topic nor payload present
+		map[string]string{}, // neither topic nor payload present
 		0,
 	)
 	if gotTopic != "" || gotLen != 0 {

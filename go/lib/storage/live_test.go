@@ -208,16 +208,17 @@ func TestLive_RedisKVAndDPoP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, err := redisdsn.Open(dsn, redisdsn.Options{})
+	raw, err := redisdsn.Open(dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = raw.Close() })
+	t.Cleanup(raw.Close)
 	kv, _ := reg.KVWriter("rates")
 	if err := kv.Set(ctx, "eur", []byte("1.0"), 0); err != nil {
 		t.Fatal(err)
 	}
-	if ttl := raw.PTTL(ctx, path+":eur").Val(); ttl <= 0 || ttl > time.Minute {
+	pttl, _ := raw.Do(ctx, raw.B().Pttl().Key(path+":eur").Build()).AsInt64()
+	if ttl := time.Duration(pttl) * time.Millisecond; ttl <= 0 || ttl > time.Minute {
 		t.Errorf("PTTL = %s; want the alias's default", ttl)
 	}
 	if v, ok, err := kv.Get(ctx, "eur"); err != nil || !ok || string(v) != "1.0" {
@@ -245,12 +246,20 @@ func TestLive_RedisKVAndDPoP(t *testing.T) {
 		t.Errorf("the 0.2 store did not see the alias store's jti: stored=%v err=%v", stored, err)
 	}
 	var keys []string
-	iter := raw.Scan(ctx, 0, "w17:dpop:"+sub+"*", 100).Iterator()
-	for iter.Next(ctx) {
-		keys = append(keys, iter.Val())
+	for cursor := uint64(0); ; {
+		e, err := raw.Do(ctx, raw.B().Scan().Cursor(cursor).Match("w17:dpop:"+sub+"*").Count(100).Build()).AsScanEntry()
+		if err != nil {
+			t.Fatal(err)
+		}
+		keys = append(keys, e.Elements...)
+		if cursor = e.Cursor; cursor == 0 {
+			break
+		}
 	}
 	if len(keys) == 0 {
 		t.Errorf("no key under w17:dpop:%s", sub)
 	}
-	_ = raw.Del(ctx, append(keys, path+":eur")...).Err()
+	for _, k := range append(keys, path+":eur") {
+		_ = raw.Do(ctx, raw.B().Del().Key(k).Build()).Error()
+	}
 }

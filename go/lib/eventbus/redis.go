@@ -13,7 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	goredis "github.com/redis/go-redis/v9"
+	"github.com/redis/rueidis"
 	"github.com/wandering-compiler/sdk/go/lib/dsnredact"
 	"github.com/wandering-compiler/sdk/go/lib/redisdsn"
 	"google.golang.org/protobuf/proto"
@@ -21,7 +21,7 @@ import (
 
 // RedisBusOptions configures the Redis Streams-backed eventbus
 // adapter. DSN is the standard `redis://[user:pass@]host:port[/db]`
-// shape parsed by go-redis's `ParseURL`. GroupPrefix scopes
+// shape parsed by [redisdsn.Parse]. GroupPrefix scopes
 // every consumer-group name so multiple subscriber surfaces
 // sharing one Redis don't collide; ConsumerName disambiguates
 // replicas within one group (defaults to the binary's hostname).
@@ -164,10 +164,10 @@ type RedisBusOptions struct {
 //     subscriber's own WaitGroup (so draining one subscriber
 //     never blocks on a sibling).
 //   - Close drains every tracked subscriber + closes the
-//     go-redis client.
+//     Redis client.
 type RedisBus struct {
 	opts   RedisBusOptions
-	client goredis.UniversalClient
+	client rueidis.Client
 
 	mu          sync.Mutex
 	groups      map[string]bool
@@ -225,9 +225,9 @@ const redisConnectTimeout = 10 * time.Second
 // NewRedisBus validates options + opens the Redis connection
 // eagerly: a PING must succeed before the bus is returned, so an
 // unreachable broker, a wrong address or rejected credentials
-// surface at construction rather than at the first emit. (The
-// go-redis client itself dials lazily; without the check a
-// publish-only process learned of the outage only when it
+// surface at construction rather than at the first emit. (A
+// cluster client reaches the shards lazily; without the check a
+// publish-only process could learn of the outage only when it
 // emitted.)
 func NewRedisBus(opts RedisBusOptions) (*RedisBus, error) {
 	b, err := newRedisBus(opts)
@@ -236,8 +236,8 @@ func NewRedisBus(opts RedisBusOptions) (*RedisBus, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), redisConnectTimeout)
 	defer cancel()
-	if err := b.client.Ping(ctx).Err(); err != nil {
-		_ = b.client.Close()
+	if err := b.client.Do(ctx, b.client.B().Ping().Build()).Error(); err != nil {
+		b.client.Close()
 		return nil, fmt.Errorf("redis connect %s: %w", dsnredact.String(opts.DSN), err)
 	}
 	return b, nil
@@ -253,26 +253,27 @@ func newRedisBus(opts RedisBusOptions) (*RedisBus, error) {
 		return nil, errors.New("RedisBusOptions: GroupPrefix is empty")
 	}
 	// One server, or a cluster with `cluster=true` (lib/redisdsn): each
-	// channel is one stream key, so every command stays in one slot.
+	// channel is one stream key, so every command stays in one slot (the
+	// mover's script also touches the delayed set, hash-tagged into the
+	// channel's slot: redisDelayedKey).
 	//
-	// go-redis ignores a context deadline unless told otherwise. Without
-	// ContextTimeout PublishTimeout bounded nothing: a broker that stopped
-	// answering held each Dispatch — on the committing goroutine — for the
-	// client's read timeout on every retry.
-	client, err := redisdsn.Open(opts.DSN, redisdsn.Options{ContextTimeout: true})
+	// The client honours a context deadline on every command, which is
+	// what makes PublishTimeout bound a Dispatch on the committing
+	// goroutine when the broker stops answering.
+	client, err := redisdsn.Open(opts.DSN)
 	if err != nil {
 		return nil, fmt.Errorf("RedisBusOptions: DSN %q: %w", dsnredact.String(opts.DSN), dsnredact.Err(err))
 	}
 	if err := validateChannelKeys("RedisBusOptions.ChannelRetries", opts.ChannelRetries); err != nil {
-		_ = client.Close()
+		client.Close()
 		return nil, err
 	}
 	if err := validateChannelKeys("RedisBusOptions.ChannelConcurrency", opts.ChannelConcurrency); err != nil {
-		_ = client.Close()
+		client.Close()
 		return nil, err
 	}
 	if err := validateDomain("RedisBusOptions", opts.Domain); err != nil {
-		_ = client.Close()
+		client.Close()
 		return nil, err
 	}
 	if opts.PublishTimeout <= 0 {
@@ -309,7 +310,7 @@ func newRedisBus(opts RedisBusOptions) (*RedisBus, error) {
 }
 
 // Close drains every subscriber + closes the underlying
-// go-redis client.
+// Redis client.
 func (b *RedisBus) Close(ctx context.Context) error {
 	b.mu.Lock()
 	if b.closed {
@@ -328,10 +329,24 @@ func (b *RedisBus) Close(ctx context.Context) error {
 		// Every subscriber is drained, so nothing in this process still reads
 		// through these groups — and no OTHER process ever did, that being what
 		// makes them fan-out groups. See [RedisBus.fanOutGroups].
+		//
+		// A failure that is not the server's answer is tried once more: the
+		// subscribers just drained may have cancelled a call that was
+		// reconnecting the client's shared connection, and every call waiting
+		// on that reconnect fails with it once (lib/redisdsn, D21).
 		for _, g := range groups {
-			_ = client.XGroupDestroy(ctx, g.channel, g.group).Err()
+			destroy := client.B().XgroupDestroy().Key(g.channel).Group(g.group).Build()
+			r1 := client.Do(ctx, destroy)
+			n1, _ := r1.AsInt64()
+			println("D1", fmt.Sprint(r1.Error()), n1)
+			if err := r1.NonRedisError(); err != nil && ctx.Err() == nil {
+				r2 := client.Do(ctx, client.B().XgroupDestroy().Key(g.channel).Group(g.group).Build())
+				n2, _ := r2.AsInt64()
+				println("D2", fmt.Sprint(r2.Error()), n2)
+			}
 		}
-		return errors.Join(drainErr, client.Close())
+		client.Close()
+		return drainErr
 	}
 	return drainErr
 }
@@ -372,12 +387,11 @@ func (b *RedisBus) dispatch(ctx context.Context, channel, topic string, envelope
 	// Bounded by PublishTimeout: the emit runs on the committing goroutine.
 	pubCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), b.opts.PublishTimeout)
 	defer cancel()
-	values := map[string]any{
-		redisFieldTopic:   topic,
-		redisFieldPayload: string(raw),
-	}
+	// raw is not touched again until the XADD has been answered, so the
+	// payload is passed without a copy.
+	values := []string{redisFieldTopic, topic, redisFieldPayload, rueidis.BinaryString(raw)}
 	if b.opts.Domain != "" {
-		values[redisFieldDomain] = b.opts.Domain
+		values = append(values, redisFieldDomain, b.opts.Domain)
 	}
 	if err := b.xadd(pubCtx, channel, values, b.opts.Retention, DefaultStreamMaxAge); err != nil {
 		b.opts.Observer.OnEmitFailure(channel, topic, err)
@@ -496,7 +510,7 @@ func (b *RedisBus) ensureGroup(ctx context.Context, channel, group, start string
 	}
 	b.mu.Unlock()
 
-	err := b.client.XGroupCreateMkStream(ctx, channel, group, start).Err()
+	err := b.client.Do(ctx, b.client.B().XgroupCreate().Key(channel).Group(group).Id(start).Mkstream().Build()).Error()
 	if err != nil && !strings.Contains(err.Error(), "BUSYGROUP") {
 		return fmt.Errorf("xgroup create %s/%s: %w", channel, group, err)
 	}
@@ -536,8 +550,8 @@ func (b *RedisBus) recreateGroup(ctx context.Context, channel, group string) {
 const redisErrBackoff = 200 * time.Millisecond
 
 // isNoGroupErr reports whether err is Redis's NOGROUP — the consumer
-// group (or its stream) no longer exists. go-redis surfaces it as a
-// plain error whose message carries the NOGROUP prefix.
+// group (or its stream) no longer exists. The client surfaces it as a
+// Redis error whose message carries the NOGROUP prefix.
 func isNoGroupErr(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "NOGROUP")
 }
@@ -738,24 +752,18 @@ func (s *redisSubscription) consumeLoop(ctx context.Context, h HandlerFunc) {
 			return
 		}
 		// One read+dispatch iteration, isolated so a panic in the
-		// go-redis plumbing or dispatch is recovered and the loop
+		// client plumbing or dispatch is recovered and the loop
 		// keeps consuming (the handler itself is already
 		// recover-wrapped at Subscribe). `continue` → `return` from
 		// the closure re-enters the for loop identically.
 		func() {
 			defer recoverLoopTick(ctx, "eventbus redis consumeLoop")
-			streams, err := s.bus.client.XReadGroup(ctx, &goredis.XReadGroupArgs{
-				Group:    s.group,
-				Consumer: s.bus.opts.ConsumerName,
-				Streams:  []string{s.channel, ">"},
-				Block:    time.Second,
-				Count:    s.bus.opts.ReadBatch,
-			}).Result()
+			batch, err := s.readGroup(ctx, s.bus.opts.ReadBatch)
 			if err != nil {
 				if ctx.Err() != nil {
 					return
 				}
-				if errors.Is(err, goredis.Nil) {
+				if rueidis.IsRedisNil(err) {
 					failure.recovered("consume", s.channel, s.group)
 					return
 				}
@@ -800,21 +808,15 @@ func (s *redisSubscription) consumeLoop(ctx context.Context, h HandlerFunc) {
 			// the window at exactly the moment it was most likely to be seen.
 			// The deferred sweep also covers a panic mid-batch, so a recovered
 			// tick cannot leave ids marked forever and wedge reclaiming.
-			var release []func()
-			for _, stream := range streams {
-				for _, msg := range stream.Messages {
-					release = append(release, s.markInFlight(msg.ID))
-				}
+			release := make([]func(), 0, len(batch))
+			for _, msg := range batch {
+				release = append(release, s.markInFlight(msg.ID))
 			}
 			defer func() {
 				for _, done := range release {
 					done()
 				}
 			}()
-			var batch []goredis.XMessage
-			for _, stream := range streams {
-				batch = append(batch, stream.Messages...)
-			}
 			// The marks above are process-local: another replica's claim
 			// loop cannot see them, and every entry of the read ages from
 			// the read. Keep the idle time of the entries still queued
@@ -834,11 +836,28 @@ func (s *redisSubscription) consumeLoop(ctx context.Context, h HandlerFunc) {
 					return
 				}
 				started.Store(int64(i + 1))
-				s.processMessage(bgCtx, h, msg.ID, msg.Values, 0)
+				s.processMessage(bgCtx, h, msg.ID, msg.FieldValues, 0)
 			}
 		}()
 	}
 }
+
+// readGroup is one blocking XREADGROUP of up to count new entries of the
+// channel, waiting up to redisReadBlock. An empty read is a Redis nil
+// ([rueidis.IsRedisNil]). The blocking read runs on a connection of its own
+// and ends early when ctx does.
+func (s *redisSubscription) readGroup(ctx context.Context, count int64) ([]rueidis.XRangeEntry, error) {
+	c := s.bus.client
+	streams, err := c.Do(ctx, c.B().Xreadgroup().Group(s.group, s.bus.opts.ConsumerName).
+		Count(count).Block(redisReadBlock.Milliseconds()).Streams().Key(s.channel).Id(">").Build()).AsXRead()
+	if err != nil {
+		return nil, err
+	}
+	return streams[s.channel], nil
+}
+
+// redisReadBlock is how long one XREADGROUP waits for new entries.
+const redisReadBlock = time.Second
 
 // consumeLoopConcurrent is consumeLoop for a subscription with a
 // ChannelConcurrency above one. Each read asks for at most as many entries as
@@ -872,18 +891,12 @@ func (s *redisSubscription) consumeLoopConcurrent(ctx context.Context, h Handler
 			// Whatever is not handed to a delivery goes back, a panic
 			// included.
 			defer func() { releaseSlots(s.slots, held) }()
-			streams, err := s.bus.client.XReadGroup(ctx, &goredis.XReadGroupArgs{
-				Group:    s.group,
-				Consumer: s.bus.opts.ConsumerName,
-				Streams:  []string{s.channel, ">"},
-				Block:    time.Second,
-				Count:    int64(held),
-			}).Result()
+			batch, err := s.readGroup(ctx, int64(held))
 			if err != nil {
 				if ctx.Err() != nil {
 					return
 				}
-				if errors.Is(err, goredis.Nil) {
+				if rueidis.IsRedisNil(err) {
 					failure.recovered("consume", s.channel, s.group)
 					return
 				}
@@ -896,10 +909,6 @@ func (s *redisSubscription) consumeLoopConcurrent(ctx context.Context, h Handler
 				return
 			}
 			failure.recovered("consume", s.channel, s.group)
-			var batch []goredis.XMessage
-			for _, stream := range streams {
-				batch = append(batch, stream.Messages...)
-			}
 			if ctx.Err() != nil {
 				// Drain began while the read was answered: none of it has
 				// started, so all of it goes back, as consumeLoop hands back
@@ -914,12 +923,12 @@ func (s *redisSubscription) consumeLoopConcurrent(ctx context.Context, h Handler
 			for i, msg := range batch {
 				s.wg.Add(1)
 				held--
-				go func(msg goredis.XMessage, release func()) {
+				go func(msg rueidis.XRangeEntry, release func()) {
 					defer s.wg.Done()
 					defer func() { <-s.slots }()
 					defer release()
 					defer recoverLoopTick(bgCtx, "eventbus redis delivery")
-					s.processMessage(bgCtx, h, msg.ID, msg.Values, 0)
+					s.processMessage(bgCtx, h, msg.ID, msg.FieldValues, 0)
 				}(msg, releases[i])
 			}
 		}()
@@ -935,7 +944,7 @@ func (s *redisSubscription) consumeLoopConcurrent(ctx context.Context, h Handler
 // fresh read (the reader's own entries, read once) on every server; JUSTID
 // skips returning the payloads. A single-entry batch has nothing queued and
 // starts nothing.
-func (s *redisSubscription) keepQueuedFresh(ctx context.Context, batch []goredis.XMessage, started *atomic.Int64) func() {
+func (s *redisSubscription) keepQueuedFresh(ctx context.Context, batch []rueidis.XRangeEntry, started *atomic.Int64) func() {
 	if len(batch) < 2 {
 		return func() {}
 	}
@@ -963,12 +972,9 @@ func (s *redisSubscription) keepQueuedFresh(ctx context.Context, batch []goredis
 			if from >= len(batch) {
 				return
 			}
-			args := []any{"XCLAIM", s.channel, s.group, s.bus.opts.ConsumerName, 0}
-			for _, m := range batch[from:] {
-				args = append(args, m.ID)
-			}
-			args = append(args, "RETRYCOUNT", 1, "JUSTID")
-			_ = s.bus.client.Do(ctx, args...).Err()
+			c := s.bus.client
+			_ = c.Do(ctx, c.B().Xclaim().Key(s.channel).Group(s.group).Consumer(s.bus.opts.ConsumerName).
+				MinIdleTime("0").Id(entryIDs(batch[from:])...).Retrycount(1).Justid().Build()).Error()
 		}
 	}()
 	return func() {
@@ -983,17 +989,23 @@ func (s *redisSubscription) keepQueuedFresh(ctx context.Context, batch []goredis
 // delivery that never ran uncounted (the sibling's claim counts its own).
 // Best effort: an entry that cannot be handed back is claimed after
 // AckWait, as it would have been.
-func (s *redisSubscription) handBack(ctx context.Context, entries []goredis.XMessage) {
+func (s *redisSubscription) handBack(ctx context.Context, entries []rueidis.XRangeEntry) {
 	if len(entries) == 0 {
 		return
 	}
 	_, ackWait := s.bus.retryFor(s.channel)
-	args := []any{"XCLAIM", s.channel, s.group, s.bus.opts.ConsumerName, 0}
-	for _, m := range entries {
-		args = append(args, m.ID)
+	c := s.bus.client
+	_ = c.Do(ctx, c.B().Xclaim().Key(s.channel).Group(s.group).Consumer(s.bus.opts.ConsumerName).
+		MinIdleTime("0").Id(entryIDs(entries)...).Idle(ackWait.Milliseconds()).Retrycount(0).Justid().Build()).Error()
+}
+
+// entryIDs is the ids of entries, in order.
+func entryIDs(entries []rueidis.XRangeEntry) []string {
+	ids := make([]string, len(entries))
+	for i, m := range entries {
+		ids[i] = m.ID
 	}
-	args = append(args, "IDLE", ackWait.Milliseconds(), "RETRYCOUNT", 0, "JUSTID")
-	_ = s.bus.client.Do(ctx, args...).Err()
+	return ids
 }
 
 // claimLoop polls XPENDING every quarter of AckWait for entries past
@@ -1079,14 +1091,7 @@ func (f *redisLoopFailure) recovered(stage, channel, group string) {
 func (s *redisSubscription) claimPending(ctx context.Context, h HandlerFunc, maxDeliver int, ackWait time.Duration) error {
 	start := "-"
 	for page := 0; page < redisClaimPages; page++ {
-		pendings, err := s.bus.client.XPendingExt(ctx, &goredis.XPendingExtArgs{
-			Stream: s.channel,
-			Group:  s.group,
-			Idle:   ackWait,
-			Start:  start,
-			End:    "+",
-			Count:  redisClaimPageSize,
-		}).Result()
+		pendings, err := s.pending(ctx, ackWait, start, "+", redisClaimPageSize)
 		if err != nil {
 			return err
 		}
@@ -1137,7 +1142,7 @@ func nextStreamID(id string) (string, bool) {
 
 // claimEntries acts on one XPENDING page: each entry due is reclaimed and
 // redelivered, or dead-lettered past its cap.
-func (s *redisSubscription) claimEntries(ctx context.Context, h HandlerFunc, maxDeliver int, ackWait time.Duration, pendings []goredis.XPendingExt) {
+func (s *redisSubscription) claimEntries(ctx context.Context, h HandlerFunc, maxDeliver int, ackWait time.Duration, pendings []redisPending) {
 	perTopic := hasTopicRetries(s.bus.opts.ChannelRetries, s.channel, s.bus.opts.Delivery)
 	var topics map[string]string
 	if perTopic && len(s.bus.opts.ChannelRetries[s.channel].Topics) > 0 {
@@ -1209,20 +1214,14 @@ func (s *redisSubscription) claimEntries(ctx context.Context, h HandlerFunc, max
 		// sibling claim loop that got there first, yields NOTHING and is
 		// skipped. The DLQ branch used to bypass it and read the snapshot as
 		// fact — it is now gated exactly like the redelivery branch.
-		claimed, err := s.bus.client.XClaim(ctx, &goredis.XClaimArgs{
-			Stream:   s.channel,
-			Group:    s.group,
-			Consumer: s.bus.opts.ConsumerName,
-			MinIdle:  minIdle,
-			Messages: []string{p.ID},
-		}).Result()
+		claimed, err := s.claim(ctx, minIdle, p.ID)
 		if err != nil {
 			if slot {
 				<-s.slots
 			}
 			continue
 		}
-		if len(claimed) == 0 || claimed[0].Values == nil {
+		if len(claimed) == 0 || claimed[0].FieldValues == nil {
 			if slot {
 				<-s.slots
 			}
@@ -1248,7 +1247,7 @@ func (s *redisSubscription) claimEntries(ctx context.Context, h HandlerFunc, max
 				defer func() { <-s.slots }()
 				defer release()
 				defer recoverLoopTick(ctx, "eventbus redis redelivery")
-				s.processMessage(ctx, h, msg.ID, msg.Values, retryCount)
+				s.processMessage(ctx, h, msg.ID, msg.FieldValues, retryCount)
 			}()
 			continue
 		}
@@ -1257,7 +1256,7 @@ func (s *redisSubscription) claimEntries(ctx context.Context, h HandlerFunc, max
 			// broker, so it holds the mark for as long as it holds the
 			// message, the same rule the consume loop's batch follows.
 			release := s.markInFlight(msg.ID)
-			s.processMessage(ctx, h, msg.ID, msg.Values, p.RetryCount)
+			s.processMessage(ctx, h, msg.ID, msg.FieldValues, p.RetryCount)
 			release()
 		}
 	}
@@ -1269,13 +1268,7 @@ func (s *redisSubscription) claimEntries(ctx context.Context, h HandlerFunc, max
 // to every server (Redis leaves it for JUSTID; others do not). Best effort —
 // an entry that cannot be re-claimed keeps the idle time it had.
 func (s *redisSubscription) restartIdle(ctx context.Context, msgID string) {
-	pend, err := s.bus.client.XPendingExt(ctx, &goredis.XPendingExtArgs{
-		Stream: s.channel,
-		Group:  s.group,
-		Start:  msgID,
-		End:    msgID,
-		Count:  1,
-	}).Result()
+	pend, err := s.pending(ctx, 0, msgID, msgID, 1)
 	// Owned by another consumer, the entry was reclaimed while this
 	// delivery ran (it overran ackWait): that consumer is running it now,
 	// and a re-claim would take it back from under that run and write
@@ -1283,28 +1276,130 @@ func (s *redisSubscription) restartIdle(ctx context.Context, msgID string) {
 	if err != nil || len(pend) == 0 || pend[0].Consumer != s.bus.opts.ConsumerName {
 		return
 	}
-	_ = s.bus.client.Do(ctx, "XCLAIM", s.channel, s.group, s.bus.opts.ConsumerName, 0, msgID,
-		"RETRYCOUNT", pend[0].RetryCount, "JUSTID").Err()
+	c := s.bus.client
+	_ = c.Do(ctx, c.B().Xclaim().Key(s.channel).Group(s.group).Consumer(s.bus.opts.ConsumerName).
+		MinIdleTime("0").Id(msgID).Retrycount(pend[0].RetryCount).Justid().Build()).Error()
+}
+
+// redisPending is one row of the extended XPENDING form.
+type redisPending struct {
+	ID         string
+	Consumer   string
+	Idle       time.Duration
+	RetryCount int64
+}
+
+// redisMillis is d in whole milliseconds, the unit XPENDING IDLE and the
+// XCLAIM min-idle take; a positive d under a millisecond is one, not zero
+// (zero would mean "no idle filter").
+func redisMillis(d time.Duration) int64 {
+	if d > 0 && d < time.Millisecond {
+		return 1
+	}
+	return int64(d / time.Millisecond)
+}
+
+// pending is XPENDING's extended form over [start, end] of the channel's
+// group, at most count rows; a positive idle keeps only entries idle at
+// least that long.
+func (s *redisSubscription) pending(ctx context.Context, idle time.Duration, start, end string, count int64) ([]redisPending, error) {
+	c := s.bus.client
+	var cmd rueidis.Completed
+	if ms := redisMillis(idle); ms > 0 {
+		cmd = c.B().Xpending().Key(s.channel).Group(s.group).Idle(ms).Start(start).End(end).Count(count).Build()
+	} else {
+		cmd = c.B().Xpending().Key(s.channel).Group(s.group).Start(start).End(end).Count(count).Build()
+	}
+	rows, err := c.Do(ctx, cmd).ToArray()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]redisPending, 0, len(rows))
+	for _, row := range rows {
+		f, err := row.ToArray()
+		if err != nil {
+			return nil, err
+		}
+		if len(f) != 4 {
+			return nil, fmt.Errorf("xpending %s/%s: a row of %d fields, want 4", s.channel, s.group, len(f))
+		}
+		var p redisPending
+		if p.ID, err = f[0].ToString(); err != nil {
+			return nil, err
+		}
+		if p.Consumer, err = f[1].ToString(); err != nil {
+			return nil, err
+		}
+		idleMs, err := f[2].AsInt64()
+		if err != nil {
+			return nil, err
+		}
+		p.Idle = time.Duration(idleMs) * time.Millisecond
+		if p.RetryCount, err = f[3].AsInt64(); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, nil
+}
+
+// claim XCLAIMs the entries ids to this consumer when idle at least minIdle
+// and returns what it claimed. An entry the stream no longer holds comes
+// back with nil FieldValues on servers that still list it (Redis before 7,
+// as a nil entry or as an id with nil fields); Redis 7 and later leave it
+// out.
+func (s *redisSubscription) claim(ctx context.Context, minIdle time.Duration, ids ...string) ([]rueidis.XRangeEntry, error) {
+	c := s.bus.client
+	rows, err := c.Do(ctx, c.B().Xclaim().Key(s.channel).Group(s.group).Consumer(s.bus.opts.ConsumerName).
+		MinIdleTime(strconv.FormatInt(redisMillis(minIdle), 10)).Id(ids...).Build()).ToArray()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]rueidis.XRangeEntry, 0, len(rows))
+	for _, row := range rows {
+		if row.IsNil() {
+			out = append(out, rueidis.XRangeEntry{})
+			continue
+		}
+		e, err := row.AsXRangeEntry()
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, nil
+}
+
+// xrangeOne reads the entry msgID of stream: none when the stream no
+// longer holds it.
+func (b *RedisBus) xrangeOne(ctx context.Context, stream, msgID string) ([]rueidis.XRangeEntry, error) {
+	return b.client.Do(ctx, b.xrangeOneCmd(stream, msgID)).AsXRange()
+}
+
+func (b *RedisBus) xrangeOneCmd(stream, msgID string) rueidis.Completed {
+	return b.client.B().Xrange().Key(stream).Start(msgID).End(msgID).Build()
+}
+
+// xack acknowledges msgID in the group of stream.
+func (b *RedisBus) xack(ctx context.Context, stream, group, msgID string) error {
+	return b.client.Do(ctx, b.client.B().Xack().Key(stream).Group(group).Id(msgID).Build()).Error()
 }
 
 // pendingTopics reads the topic of each pending entry, which XPENDING
 // does not carry, in one pipelined round trip for the page. An entry that
 // cannot be read is missing from the map.
-func (s *redisSubscription) pendingTopics(ctx context.Context, pendings []goredis.XPendingExt) map[string]string {
-	cmds := make([]*goredis.XMessageSliceCmd, len(pendings))
-	_, _ = s.bus.client.Pipelined(ctx, func(pipe goredis.Pipeliner) error {
-		for i, p := range pendings {
-			cmds[i] = pipe.XRange(ctx, s.channel, p.ID, p.ID)
-		}
-		return nil
-	})
+func (s *redisSubscription) pendingTopics(ctx context.Context, pendings []redisPending) map[string]string {
+	cmds := make(rueidis.Commands, len(pendings))
+	for i, p := range pendings {
+		cmds[i] = s.bus.xrangeOneCmd(s.channel, p.ID)
+	}
 	topics := make(map[string]string, len(pendings))
-	for i, cmd := range cmds {
-		msgs, err := cmd.Result()
+	for i, res := range s.bus.client.DoMulti(ctx, cmds...) {
+		msgs, err := res.AsXRange()
 		if err != nil || len(msgs) == 0 {
 			continue
 		}
-		if topic, ok := msgs[0].Values[redisFieldTopic].(string); ok {
+		if topic, ok := msgs[0].FieldValues[redisFieldTopic]; ok {
 			topics[pendings[i].ID] = topic
 		}
 	}
@@ -1340,38 +1435,37 @@ func (s *redisSubscription) processMessage(
 	ctx context.Context,
 	h HandlerFunc,
 	msgID string,
-	values map[string]any,
+	values map[string]string,
 	retryCount int64,
 ) {
 	s.wg.Add(1)
 	defer s.wg.Done()
 
-	topic, hasTopic := values[redisFieldTopic].(string)
+	topic, hasTopic := values[redisFieldTopic]
 	if !hasTopic {
 		// Not an event envelope (another writer's entry): even the
 		// catch-all `**`, which matches the empty topic, must not hand
 		// it to the handler. Settled, so the claim loop does not
 		// re-run it, and reported, so it is not gone without a trace.
 		s.bus.opts.Observer.OnDeliverFailure(s.channel, "", errEntryWithoutTopic)
-		_ = s.bus.client.XAck(ctx, s.channel, s.group, msgID).Err()
+		_ = s.bus.xack(ctx, s.channel, s.group, msgID)
 		return
 	}
 	if !MatchGlob(s.filter, topic) {
 		// Outside this subscription's filter: settle it unhandled. The
 		// group is per filter (subscriptionGroup), so no sibling
 		// subscription loses the entry by this acknowledgement.
-		_ = s.bus.client.XAck(ctx, s.channel, s.group, msgID).Err()
+		_ = s.bus.xack(ctx, s.channel, s.group, msgID)
 		return
 	}
 	// Another domain's entry on a channel name both declare (see domain.go):
 	// acknowledged unread, as an entry outside the filter is.
-	if stamped, _ := values[redisFieldDomain].(string); foreignDomain(s.bus.opts.Domain, stamped) {
+	if stamped := values[redisFieldDomain]; foreignDomain(s.bus.opts.Domain, stamped) {
 		noteForeignDomain(s.bus.opts.Domain, s.channel, stamped)
-		_ = s.bus.client.XAck(ctx, s.channel, s.group, msgID).Err()
+		_ = s.bus.xack(ctx, s.channel, s.group, msgID)
 		return
 	}
-	payload, _ := values[redisFieldPayload].(string)
-	raw := []byte(payload)
+	raw := []byte(values[redisFieldPayload])
 
 	// The attempt is bounded by the channel's AckWait (see attemptBudget):
 	// past it a sibling replica's claim loop takes the entry over, and a
@@ -1406,7 +1500,7 @@ func (s *redisSubscription) processMessage(
 		return
 	}
 	s.bus.opts.Observer.OnDeliverSuccess(s.channel, topic)
-	_ = s.bus.client.XAck(ctx, s.channel, s.group, msgID).Err()
+	_ = s.bus.xack(ctx, s.channel, s.group, msgID)
 }
 
 // routeToDLQ XADDs the original payload to
@@ -1416,7 +1510,7 @@ func (s *redisSubscription) processMessage(
 func (s *redisSubscription) routeToDLQ(ctx context.Context, msgID string) {
 	// Fetch the original entry by ID so we have the
 	// topic+payload to forward.
-	msgs, err := s.bus.client.XRange(ctx, s.channel, msgID, msgID).Result()
+	msgs, err := s.bus.xrangeOne(ctx, s.channel, msgID)
 	if err == nil && len(msgs) == 0 {
 		// The read worked and the entry is gone: retention trimmed it.
 		// There is nothing to copy into the DLQ, ever — settle it rather
@@ -1433,15 +1527,15 @@ func (s *redisSubscription) routeToDLQ(ctx context.Context, msgID string) {
 		s.bus.opts.Observer.OnDeliverFailure(s.channel, "", err)
 		return
 	}
-	topic, _ := msgs[0].Values[redisFieldTopic].(string)
-	if addErr := s.bus.xadd(ctx, dlqStream(s.channel), msgs[0].Values, s.bus.opts.DLQRetention, DefaultDLQMaxAge); addErr != nil {
+	topic := msgs[0].FieldValues[redisFieldTopic]
+	if addErr := s.bus.xadd(ctx, dlqStream(s.channel), fieldPairs(msgs[0].FieldValues), s.bus.opts.DLQRetention, DefaultDLQMaxAge); addErr != nil {
 		// DLQ write failed — leave the origin in the PEL for a retry
 		// rather than acking and dropping the payload entirely.
 		s.bus.opts.Observer.OnDeliverFailure(s.channel, topic, addErr)
 		return
 	}
 	// Only now that the payload is safely in the DLQ do we ack the origin.
-	_ = s.bus.client.XAck(ctx, s.channel, s.group, msgID).Err()
+	_ = s.bus.xack(ctx, s.channel, s.group, msgID)
 	s.bus.opts.Observer.OnDrop(s.channel, topic, DropReasonMaxDeliverExceeded)
 }
 
@@ -1449,7 +1543,7 @@ func (s *redisSubscription) routeToDLQ(ctx context.Context, msgID string) {
 // settleTrimmed). An entry still present, or a read that failed, is left as
 // it is for the next tick.
 func (s *redisSubscription) settleIfTrimmed(ctx context.Context, msgID string) {
-	msgs, err := s.bus.client.XRange(ctx, s.channel, msgID, msgID).Result()
+	msgs, err := s.bus.xrangeOne(ctx, s.channel, msgID)
 	if err != nil || len(msgs) > 0 {
 		return
 	}
@@ -1463,7 +1557,7 @@ func (s *redisSubscription) settleIfTrimmed(ctx context.Context, msgID string) {
 // servers keep listing it forever. Either way this is the one place the
 // loss is told.
 func (s *redisSubscription) settleTrimmed(ctx context.Context, msgID string) {
-	_ = s.bus.client.XAck(ctx, s.channel, s.group, msgID).Err()
+	_ = s.bus.xack(ctx, s.channel, s.group, msgID)
 	s.bus.opts.Observer.OnDrop(s.channel, "", DropReasonTrimmed)
 }
 
@@ -1471,24 +1565,49 @@ func (s *redisSubscription) settleTrimmed(ctx context.Context, msgID string) {
 // the same command where possible. With both an age and a count limit the
 // count is enforced by a follow-up XTRIM; that trim is best-effort — the
 // entry is written either way, and the next append trims again.
-func (b *RedisBus) xadd(ctx context.Context, stream string, values any, r StreamRetention, defaultAge time.Duration) error {
+//
+// values alternates field names and values.
+func (b *RedisBus) xadd(ctx context.Context, stream string, values []string, r StreamRetention, defaultAge time.Duration) error {
 	maxAge, maxMsgs := r.limits(defaultAge)
-	args := &goredis.XAddArgs{Stream: stream, Values: values}
+	key := b.client.B().Xadd().Key(stream)
+	var cmd rueidis.Completed
 	switch {
 	case maxAge > 0:
-		args.MinID = strconv.FormatInt(time.Now().Add(-maxAge).UnixMilli(), 10) + "-0"
-		args.Approx = true
+		cmd = withFields(key.Minid().Almost().Threshold(strconv.FormatInt(time.Now().Add(-maxAge).UnixMilli(), 10)+"-0").Id("*").FieldValue(), values)
 	case maxMsgs > 0:
-		args.MaxLen = maxMsgs
-		args.Approx = true
+		cmd = withFields(key.Maxlen().Almost().Threshold(strconv.FormatInt(maxMsgs, 10)).Id("*").FieldValue(), values)
+	default:
+		cmd = withFields(key.Id("*").FieldValue(), values)
 	}
-	if err := b.client.XAdd(ctx, args).Err(); err != nil {
+	if err := b.client.Do(ctx, cmd).Error(); err != nil {
 		return err
 	}
 	if maxAge > 0 && maxMsgs > 0 {
-		_ = b.client.XTrimMaxLenApprox(ctx, stream, maxMsgs, 0).Err()
+		_ = b.client.Do(ctx, b.client.B().Xtrim().Key(stream).Maxlen().Almost().Threshold(strconv.FormatInt(maxMsgs, 10)).Build()).Error()
 	}
 	return nil
+}
+
+// withFields adds the alternating field names and values to an XADD and
+// builds it.
+func withFields[T interface {
+	FieldValue(field, value string) T
+	Build() rueidis.Completed
+}](fv T, values []string) rueidis.Completed {
+	for i := 0; i+1 < len(values); i += 2 {
+		fv = fv.FieldValue(values[i], values[i+1])
+	}
+	return fv.Build()
+}
+
+// fieldPairs flattens an entry's fields into the alternating names and
+// values xadd takes.
+func fieldPairs(m map[string]string) []string {
+	out := make([]string, 0, 2*len(m))
+	for f, v := range m {
+		out = append(out, f, v)
+	}
+	return out
 }
 
 // dlqStream composes the DLQ stream key for a channel.

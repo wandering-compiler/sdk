@@ -79,7 +79,7 @@ func concBuses() map[string]func(t *testing.T, o concBusOptions) concBus {
 			t.Cleanup(func() { _ = b.Close(timeout(t, 10*time.Second)) })
 			raw := rawRedisClient(t, dsn)
 			return concBus{closeDrainBus: b, dlqLen: func(t *testing.T, channel string) int {
-				n, _ := raw.XLen(context.Background(), channel+".dlq").Result()
+				n, _ := streamLen(raw, channel+".dlq")
 				return int(n)
 			}}
 		},

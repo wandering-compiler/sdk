@@ -62,7 +62,7 @@ func TestRedisBus_FanOutGroupDestroyedOnClose_Embedded(t *testing.T) {
 	fan := startRedisReplica(t, dsn, "live", eventbus.DeliveryFanOut)
 
 	groups := func() []string {
-		gs, err := raw.XInfoGroups(context.Background(), "live").Result()
+		gs, err := streamGroups(raw, "live")
 		if err != nil {
 			t.Fatalf("XINFO GROUPS: %v", err)
 		}

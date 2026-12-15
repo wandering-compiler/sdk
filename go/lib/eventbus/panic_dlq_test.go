@@ -71,7 +71,7 @@ func TestHandlerPanic_IsRetriedThenDeadLettered(t *testing.T) {
 			t.Cleanup(func() { _ = b.Close(timeout(t, 5*time.Second)) })
 			raw := rawRedisClient(t, dsn)
 			return b, b, func() int {
-				n, _ := raw.XLen(context.Background(), "default.dlq").Result()
+				n, _ := streamLen(raw, "default.dlq")
 				return int(n)
 			}
 		}},

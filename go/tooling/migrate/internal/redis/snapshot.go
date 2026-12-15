@@ -6,23 +6,22 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"time"
 
-	goredis "github.com/redis/go-redis/v9"
+	"github.com/redis/rueidis"
 
 	"github.com/wandering-compiler/sdk/go/tooling/migrate"
 )
 
 // Snapshotter is the Redis dump/restore driver for the dev DB
 // lifecycle. It uses Redis's own per-key serialization (`DUMP` /
-// `RESTORE`) over the native go-redis client — no `redis-cli` dep —
+// `RESTORE`) over the native rueidis client — no `redis-cli` dep —
 // which round-trips every value type (string, hash, list, set, zset,
 // stream, …) byte-for-byte along with its TTL. The dump is a gob
 // stream of one record per key; Restore replays each via
 // `RESTORE … REPLACE` so it overwrites whatever the target holds.
 //
-// Scope = the single logical DB the DSN selects (the go-redis client
-// is pinned to it). Cluster-wide / multi-DB snapshots are out of scope
+// Scope = the single logical DB the DSN selects (the client is pinned
+// to it; a `cluster=true` DSN is refused). Cluster-wide / multi-DB snapshots are out of scope
 // (dev runs a single-node Redis per the example stacks).
 type Snapshotter struct {
 	app *Applier
@@ -57,37 +56,37 @@ func (s *Snapshotter) Dump(ctx context.Context, w io.Writer) error {
 	enc := gob.NewEncoder(w)
 	var cursor uint64
 	for {
-		keys, next, err := client.Scan(ctx, cursor, "*", 512).Result()
+		page, err := client.Do(ctx, client.B().Scan().Cursor(cursor).Match("*").Count(512).Build()).AsScanEntry()
 		if err != nil {
 			return fmt.Errorf("redis Dump: SCAN: %w", err)
 		}
-		for _, key := range keys {
-			payload, err := client.Dump(ctx, key).Result()
+		for _, key := range page.Elements {
+			payload, err := client.Do(ctx, client.B().Dump().Key(key).Build()).AsBytes()
 			if err != nil {
 				// Key vanished between SCAN and DUMP (TTL expiry); skip.
-				if errors.Is(err, goredis.Nil) {
+				if rueidis.IsRedisNil(err) {
 					continue
 				}
 				return fmt.Errorf("redis Dump: DUMP %q: %w", key, err)
 			}
-			ttl, err := client.PTTL(ctx, key).Result()
+			ttlMs, err := client.Do(ctx, client.B().Pttl().Key(key).Build()).AsInt64()
 			if err != nil {
 				return fmt.Errorf("redis Dump: PTTL %q: %w", key, err)
 			}
-			rec := snapRecord{Key: key, Payload: []byte(payload)}
+			rec := snapRecord{Key: key, Payload: payload}
 			// PTTL: -1 = no expiry, -2 = no key (raced). Map both to 0
 			// (RESTORE's "persist" / skip).
-			if ttl > 0 {
-				rec.TTLMillis = ttl.Milliseconds()
+			if ttlMs > 0 {
+				rec.TTLMillis = ttlMs
 			}
 			if err := enc.Encode(rec); err != nil {
 				return fmt.Errorf("redis Dump: encode %q: %w", key, err)
 			}
 		}
-		if next == 0 {
+		if page.Cursor == 0 {
 			break
 		}
-		cursor = next
+		cursor = page.Cursor
 	}
 	return nil
 }
@@ -107,20 +106,21 @@ func (s *Snapshotter) Restore(ctx context.Context, r io.Reader) error {
 			}
 			return fmt.Errorf("redis Restore: decode: %w", err)
 		}
-		// go-redis RestoreReplace takes the TTL as a time.Duration; 0
-		// means no expiry. Convert from the stored millis.
-		if err := client.RestoreReplace(ctx, rec.Key, ttlDuration(rec.TTLMillis), string(rec.Payload)).Err(); err != nil {
+		// RESTORE takes the TTL in milliseconds; 0 means no expiry.
+		cmd := client.B().Restore().Key(rec.Key).Ttl(restoreTTL(rec.TTLMillis)).
+			SerializedValue(rueidis.BinaryString(rec.Payload)).Replace().Build()
+		if err := client.Do(ctx, cmd).Error(); err != nil {
 			return fmt.Errorf("redis Restore: RESTORE %q: %w", rec.Key, err)
 		}
 	}
 	return nil
 }
 
-// ttlDuration converts stored milliseconds back to the time.Duration
-// go-redis RESTORE expects. 0 → 0 (no expiry).
-func ttlDuration(millis int64) time.Duration {
+// restoreTTL is the stored milliseconds as RESTORE's TTL argument:
+// 0 (no expiry) for anything not positive.
+func restoreTTL(millis int64) int64 {
 	if millis <= 0 {
 		return 0
 	}
-	return time.Duration(millis) * time.Millisecond
+	return millis
 }

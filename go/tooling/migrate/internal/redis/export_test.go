@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	goredis "github.com/redis/go-redis/v9"
+	"github.com/redis/rueidis"
 
 	"github.com/wandering-compiler/sdk/go/tooling/migrate"
 )
@@ -28,7 +28,9 @@ func RefreshForTest(l migrate.RunLock) error {
 	return l.(*redisRunLock).refreshOnce(context.Background())
 }
 
-// AddHookForTest installs a go-redis hook on the applier's client, so a
+// WrapClientForTest replaces the applier's client with wrap(client), so a
 // test can reshape replies the embedded server would never produce (a
 // SCAN page that repeats keys, as a real Redis may during a rehash).
-func (a *Applier) AddHookForTest(h goredis.Hook) { a.client.AddHook(h) }
+func (a *Applier) WrapClientForTest(wrap func(rueidis.Client) rueidis.Client) {
+	a.client = wrap(a.client)
+}

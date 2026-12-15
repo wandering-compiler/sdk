@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
-	"github.com/redis/go-redis/v9"
+	"github.com/redis/rueidis"
 
 	"github.com/wandering-compiler/sdk/go/lib/dpop"
 	"github.com/wandering-compiler/sdk/go/lib/dpop/dpopstore"
@@ -28,7 +28,7 @@ func randomSuffix(t *testing.T) string {
 	return hex.EncodeToString(b[:])
 }
 
-func redisHarness(client *redis.Client, advance func(t *testing.T, d time.Duration)) harness {
+func redisHarness(client rueidis.Client, advance func(t *testing.T, d time.Duration)) harness {
 	return harness{
 		newStore: func(t *testing.T, maxPerKey, maxTotal int) dpop.JTIStore {
 			s, err := dpopstore.NewRedisJTIStore(client,
@@ -46,8 +46,7 @@ func redisHarness(client *redis.Client, advance func(t *testing.T, d time.Durati
 
 func TestRedisJTIStore_Contract(t *testing.T) {
 	mr := miniredis.RunT(t)
-	client := redis.NewClient(&redis.Options{Addr: mr.Addr()})
-	t.Cleanup(func() { _ = client.Close() })
+	client := newClient(t, mr.Addr())
 	runContract(t, redisHarness(client, func(_ *testing.T, d time.Duration) { mr.FastForward(d) }))
 }
 
@@ -55,8 +54,7 @@ func TestRedisJTIStore_Contract(t *testing.T) {
 // outlives the replay window.
 func TestRedisJTIStore_KeysCarryTheTTL(t *testing.T) {
 	mr := miniredis.RunT(t)
-	client := redis.NewClient(&redis.Options{Addr: mr.Addr()})
-	t.Cleanup(func() { _ = client.Close() })
+	client := newClient(t, mr.Addr())
 	s, err := dpopstore.NewRedisJTIStore(client)
 	if err != nil {
 		t.Fatal(err)
@@ -85,8 +83,7 @@ func TestRedisJTIStore_KeysCarryTheTTL(t *testing.T) {
 // the entries were first seen.
 func TestRedisJTIStore_PerKeyShareFollowsTheTTL(t *testing.T) {
 	mr := miniredis.RunT(t)
-	client := redis.NewClient(&redis.Options{Addr: mr.Addr()})
-	t.Cleanup(func() { _ = client.Close() })
+	client := newClient(t, mr.Addr())
 	s, err := dpopstore.NewRedisJTIStore(client, dpopstore.WithRedisMaxPerKey(2))
 	if err != nil {
 		t.Fatal(err)
@@ -117,8 +114,7 @@ func TestRedisJTIStore_PerKeyShareFollowsTheTTL(t *testing.T) {
 // not consumed, and the bound store keeps recording.
 func TestRedisJTIStore_FloodStaysWithinTheCap(t *testing.T) {
 	mr := miniredis.RunT(t)
-	client := redis.NewClient(&redis.Options{Addr: mr.Addr()})
-	t.Cleanup(func() { _ = client.Close() })
+	client := newClient(t, mr.Addr())
 	const mintCap = 50
 	mint, err := dpopstore.NewRedisJTIStore(client, dpopstore.WithRedisPrefix("w17:mint:"), dpopstore.WithRedisMaxEntries(mintCap))
 	if err != nil {
@@ -168,8 +164,7 @@ func TestRedisJTIStore_FloodStaysWithinTheCap(t *testing.T) {
 // MintFullAcceptUnrecorded would accept.
 func TestRedisJTIStore_FullStoreStillAnswersForARecordedJTI(t *testing.T) {
 	mr := miniredis.RunT(t)
-	client := redis.NewClient(&redis.Options{Addr: mr.Addr()})
-	t.Cleanup(func() { _ = client.Close() })
+	client := newClient(t, mr.Addr())
 	s, err := dpopstore.NewRedisJTIStore(client, dpopstore.WithRedisPrefix("w17:t:"), dpopstore.WithRedisMaxEntries(1))
 	if err != nil {
 		t.Fatal(err)
@@ -242,8 +237,7 @@ func TestRedisJTIStore_FullStoreStillAnswersForARecordedJTI(t *testing.T) {
 // the repeat takes no place under the total cap.
 func TestRedisJTIStore_RepeatReleasesItsReservation(t *testing.T) {
 	mr := miniredis.RunT(t)
-	client := redis.NewClient(&redis.Options{Addr: mr.Addr()})
-	t.Cleanup(func() { _ = client.Close() })
+	client := newClient(t, mr.Addr())
 	s, err := dpopstore.NewRedisJTIStore(client, dpopstore.WithRedisPrefix("w17:t:"))
 	if err != nil {
 		t.Fatal(err)
@@ -261,7 +255,7 @@ func TestRedisJTIStore_RepeatReleasesItsReservation(t *testing.T) {
 	if _, created, err := s.Record(ctx, "a\x00j", rec, time.Minute); err != nil || created {
 		t.Fatalf("repeat = (%v, %v), want the stored record", created, err)
 	}
-	if n, err := client.ZCard(ctx, "w17:t:{all}:n").Result(); err != nil || n != 0 {
+	if n, err := client.Do(ctx, client.B().Zcard().Key("w17:t:{all}:n").Build()).AsInt64(); err != nil || n != 0 {
 		t.Fatalf("total set holds %d members (%v) after a repeat, want 0: the reservation leaked", n, err)
 	}
 }
@@ -280,8 +274,7 @@ func mustMember(t *testing.T, mr *miniredis.Miniredis) string {
 // with ErrUnavailable instead of accepting an unrecorded proof.
 func TestRedisJTIStore_FailingBackendFailsClosed(t *testing.T) {
 	mr := miniredis.RunT(t)
-	client := redis.NewClient(&redis.Options{Addr: mr.Addr(), MaxRetries: -1})
-	t.Cleanup(func() { _ = client.Close() })
+	client := newClient(t, mr.Addr(), "max_retries=0")
 	s, err := dpopstore.NewRedisJTIStore(client)
 	if err != nil {
 		t.Fatal(err)
@@ -309,7 +302,6 @@ func TestRedisJTIStore_Contract_Live(t *testing.T) {
 		}
 		t.Skip("W17_REDIS_ADDR not set — live Redis test skipped")
 	}
-	client := redis.NewClient(&redis.Options{Addr: addr})
-	t.Cleanup(func() { _ = client.Close() })
+	client := newClient(t, addr)
 	runContract(t, redisHarness(client, func(_ *testing.T, d time.Duration) { time.Sleep(d) }))
 }

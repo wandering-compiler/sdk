@@ -21,7 +21,7 @@ import (
 	"log/slog"
 	"strings"
 
-	"github.com/redis/go-redis/v9"
+	"github.com/redis/rueidis"
 )
 
 // WarnIfEvicting logs a warning when `client`'s eviction policy can evict keys
@@ -31,11 +31,11 @@ import (
 // only: managed Redis commonly restricts `CONFIG GET`, and a binary that
 // complains on every boot against a locked-down provider teaches its operator
 // to stop reading the log. The silence there is deliberate.
-func WarnIfEvicting(ctx context.Context, connection string, client *redis.Client) {
+func WarnIfEvicting(ctx context.Context, connection string, client rueidis.Client) {
 	if client == nil {
 		return
 	}
-	vals, err := client.ConfigGet(ctx, "maxmemory-policy").Result()
+	vals, err := client.Do(ctx, client.B().ConfigGet().Parameter("maxmemory-policy").Build()).AsStrMap()
 	if err != nil || len(vals) == 0 {
 		slog.Debug("kv posture: eviction policy not readable — skipping the check",
 			"connection", connection, "err", err)

@@ -21,33 +21,68 @@ import (
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
-	goredis "github.com/redis/go-redis/v9"
+	"github.com/redis/rueidis"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	"github.com/wandering-compiler/sdk/go/lib/eventbus"
+	"github.com/wandering-compiler/sdk/go/lib/redisdsn"
 )
 
 // startEmbeddedRedis runs an in-process miniredis server (torn
-// down via t.Cleanup) and returns the `redis://` DSN go-redis
-// parses.
+// down via t.Cleanup) and returns its `redis://` DSN.
 func startEmbeddedRedis(t *testing.T) string {
 	t.Helper()
 	mr := miniredis.RunT(t)
 	return "redis://" + mr.Addr()
 }
 
-// rawRedisClient opens a bare go-redis client against the same
+// rawRedisClient opens a bare Redis client against the same
 // DSN for direct stream inspection (XLEN of the DLQ key) — the
 // bus surface intentionally hides its underlying client.
-func rawRedisClient(t *testing.T, dsn string) *goredis.Client {
+func rawRedisClient(t *testing.T, dsn string) rueidis.Client {
 	t.Helper()
-	opts, err := goredis.ParseURL(dsn)
+	c, err := redisdsn.Open(dsn)
 	if err != nil {
-		t.Fatalf("parse redis dsn %q: %v", dsn, err)
+		t.Fatalf("open redis dsn %q: %v", dsn, err)
 	}
-	c := goredis.NewClient(opts)
-	t.Cleanup(func() { _ = c.Close() })
+	t.Cleanup(c.Close)
 	return c
+}
+
+// streamLen is XLEN of key.
+func streamLen(c rueidis.Client, key string) (int64, error) {
+	return c.Do(context.Background(), c.B().Xlen().Key(key).Build()).AsInt64()
+}
+
+// streamGroup is one row of XINFO GROUPS.
+type streamGroup struct {
+	Name    string
+	Pending int64
+}
+
+// streamGroups is XINFO GROUPS of key.
+func streamGroups(c rueidis.Client, key string) ([]streamGroup, error) {
+	rows, err := c.Do(context.Background(), c.B().XinfoGroups().Key(key).Build()).ToArray()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]streamGroup, 0, len(rows))
+	for _, row := range rows {
+		m, err := row.AsMap()
+		if err != nil {
+			return nil, err
+		}
+		var g streamGroup
+		name, pending := m["name"], m["pending"]
+		if g.Name, err = name.ToString(); err != nil {
+			return nil, err
+		}
+		if g.Pending, err = pending.AsInt64(); err != nil {
+			return nil, err
+		}
+		out = append(out, g)
+	}
+	return out, nil
 }
 
 // INVARIANT: a dispatched envelope round-trips through the Redis
@@ -236,7 +271,7 @@ func TestRedisBus_DLQRouting_Embedded(t *testing.T) {
 	// The original payload must have been forwarded to the DLQ
 	// stream before the origin entry was XACK'd.
 	raw := rawRedisClient(t, dsn)
-	xlen, err := raw.XLen(context.Background(), "default.dlq").Result()
+	xlen, err := streamLen(raw, "default.dlq")
 	if err != nil {
 		t.Fatalf("XLEN default.dlq: %v", err)
 	}
@@ -292,7 +327,7 @@ func TestRedisBus_ChannelRetriesOverride_Embedded(t *testing.T) {
 	}
 
 	raw := rawRedisClient(t, dsn)
-	xlen, err := raw.XLen(context.Background(), "default.dlq").Result()
+	xlen, err := streamLen(raw, "default.dlq")
 	if err != nil {
 		t.Fatalf("XLEN default.dlq: %v", err)
 	}
@@ -391,7 +426,7 @@ func TestRedisBus_ConcurrentPublishSubscribe_Embedded(t *testing.T) {
 }
 
 // INVARIANT: Close drains every tracked subscriber + closes the
-// go-redis client; the second call short-circuits on the closed
+// Redis client; the second call short-circuits on the closed
 // flag (idempotent) against a live broker.
 func TestRedisBus_CloseIdempotent_Embedded(t *testing.T) {
 	bus, err := eventbus.NewRedisBus(eventbus.RedisBusOptions{
@@ -475,7 +510,7 @@ func TestRedisBus_InFlightAtCapNotDLQd_Embedded(t *testing.T) {
 	}
 	raw := rawRedisClient(t, dsn)
 	// XLEN of a missing key is 0; ignore a possible miss error.
-	xlen, _ := raw.XLen(context.Background(), "default.dlq").Result()
+	xlen, _ := streamLen(raw, "default.dlq")
 	if xlen != 0 {
 		t.Errorf("DLQ stream `default.dlq` has %d entries; an in-flight message was DLQ'd while still processing", xlen)
 	}
@@ -567,7 +602,7 @@ func TestRedisBus_RecoversFromLostGroup_Embedded(t *testing.T) {
 	// restart without persistence). The bus's groups-cache still
 	// believes the group exists.
 	raw := rawRedisClient(t, dsn)
-	if err := raw.XGroupDestroy(context.Background(), "default", "lostgroup-subscribers-default").Err(); err != nil {
+	if err := raw.Do(context.Background(), raw.B().XgroupDestroy().Key("default").Group("lostgroup-subscribers-default").Build()).Error(); err != nil {
 		t.Fatalf("destroy group: %v", err)
 	}
 

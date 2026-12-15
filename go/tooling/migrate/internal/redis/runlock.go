@@ -4,9 +4,10 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"time"
 
-	goredis "github.com/redis/go-redis/v9"
+	"github.com/redis/rueidis"
 
 	"github.com/wandering-compiler/sdk/go/tooling/migrate"
 	"github.com/wandering-compiler/sdk/go/tooling/migrate/internal/runlock"
@@ -29,13 +30,17 @@ const runLockKey = "w17:migrate:runlock"
 // refreshScript / releaseScript are owner-checked: this process only
 // ever extends or frees a lock it STILL holds, never one a taker
 // re-acquired after our TTL lapsed.
+//
+// Exec sends EVALSHA (EVAL after a NOSCRIPT) and, both being writes,
+// never retries it: a refresh or release that may have run is not sent
+// again.
 var (
-	refreshScript = goredis.NewScript(`
+	refreshScript = rueidis.NewLuaScript(`
 if redis.call("get", KEYS[1]) == ARGV[1] then
 	return redis.call("pexpire", KEYS[1], ARGV[2])
 end
 return 0`)
-	releaseScript = goredis.NewScript(`
+	releaseScript = rueidis.NewLuaScript(`
 if redis.call("get", KEYS[1]) == ARGV[1] then
 	return redis.call("del", KEYS[1])
 end
@@ -46,7 +51,7 @@ return 0`)
 // that re-PEXPIREs the key inside its TTL so a long run doesn't
 // expire under itself, and the lease that says whether it still can.
 type redisRunLock struct {
-	client *goredis.Client
+	client rueidis.Client
 	owner  string
 	ttlMs  int64
 	beater *runlock.Beater
@@ -63,7 +68,7 @@ type redisRunLock struct {
 // lock.
 func (l *redisRunLock) refreshOnce(ctx context.Context) error {
 	sent := time.Now()
-	n, err := refreshScript.Run(ctx, l.client, []string{runLockKey}, l.owner, l.ttlMs).Int64()
+	n, err := refreshScript.Exec(ctx, l.client, []string{runLockKey}, []string{l.owner, strconv.FormatInt(l.ttlMs, 10)}).AsInt64()
 	if err != nil {
 		// Not proof of loss: the lease runs out on its own if no later
 		// refresh gets through in time.
@@ -100,12 +105,14 @@ func (a *Applier) AcquireRunLock(ctx context.Context) (migrate.RunLock, error) {
 	owner := runlock.OwnerID()
 
 	sent := time.Now()
-	ok, err := a.client.SetNX(ctx, runLockKey, owner, ttl).Result()
+	// SET NX PX answers OK when it set the key and nil when the key
+	// exists. A write: the client never retries it.
+	err := a.client.Do(ctx, a.client.B().Set().Key(runLockKey).Value(owner).Nx().Px(ttl).Build()).Error()
+	if rueidis.IsRedisNil(err) {
+		return nil, migrate.ErrLockHeld
+	}
 	if err != nil {
 		return nil, fmt.Errorf("redis acquire run-lock: %w", err)
-	}
-	if !ok {
-		return nil, migrate.ErrLockHeld
 	}
 
 	l := &redisRunLock{client: a.client, owner: owner, ttlMs: ttl.Milliseconds(), lease: runlock.NewLease(ttl, sent)}
@@ -141,7 +148,7 @@ func (l *redisRunLock) Release(ctx context.Context) error {
 		l.beater.Stop()
 		l.beater = nil
 	}
-	n, err := releaseScript.Run(ctx, l.client, []string{runLockKey}, l.owner).Int64()
+	n, err := releaseScript.Exec(ctx, l.client, []string{runLockKey}, []string{l.owner}).AsInt64()
 	if err != nil {
 		return fmt.Errorf("redis release run-lock: %w", err)
 	}

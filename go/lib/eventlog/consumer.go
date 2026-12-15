@@ -15,7 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
-	goredis "github.com/redis/go-redis/v9"
+	"github.com/redis/rueidis"
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -152,7 +152,7 @@ type ConsumerConfig struct {
 	JS jetstream.JetStream
 	// Redis, instead of JS, consumes the Redis request stream: one consumer
 	// group per registered consumer, named as the durable would be.
-	Redis goredis.UniversalClient
+	Redis rueidis.Client
 	// ServiceBus, instead of JS, consumes the Service Bus request topic: one
 	// subscription per registered consumer, named as the durable would be.
 	// ServiceBusAdmin creates them (nil: not ours to create — the emulator).
@@ -574,7 +574,7 @@ func (cs *Consumers) Serve(ctx context.Context, dsn string, cfg ConsumerConfig) 
 		if err != nil {
 			return err
 		}
-		defer func() { _ = c.Close() }()
+		defer c.Close()
 		cfg.Redis = c
 		return cs.serveLoop(ctx, cfg)
 	}

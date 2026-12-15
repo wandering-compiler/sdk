@@ -4,12 +4,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"strconv"
 	"strings"
 
-	goredis "github.com/redis/go-redis/v9"
+	"github.com/redis/rueidis"
 	"golang.org/x/sync/errgroup"
 
 	applyfetchpb "github.com/wandering-compiler/sdk/go/pb/applyfetch"
@@ -240,11 +239,11 @@ func (a *Applier) runDataOp(ctx context.Context, op datamigrate.Operation, opIdx
 		defer close(keys)
 		var cursor uint64
 		for {
-			batch, next, err := a.client.Scan(gctx, cursor, op.Keyspace, 100).Result()
+			page, err := a.client.Do(gctx, a.client.B().Scan().Cursor(cursor).Match(op.Keyspace).Count(100).Build()).AsScanEntry()
 			if err != nil {
 				return fmt.Errorf("scan %s: %w", op.Keyspace, err)
 			}
-			for _, k := range batch {
+			for _, k := range page.Elements {
 				if seen != nil {
 					if _, dup := seen[k]; dup {
 						continue
@@ -257,10 +256,10 @@ func (a *Applier) runDataOp(ctx context.Context, op datamigrate.Operation, opIdx
 					return gctx.Err()
 				}
 			}
-			if next == 0 {
+			if page.Cursor == 0 {
 				return nil
 			}
-			cursor = next
+			cursor = page.Cursor
 		}
 	})
 
@@ -292,9 +291,9 @@ func (a *Applier) runDataOp(ctx context.Context, op datamigrate.Operation, opIdx
 // Empty values short-circuit at the lib helper level so all
 // three paths behave consistently.
 func (a *Applier) applyOpToKey(ctx context.Context, op datamigrate.Operation, key string, codec *datamigrate.ProtoCodec, vms map[int]*datamigrate.TransformVM, opIdx int) error {
-	raw, err := a.client.Get(ctx, key).Bytes()
+	raw, err := a.client.Do(ctx, a.client.B().Get().Key(key).Build()).AsBytes()
 	if err != nil {
-		if errors.Is(err, goredis.Nil) {
+		if rueidis.IsRedisNil(err) {
 			return nil // race: key disappeared between SCAN and GET
 		}
 		return fmt.Errorf("GET: %w", err)
@@ -327,7 +326,8 @@ func (a *Applier) applyOpToKey(ctx context.Context, op datamigrate.Operation, ke
 	// immortal. applyOpToKey only reaches here after a successful
 	// GET, so the key existed; KeepTTL is a no-op for keys that
 	// never had a TTL.
-	if err := a.client.Set(ctx, key, newRaw, goredis.KeepTTL).Err(); err != nil {
+	cmd := a.client.B().Set().Key(key).Value(rueidis.BinaryString(newRaw)).Keepttl().Build()
+	if err := a.client.Do(ctx, cmd).Error(); err != nil {
 		return fmt.Errorf("SET: %w", err)
 	}
 	return nil
@@ -338,7 +338,7 @@ func (a *Applier) applyOpToKey(ctx context.Context, op datamigrate.Operation, ke
 // migration. HEXISTS returns 0/1; missing key = 0 = false.
 func (a *Applier) opAlreadyComplete(ctx context.Context, cursorKey string, index int) (bool, error) {
 	field := strconv.Itoa(index)
-	n, err := a.client.HExists(ctx, cursorKey, field).Result()
+	n, err := a.client.Do(ctx, a.client.B().Hexists().Key(cursorKey).Field(field).Build()).AsBool()
 	if err != nil {
 		return false, err
 	}
@@ -353,7 +353,7 @@ func (a *Applier) markOpComplete(ctx context.Context, cursorKey string, index in
 		return err
 	}
 	field := strconv.Itoa(index)
-	return a.client.HSet(ctx, cursorKey, field, "complete").Err()
+	return a.hset(ctx, cursorKey, field, "complete")
 }
 
 // transformStartedField is the cursor-hash field marking that a
@@ -380,7 +380,7 @@ func (a *Applier) guardTransformResume(ctx context.Context, cursorKey string, in
 		return nil
 	}
 	field := transformStartedField(index)
-	started, err := a.client.HExists(ctx, cursorKey, field).Result()
+	started, err := a.client.Do(ctx, a.client.B().Hexists().Key(cursorKey).Field(field).Build()).AsBool()
 	if err != nil {
 		return fmt.Errorf("cursor start-marker read op[%d]: %w", index, err)
 	}
@@ -390,7 +390,7 @@ func (a *Applier) guardTransformResume(ctx context.Context, cursorKey string, in
 	if err := a.stillHeld(); err != nil {
 		return err
 	}
-	if err := a.client.HSet(ctx, cursorKey, field, "started").Err(); err != nil {
+	if err := a.hset(ctx, cursorKey, field, "started"); err != nil {
 		return fmt.Errorf("cursor start-marker write op[%d]: %w", index, err)
 	}
 	return nil
@@ -408,7 +408,7 @@ func (a *Applier) clearCursor(ctx context.Context, cursorKeys ...string) error {
 	// One DEL per key: the two directions' keys hash to different cluster
 	// slots, and a multi-key DEL across slots is refused (CROSSSLOT).
 	for _, k := range cursorKeys {
-		if err := a.client.Del(ctx, k).Err(); err != nil {
+		if err := a.client.Do(ctx, a.client.B().Del().Key(k).Build()).Error(); err != nil {
 			return err
 		}
 	}
@@ -424,7 +424,12 @@ func (a *Applier) recordMigrationApplied(ctx context.Context, m *applyfetchpb.Mi
 		return err
 	}
 	hash := sha256.Sum256([]byte(m.GetUpSql()))
-	return a.client.HSet(ctx, "w17:migrations", m.GetId(), hex.EncodeToString(hash[:])).Err()
+	return a.hset(ctx, "w17:migrations", m.GetId(), hex.EncodeToString(hash[:]))
+}
+
+// hset sets one field of a hash.
+func (a *Applier) hset(ctx context.Context, key, field, value string) error {
+	return a.client.Do(ctx, a.client.B().Hset().Key(key).FieldValue().FieldValue(field, value).Build()).Error()
 }
 
 // recordMigrationRolledBack erases the bookkeeping row.
@@ -433,7 +438,7 @@ func (a *Applier) recordMigrationRolledBack(ctx context.Context, m *applyfetchpb
 	if err := a.stillHeld(); err != nil {
 		return err
 	}
-	return a.client.HDel(ctx, "w17:migrations", m.GetId()).Err()
+	return a.client.Do(ctx, a.client.B().Hdel().Key("w17:migrations").Field(m.GetId()).Build()).Error()
 }
 
 // isIrreversibleMarkerBody returns true when the body is a

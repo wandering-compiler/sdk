@@ -298,7 +298,7 @@ func TestRedisBus_DLQRetention_Embedded(t *testing.T) {
 		}
 	}
 	waitFor(t, 10*time.Second, "all four entries dead-lettered", func() bool { return drops.Load() >= 4 })
-	if n := raw.XLen(context.Background(), "poison.dlq").Val(); n != 2 {
+	if n, _ := streamLen(raw, "poison.dlq"); n != 2 {
 		t.Errorf("XLEN poison.dlq = %d, want 2 (trimmed to DLQRetention.MaxMsgs)", n)
 	}
 }

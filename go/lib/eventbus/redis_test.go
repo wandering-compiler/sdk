@@ -43,7 +43,7 @@ func TestNewRedisBus_BadDSN(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected DSN parse error")
 	}
-	// go-redis returns "invalid URL scheme" or similar.
+	// lib/redisdsn refuses the scheme.
 	if !strings.Contains(err.Error(), "DSN") {
 		t.Errorf("error should reference DSN: %v", err)
 	}

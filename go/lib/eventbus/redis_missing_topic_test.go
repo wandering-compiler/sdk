@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	goredis "github.com/redis/go-redis/v9"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	"github.com/wandering-compiler/sdk/go/lib/eventbus"
@@ -48,10 +47,8 @@ func TestRedisBus_EntryWithoutTopicIsSettledUnhandled_Embedded(t *testing.T) {
 	}
 
 	raw := rawRedisClient(t, dsn)
-	if err := raw.XAdd(context.Background(), &goredis.XAddArgs{
-		Stream: "default",
-		Values: map[string]any{"payload": "not-an-envelope"},
-	}).Err(); err != nil {
+	if err := raw.Do(context.Background(), raw.B().Xadd().Key("default").Id("*").FieldValue().
+		FieldValue("payload", "not-an-envelope").Build()).Error(); err != nil {
 		t.Fatalf("XADD: %v", err)
 	}
 	if err := bus.Dispatch(context.Background(), "default", "user.created", wrapperspb.String("x")); err != nil {
@@ -80,11 +77,11 @@ func TestRedisBus_EntryWithoutTopicIsSettledUnhandled_Embedded(t *testing.T) {
 		}
 		return false
 	})
-	pending, err := raw.XPending(context.Background(), "default", "notopic-subscribers-default").Result()
-	if err != nil {
+	summary, err := raw.Do(context.Background(), raw.B().Xpending().Key("default").Group("notopic-subscribers-default").Build()).ToArray()
+	if err != nil || len(summary) == 0 {
 		t.Fatalf("XPENDING: %v", err)
 	}
-	if pending.Count != 0 {
-		t.Fatalf("%d entries still pending; the topic-less entry was not settled", pending.Count)
+	if count, err := summary[0].AsInt64(); err != nil || count != 0 {
+		t.Fatalf("%d entries still pending (%v); the topic-less entry was not settled", count, err)
 	}
 }

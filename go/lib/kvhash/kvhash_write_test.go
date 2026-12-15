@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/alicebob/miniredis/v2"
-	"github.com/redis/go-redis/v9"
+	"github.com/redis/rueidis"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/dynamicpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -52,8 +52,11 @@ func TestClearedFields_AnUpdateThatClearsAFieldRemovesIt(t *testing.T) {
 	nameFd := findField(t, md, "name")
 
 	mr := miniredis.RunT(t)
-	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
-	defer func() { _ = rdb.Close() }()
+	rdb, err := rueidis.NewClient(rueidis.ClientOption{InitAddress: []string{mr.Addr()}, DisableCache: true, ForceSingleClient: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rdb.Close()
 	ctx := context.Background()
 
 	write := func(m protoreflect.ProtoMessage) {
@@ -66,14 +69,19 @@ func TestClearedFields_AnUpdateThatClearsAFieldRemovesIt(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := rdb.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
-			pipe.HSet(ctx, "e:1", pairs...)
-			if len(cleared) > 0 {
-				pipe.HDel(ctx, "e:1", cleared...)
+		hset := rdb.B().Hset().Key("e:1").FieldValue()
+		for i := 0; i < len(pairs); i += 2 {
+			hset = hset.FieldValue(pairs[i], pairs[i+1])
+		}
+		cmds := rueidis.Commands{rdb.B().Multi().Build(), hset.Build()}
+		if len(cleared) > 0 {
+			cmds = append(cmds, rdb.B().Hdel().Key("e:1").Field(cleared...).Build())
+		}
+		cmds = append(cmds, rdb.B().Exec().Build())
+		for _, r := range rdb.DoMulti(ctx, cmds...) {
+			if err := r.Error(); err != nil {
+				t.Fatal(err)
 			}
-			return nil
-		}); err != nil {
-			t.Fatal(err)
 		}
 	}
 
@@ -89,7 +97,7 @@ func TestClearedFields_AnUpdateThatClearsAFieldRemovesIt(t *testing.T) {
 	}
 	write(second)
 
-	hash, err := rdb.HGetAll(ctx, "e:1").Result()
+	hash, err := rdb.Do(ctx, rdb.B().Hgetall().Key("e:1").Build()).AsStrMap()
 	if err != nil {
 		t.Fatal(err)
 	}

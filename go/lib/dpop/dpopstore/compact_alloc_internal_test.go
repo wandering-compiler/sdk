@@ -12,20 +12,22 @@ import (
 	"testing"
 	"time"
 
-	"github.com/redis/go-redis/v9"
+	"github.com/redis/rueidis"
 
 	"github.com/wandering-compiler/sdk/go/lib/dpop"
 )
 
 // The compact store's request path, pinned, against the live Redis
 // (W17_REDIS_ADDR: AllocsPerRun counts the whole process, so an in-process
-// miniredis would count the server too). Before
-// the total counter left it (sdk 9851a906: one pipeline of the EVALSHA,
-// the total's INCR, its first PEXPIRE, every argument boxed per call),
-// round took 32 allocations and a Record 32; now 11 each. Now round is one EVALSHA sent
-// as a prepared command, its constant arguments boxed once per store or
-// bucket; of what is left, go-redis's command, reply and connection
-// handling are most.
+// miniredis would count the server too). Before the total counter left it
+// (sdk 9851a906: one pipeline of the EVALSHA, the total's INCR, its first
+// PEXPIRE, every argument boxed per call), round took 32 allocations and a
+// Record 32; with go-redis and the counter off the path, 11 each. On
+// rueidis, which pools its commands and replies, round of a repeat (the
+// stored record read back) takes at most 10 and a Record of a fresh proof
+// at most 3; fewer when its pools happen to be warm. A garbage collection
+// empties those pools, and a run it lands in counts the refills, so each
+// count is the lowest of three runs, and the pin is a ceiling.
 func TestCompactRound_Allocations(t *testing.T) {
 	addr := os.Getenv("W17_REDIS_ADDR")
 	if addr == "" {
@@ -34,8 +36,11 @@ func TestCompactRound_Allocations(t *testing.T) {
 		}
 		t.Skip("W17_REDIS_ADDR not set — live Redis test skipped")
 	}
-	c := redis.NewClient(&redis.Options{Addr: addr})
-	t.Cleanup(func() { _ = c.Close() })
+	c, err := rueidis.NewClient(rueidis.ClientOption{InitAddress: []string{addr}, DisableCache: true, ForceSingleClient: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(c.Close)
 	s, err := NewCompactRedisJTIStore(c, WithRedisTotalFlushInterval(time.Hour),
 		WithRedisPrefix("w17:test:alloc:"+strconv.FormatInt(time.Now().UnixNano(), 36)+":"))
 	if err != nil {
@@ -58,15 +63,22 @@ func TestCompactRound_Allocations(t *testing.T) {
 	record()
 	k := s.keys(keys[0], dpop.JTIRecord{Thumbprint: "tp", FirstSeen: now}, time.Hour)
 	val := encodeCompact(dpop.JTIRecord{Thumbprint: "tp", ProofHash: "h", FirstSeen: now})
-	gotRound := testing.AllocsPerRun(500, func() {
+	lowest := func(f func()) float64 {
+		n := testing.AllocsPerRun(500, f)
+		for range 2 {
+			n = min(n, testing.AllocsPerRun(500, f))
+		}
+		return n
+	}
+	gotRound := lowest(func() {
 		if _, _, err := s.round(ctx, k, val, false); err != nil {
 			t.Fatal(err)
 		}
 	})
-	if gotRound != 11 {
-		t.Errorf("round: %v allocations, want 11", gotRound)
+	if gotRound > 10 {
+		t.Errorf("round: %v allocations, want at most 10", gotRound)
 	}
-	if got := testing.AllocsPerRun(500, record); got != 11 {
-		t.Errorf("Record: %v allocations, want 11", got)
+	if got := lowest(record); got > 3 {
+		t.Errorf("Record: %v allocations, want at most 3", got)
 	}
 }

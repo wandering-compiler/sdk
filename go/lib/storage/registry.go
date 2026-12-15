@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/redis/go-redis/v9"
+	"github.com/redis/rueidis"
 
 	"github.com/wandering-compiler/sdk/go/lib/dsnredact"
 	"github.com/wandering-compiler/sdk/go/lib/kvfs"
@@ -113,7 +113,7 @@ type openedStore struct {
 	object kvfs.Driver
 	// local is a local object store's directory ("" otherwise).
 	local string
-	redis redis.UniversalClient
+	redis rueidis.Client
 }
 
 // Open checks cfg, reads each store's variable, opens the stores and builds
@@ -331,11 +331,11 @@ func (r *Registry) openStore(ctx context.Context, cfg Config, spec StoreSpec, al
 		o.object = d
 		o.local = localDir(dsn)
 	case KindKV:
-		c, err := redisdsn.Open(dsn, redisdsn.Options{ContextTimeout: true})
+		c, err := redisdsn.Open(dsn)
 		if err != nil {
 			return nil, storeErr(spec.Name, o.from, dsn, err)
 		}
-		r.closers = append(r.closers, c.Close)
+		r.closers = append(r.closers, func() error { c.Close(); return nil })
 		if err := checkEviction(ctx, spec, o.from, c, log); err != nil {
 			return nil, err
 		}

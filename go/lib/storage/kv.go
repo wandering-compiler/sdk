@@ -2,11 +2,10 @@ package storage
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
-	"github.com/redis/go-redis/v9"
+	"github.com/redis/rueidis"
 )
 
 // KVReader reads a KV alias. The caller's key k is the Redis key
@@ -14,7 +13,7 @@ import (
 type KVReader struct {
 	alias, store string
 	prefix       string // "<path>:"
-	rdb          redis.UniversalClient
+	rdb          rueidis.Client
 	defaultTTL   time.Duration
 }
 
@@ -41,8 +40,8 @@ func (k *KVReader) Get(ctx context.Context, key string) (value []byte, found boo
 	if err := k.checkKey(key); err != nil {
 		return nil, false, err
 	}
-	b, err := k.rdb.Get(ctx, k.prefix+key).Bytes()
-	if errors.Is(err, redis.Nil) {
+	b, err := k.rdb.Do(ctx, k.rdb.B().Get().Key(k.prefix+key).Build()).AsBytes()
+	if rueidis.IsRedisNil(err) {
 		return nil, false, nil
 	}
 	if err != nil {
@@ -73,7 +72,13 @@ func (w *KVWriter) Set(ctx context.Context, key string, value []byte, ttl time.D
 	if err != nil {
 		return err
 	}
-	if err := w.rdb.Set(ctx, w.prefix+key, value, exp).Err(); err != nil {
+	var cmd rueidis.Completed
+	if exp > 0 {
+		cmd = w.rdb.B().Set().Key(w.prefix + key).Value(rueidis.BinaryString(value)).PxMilliseconds(max(exp.Milliseconds(), 1)).Build()
+	} else {
+		cmd = w.rdb.B().Set().Key(w.prefix + key).Value(rueidis.BinaryString(value)).Build()
+	}
+	if err := w.rdb.Do(ctx, cmd).Error(); err != nil {
 		return fmt.Errorf("storage: alias %s: set: %w", w.alias, err)
 	}
 	return nil
@@ -99,7 +104,7 @@ func (w *KVWriter) Delete(ctx context.Context, key string) error {
 	if err := w.checkKey(key); err != nil {
 		return err
 	}
-	if err := w.rdb.Del(ctx, w.prefix+key).Err(); err != nil {
+	if err := w.rdb.Do(ctx, w.rdb.B().Del().Key(w.prefix+key).Build()).Error(); err != nil {
 		return fmt.Errorf("storage: alias %s: delete: %w", w.alias, err)
 	}
 	return nil

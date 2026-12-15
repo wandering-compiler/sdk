@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
-	goredis "github.com/redis/go-redis/v9"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
@@ -51,14 +50,15 @@ func legacyDelayedKey(channel string) string { return "_w17:delayed:" + channel 
 // delivered, and the subscriber says it moved it.
 func testLegacyDelayedDrained(t *testing.T, dsn, channel string) {
 	t.Helper()
-	raw, err := redisdsn.Open(dsn, redisdsn.Options{})
+	raw, err := redisdsn.Open(dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = raw.Close() }()
+	defer raw.Close()
 	payload, _ := proto.Marshal(wrapperspb.String("legacy"))
 	member := "w17d1\nlegacy1\norder.legacy\n\n" + string(payload)
-	if err := raw.ZAdd(context.Background(), legacyDelayedKey(channel), goredis.Z{Score: float64(time.Now().Add(-time.Second).UnixMilli()), Member: member}).Err(); err != nil {
+	if err := raw.Do(context.Background(), raw.B().Zadd().Key(legacyDelayedKey(channel)).ScoreMember().
+		ScoreMember(float64(time.Now().Add(-time.Second).UnixMilli()), member).Build()).Error(); err != nil {
 		t.Fatal(err)
 	}
 	var logs syncBuffer
@@ -76,7 +76,7 @@ func testLegacyDelayedDrained(t *testing.T, dsn, channel string) {
 	if tp, _ := d.topic.Load().(string); tp != "order.legacy" {
 		t.Errorf("topic = %q, want order.legacy", tp)
 	}
-	if n, _ := raw.ZCard(context.Background(), legacyDelayedKey(channel)).Result(); n != 0 {
+	if n, _ := raw.Do(context.Background(), raw.B().Zcard().Key(legacyDelayedKey(channel)).Build()).AsInt64(); n != 0 {
 		t.Errorf("legacy delayed set still holds %d member(s)", n)
 	}
 	want := fmt.Sprintf("moved 1 delayed event(s) of %q from the legacy key", channel)

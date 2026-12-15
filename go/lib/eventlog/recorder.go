@@ -18,7 +18,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
-	goredis "github.com/redis/go-redis/v9"
+	"github.com/redis/rueidis"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
@@ -96,7 +96,7 @@ type RecorderConfig struct {
 	NC *nats.Conn
 	// Redis, instead of JS and NC, stores the batches on the Redis request
 	// stream ([RedisStreamKey]) — a project whose bus is Redis Streams.
-	Redis goredis.UniversalClient
+	Redis rueidis.Client
 	// ServiceBus, instead of JS and NC, sends the batches to the Service Bus
 	// request topic ([ServiceBusRequestTopic]); ServiceBusAdmin creates the
 	// topic (nil: it is not ours to create — the emulator).
@@ -131,9 +131,9 @@ type Recorder struct {
 	surfaces map[w17pb.RequestApi]*Surface
 	fail     func(Failure)
 
-	conn       *nats.Conn              // owned when [Open] dialed it
-	redis      goredis.UniversalClient // owned when [Open] dialed it
-	serviceBus *azservicebus.Client    // owned when [Open] dialed it
+	conn       *nats.Conn           // owned when [Open] dialed it
+	redis      rueidis.Client       // owned when [Open] dialed it
+	serviceBus *azservicebus.Client // owned when [Open] dialed it
 
 	syncWait time.Duration
 	syncLate atomic.Int64 // last sync-wait report, unix nanos
@@ -315,7 +315,7 @@ func (r *Recorder) Close(ctx context.Context) error {
 		}
 	}
 	if r.redis != nil {
-		_ = r.redis.Close()
+		r.redis.Close()
 	}
 	if r.serviceBus != nil {
 		_ = r.serviceBus.Close(context.Background())
@@ -356,7 +356,7 @@ func Open(ctx context.Context, dsn string, cfg RecorderConfig) (*Recorder, error
 		cfg.Redis = c
 		r, err := NewRecorder(ctx, cfg)
 		if err != nil {
-			_ = c.Close()
+			c.Close()
 			return nil, err
 		}
 		r.redis = c

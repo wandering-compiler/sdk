@@ -3386,6 +3386,8 @@ message DepVersions {
   string lib_pq = 3;          // github.com/lib/pq
   string go_mysql = 4;        // github.com/go-sql-driver/mysql
   string modernc_sqlite = 5;  // modernc.org/sqlite
+  // Deprecated: generated code uses rueidis (field 15) since 0.4. Kept so a
+  // client of an older compiler still reads the message; nothing renders it.
   string go_redis = 6;        // github.com/redis/go-redis/v9
   // field 7 reserved (was: gox, an external helper module). The
   // project migrated off gox into sdk/go/*; no go.mod template ever
@@ -3441,6 +3443,12 @@ message DepVersions {
   // then moves independently per module.
   string sdk_go = 13;         // github.com/wandering-compiler/sdk/go
   string pgx = 14;            // github.com/jackc/pgx/v5 (the PostgreSQL driver, through database/sql)
+  // The Redis client of the generated KV connections, the DPoP edge and the
+  // Redis bus (and of the SDK packages they call: lib/redisdsn,
+  // lib/dpop/dpopstore, lib/eventbus). Pin source is sdk/go/go.mod: the
+  // generated code passes its clients to those packages, so the version
+  // that must agree is the SDK's.
+  string rueidis = 15;        // github.com/redis/rueidis
 }
 
 // GatewayTarget drives the per-binary REST gateway emit// (the compiler's gateway generator — translates incoming

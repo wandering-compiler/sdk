@@ -5,7 +5,7 @@
 package sysaccess
 
 import (
-	"github.com/redis/go-redis/v9"
+	"github.com/redis/rueidis"
 
 	"github.com/wandering-compiler/sdk/go/lib/kvfs"
 )
@@ -22,7 +22,7 @@ type Raw struct {
 	// without its trailing ':'.
 	Path string
 	// Redis is the KV store's client (nil on an object store).
-	Redis redis.UniversalClient
+	Redis rueidis.Client
 	// Objects is the object store's driver, confined to Path (nil on a KV
 	// store).
 	Objects kvfs.Driver

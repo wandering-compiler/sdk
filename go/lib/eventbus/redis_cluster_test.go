@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	goredis "github.com/redis/go-redis/v9"
+	"github.com/redis/rueidis"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	"github.com/wandering-compiler/sdk/go/lib/eventbus"
@@ -50,24 +50,20 @@ func TestRedisBus_Cluster_EveryChannelOnEveryShard(t *testing.T) {
 
 	// Channels until three different shards hold one: the test is about
 	// the shards the client did not dial.
-	probe, err := redisdsn.Open(dsn, redisdsn.Options{})
+	probe, err := redisdsn.Open(dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = probe.Close() }()
-	cc, ok := probe.(*goredis.ClusterClient)
-	if !ok {
-		t.Fatalf("W17_TEST_REDIS_CLUSTER_DSN opens %T, want a cluster client (cluster=true)", probe)
+	defer probe.Close()
+	if n := len(probe.Nodes()); n < 2 {
+		t.Fatalf("W17_TEST_REDIS_CLUSTER_DSN opens a client of %d node(s), want a cluster client (cluster=true)", n)
 	}
+	masterFor := clusterMasters(t, probe)
 	shards := map[string]bool{}
 	var channels []string
 	for i := 0; len(shards) < 3 && i < 200; i++ {
 		ch := fmt.Sprintf("%s-ch%d", run, i)
-		node, err := cc.MasterForKey(context.Background(), ch)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if addr := node.Options().Addr; !shards[addr] {
+		if addr := masterFor(ch); !shards[addr] {
 			shards[addr] = true
 			channels = append(channels, ch)
 		}
@@ -121,6 +117,50 @@ func TestRedisBus_Cluster_EveryChannelOnEveryShard(t *testing.T) {
 	defer mu.Unlock()
 	if last := channels[len(channels)-1]; tries[last] != 2 {
 		t.Errorf("the failed delivery on %s was tried %d times, want 2", last, tries[last])
+	}
+}
+
+// clusterMasters returns the address of the master that holds a key, from
+// the cluster's own CLUSTER SLOTS and CLUSTER KEYSLOT.
+func clusterMasters(t *testing.T, c rueidis.Client) func(key string) string {
+	t.Helper()
+	ctx := context.Background()
+	type slotRange struct {
+		lo, hi int64
+		addr   string
+	}
+	rows, err := c.Do(ctx, c.B().ClusterSlots().Build()).ToArray()
+	if err != nil {
+		t.Fatalf("CLUSTER SLOTS: %v", err)
+	}
+	var ranges []slotRange
+	for _, row := range rows {
+		f, err := row.ToArray()
+		if err != nil || len(f) < 3 {
+			t.Fatalf("CLUSTER SLOTS row: %v", err)
+		}
+		lo, _ := f[0].AsInt64()
+		hi, _ := f[1].AsInt64()
+		node, err := f[2].ToArray()
+		if err != nil || len(node) < 2 {
+			t.Fatalf("CLUSTER SLOTS node: %v", err)
+		}
+		ip, _ := node[0].ToString()
+		port, _ := node[1].AsInt64()
+		ranges = append(ranges, slotRange{lo: lo, hi: hi, addr: fmt.Sprintf("%s:%d", ip, port)})
+	}
+	return func(key string) string {
+		slot, err := c.Do(ctx, c.B().ClusterKeyslot().Key(key).Build()).AsInt64()
+		if err != nil {
+			t.Fatalf("CLUSTER KEYSLOT %s: %v", key, err)
+		}
+		for _, r := range ranges {
+			if slot >= r.lo && slot <= r.hi {
+				return r.addr
+			}
+		}
+		t.Fatalf("no master holds slot %d", slot)
+		return ""
 	}
 }
 

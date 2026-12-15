@@ -40,9 +40,9 @@ func TestSinks_CarryTheBoundedOrgs(t *testing.T) {
 	if err := (&RedisSink{Client: c, Subject: "w17.requests.tasks.rest"}).Sink(context.Background(), b); err != nil {
 		t.Fatal(err)
 	}
-	entries, err := c.XRange(context.Background(), RedisStreamKey, "-", "+").Result()
-	if err != nil || len(entries) != 1 || entries[0].Values[redisFieldOrgs] != "*" {
-		t.Fatalf("redis entry orgs = %v (%v), want *", entries, err)
+	entries := xrange(t, c, RedisStreamKey)
+	if len(entries) != 1 || entries[0].FieldValues[redisFieldOrgs] != "*" {
+		t.Fatalf("redis entry orgs = %v, want *", entries)
 	}
 
 	_, js := embeddedJetStream(t)

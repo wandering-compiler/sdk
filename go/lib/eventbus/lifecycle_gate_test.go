@@ -271,7 +271,7 @@ func TestRedisBus_InFlightGuardIsPerConsumerIdentity_Embedded(t *testing.T) {
 			"message whose handler was still running", drop)
 	}
 	raw := rawRedisClient(t, dsn)
-	if xlen, _ := raw.XLen(context.Background(), "default.dlq").Result(); xlen != 0 {
+	if xlen, _ := streamLen(raw, "default.dlq"); xlen != 0 {
 		t.Errorf("DLQ `default.dlq` holds %d entr(ies) — the in-flight message was "+
 			"DLQ'd + XACK'd out from under its running handler", xlen)
 	}

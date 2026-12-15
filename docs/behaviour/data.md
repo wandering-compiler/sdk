@@ -10,7 +10,7 @@ Packages: `go/lib/dbsession`, `go/lib/dbwait`, `go/service/tx/distx`,
 `go/lib/dqlbind`, `go/lib/paging`, `go/lib/listsort`, `go/lib/materialize`,
 `go/lib/sqlitecollate`, `go/lib/kvfs`, `go/lib/storage` (with `go/lib/storage/system` and
 `go/lib/storage/storagegrpc`), `go/lib/kvhash`, `go/lib/kvposture`,
-`go/lib/fieldcrypt`, `go/service/secret`, `go/lib/secretseal`.
+`go/lib/fieldcrypt`, `go/service/secret`, `go/lib/secretseal`, `go/lib/redisdsn`.
 
 ## Features
 
@@ -36,6 +36,7 @@ Packages: `go/lib/dbsession`, `go/lib/dbwait`, `go/service/tx/distx`,
 | D18 | Business companion file server | `go/lib/kvfs/kvfsgrpc` — `NewServer`, `Conn`, `Placement` |
 | D19 | Named stores and aliases | `go/lib/storage` — `Open`, `Registry`, `ObjectReader`, `ObjectWriter`, `KVReader`, `KVWriter`; `go/lib/storage/system` — `Open` |
 | D20 | Business companion store server | `go/lib/storage/storagegrpc` — `NewServer`, `Placement`; `go/service/companion` — `StoreSection` |
+| D21 | Redis client from a DSN | `go/lib/redisdsn/redisdsn.go` — `Open`, `Parse`, `IsCluster` |
 
 ## D1. Per-dialect session pins
 
@@ -525,6 +526,7 @@ Stamp table: `w17_collation`.
 |---|---|---|
 | D15.1 | The check MUST only warn and never block boot; an unreadable policy logs at debug level only. | `TestWarnIfEvicting_UnreadablePolicyLogsAtDebugOnly` |
 | D15.2 | A nil client MUST be a no-op. | `TestWarnIfEvicting_NilClientIsSafe` |
+| D15.4 | The policy MUST be read with `CONFIG GET maxmemory-policy` through the connection's `rueidis.Client` and judged on the live server. | `TestWarnIfEvicting_ReadsTheServersPolicy_Live` |
 | D15.3 | Policy matching MUST be case- and space-insensitive. | `TestEvictsUntaggedKeys` |
 
 **Deliberate limits.** Persistence (RDB/AOF) and `maxmemory` are not checked.
@@ -695,7 +697,7 @@ two tiers of one composed process log each once.
 | D19.9 | A KV handle MUST read and write the caller's key `k` as `<path>:<k>`; `Set` MUST apply the one TTL rule: `ttl > 0` is the TTL, `0` the alias's `default_ttl` and `ErrTTLRequired` without one (nothing written), `NoExpiry` (the smallest `Duration`, so no computed ttl means it by accident) no expiry, any other negative refused. | `TestKV_KeysArePrefixedAndTheTTLRuleHolds`, `TestLive_RedisKVAndDPoP` |
 | D19.10 | A system feature's alias MUST NOT be reachable from the registry's app-facing API (`Instance`, the getters, `Aliases`); `system.Open` MUST resolve it by feature only, give a KV alias's client with the prefix `<path>:` and an object alias's driver confined to its path, and answer `ErrNotConfigured` for a dev-optional store left unset; a nil `*Store` (a typed nil in a feature's alias parameter) MUST answer an error, never panic. | `TestSystemAliasesAreNotAppHandles`, `TestOpenResolvesByFeature`, `TestDevOptionalStoreFallsBack`, `TestOpen_DevOptionalStore`, `TestANilStoreIsAnError` |
 | D19.11 | A configuration codegen must never produce MUST be refused: an alias on an undeclared store, a key twice, a feature twice, DPoP replay on anything but a KV store of eviction NONE, GeoIP on a KV store, `default_ttl` on an object alias, eviction on an object store, a path that breaks the object (`/`-separated, no empty, `.` or `..` segment, no NUL, backslash or other control byte) or KV (`:`-separated `[a-z0-9_-]+`, so never a hash tag) rules. | `TestCheckConfig_Refusals`, `TestObjectPath`, `TestKVPath` |
-| D19.12 | The DPoP replay store on an alias (`NewRedisJTIStoreOnAlias`) MUST key exactly as the 0.2 store with `WithRedisPrefix("w17:dpop:" + sub)` when the alias path is `w17:dpop`, so both see each other's jti entries; a sub-prefix that is empty, does not end in `:` or holds a brace MUST be refused. Its client is the store's, opened with `ContextTimeout`: unlike the 0.2 store's, a request context's deadline cuts a replay-check call. | `TestDPoPOnTheImplicitAliasKeepsTheKeys`, `TestNewRedisJTIStoreOnAliasRefusesABadSubPrefix`, `TestLive_RedisKVAndDPoP` |
+| D19.12 | The DPoP replay store on an alias (`NewRedisJTIStoreOnAlias`) MUST key exactly as the 0.2 store with `WithRedisPrefix("w17:dpop:" + sub)` when the alias path is `w17:dpop`, so both see each other's jti entries; a sub-prefix that is empty, does not end in `:` or holds a brace MUST be refused. Its client is the store's (D21), which honours a request context's deadline: it cuts a replay-check call. | `TestDPoPOnTheImplicitAliasKeepsTheKeys`, `TestNewRedisJTIStoreOnAliasRefusesABadSubPrefix`, `TestLive_RedisKVAndDPoP` |
 | D19.13 | With a GeoIP alias the last good database MUST be cached at `<path>/<source>.mmdb` (and its identity at `<path>/<source>.id`, `<source>` = `dbip`, `maxmind` or `file`), read back by a new process before any download; `<PREFIX>_GEOIP_CACHE_DIR` is then not used. A save MUST remove the old identity before it writes the database and the new identity, so no failure between the writes leaves a database under another's identity. The first `Shared`/`SharedAlias` call for a prefix decides its cache; a later call asking for the other MUST be logged once. | `TestAliasCacheIsOnTheStoreUnderTheSourcesKey`, `TestFromEnvAliasNamesTheCacheBySource`, `TestFromEnvAliasRefusesAnAliasThatIsNotAnObjectStore`, `TestAliasCacheNeverLabelsADatabaseAsAnother`, `TestSharedLogsACacheChoiceItIgnores` |
 
 **Deliberate limits.**
@@ -748,3 +750,58 @@ alias's path), which requires `"stores"` in the manifest's `requires`.
 **Deliberate limits.**
 - No system access level over the wire: a companion tier cannot reach a system feature's store.
 - No idle timeout on a stalled Put, as D18.
+
+## D21. Redis client from a DSN
+
+**Code.** `go/lib/redisdsn/redisdsn.go` — `Open`, `Parse`, `IsCluster`, `ErrClusterServer`.
+
+**Purpose.** Every Redis the runtime talks to — a KV store (D19), a generated KV connection, the
+DPoP replay stores, the Redis bus and the request stream — is opened from one DSN by one parser,
+into a `rueidis.Client`. Commands that goroutines issue at once are pipelined onto a few shared
+connections (rueidis's auto-pipelining); a blocking read (`XREADGROUP BLOCK`) takes a connection of
+its own from a bounded pool.
+
+**Configuration.** `redis://` or `rediss://` (TLS, the host's name verified),
+`[user:password@]host[:port][/db]`, and options:
+
+| Option | Effect | Default | Invalid / edge |
+|---|---|---|---|
+| `cluster` | `true`: a cluster client that follows the slots from the host and every `addr=`; else one server | one server | not a boolean, or given twice → refused; a cluster with a database other than 0 → refused |
+| `addr` | more cluster seed addresses (repeatable, comma-separated) | — | without `cluster=true` → refused |
+| path `/N`, `db` | the database (`db` wins) | 0 | not a number → refused |
+| `protocol` | RESP version | 3 (falls back to 2 on a server without `HELLO 3`) | other than 2 or 3 → refused |
+| `client_name` | `CLIENT SETNAME` | — | — |
+| `dial_timeout` | one connection's dial | 5 s | a number of seconds or a Go duration; not positive → the default |
+| `read_timeout`, `write_timeout` | one timeout, the larger of the two: how long a connection waits for replies before it is closed and its commands fail | 3 s | not positive (`-1`, `0`) → no timeout |
+| `max_retries` | retries of a read-only command after a network error | 3 | `0` or `-1` → none. A write is never retried |
+| `min_retry_backoff`, `max_retry_backoff` | the wait between retries, doubling | 8 ms, 512 ms | not positive → no wait |
+| `pool_size` | connections of the blocking-read pool | 10 × GOMAXPROCS | not positive → the default |
+| `conn_max_lifetime` (`max_conn_age`) | a connection's lifetime | none | — |
+| `conn_max_idle_time` (`idle_timeout`) | a blocking-pool connection idle this long is closed | 30 min | `-1` → never |
+| `skip_verify` | skip the TLS name check | false | without `rediss://` → refused |
+| `pool_fifo`, `pool_timeout`, `min_idle_conns`, `max_idle_conns`, `max_active_conns`, `max_concurrent_dials`, `conn_max_lifetime_jitter`, `read_only`, `route_by_latency`, `route_randomly`, `max_redirects` | go-redis pool and routing options: no meaning for a multiplexed client | — | refused, naming the option |
+| any other option | — | — | refused, naming it |
+
+Each connection has 128 KiB read and write buffers. Client-side caching is off.
+
+**Guarantees.**
+
+| ID | Guarantee | Test |
+|---|---|---|
+| D21.1 | Every option above MUST be mapped as stated, and every option it does not list, or lists as refused, MUST fail `Open` naming the option: no DSN option is dropped silently. | `TestParse` |
+| D21.2 | Without `cluster=true` the client MUST talk to the one server (never guess a cluster from the server's answers); a MOVED reply MUST fail with `ErrClusterServer`, which says to add `cluster=true`. | `TestOpen_PicksTheClientTheDSNNames`, `TestHint_SaysToAddClusterOnMOVEDOnly`, `TestRedisBus_Cluster_ASingleServerDSNSaysToAddCluster` |
+| D21.3 | A single-server client MUST be returned even while the server is unreachable (it dials again on use); a cluster client MUST fail `Open` when no seed answers. | `TestOpen_PicksTheClientTheDSNNames` |
+| D21.4 | A read-only command MUST be retried at most `max_retries` times with the backoff; a write (a script included) MUST NOT be retried. | `TestRetryDelay_StopsAfterMaxAndBacksOff` |
+| D21.5 | A context's deadline and its cancellation MUST end a call, a blocking read included; a call whose context is done already MUST fail at once without reaching a connection, and the next live call MUST be served. | `TestOpen_ADoneContextFailsAtOnce`, `TestRedisBus_FanOutGroupDestroyedOnClose_Embedded` |
+
+**Deliberate limits.**
+- One multiplexed pipe per server is shared by every caller of a client: a large reply delays the
+  commands queued behind it on that pipe.
+- A pipelined connection is opened (or reopened after a failure) by the first call that needs it,
+  and every call waiting on it shares the outcome. The dial ignores that call's cancellation, but
+  the handshake does not: a call cancelled in the middle of a reconnect fails the calls waiting on
+  it, once; the next call reconnects. (go-redis gave every call a connection of its own.)
+- A cluster client's command builder panics on a multi-key command whose keys hash to different
+  slots; every multi-key command the SDK and the generated code send is same-slot by construction
+  (hash tags), each package's `…SameSlot…` test runs its commands through a cluster client.
+- No Sentinel, no Unix socket.

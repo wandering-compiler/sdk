@@ -347,22 +347,14 @@ func TestMarshalEntity_Proto3OptionalPresence(t *testing.T) {
 	})
 }
 
-func pairsToMap(t *testing.T, pairs []any) map[string]string {
+func pairsToMap(t *testing.T, pairs []string) map[string]string {
 	t.Helper()
 	if len(pairs)%2 != 0 {
 		t.Fatalf("odd-length pairs slice: %d", len(pairs))
 	}
 	out := make(map[string]string, len(pairs)/2)
 	for i := 0; i < len(pairs); i += 2 {
-		k, ok := pairs[i].(string)
-		if !ok {
-			t.Fatalf("pairs[%d] is not a string field name: %T", i, pairs[i])
-		}
-		v, ok := pairs[i+1].(string)
-		if !ok {
-			t.Fatalf("pairs[%d] is not a string value: %T", i+1, pairs[i+1])
-		}
-		out[k] = v
+		out[pairs[i]] = pairs[i+1]
 	}
 	return out
 }

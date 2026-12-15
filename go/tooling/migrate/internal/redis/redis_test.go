@@ -29,11 +29,14 @@ func TestParseDSN_Minimal(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParseDSN: %v", err)
 	}
-	if got.Options.Addr != "localhost:6379" {
-		t.Errorf("Addr = %q, want %q", got.Options.Addr, "localhost:6379")
+	if a := got.Options.InitAddress; len(a) != 1 || a[0] != "localhost:6379" {
+		t.Errorf("InitAddress = %q, want [localhost:6379]", a)
 	}
-	if got.Options.DB != 0 {
-		t.Errorf("DB = %d, want 0", got.Options.DB)
+	if got.Options.SelectDB != 0 {
+		t.Errorf("SelectDB = %d, want 0", got.Options.SelectDB)
+	}
+	if !got.Options.ForceSingleClient {
+		t.Error("a DSN without cluster=true must open a single-server client")
 	}
 	if got.Options.Username != "" || got.Options.Password != "" {
 		t.Errorf("expected no auth; got user=%q pass=%q", got.Options.Username, got.Options.Password)
@@ -41,14 +44,14 @@ func TestParseDSN_Minimal(t *testing.T) {
 }
 
 // TestParseDSN_FullURL — every URL component lands on Options:
-// userinfo → Username/Password, port → Addr, /N → DB.
+// userinfo → Username/Password, port → InitAddress, /N → SelectDB.
 func TestParseDSN_FullURL(t *testing.T) {
 	got, err := redis.ParseDSN("redis://alice:s3cret@redis-host:6380/3")
 	if err != nil {
 		t.Fatalf("ParseDSN: %v", err)
 	}
-	if got.Options.Addr != "redis-host:6380" {
-		t.Errorf("Addr = %q", got.Options.Addr)
+	if a := got.Options.InitAddress; len(a) != 1 || a[0] != "redis-host:6380" {
+		t.Errorf("InitAddress = %q", a)
 	}
 	if got.Options.Username != "alice" {
 		t.Errorf("Username = %q", got.Options.Username)
@@ -56,8 +59,8 @@ func TestParseDSN_FullURL(t *testing.T) {
 	if got.Options.Password != "s3cret" {
 		t.Errorf("Password = %q", got.Options.Password)
 	}
-	if got.Options.DB != 3 {
-		t.Errorf("DB = %d, want 3", got.Options.DB)
+	if got.Options.SelectDB != 3 {
+		t.Errorf("SelectDB = %d, want 3", got.Options.SelectDB)
 	}
 }
 
@@ -72,12 +75,40 @@ func TestParseDSN_TLS(t *testing.T) {
 	}
 }
 
-// TestParseDSN_NonNumericDB — go-redis ParseURL refuses non-numeric
+// TestParseDSN_NonNumericDB — redisdsn refuses non-numeric
 // DB segments.
 func TestParseDSN_NonNumericDB(t *testing.T) {
 	_, err := redis.ParseDSN("redis://localhost/notnumeric")
 	if err == nil {
 		t.Errorf("expected non-numeric DB error, got nil")
+	}
+}
+
+// TestParseDSN_ClusterRefused — the tool scans, locks and snapshots one
+// server, so a DSN naming a cluster is refused by name, by ParseDSN, New
+// and NewSnapshotter alike.
+func TestParseDSN_ClusterRefused(t *testing.T) {
+	const dsn = "redis://localhost:7000?cluster=true"
+	if _, err := redis.ParseDSN(dsn); err == nil || !strings.Contains(err.Error(), "cluster=true is not supported") {
+		t.Errorf("ParseDSN(cluster) = %v, want the cluster refusal", err)
+	}
+	if _, err := redis.New(context.Background(), dsn); err == nil || !strings.Contains(err.Error(), "cluster=true is not supported") {
+		t.Errorf("New(cluster) = %v, want the cluster refusal", err)
+	}
+	if _, err := redis.NewSnapshotter(dsn); err == nil || !strings.Contains(err.Error(), "cluster=true is not supported") {
+		t.Errorf("NewSnapshotter(cluster) = %v, want the cluster refusal", err)
+	}
+	// cluster=false is the default spelled out: accepted.
+	if _, err := redis.ParseDSN("redis://localhost?cluster=false"); err != nil {
+		t.Errorf("ParseDSN(cluster=false): %v", err)
+	}
+}
+
+// TestParseDSN_UnknownOptionRefused — an option the shared DSN parser does
+// not know is refused, naming it (go-redis refused it too).
+func TestParseDSN_UnknownOptionRefused(t *testing.T) {
+	if _, err := redis.ParseDSN("redis://localhost?frobnicate=1"); err == nil || !strings.Contains(err.Error(), "frobnicate") {
+		t.Errorf("ParseDSN(unknown option) = %v, want a refusal naming it", err)
 	}
 }
 

@@ -5,8 +5,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	goredis "github.com/redis/go-redis/v9"
 )
 
 // A failed batch behind more than one page of pending entries that are not
@@ -16,24 +14,22 @@ func TestRedisConsumers_AFailedBatchBehindAFullPageIsOfferedAgain(t *testing.T) 
 	_, c := redisFixture(t)
 	recordTwoRedis(t, c)
 	ctx := context.Background()
-	first, err := c.XRange(ctx, RedisStreamKey, "-", "+").Result()
-	if err != nil || len(first) != 1 {
-		t.Fatalf("XRANGE: %v (%d entries)", err, len(first))
+	first := xrange(t, c, RedisStreamKey)
+	if len(first) != 1 {
+		t.Fatalf("XRANGE: %d entries", len(first))
 	}
 	for range 64 {
-		if err := c.XAdd(ctx, &goredis.XAddArgs{Stream: RedisStreamKey, Values: first[0].Values}).Err(); err != nil {
-			t.Fatal(err)
-		}
+		xadd(t, c, RedisStreamKey, "*", first[0].FieldValues)
 	}
 	const group = "test-audit-a"
 	if err := ensureRedisGroup(ctx, c, group); err != nil {
 		t.Fatal(err)
 	}
 	// 64 entries pending on another process, then one failed here.
-	if err := c.XReadGroup(ctx, &goredis.XReadGroupArgs{Group: group, Consumer: "other", Streams: []string{RedisStreamKey, ">"}, Count: 64}).Err(); err != nil {
+	if err := c.Do(ctx, c.B().Xreadgroup().Group(group, "other").Count(64).Streams().Key(RedisStreamKey).Id(">").Build()).Error(); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.XReadGroup(ctx, &goredis.XReadGroupArgs{Group: group, Consumer: "me", Streams: []string{RedisStreamKey, ">"}, Count: 1}).Err(); err != nil {
+	if err := c.Do(ctx, c.B().Xreadgroup().Group(group, "me").Count(1).Streams().Key(RedisStreamKey).Id(">").Build()).Error(); err != nil {
 		t.Fatal(err)
 	}
 

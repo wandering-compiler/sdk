@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
-	"github.com/redis/go-redis/v9"
+	"github.com/redis/rueidis"
 )
 
 // A server that will not say its eviction policy (a managed Redis with
@@ -17,9 +17,12 @@ import (
 // advisory, and boot carries on at once.
 func TestWarnIfEvicting_UnreadablePolicyLogsAtDebugOnly(t *testing.T) {
 	srv := miniredis.RunT(t) // answers data commands, refuses CONFIG
-	client := redis.NewClient(&redis.Options{Addr: srv.Addr()})
-	defer func() { _ = client.Close() }()
-	if _, err := client.ConfigGet(context.Background(), "maxmemory-policy").Result(); err == nil {
+	client, err := rueidis.NewClient(rueidis.ClientOption{InitAddress: []string{srv.Addr()}, DisableCache: true, ForceSingleClient: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	if err := client.Do(context.Background(), client.B().ConfigGet().Parameter("maxmemory-policy").Build()).Error(); err == nil {
 		t.Skip("this server answers CONFIG GET; the unreadable path is not reachable with it")
 	}
 

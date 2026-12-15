@@ -8,12 +8,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/redis/go-redis/v9"
+	"github.com/redis/rueidis"
 )
 
 // liveRedis connects to the Redis W17_REDIS_ADDR names. W17_REQUIRE_LIVE_REDIS=1
 // turns a missing address into a failure, so CI cannot go green by skipping.
-func liveRedis(t *testing.T) *redis.Client {
+func liveRedis(t *testing.T) rueidis.Client {
 	t.Helper()
 	addr := os.Getenv("W17_REDIS_ADDR")
 	if addr == "" {
@@ -22,8 +22,11 @@ func liveRedis(t *testing.T) *redis.Client {
 		}
 		t.Skip("W17_REDIS_ADDR not set — live Redis test skipped")
 	}
-	client := redis.NewClient(&redis.Options{Addr: addr})
-	t.Cleanup(func() { _ = client.Close() })
+	client, err := rueidis.NewClient(rueidis.ClientOption{InitAddress: []string{addr}, DisableCache: true, ForceSingleClient: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(client.Close)
 	return client
 }
 
@@ -34,11 +37,14 @@ func liveRedis(t *testing.T) *redis.Client {
 func TestWarnIfEvicting_ReadsTheServersPolicy_Live(t *testing.T) {
 	client := liveRedis(t)
 	ctx := context.Background()
-	orig, err := client.ConfigGet(ctx, "maxmemory-policy").Result()
+	orig, err := client.Do(ctx, client.B().ConfigGet().Parameter("maxmemory-policy").Build()).AsStrMap()
 	if err != nil {
 		t.Fatalf("CONFIG GET: %v", err)
 	}
-	t.Cleanup(func() { _ = client.ConfigSet(context.Background(), "maxmemory-policy", orig["maxmemory-policy"]).Err() })
+	set := func(ctx context.Context, policy string) error {
+		return client.Do(ctx, client.B().ConfigSet().ParameterValue().ParameterValue("maxmemory-policy", policy).Build()).Error()
+	}
+	t.Cleanup(func() { _ = set(context.Background(), orig["maxmemory-policy"]) })
 
 	for policy, wantWarn := range map[string]bool{
 		"allkeys-lru":  true,
@@ -47,7 +53,7 @@ func TestWarnIfEvicting_ReadsTheServersPolicy_Live(t *testing.T) {
 		"volatile-lru": false,
 	} {
 		t.Run(policy, func(t *testing.T) {
-			if err := client.ConfigSet(ctx, "maxmemory-policy", policy).Err(); err != nil {
+			if err := set(ctx, policy); err != nil {
 				t.Fatalf("CONFIG SET: %v", err)
 			}
 			var buf bytes.Buffer

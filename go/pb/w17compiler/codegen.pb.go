@@ -12757,7 +12757,9 @@ type DepVersions struct {
 	LibPq         string `protobuf:"bytes,3,opt,name=lib_pq,json=libPq,proto3" json:"lib_pq,omitempty"`                         // github.com/lib/pq
 	GoMysql       string `protobuf:"bytes,4,opt,name=go_mysql,json=goMysql,proto3" json:"go_mysql,omitempty"`                   // github.com/go-sql-driver/mysql
 	ModerncSqlite string `protobuf:"bytes,5,opt,name=modernc_sqlite,json=moderncSqlite,proto3" json:"modernc_sqlite,omitempty"` // modernc.org/sqlite
-	GoRedis       string `protobuf:"bytes,6,opt,name=go_redis,json=goRedis,proto3" json:"go_redis,omitempty"`                   // github.com/redis/go-redis/v9
+	// Deprecated: generated code uses rueidis (field 15) since 0.4. Kept so a
+	// client of an older compiler still reads the message; nothing renders it.
+	GoRedis string `protobuf:"bytes,6,opt,name=go_redis,json=goRedis,proto3" json:"go_redis,omitempty"` // github.com/redis/go-redis/v9
 	// Gateway-flavoured bundles only — the gateway main.go
 	// template imports otelgrpc (gRPC backend dial-time tracing
 	// hookup) and coder/websocket (WS upgrade for streaming
@@ -12804,8 +12806,14 @@ type DepVersions struct {
 	// Empty ⇒ the previous behaviour verbatim: the zero pseudo-version
 	// `v0.0.0-00010101000000-000000000000`, which a consumer's resolver
 	// then moves independently per module.
-	SdkGo         string `protobuf:"bytes,13,opt,name=sdk_go,json=sdkGo,proto3" json:"sdk_go,omitempty"` // github.com/wandering-compiler/sdk/go
-	Pgx           string `protobuf:"bytes,14,opt,name=pgx,proto3" json:"pgx,omitempty"`                  // github.com/jackc/pgx/v5 (the PostgreSQL driver, through database/sql)
+	SdkGo string `protobuf:"bytes,13,opt,name=sdk_go,json=sdkGo,proto3" json:"sdk_go,omitempty"` // github.com/wandering-compiler/sdk/go
+	Pgx   string `protobuf:"bytes,14,opt,name=pgx,proto3" json:"pgx,omitempty"`                  // github.com/jackc/pgx/v5 (the PostgreSQL driver, through database/sql)
+	// The Redis client of the generated KV connections, the DPoP edge and the
+	// Redis bus (and of the SDK packages they call: lib/redisdsn,
+	// lib/dpop/dpopstore, lib/eventbus). Pin source is sdk/go/go.mod: the
+	// generated code passes its clients to those packages, so the version
+	// that must agree is the SDK's.
+	Rueidis       string `protobuf:"bytes,15,opt,name=rueidis,proto3" json:"rueidis,omitempty"` // github.com/redis/rueidis
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -12927,6 +12935,13 @@ func (x *DepVersions) GetSdkGo() string {
 func (x *DepVersions) GetPgx() string {
 	if x != nil {
 		return x.Pgx
+	}
+	return ""
+}
+
+func (x *DepVersions) GetRueidis() string {
+	if x != nil {
+		return x.Rueidis
 	}
 	return ""
 }
@@ -15227,7 +15242,7 @@ const file_w17compiler_codegen_proto_rawDesc = "" +
 	"\x11ReplaceDirectives\x12\x1b\n" +
 	"\tparent_to\x18\x01 \x01(\tR\bparentTo\x122\n" +
 	"\x15wandering_compiler_to\x18\x02 \x01(\tR\x13wanderingCompilerTo\x12\"\n" +
-	"\rper_bundle_pb\x18\x03 \x01(\bR\vperBundlePb\"\xf2\x02\n" +
+	"\rper_bundle_pb\x18\x03 \x01(\bR\vperBundlePb\"\x8c\x03\n" +
 	"\vDepVersions\x12\x12\n" +
 	"\x04grpc\x18\x01 \x01(\tR\x04grpc\x12\x1a\n" +
 	"\bprotobuf\x18\x02 \x01(\tR\bprotobuf\x12\x15\n" +
@@ -15242,7 +15257,8 @@ const file_w17compiler_codegen_proto_rawDesc = "" +
 	"\anats_go\x18\v \x01(\tR\x06natsGo\x12\x15\n" +
 	"\x06mcp_go\x18\f \x01(\tR\x05mcpGo\x12\x15\n" +
 	"\x06sdk_go\x18\r \x01(\tR\x05sdkGo\x12\x10\n" +
-	"\x03pgx\x18\x0e \x01(\tR\x03pgxJ\x04\b\a\x10\bR\x03gox\"\x90\t\n" +
+	"\x03pgx\x18\x0e \x01(\tR\x03pgx\x12\x18\n" +
+	"\arueidis\x18\x0f \x01(\tR\arueidisJ\x04\b\a\x10\bR\x03gox\"\x90\t\n" +
 	"\rGatewayTarget\x12\x1b\n" +
 	"\tgo_module\x18\x01 \x01(\tR\bgoModule\x12\x1d\n" +
 	"\n" +

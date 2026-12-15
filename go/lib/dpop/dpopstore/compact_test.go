@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -13,13 +12,14 @@ import (
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
-	"github.com/redis/go-redis/v9"
+	"github.com/redis/rueidis"
 
 	"github.com/wandering-compiler/sdk/go/lib/dpop"
 	"github.com/wandering-compiler/sdk/go/lib/dpop/dpopstore"
+	"github.com/wandering-compiler/sdk/go/lib/redisdsn"
 )
 
-func compactHarness(client redis.Cmdable, advance func(t *testing.T, d time.Duration)) harness {
+func compactHarness(client rueidis.Client, advance func(t *testing.T, d time.Duration)) harness {
 	return harness{
 		newStore: func(t *testing.T, maxPerKey, maxTotal int) dpop.JTIStore {
 			return newCompact(t, client, "w17:test:dpop:"+randomSuffix(t)+":", maxPerKey, maxTotal)
@@ -28,7 +28,7 @@ func compactHarness(client redis.Cmdable, advance func(t *testing.T, d time.Dura
 	}
 }
 
-func newCompact(t *testing.T, client redis.Cmdable, prefix string, maxPerKey, maxTotal int, opts ...dpopstore.RedisOption) *dpopstore.CompactRedisJTIStore {
+func newCompact(t *testing.T, client rueidis.Client, prefix string, maxPerKey, maxTotal int, opts ...dpopstore.RedisOption) *dpopstore.CompactRedisJTIStore {
 	t.Helper()
 	s, err := dpopstore.NewCompactRedisJTIStore(client, append([]dpopstore.RedisOption{
 		dpopstore.WithRedisPrefix(prefix),
@@ -41,17 +41,31 @@ func newCompact(t *testing.T, client redis.Cmdable, prefix string, maxPerKey, ma
 	return s
 }
 
-func miniClient(t *testing.T) (*miniredis.Miniredis, *redis.Client) {
+func miniClient(t *testing.T) (*miniredis.Miniredis, rueidis.Client) {
 	t.Helper()
 	mr := miniredis.RunT(t)
-	client := redis.NewClient(&redis.Options{Addr: mr.Addr()})
-	t.Cleanup(func() { _ = client.Close() })
-	return mr, client
+	return mr, newClient(t, mr.Addr())
 }
 
-// liveClient is a client of the Redis at W17_REDIS_ADDR; CI sets
-// W17_REQUIRE_LIVE_REDIS=1 so the live tests cannot skip.
-func liveClient(t *testing.T) *redis.Client {
+// newClient is a client of the one Redis at addr, as lib/redisdsn opens
+// it; query adds DSN options.
+func newClient(t *testing.T, addr string, query ...string) rueidis.Client {
+	t.Helper()
+	dsn := "redis://" + addr
+	if len(query) > 0 {
+		dsn += "?" + strings.Join(query, "&")
+	}
+	client, err := redisdsn.Open(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(client.Close)
+	return client
+}
+
+// liveAddr is the Redis at W17_REDIS_ADDR; CI sets W17_REQUIRE_LIVE_REDIS=1
+// so the live tests cannot skip.
+func liveAddr(t *testing.T) string {
 	t.Helper()
 	addr := os.Getenv("W17_REDIS_ADDR")
 	if addr == "" {
@@ -60,9 +74,13 @@ func liveClient(t *testing.T) *redis.Client {
 		}
 		t.Skip("W17_REDIS_ADDR not set — live Redis test skipped")
 	}
-	client := redis.NewClient(&redis.Options{Addr: addr})
-	t.Cleanup(func() { _ = client.Close() })
-	return client
+	return addr
+}
+
+// liveClient is a client of the Redis at W17_REDIS_ADDR.
+func liveClient(t *testing.T) rueidis.Client {
+	t.Helper()
+	return newClient(t, liveAddr(t))
 }
 
 // hexHash is a proof hash as the verifier makes it: 64 lowercase hex.
@@ -224,7 +242,8 @@ func TestCompactRedisJTIStore_RepeatsDoNotCount(t *testing.T) {
 // the background flush's (an hour apart here, so none runs); the reading a
 // new bucket asks for is the flush's too, never the Record's.
 func TestCompactRedisJTIStore_OneRoundTrip(t *testing.T) {
-	_, client := miniClient(t)
+	_, inner := miniClient(t)
+	client := &countClient{Client: inner}
 	s := newCompact(t, client, "w17:t:", 0, 0, dpopstore.WithRedisTotalFlushInterval(time.Hour))
 	ctx := context.Background()
 	now := time.Now()
@@ -232,8 +251,8 @@ func TestCompactRedisJTIStore_OneRoundTrip(t *testing.T) {
 	if _, _, err := s.Record(ctx, "a\x000", dpop.JTIRecord{Thumbprint: "a", ProofHash: "h", FirstSeen: now}, time.Hour); err != nil {
 		t.Fatal(err)
 	}
-	hook := &countHook{}
-	client.AddHook(hook)
+	hook := client
+	hook.reset()
 	for i := 1; i <= 10; i++ {
 		if _, created, err := s.Record(ctx, fmt.Sprint("a\x00", i), dpop.JTIRecord{Thumbprint: "a", ProofHash: "h", FirstSeen: now}, time.Hour); err != nil || !created {
 			t.Fatal(created, err)
@@ -254,32 +273,42 @@ func TestCompactRedisJTIStore_OneRoundTrip(t *testing.T) {
 	}
 }
 
-// countHook counts the commands and pipelines a client sends.
-type countHook struct {
+// countClient counts the commands and pipelines a client sends.
+type countClient struct {
+	rueidis.Client
 	mu        sync.Mutex
 	cmds      map[string]int
 	pipelines int
 }
 
-func (*countHook) DialHook(next redis.DialHook) redis.DialHook { return next }
-func (h *countHook) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
-	return func(ctx context.Context, cmd redis.Cmder) error {
-		h.mu.Lock()
-		if h.cmds == nil {
-			h.cmds = map[string]int{}
-		}
-		h.cmds[cmd.Name()]++
-		h.mu.Unlock()
-		return next(ctx, cmd)
-	}
+func (h *countClient) reset() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.cmds, h.pipelines = map[string]int{}, 0
 }
-func (h *countHook) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
-	return func(ctx context.Context, cmds []redis.Cmder) error {
-		h.mu.Lock()
-		h.pipelines++
-		h.mu.Unlock()
-		return next(ctx, cmds)
+
+func (h *countClient) count(cmd rueidis.Completed) {
+	if h.cmds == nil {
+		h.cmds = map[string]int{}
 	}
+	h.cmds[strings.ToLower(cmd.Commands()[0])]++
+}
+
+func (h *countClient) Do(ctx context.Context, cmd rueidis.Completed) rueidis.RedisResult {
+	h.mu.Lock()
+	h.count(cmd)
+	h.mu.Unlock()
+	return h.Client.Do(ctx, cmd)
+}
+
+func (h *countClient) DoMulti(ctx context.Context, multi ...rueidis.Completed) []rueidis.RedisResult {
+	h.mu.Lock()
+	h.pipelines++
+	for _, c := range multi {
+		h.count(c)
+	}
+	h.mu.Unlock()
+	return h.Client.DoMulti(ctx, multi...)
 }
 
 // A Redis that lost its script cache gets the script again; the Record
@@ -293,7 +322,7 @@ func TestCompactRedisJTIStore_ReloadsAFlushedScript(t *testing.T) {
 		t.Fatal(err)
 	}
 	mr.FlushAll()
-	if err := client.ScriptFlush(ctx).Err(); err != nil {
+	if err := client.Do(ctx, client.B().ScriptFlush().Build()).Error(); err != nil {
 		t.Fatal(err)
 	}
 	if _, created, err := s.Record(ctx, "b\x00j", dpop.JTIRecord{Thumbprint: "b", ProofHash: "h", FirstSeen: now}, time.Minute); err != nil || !created {
@@ -306,8 +335,7 @@ func TestCompactRedisJTIStore_ReloadsAFlushedScript(t *testing.T) {
 
 func TestCompactRedisJTIStore_FailingBackendFailsClosed(t *testing.T) {
 	mr := miniredis.RunT(t)
-	client := redis.NewClient(&redis.Options{Addr: mr.Addr(), MaxRetries: -1})
-	t.Cleanup(func() { _ = client.Close() })
+	client := newClient(t, mr.Addr(), "max_retries=0")
 	s := newCompact(t, client, "w17:t:", 0, 0)
 	mr.Close()
 	_, created, err := s.Record(context.Background(), "tp\x00j", dpop.JTIRecord{Thumbprint: "tp", ProofHash: "h", FirstSeen: time.Now()}, time.Minute)
@@ -325,14 +353,11 @@ func TestCompactRedisJTIStore_FailingBackendFailsClosed(t *testing.T) {
 // One jti presented at once to two replicas, each with its own client of
 // the shared Redis: exactly one records it.
 func TestCompactRedisJTIStore_DoubleSubmitAcrossClients_Live(t *testing.T) {
-	addr := liveClient(t).Options().Addr
+	addr := liveAddr(t)
 	prefix := "w17:test:dpop:" + randomSuffix(t) + ":"
-	clients := make([]*redis.Client, 2)
 	stores := make([]*dpopstore.CompactRedisJTIStore, 2)
-	for i := range clients {
-		clients[i] = redis.NewClient(&redis.Options{Addr: addr})
-		t.Cleanup(func() { _ = clients[i].Close() })
-		stores[i] = newCompact(t, clients[i], prefix, 0, 0)
+	for i := range stores {
+		stores[i] = newCompact(t, newClient(t, addr), prefix, 0, 0)
 	}
 	ctx := context.Background()
 	for round := range 50 {
@@ -368,24 +393,27 @@ func TestCompactRedisJTIStore_OOMIsAFullStore_Live(t *testing.T) {
 		}
 		t.Skip("W17_DPOP_REDIS_OOM_ADDR not set — a Redis of its own is needed to fill it")
 	}
-	client := redis.NewClient(&redis.Options{Addr: addr})
-	t.Cleanup(func() { _ = client.Close() })
+	client := newClient(t, addr)
 	ctx := context.Background()
-	if err := client.FlushAll(ctx).Err(); err != nil {
+	do := func(ctx context.Context, cmd rueidis.Completed) error { return client.Do(ctx, cmd).Error() }
+	configSet := func(ctx context.Context, k, v string) error {
+		return do(ctx, client.B().ConfigSet().ParameterValue().ParameterValue(k, v).Build())
+	}
+	if err := do(ctx, client.B().Flushall().Build()); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = client.FlushAll(context.Background()).Err() })
-	if err := client.ConfigSet(ctx, "maxmemory-policy", "noeviction").Err(); err != nil {
+	t.Cleanup(func() { _ = do(context.Background(), client.B().Flushall().Build()) })
+	if err := configSet(ctx, "maxmemory-policy", "noeviction"); err != nil {
 		t.Fatal(err)
 	}
 	used, err := usedMemory(ctx, client)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := client.ConfigSet(ctx, "maxmemory", fmt.Sprint(used+4<<20)).Err(); err != nil {
+	if err := configSet(ctx, "maxmemory", fmt.Sprint(used+4<<20)); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = client.ConfigSet(context.Background(), "maxmemory", "0").Err() })
+	t.Cleanup(func() { _ = configSet(context.Background(), "maxmemory", "0") })
 	bound := newCompact(t, client, "w17:oom:b:", 0, 0)
 	mint := newCompact(t, client, "w17:oom:m:", 0, 0)
 	// A key recorded before the Redis is full is still a repeat after.
@@ -402,7 +430,7 @@ func TestCompactRedisJTIStore_OOMIsAFullStore_Live(t *testing.T) {
 		for size := 64 << 10; size >= 8; size /= 4 {
 			filler := strings.Repeat("x", size)
 			for ; ; i++ {
-				if err := client.Set(ctx, fmt.Sprint("filler:", i), filler, 0).Err(); err != nil {
+				if err := do(ctx, client.B().Set().Key(fmt.Sprint("filler:", i)).Value(filler).Build()); err != nil {
 					if !strings.Contains(err.Error(), "OOM") {
 						t.Fatal(err)
 					}
@@ -445,8 +473,8 @@ func TestCompactRedisJTIStore_OOMIsAFullStore_Live(t *testing.T) {
 	}
 }
 
-func usedMemory(ctx context.Context, c *redis.Client) (int64, error) {
-	info, err := c.Info(ctx, "memory").Result()
+func usedMemory(ctx context.Context, c rueidis.Client) (int64, error) {
+	info, err := c.Do(ctx, c.B().Info().Section("memory").Build()).ToString()
 	if err != nil {
 		return 0, err
 	}
@@ -471,12 +499,14 @@ func TestCompactRedisJTIStore_Cluster_Live(t *testing.T) {
 		}
 		t.Skip("W17_TEST_REDIS_CLUSTER_DSN not set — live Redis Cluster test skipped")
 	}
-	u, err := url.Parse(dsn)
+	client, err := redisdsn.Open(dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
-	client := redis.NewClusterClient(&redis.ClusterOptions{Addrs: []string{u.Host}})
-	t.Cleanup(func() { _ = client.Close() })
+	t.Cleanup(client.Close)
+	if client.Mode() != rueidis.ClientModeCluster {
+		t.Fatalf("%s is not a cluster DSN (add cluster=true)", dsn)
+	}
 	runContract(t, compactHarness(client, func(_ *testing.T, d time.Duration) { time.Sleep(d) }))
 
 	// The total's flush (INCRBY and PEXPIRE of one {t} key) and its
@@ -497,11 +527,11 @@ func TestCompactRedisJTIStore_Cluster_Live(t *testing.T) {
 }
 
 type fakeAlias struct {
-	c      redis.UniversalClient
+	c      rueidis.Client
 	prefix string
 }
 
-func (a fakeAlias) Redis() (redis.UniversalClient, string, error) { return a.c, a.prefix, nil }
+func (a fakeAlias) Redis() (rueidis.Client, string, error) { return a.c, a.prefix, nil }
 
 // On an alias the keys are the alias's prefix and the sub-prefix; a bad
 // sub-prefix is refused.
@@ -528,4 +558,45 @@ func TestCompactRedisJTIStoreOnAlias(t *testing.T) {
 	if _, err := dpopstore.NewCompactRedisJTIStoreOnAlias(nil, "x:"); err == nil {
 		t.Error("a nil alias accepted")
 	}
+}
+
+// miniCluster is a cluster client of a miniredis: miniredis answers
+// CLUSTER SLOTS with one node holding every slot, so rueidis builds its
+// cluster client, whose command builder panics on a command whose keys
+// hash to different slots (a real cluster would refuse it with CROSSSLOT).
+func miniCluster(t *testing.T) (*miniredis.Miniredis, rueidis.Client) {
+	t.Helper()
+	mr := miniredis.RunT(t)
+	c, err := rueidis.NewClient(rueidis.ClientOption{InitAddress: []string{mr.Addr()}, DisableCache: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(c.Close)
+	if c.Mode() != rueidis.ClientModeCluster {
+		t.Fatalf("miniredis gave a %s client, want a cluster one", c.Mode())
+	}
+	return mr, c
+}
+
+// Every command both Redis stores send — the scripts, the total's flush
+// (INCRBY and PEXPIRE) and its reading (MGET) — names keys of one slot:
+// built by a cluster client, none panics.
+func TestRedisStores_EveryCommandIsSameSlotUnderAClusterClient(t *testing.T) {
+	mr, client := miniCluster(t)
+	advance := func(_ *testing.T, d time.Duration) { mr.FastForward(d) }
+	t.Run("compact", func(t *testing.T) { runContract(t, compactHarness(client, advance)) })
+	t.Run("0.2", func(t *testing.T) { runContract(t, redisHarness(client, advance)) })
+	t.Run("total", func(t *testing.T) {
+		prefix := "w17:test:dpop:" + randomSuffix(t) + ":"
+		s := newCompact(t, client, prefix, 0, 0, dpopstore.WithRedisTotalFlushInterval(5*time.Millisecond))
+		for i := range 3 {
+			if _, created, err := s.Record(context.Background(), fmt.Sprint("tp", i, "\x00j"), dpop.JTIRecord{Thumbprint: fmt.Sprint("tp", i), ProofHash: "h", FirstSeen: time.Now()}, time.Minute); err != nil || !created {
+				t.Fatal(created, err)
+			}
+		}
+		waitFor(t, "the flush", func() bool { return totalCounted(t, client, prefix) == 3 })
+		if err := s.Close(); err != nil {
+			t.Fatal(err)
+		}
+	})
 }

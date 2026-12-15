@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	goredis "github.com/redis/go-redis/v9"
+	"github.com/redis/rueidis"
 
 	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
 	"github.com/wandering-compiler/sdk/go/lib/dsnredact"
@@ -69,7 +69,7 @@ const RedisBatchBytes = 1 << 20
 // say) would make every retry within the window skip a batch never stored.
 // KEYS[1] stream, KEYS[2] marker; ARGV[1] window seconds, ARGV[2] trim
 // MINID ("0" = none), then field/value pairs.
-var redisPublish = goredis.NewScript(`
+var redisPublish = rueidis.NewLuaScript(`
 if redis.call('EXISTS', KEYS[2]) == 1 then
   return false
 end
@@ -87,7 +87,7 @@ return id
 // RedisSink stores each batch on the Redis request stream, under the subject
 // a JetStream sink would publish on.
 type RedisSink struct {
-	Client  goredis.UniversalClient
+	Client  rueidis.Client
 	Subject string
 	Stream  StreamLimits
 	// Timeout bounds one publish. Default 5s.
@@ -114,12 +114,15 @@ func (s *RedisSink) Sink(ctx context.Context, b *Batch) error {
 	orgs := batchOrgs(b)
 	pctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	err := redisPublish.Run(pctx, s.Client,
-		[]string{RedisStreamKey, redisBatchSeenKey + b.ID.String()},
-		int64(l.Duplicates/time.Second), minID,
-		redisFieldSubject, s.Subject, redisFieldID, b.ID.String(), redisFieldOrgs, orgs, redisFieldWire, b.Wire,
-	).Err()
-	if err != nil && !errors.Is(err, goredis.Nil) {
+	id := b.ID.String()
+	err := redisPublish.Exec(pctx, s.Client,
+		[]string{RedisStreamKey, redisBatchSeenKey + id},
+		[]string{
+			strconv.FormatInt(int64(l.Duplicates/time.Second), 10), minID,
+			redisFieldSubject, s.Subject, redisFieldID, id, redisFieldOrgs, orgs, redisFieldWire, rueidis.BinaryString(b.Wire),
+		},
+	).Error()
+	if err != nil && !rueidis.IsRedisNil(err) {
 		return fmt.Errorf("eventlog: publish to %s on redis: %w", s.Subject, err)
 	}
 	return nil
@@ -151,16 +154,14 @@ func IsRedisDSN(dsn string) bool {
 // dialRedis opens one server, or a cluster with `cluster=true`
 // (lib/redisdsn): the stream's keys share the {w17:requests} hash tag, so
 // every command and the publish script stay in one slot.
-func dialRedis(ctx context.Context, dsn string) (goredis.UniversalClient, error) {
-	// go-redis ignores a context deadline unless told otherwise; the sink's
-	// Timeout would bound nothing.
-	c, err := redisdsn.Open(dsn, redisdsn.Options{ContextTimeout: true})
+func dialRedis(ctx context.Context, dsn string) (rueidis.Client, error) {
+	c, err := redisdsn.Open(dsn)
 	if err != nil {
 		return nil, fmt.Errorf("eventlog: redis DSN %q: %w", dsnredact.String(dsn), dsnredact.Err(err))
 	}
 	pctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	if err := c.Ping(pctx).Err(); err != nil {
+	if err := c.Do(pctx, c.B().Ping().Build()).Error(); err != nil {
 		// Not fatal, as NATS not up yet is not: the client reconnects on
 		// the next command, and a publish that fails takes the failure path.
 		log.Printf("eventlog redis: %s not reachable yet (%q) — request records take the failure path until it is", dsnredact.String(dsn), err.Error()) //nolint:gosec // G706: the DSN is redacted, the error quoted
@@ -204,9 +205,12 @@ func (cs *Consumers) runRedis(ctx context.Context, cfg ConsumerConfig, list []re
 // ensureRedisGroup creates the consumer group (and the stream, when no
 // gateway has recorded yet), reading from the stream's start; one that
 // exists already is kept as it is.
-func ensureRedisGroup(ctx context.Context, c goredis.UniversalClient, group string) error {
-	err := c.XGroupCreateMkStream(ctx, RedisStreamKey, group, "0").Err()
-	if err != nil && !strings.HasPrefix(err.Error(), "BUSYGROUP") {
+func ensureRedisGroup(ctx context.Context, c rueidis.Client, group string) error {
+	err := c.Do(ctx, c.B().XgroupCreate().Key(RedisStreamKey).Group(group).Id("0").Mkstream().Build()).Error()
+	if re, ok := rueidis.IsRedisErr(err); ok && re.IsBusyGroup() {
+		return nil
+	}
+	if err != nil {
 		return fmt.Errorf("eventlog: consumer group %s: %w", group, err)
 	}
 	return nil
@@ -266,7 +270,7 @@ func (rc *redisConsumer) isInflight(id string) bool {
 }
 
 // offer hands one entry to handle, holding it in flight meanwhile.
-func (rc *redisConsumer) offer(ctx context.Context, m goredis.XMessage, attempt int) {
+func (rc *redisConsumer) offer(ctx context.Context, m rueidis.XRangeEntry, attempt int) {
 	rc.serve.Lock()
 	defer rc.serve.Unlock()
 	defer rc.doneInflight(m.ID)
@@ -276,22 +280,22 @@ func (rc *redisConsumer) offer(ctx context.Context, m goredis.XMessage, attempt 
 // readLoop takes the batches no consumer of the group has seen.
 func (rc *redisConsumer) readLoop(ctx context.Context) error {
 	for ctx.Err() == nil {
-		res, err := rc.cfg.Redis.XReadGroup(ctx, &goredis.XReadGroupArgs{
-			Group: rc.group, Consumer: rc.consumer, Streams: []string{RedisStreamKey, ">"},
-			// One entry per read: every entry a read returns is pending,
-			// and ages, from that read, so entries queued behind a slow
-			// Consume reached AckWait unstarted and another process's
-			// claimLoop took them over — consumed twice, never failed.
-			Count: 1, Block: time.Second,
-		}).Result()
+		c := rc.cfg.Redis
+		// One entry per read: every entry a read returns is pending, and
+		// ages, from that read, so entries queued behind a slow Consume
+		// reached AckWait unstarted and another process's claimLoop took
+		// them over — consumed twice, never failed. A blocking read runs on
+		// a connection of its own, and ctx ends it.
+		res, err := c.Do(ctx, c.B().Xreadgroup().Group(rc.group, rc.consumer).
+			Count(1).Block(time.Second.Milliseconds()).Streams().Key(RedisStreamKey).Id(">").Build()).AsXRead()
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil
 			}
-			if errors.Is(err, goredis.Nil) {
+			if rueidis.IsRedisNil(err) {
 				continue
 			}
-			if strings.HasPrefix(err.Error(), "NOGROUP") {
+			if re, ok := rueidis.IsRedisErr(err); ok && strings.HasPrefix(re.Error(), "NOGROUP") {
 				// The stream or the group went away under a running
 				// consumer (a Redis that restarted without its data, a
 				// deleted key): the gateway's next record recreates the
@@ -312,15 +316,12 @@ func (rc *redisConsumer) readLoop(ctx context.Context) error {
 			continue
 		}
 		// The read is in flight until it is served.
-		for _, s := range res {
-			for _, m := range s.Messages {
-				rc.markInflight(m.ID)
-			}
+		msgs := res[RedisStreamKey]
+		for _, m := range msgs {
+			rc.markInflight(m.ID)
 		}
-		for _, s := range res {
-			for _, m := range s.Messages {
-				rc.offer(ctx, m, 1)
-			}
+		for _, m := range msgs {
+			rc.offer(ctx, m, 1)
 		}
 	}
 	return nil
@@ -351,11 +352,9 @@ const claimPage = 64
 func (rc *redisConsumer) claimDue(ctx context.Context) {
 	start := "-"
 	for ctx.Err() == nil {
-		pending, err := rc.cfg.Redis.XPendingExt(ctx, &goredis.XPendingExtArgs{
-			Stream: RedisStreamKey, Group: rc.group, Start: start, End: "+", Count: claimPage,
-		}).Result()
+		pending, err := xpendingExt(ctx, rc.cfg.Redis, rc.group, start, claimPage)
 		if err != nil {
-			if !errors.Is(err, goredis.Nil) && ctx.Err() == nil {
+			if !rueidis.IsRedisNil(err) && ctx.Err() == nil {
 				log.Printf("eventlog: consumer %s: pending: %v", rc.r.name, err)
 			}
 			return
@@ -370,6 +369,52 @@ func (rc *redisConsumer) claimDue(ctx context.Context) {
 		}
 		start = next
 	}
+}
+
+// redisPending is one entry of a group's pending list (XPENDING's
+// extended form).
+type redisPending struct {
+	ID         string
+	Consumer   string
+	Idle       time.Duration
+	RetryCount int64
+}
+
+// xpendingExt reads up to count entries of group's pending list from start
+// on: XPENDING <stream> <group> <start> + <count>, each reply entry
+// [id, consumer, idle ms, deliveries].
+func xpendingExt(ctx context.Context, c rueidis.Client, group, start string, count int64) ([]redisPending, error) {
+	rows, err := c.Do(ctx, c.B().Xpending().Key(RedisStreamKey).Group(group).Start(start).End("+").Count(count).Build()).ToArray()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]redisPending, 0, len(rows))
+	for _, row := range rows {
+		f, err := row.ToArray()
+		if err != nil {
+			return nil, err
+		}
+		if len(f) != 4 {
+			return nil, fmt.Errorf("XPENDING entry of %d fields, want 4", len(f))
+		}
+		var p redisPending
+		if p.ID, err = f[0].ToString(); err != nil {
+			return nil, err
+		}
+		if p.Consumer, err = f[1].ToString(); err != nil {
+			return nil, err
+		}
+		idle, err := f[2].AsInt64()
+		if err != nil {
+			return nil, err
+		}
+		p.Idle = time.Duration(idle) * time.Millisecond
+		if p.RetryCount, err = f[3].AsInt64(); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, nil
 }
 
 // nextRedisID is the smallest stream id after id ("<ms>-<seq>"): the start
@@ -394,7 +439,7 @@ func nextRedisID(id string) (string, bool) {
 }
 
 // claimPending offers again the entries of one pending page that are due.
-func (rc *redisConsumer) claimPending(ctx context.Context, pending []goredis.XPendingExt) {
+func (rc *redisConsumer) claimPending(ctx context.Context, pending []redisPending) {
 	for _, p := range pending {
 		// An entry this process is still serving is pending but not
 		// failed: offering it again would run it twice, side by side.
@@ -413,10 +458,9 @@ func (rc *redisConsumer) claimPending(ctx context.Context, pending []goredis.XPe
 		}
 		// MinIdle makes the claim conditional: another replica that
 		// claimed the entry meanwhile reset its idle time.
-		msgs, err := rc.cfg.Redis.XClaim(ctx, &goredis.XClaimArgs{
-			Stream: RedisStreamKey, Group: rc.group, Consumer: rc.consumer,
-			MinIdle: wait, Messages: []string{p.ID},
-		}).Result()
+		c := rc.cfg.Redis
+		msgs, err := c.Do(ctx, c.B().Xclaim().Key(RedisStreamKey).Group(rc.group).Consumer(rc.consumer).
+			MinIdleTime(strconv.FormatInt(wait.Milliseconds(), 10)).Id(p.ID).Build()).AsXRange()
 		if err != nil {
 			if ctx.Err() == nil {
 				log.Printf("eventlog: consumer %s: claim %s: %v", rc.r.name, p.ID, err)
@@ -430,16 +474,16 @@ func (rc *redisConsumer) claimPending(ctx context.Context, pending []goredis.XPe
 	}
 }
 
-func (rc *redisConsumer) handle(ctx context.Context, m goredis.XMessage, attempt int) {
-	subject, _ := m.Values[redisFieldSubject].(string)
+func (rc *redisConsumer) handle(ctx context.Context, m rueidis.XRangeEntry, attempt int) {
+	subject := m.FieldValues[redisFieldSubject]
 	if !subjectMatchesAny(subject, rc.r.subjects) {
 		rc.ack(ctx, m.ID)
 		return
 	}
-	wire, _ := m.Values[redisFieldWire].(string)
+	wire := m.FieldValues[redisFieldWire]
 	b, err := DecodeBatch(subject, []byte(wire), rc.r.purpose)
 	if err == nil {
-		if id, perr := uuid.Parse(fmt.Sprint(m.Values[redisFieldID])); perr == nil && b.ID == (uuid.UUID{}) {
+		if id, perr := uuid.Parse(m.FieldValues[redisFieldID]); perr == nil && b.ID == (uuid.UUID{}) {
 			b.ID = id
 		}
 	}
@@ -465,26 +509,29 @@ func (rc *redisConsumer) handle(ctx context.Context, m goredis.XMessage, attempt
 }
 
 func (rc *redisConsumer) ack(ctx context.Context, id string) {
-	if err := rc.cfg.Redis.XAck(ctx, RedisStreamKey, rc.group, id).Err(); err != nil && ctx.Err() == nil {
+	c := rc.cfg.Redis
+	if err := c.Do(ctx, c.B().Xack().Key(RedisStreamKey).Group(rc.group).Id(id).Build()).Error(); err != nil && ctx.Err() == nil {
 		log.Printf("eventlog: consumer %s: ack %s: %v", rc.r.name, id, err)
 	}
 }
 
-func (rc *redisConsumer) deadLetter(ctx context.Context, m goredis.XMessage, subject string, cause error) {
-	values := map[string]any{redisFieldReason: cause.Error(), redisFieldFrom: rc.from}
-	for k, v := range m.Values {
+func (rc *redisConsumer) deadLetter(ctx context.Context, m rueidis.XRangeEntry, subject string, cause error) {
+	values := map[string]string{redisFieldReason: cause.Error(), redisFieldFrom: rc.from}
+	for k, v := range m.FieldValues {
 		values[k] = v
 	}
 	values[redisFieldSubject] = subject
 	l := redisLimits(rc.cfg.Stream)
 	pctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	err := rc.cfg.Redis.XAdd(pctx, &goredis.XAddArgs{
-		Stream: RedisDeadLetterKey,
-		MinID:  strconv.FormatInt(time.Now().Add(-l.MaxAge).UnixMilli(), 10),
-		Approx: true,
-		Values: values,
-	}).Err()
+	c := rc.cfg.Redis
+	fv := c.B().Xadd().Key(RedisDeadLetterKey).
+		Minid().Almost().Threshold(strconv.FormatInt(time.Now().Add(-l.MaxAge).UnixMilli(), 10)).
+		Id("*").FieldValue()
+	for k, v := range values {
+		fv = fv.FieldValue(k, v)
+	}
+	err := c.Do(pctx, fv.Build()).Error()
 	if err != nil {
 		// Not stored: leave it pending, to be offered again, rather than
 		// lose it.

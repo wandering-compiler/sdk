@@ -3,7 +3,7 @@
 // these as YAML bodies on the migration's `up_sql` field for
 // KV dialects (Redis, S3) when a field add / remove / rename
 // touches existing entries; the apply tool parses + dispatches
-// each operation against the typed client (go-redis HSET/HDEL/
+// each operation against the typed client (rueidis HSET/HDEL/
 // RENAME loop, AWS SDK GetObject/PutObject loop).
 //
 // **Wire shape (YAML).**

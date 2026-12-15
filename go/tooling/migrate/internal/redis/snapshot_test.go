@@ -15,7 +15,7 @@ func TestNewSnapshotter_EmptyDSNRefuses(t *testing.T) {
 }
 
 // TestNewSnapshotter_OK — a valid DSN parses + builds the lazy client
-// without dialing (go-redis connects on first command).
+// without a reachable server (the client dials again on first command).
 func TestNewSnapshotter_OK(t *testing.T) {
 	s, err := redis.NewSnapshotter("redis://127.0.0.1:6379/0")
 	if err != nil {

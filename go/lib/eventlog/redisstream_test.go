@@ -11,23 +11,67 @@ import (
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/google/uuid"
-	goredis "github.com/redis/go-redis/v9"
+	"github.com/redis/rueidis"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 
 	w17pb "github.com/wandering-compiler/sdk/go/pb/w17"
 )
 
-func redisFixture(t *testing.T) (*miniredis.Miniredis, *goredis.Client) {
+func redisFixture(t *testing.T) (*miniredis.Miniredis, rueidis.Client) {
 	t.Helper()
 	mr := miniredis.RunT(t)
-	c := goredis.NewClient(&goredis.Options{Addr: mr.Addr()})
-	t.Cleanup(func() { _ = c.Close() })
+	c, err := rueidis.NewClient(rueidis.ClientOption{InitAddress: []string{mr.Addr()}, DisableCache: true, ForceSingleClient: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(c.Close)
 	return mr, c
+}
+
+// xrange reads every entry of a stream.
+func xrange(t *testing.T, c rueidis.Client, key string) []rueidis.XRangeEntry {
+	t.Helper()
+	entries, err := c.Do(context.Background(), c.B().Xrange().Key(key).Start("-").End("+").Build()).AsXRange()
+	if err != nil {
+		t.Fatalf("XRANGE %s: %v", key, err)
+	}
+	return entries
+}
+
+// xlen is a stream's length (0 when it cannot be read).
+func xlen(c rueidis.Client, key string) int64 {
+	n, _ := c.Do(context.Background(), c.B().Xlen().Key(key).Build()).AsInt64()
+	return n
+}
+
+// xpendingCount is how many entries group holds pending on the request
+// stream (XPENDING's summary form).
+func xpendingCount(c rueidis.Client, group string) (int64, error) {
+	summary, err := c.Do(context.Background(), c.B().Xpending().Key(RedisStreamKey).Group(group).Build()).ToArray()
+	if err != nil {
+		return 0, err
+	}
+	if len(summary) == 0 {
+		return 0, errors.New("empty XPENDING summary")
+	}
+	return summary[0].AsInt64()
+}
+
+// xadd appends an entry with the given fields.
+func xadd(t *testing.T, c rueidis.Client, key, id string, values map[string]string) {
+	t.Helper()
+	fv := c.B().Xadd().Key(key).Id(id).FieldValue()
+	for k, v := range values {
+		fv = fv.FieldValue(k, v)
+	}
+	if err := c.Do(context.Background(), fv.Build()).Error(); err != nil {
+		t.Fatalf("XADD %s: %v", key, err)
+	}
 }
 
 // recordTwoRedis records a signed-in and an anonymous request on the rest
 // surface of domain tasks, through a recorder whose stream is Redis.
-func recordTwoRedis(t *testing.T, c *goredis.Client) {
+func recordTwoRedis(t *testing.T, c rueidis.Client) {
 	t.Helper()
 	r, err := NewRecorder(context.Background(), RecorderConfig{
 		Domain:   "tasks",
@@ -50,7 +94,7 @@ func recordTwoRedis(t *testing.T, c *goredis.Client) {
 	closeRecorder(t, r)
 }
 
-func runRedisConsumers(t *testing.T, cs *Consumers, c *goredis.Client, cfg ConsumerConfig) (stop func()) {
+func runRedisConsumers(t *testing.T, cs *Consumers, c rueidis.Client, cfg ConsumerConfig) (stop func()) {
 	t.Helper()
 	cfg.Redis = c
 	if cfg.DurablePrefix == "" {
@@ -75,21 +119,18 @@ func runRedisConsumers(t *testing.T, cs *Consumers, c *goredis.Client, cfg Consu
 func TestRedisSink_StoresTheBatchWithItsSubjectAndOrgs(t *testing.T) {
 	_, c := redisFixture(t)
 	recordTwoRedis(t, c)
-	entries, err := c.XRange(context.Background(), RedisStreamKey, "-", "+").Result()
-	if err != nil {
-		t.Fatal(err)
-	}
+	entries := xrange(t, c, RedisStreamKey)
 	if len(entries) != 1 {
 		t.Fatalf("%d entries, want one batch", len(entries))
 	}
-	v := entries[0].Values
+	v := entries[0].FieldValues
 	if v[redisFieldSubject] != "w17.requests.tasks.rest" || v[redisFieldOrgs] != "org-1" {
 		t.Fatalf("entry %v", v)
 	}
-	if _, err := uuid.Parse(v[redisFieldID].(string)); err != nil {
+	if _, err := uuid.Parse(v[redisFieldID]); err != nil {
 		t.Fatalf("batch id %v: %v", v[redisFieldID], err)
 	}
-	if b, err := DecodeBatch("w17.requests.tasks.rest", []byte(v[redisFieldWire].(string)), 0); err != nil || len(b.Records) != 2 {
+	if b, err := DecodeBatch("w17.requests.tasks.rest", []byte(v[redisFieldWire]), 0); err != nil || len(b.Records) != 2 {
 		t.Fatalf("the stored wire is not the batch: %v", err)
 	}
 }
@@ -105,14 +146,14 @@ func TestRedisSink_ARetriedBatchIsStoredOnce(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if n, _ := c.XLen(context.Background(), RedisStreamKey).Result(); n != 1 {
+	if n := xlen(c, RedisStreamKey); n != 1 {
 		t.Fatalf("%d entries after a retried publish, want 1", n)
 	}
 	mr.FastForward(2 * time.Minute)
 	if err := s.Sink(context.Background(), b); err != nil {
 		t.Fatal(err)
 	}
-	if n, _ := c.XLen(context.Background(), RedisStreamKey).Result(); n != 2 {
+	if n := xlen(c, RedisStreamKey); n != 2 {
 		t.Fatalf("past the window the id is new again: %d entries, want 2", n)
 	}
 }
@@ -122,14 +163,12 @@ func TestRedisSink_TrimsPastMaxAge(t *testing.T) {
 	_, c := redisFixture(t)
 	old := time.Now().Add(-48 * time.Hour)
 	s := &RedisSink{Client: c, Subject: "w17.requests.tasks.rest", Stream: StreamLimits{MaxAge: 24 * time.Hour}}
-	if err := c.XAdd(context.Background(), &goredis.XAddArgs{Stream: RedisStreamKey, ID: formatMs(old), Values: map[string]any{"wire": "old"}}).Err(); err != nil {
-		t.Fatal(err)
-	}
+	xadd(t, c, RedisStreamKey, formatMs(old), map[string]string{"wire": "old"})
 	if err := s.Sink(context.Background(), &Batch{ID: uuid.New(), Wire: []byte("new")}); err != nil {
 		t.Fatal(err)
 	}
-	entries, _ := c.XRange(context.Background(), RedisStreamKey, "-", "+").Result()
-	if len(entries) != 1 || entries[0].Values[redisFieldWire] != "new" {
+	entries := xrange(t, c, RedisStreamKey)
+	if len(entries) != 1 || entries[0].FieldValues[redisFieldWire] != "new" {
 		t.Fatalf("entries %v, want only the new one", entries)
 	}
 }
@@ -187,8 +226,8 @@ func TestRedisConsumers_EachItsPurposeAndItsOwnProgress(t *testing.T) {
 	}
 	// Both are acknowledged: nothing is left pending in either group.
 	for _, g := range []string{"test-marketing-crm", "test-audit-trail"} {
-		p, err := c.XPending(context.Background(), RedisStreamKey, g).Result()
-		if err != nil || p.Count != 0 {
+		p, err := xpendingCount(c, g)
+		if err != nil || p != 0 {
 			t.Errorf("group %s: pending %v (%v), want none", g, p, err)
 		}
 	}
@@ -226,11 +265,20 @@ func TestRedisConsumers_AnotherSubjectIsNotOffered(t *testing.T) {
 	cs := &Consumers{}
 	_ = cs.Audit("other", funcConsumer{audit: func(context.Context, *ConsumedBatch) error { calls.Add(1); return nil }}, "w17.requests.billing.>")
 	stop := runRedisConsumers(t, cs, c, ConsumerConfig{})
-	entries, _ := c.XRange(context.Background(), RedisStreamKey, "-", "+").Result()
+	entries := xrange(t, c, RedisStreamKey)
 	waitUntil(t, func() bool {
-		p, err := c.XPending(context.Background(), RedisStreamKey, "test-audit-other").Result()
-		info, ierr := c.XInfoGroups(context.Background(), RedisStreamKey).Result()
-		return err == nil && ierr == nil && p.Count == 0 && len(info) == 1 && info[0].LastDeliveredID == entries[0].ID
+		p, err := xpendingCount(c, "test-audit-other")
+		groups, ierr := c.Do(context.Background(), c.B().XinfoGroups().Key(RedisStreamKey).Build()).ToArray()
+		if err != nil || ierr != nil || p != 0 || len(groups) != 1 {
+			return false
+		}
+		g, gerr := groups[0].AsMap()
+		if gerr != nil {
+			return false
+		}
+		lastID := g["last-delivered-id"]
+		last, lerr := lastID.ToString()
+		return lerr == nil && last == entries[0].ID
 	})
 	stop()
 	if calls.Load() != 0 {
@@ -251,20 +299,20 @@ func TestRedisConsumers_DeadLetterAfterMaxDeliver(t *testing.T) {
 		panic("consumer bug")
 	}})
 	stop := runRedisConsumers(t, cs, c, ConsumerConfig{MaxDeliver: 3, Backoff: func(int) time.Duration { return 20 * time.Millisecond }})
-	waitUntil(t, func() bool { n, _ := c.XLen(context.Background(), RedisDeadLetterKey).Result(); return n == 1 })
+	waitUntil(t, func() bool { return xlen(c, RedisDeadLetterKey) == 1 })
 	stop()
 	if calls.Load() != 3 {
 		t.Fatalf("consumer offered the batch %d times, want 3", calls.Load())
 	}
-	dl, _ := c.XRange(context.Background(), RedisDeadLetterKey, "-", "+").Result()
-	v := dl[0].Values
+	dl := xrange(t, c, RedisDeadLetterKey)
+	v := dl[0].FieldValues
 	if v[redisFieldSubject] != "w17.requests.tasks.rest" || v[redisFieldFrom] != "audit.broken" || v[redisFieldReason] == "" {
 		t.Fatalf("dead letter %v", v)
 	}
-	if b, err := DecodeBatch("w17.requests.tasks.rest", []byte(v[redisFieldWire].(string)), 0); err != nil || len(b.Records) != 2 {
+	if b, err := DecodeBatch("w17.requests.tasks.rest", []byte(v[redisFieldWire]), 0); err != nil || len(b.Records) != 2 {
 		t.Fatalf("dead letter does not hold the batch: %v", err)
 	}
-	if p, _ := c.XPending(context.Background(), RedisStreamKey, "test-audit-broken").Result(); p.Count != 0 {
+	if p, _ := xpendingCount(c, "test-audit-broken"); p != 0 {
 		t.Fatalf("a dead-lettered batch is still pending: %v", p)
 	}
 }
@@ -288,8 +336,8 @@ func TestRedisConsumers_ABatchInFlightIsNotOfferedAgain(t *testing.T) {
 	}})
 	stop := runRedisConsumers(t, cs, c, ConsumerConfig{Backoff: func(int) time.Duration { return 10 * time.Millisecond }})
 	waitUntil(t, func() bool {
-		p, err := c.XPending(context.Background(), RedisStreamKey, "test-audit-slow").Result()
-		return calls.Load() >= 1 && err == nil && p.Count == 0
+		p, err := xpendingCount(c, "test-audit-slow")
+		return calls.Load() >= 1 && err == nil && p == 0
 	})
 	stop()
 	if calls.Load() != 1 || overlap.Load() != 0 {

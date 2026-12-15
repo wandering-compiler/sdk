@@ -8,23 +8,20 @@ import (
 	"testing"
 	"time"
 
-	"github.com/redis/go-redis/v9"
+	"github.com/redis/rueidis"
 
 	"github.com/wandering-compiler/sdk/go/lib/dpop"
 	"github.com/wandering-compiler/sdk/go/lib/dpop/dpopstore"
 )
 
 // totalCounted sums the store's total counters in Redis (<prefix>{t}:…).
-func totalCounted(t *testing.T, c *redis.Client, prefix string) int64 {
+func totalCounted(t *testing.T, c rueidis.Client, prefix string) int64 {
 	t.Helper()
 	ctx := context.Background()
-	keys, err := c.Keys(ctx, prefix+"{t}:*").Result()
-	if err != nil {
-		t.Fatal(err)
-	}
+	keys := mustKeys(t, c, prefix+"{t}:*")
 	var n int64
 	for _, k := range keys {
-		v, err := c.Get(ctx, k).Result()
+		v, err := c.Do(ctx, c.B().Get().Key(k).Build()).ToString()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -48,13 +45,18 @@ func waitFor(t *testing.T, what string, ok func() bool) {
 	}
 }
 
-func liveOrMini(t *testing.T) map[string]func(t *testing.T) *redis.Client {
-	return map[string]func(t *testing.T) *redis.Client{
-		"miniredis": func(t *testing.T) *redis.Client {
-			_, c := miniClient(t)
-			return c
+// liveOrMini opens the Redis of a test twice: two clients of one server,
+// as two replicas have.
+func liveOrMini(t *testing.T) map[string]func(t *testing.T) (rueidis.Client, rueidis.Client) {
+	return map[string]func(t *testing.T) (rueidis.Client, rueidis.Client){
+		"miniredis": func(t *testing.T) (rueidis.Client, rueidis.Client) {
+			mr, c := miniClient(t)
+			return c, newClient(t, mr.Addr())
 		},
-		"live": func(t *testing.T) *redis.Client { return liveClient(t) },
+		"live": func(t *testing.T) (rueidis.Client, rueidis.Client) {
+			addr := liveAddr(t)
+			return newClient(t, addr), newClient(t, addr)
+		},
 	}
 }
 
@@ -65,9 +67,7 @@ func liveOrMini(t *testing.T) map[string]func(t *testing.T) *redis.Client {
 func TestCompactRedisJTIStore_ReplayRefusedAcrossStores(t *testing.T) {
 	for name, open := range liveOrMini(t) {
 		t.Run(name, func(t *testing.T) {
-			first := open(t)
-			second := redis.NewClient(&redis.Options{Addr: first.Options().Addr})
-			t.Cleanup(func() { _ = second.Close() })
+			first, second := open(t)
 			prefix := "w17:test:dpop:" + randomSuffix(t) + ":"
 			a := newCompact(t, first, prefix, 0, 0)
 			b := newCompact(t, second, prefix, 0, 0)
@@ -116,7 +116,7 @@ func TestCompactRedisJTIStore_ReplayRefusedAcrossStores(t *testing.T) {
 func TestCompactRedisJTIStore_TotalFlushInterval(t *testing.T) {
 	for name, open := range liveOrMini(t) {
 		t.Run(name, func(t *testing.T) {
-			c := open(t)
+			c, _ := open(t)
 			prefix := "w17:test:dpop:" + randomSuffix(t) + ":"
 			s := newCompact(t, c, prefix, 0, 0, dpopstore.WithRedisTotalFlushInterval(20*time.Millisecond))
 			now := time.Now()
@@ -135,7 +135,8 @@ func TestCompactRedisJTIStore_TotalFlushInterval(t *testing.T) {
 				t.Fatalf("counted %d after a repeat, want 7", n)
 			}
 			for _, k := range mustKeys(t, c, prefix+"{t}:*") {
-				if ttl := c.PTTL(context.Background(), k).Val(); ttl <= 0 || ttl > (dpopstore.CompactBuckets+2)*time.Minute/dpopstore.CompactBuckets {
+				ms, _ := c.Do(context.Background(), c.B().Pttl().Key(k).Build()).AsInt64()
+				if ttl := time.Duration(ms) * time.Millisecond; ttl <= 0 || ttl > (dpopstore.CompactBuckets+2)*time.Minute/dpopstore.CompactBuckets {
 					t.Errorf("%s: ttl %v", k, ttl)
 				}
 			}
@@ -143,9 +144,9 @@ func TestCompactRedisJTIStore_TotalFlushInterval(t *testing.T) {
 	}
 }
 
-func mustKeys(t *testing.T, c *redis.Client, pattern string) []string {
+func mustKeys(t *testing.T, c rueidis.Client, pattern string) []string {
 	t.Helper()
-	k, err := c.Keys(context.Background(), pattern).Result()
+	k, err := c.Do(context.Background(), c.B().Keys().Pattern(pattern).Build()).AsStrSlice()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +158,7 @@ func mustKeys(t *testing.T, c *redis.Client, pattern string) []string {
 func TestCompactRedisJTIStore_CloseFlushes(t *testing.T) {
 	for name, open := range liveOrMini(t) {
 		t.Run(name, func(t *testing.T) {
-			c := open(t)
+			c, _ := open(t)
 			prefix := "w17:test:dpop:" + randomSuffix(t) + ":"
 			s := newCompact(t, c, prefix, 0, 0, dpopstore.WithRedisTotalFlushInterval(time.Hour))
 			now := time.Now()
@@ -192,9 +193,7 @@ func TestCompactRedisJTIStore_CloseFlushes(t *testing.T) {
 func TestCompactRedisJTIStore_CapReachedThroughTheEstimate(t *testing.T) {
 	for name, open := range liveOrMini(t) {
 		t.Run(name, func(t *testing.T) {
-			first := open(t)
-			second := redis.NewClient(&redis.Options{Addr: first.Options().Addr})
-			t.Cleanup(func() { _ = second.Close() })
+			first, second := open(t)
 			prefix := "w17:test:dpop:" + randomSuffix(t) + ":"
 			const capacity = 5
 			every := dpopstore.WithRedisTotalFlushInterval(20 * time.Millisecond)

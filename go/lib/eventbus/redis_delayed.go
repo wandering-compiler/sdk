@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"time"
 
-	goredis "github.com/redis/go-redis/v9"
+	"github.com/redis/rueidis"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
@@ -41,12 +41,17 @@ func (b *RedisBus) DispatchAt(ctx context.Context, channel, topic string, envelo
 	pubCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), b.opts.PublishTimeout)
 	defer cancel()
 	member := redisDelayedMember(delayedID(), topic, b.opts.Domain, raw)
-	if err := b.client.ZAdd(pubCtx, redisDelayedKey(channel), goredis.Z{Score: float64(dueMillis(at)), Member: member}).Err(); err != nil {
+	if err := b.zadd(pubCtx, redisDelayedKey(channel), float64(dueMillis(at)), member); err != nil {
 		b.opts.Observer.OnEmitFailure(channel, topic, err)
 		return err
 	}
 	b.opts.Observer.OnEmitSuccess(channel, topic)
 	return nil
+}
+
+// zadd adds member to the sorted set key with score.
+func (b *RedisBus) zadd(ctx context.Context, key string, score float64, member string) error {
+	return b.client.Do(ctx, b.client.B().Zadd().Key(key).ScoreMember().ScoreMember(score, member).Build()).Error()
 }
 
 // dueMillis is at in unix milliseconds, rounded up: the mover moves a member
@@ -63,8 +68,9 @@ func dueMillis(at time.Time) int64 {
 // redisMoveDue moves up to ARGV[2] members of KEYS[1] due by ARGV[1] (unix
 // ms) to the stream KEYS[2], trimming it to MINID ~ ARGV[3] when that is
 // not empty. ZREM before XADD inside one script: two subscribers running it
-// at once move each member once.
-var redisMoveDue = goredis.NewScript(`
+// at once move each member once. It writes, so it is never retried: EVALSHA,
+// and EVAL only when the server answers NOSCRIPT.
+var redisMoveDue = rueidis.NewLuaScript(`
 local due = redis.call('ZRANGEBYSCORE', KEYS[1], '-inf', ARGV[1], 'LIMIT', 0, tonumber(ARGV[2]))
 local moved = 0
 for _, m in ipairs(due) do
@@ -145,8 +151,8 @@ func (b *RedisBus) moveDue(ctx context.Context, channel string) error {
 	}
 	for {
 		cctx, cancel := context.WithTimeout(ctx, b.opts.PublishTimeout)
-		n, err := redisMoveDue.Run(cctx, b.client, []string{redisDelayedKey(channel), channel},
-			strconv.FormatInt(time.Now().UnixMilli(), 10), batch, minID).Int()
+		n, err := redisMoveDue.Exec(cctx, b.client, []string{redisDelayedKey(channel), channel},
+			[]string{strconv.FormatInt(time.Now().UnixMilli(), 10), strconv.Itoa(batch), minID}).AsInt64()
 		cancel()
 		if err != nil {
 			return err
@@ -249,14 +255,14 @@ func (b *RedisBus) drainLegacyDelayed(ctx context.Context, channel string) (move
 	}
 	for {
 		cctx, cancel := context.WithTimeout(ctx, b.opts.PublishTimeout)
-		zs, err := b.client.ZRangeWithScores(cctx, legacy, 0, batch-1).Result()
+		zs, err := b.client.Do(cctx, b.client.B().Zrange().Key(legacy).Min("0").Max(strconv.Itoa(batch-1)).Withscores().Build()).AsZScores()
 		cancel()
 		if err != nil {
 			return moved, fmt.Errorf("read legacy delayed set %q: %w", legacy, err)
 		}
 		for _, z := range zs {
 			cctx, cancel := context.WithTimeout(ctx, b.opts.PublishTimeout)
-			n, err := b.client.ZRem(cctx, legacy, z.Member).Result()
+			n, err := b.client.Do(cctx, b.client.B().Zrem().Key(legacy).Member(z.Member).Build()).AsInt64()
 			cancel()
 			if err != nil {
 				return moved, fmt.Errorf("move legacy delayed event of %q: %w", channel, err)
@@ -264,10 +270,10 @@ func (b *RedisBus) drainLegacyDelayed(ctx context.Context, channel string) (move
 			if n != 1 {
 				continue // another subscriber moved it
 			}
-			err = place(func(c context.Context) error { return b.client.ZAdd(c, key, z).Err() })
+			err = place(func(c context.Context) error { return b.zadd(c, key, z.Score, z.Member) })
 			if err != nil {
 				// Put it back where it came from; the next pass retries.
-				if perr := place(func(c context.Context) error { return b.client.ZAdd(c, legacy, z).Err() }); perr != nil {
+				if perr := place(func(c context.Context) error { return b.zadd(c, legacy, z.Score, z.Member) }); perr != nil {
 					log.Printf("eventbus redis: a delayed event of %q removed from the legacy key %q could not be placed in either set and is lost: %v", channel, legacy, errors.Join(err, perr))
 				}
 				return moved, fmt.Errorf("move legacy delayed event of %q: %w", channel, err)

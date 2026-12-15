@@ -62,7 +62,7 @@ func TestRedisBus_TrimmedPendingEntryIsSettled_Live(t *testing.T) {
 
 	raw := rawRedisClient(t, dsn)
 	// Retention trims the stream under the pending entry.
-	if err := raw.XTrimMaxLen(context.Background(), channel, 0).Err(); err != nil {
+	if err := raw.Do(context.Background(), raw.B().Xtrim().Key(channel).Maxlen().Threshold("0").Build()).Error(); err != nil {
 		t.Fatalf("XTRIM: %v", err)
 	}
 
@@ -78,7 +78,7 @@ func TestRedisBus_TrimmedPendingEntryIsSettled_Live(t *testing.T) {
 		return n
 	}
 	pending := func() int64 {
-		groups, err := raw.XInfoGroups(context.Background(), channel).Result()
+		groups, err := streamGroups(raw, channel)
 		if err != nil || len(groups) == 0 {
 			return -1
 		}

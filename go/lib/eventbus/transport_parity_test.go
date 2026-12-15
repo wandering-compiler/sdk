@@ -246,7 +246,7 @@ func TestRedisBus_StreamRetention_Embedded(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if n := raw.XLen(context.Background(), "counted").Val(); n != 2 {
+	if n, _ := streamLen(raw, "counted"); n != 2 {
 		t.Errorf("XLEN counted = %d, want 2", n)
 	}
 
@@ -265,7 +265,7 @@ func TestRedisBus_StreamRetention_Embedded(t *testing.T) {
 	if err := byAge.Dispatch(context.Background(), "aged", "a.b", wrapperspb.String("new")); err != nil {
 		t.Fatal(err)
 	}
-	if n := raw.XLen(context.Background(), "aged").Val(); n != 1 {
+	if n, _ := streamLen(raw, "aged"); n != 1 {
 		t.Errorf("XLEN aged = %d, want 1 (the older entry trimmed by age)", n)
 	}
 }

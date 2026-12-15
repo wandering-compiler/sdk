@@ -52,9 +52,8 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
-// MarshalEntity flattens m's scalar fields into a slice ready
-// for go-redis' HSet variadic argument: alternating
-// [field, value, field, value, …] of `any`. Plain proto3 scalar
+// MarshalEntity flattens m's scalar fields into the field/value pairs
+// of an HSET: alternating [field, value, field, value, …]. Plain proto3 scalar
 // fields have no presence, so every one is emitted and its default
 // round-trips as the zero value. Presence-bearing fields — the
 // supported WKT message fields (Timestamp/Duration) and proto3-
@@ -66,14 +65,14 @@ import (
 //
 // Writing the result over an existing hash with HSET keeps the fields this
 // omits — see [ClearedFields].
-func MarshalEntity(m proto.Message) ([]any, error) {
+func MarshalEntity(m proto.Message) ([]string, error) {
 	if m == nil {
 		return nil, fmt.Errorf("kvhash: nil message")
 	}
 	desc := m.ProtoReflect().Descriptor()
 	rm := m.ProtoReflect()
 
-	out := make([]any, 0, desc.Fields().Len()*2)
+	out := make([]string, 0, desc.Fields().Len()*2)
 	for i := 0; i < desc.Fields().Len(); i++ {
 		fd := desc.Fields().Get(i)
 		if err := checkFlatField(fd); err != nil {

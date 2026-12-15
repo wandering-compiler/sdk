@@ -9,11 +9,9 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/redis/go-redis/v9"
 )
 
-// fakeCluster stands for redis.ClusterClient.ForEachMaster: one goroutine
+// fakeCluster stands for clusterMasters: one goroutine
 // per master, and it returns only after every call has.
 func fakeCluster(masters map[string]configGetter) eachMaster {
 	return func(ctx context.Context, fn func(context.Context, string, configGetter) error) error {
@@ -41,10 +39,8 @@ func fakeCluster(masters map[string]configGetter) eachMaster {
 // failingConfig answers no CONFIG GET, as a master that is down.
 type failingConfig struct{}
 
-func (failingConfig) ConfigGet(ctx context.Context, p string) *redis.MapStringStringCmd {
-	cmd := redis.NewMapStringStringCmd(ctx, "config", "get", p)
-	cmd.SetErr(errors.New("dial tcp: connection refused"))
-	return cmd
+func (failingConfig) ConfigGet(context.Context, string) (map[string]string, error) {
+	return nil, errors.New("dial tcp: connection refused")
 }
 
 // A cluster with more masters than any buffer is still read to the end:

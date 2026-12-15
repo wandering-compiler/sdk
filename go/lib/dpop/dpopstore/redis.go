@@ -29,10 +29,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
-	"github.com/redis/go-redis/v9"
+	"github.com/redis/rueidis"
 
 	"github.com/wandering-compiler/sdk/go/lib/dpop"
 )
@@ -67,7 +68,7 @@ const DefaultRedisPrefix = "w17:dpop:jti:"
 // Redis bound what they can take of its memory, so a flood that fills the
 // mint store leaves the memory the bound store needs.
 type RedisJTIStore struct {
-	rdb redis.Scripter
+	rdb rueidis.Client
 	redisConfig
 }
 
@@ -137,9 +138,9 @@ func WithRedisTotalFlushInterval(d time.Duration) RedisOption {
 	}
 }
 
-// NewRedisJTIStore returns a store over rdb (a *redis.Client,
-// *redis.ClusterClient or any redis.UniversalClient).
-func NewRedisJTIStore(rdb redis.Scripter, opts ...RedisOption) (*RedisJTIStore, error) {
+// NewRedisJTIStore returns a store over rdb (one server or a cluster, as
+// lib/redisdsn opens it).
+func NewRedisJTIStore(rdb rueidis.Client, opts ...RedisOption) (*RedisJTIStore, error) {
 	if rdb == nil {
 		return nil, errors.New("dpopstore: NewRedisJTIStore needs a client")
 	}
@@ -150,7 +151,7 @@ func NewRedisJTIStore(rdb redis.Scripter, opts ...RedisOption) (*RedisJTIStore, 
 // store's client and the alias's key prefix (`<path>:`). lib/storage/system's
 // Store is one.
 type RedisAlias interface {
-	Redis() (redis.UniversalClient, string, error)
+	Redis() (rueidis.Client, string, error)
 }
 
 // NewRedisJTIStoreOnAlias returns a store on a DPoP replay alias: its keys
@@ -175,7 +176,7 @@ func NewRedisJTIStoreOnAlias(a RedisAlias, sub string, opts ...RedisOption) (*Re
 
 // onAlias opens a store alias for a replay store: its client, and the key
 // prefix of the store (the alias's prefix followed by sub).
-func onAlias(fn string, a RedisAlias, sub string) (redis.UniversalClient, string, error) {
+func onAlias(fn string, a RedisAlias, sub string) (rueidis.Client, string, error) {
 	if a == nil {
 		return nil, "", fmt.Errorf("dpopstore: %s needs an alias", fn)
 	}
@@ -196,7 +197,7 @@ func onAlias(fn string, a RedisAlias, sub string) (redis.UniversalClient, string
 // member), now ms, max entries, expiry ms, ttl ms. Returns 1 reserved, 0
 // already counted (the jti is recorded or being recorded), 2 the store is
 // full.
-var reserveScript = redis.NewScript(`
+var reserveScript = rueidis.NewLuaScript(`
 redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', ARGV[2])
 if redis.call('ZSCORE', KEYS[1], ARGV[1]) then return 0 end
 if redis.call('ZCARD', KEYS[1]) >= tonumber(ARGV[3]) then return 2 end
@@ -208,15 +209,15 @@ return 1
 `)
 
 // storedScript: KEYS[1] the jti key. Returns its stored record, or nil.
-var storedScript = redis.NewScript(`return redis.call('GET', KEYS[1])`)
+var storedScript = rueidis.NewLuaScript(`return redis.call('GET', KEYS[1])`)
 
 // releaseScript: KEYS[1] the store's total set, ARGV[1] the jti key.
-var releaseScript = redis.NewScript(`return redis.call('ZREM', KEYS[1], ARGV[1])`)
+var releaseScript = rueidis.NewLuaScript(`return redis.call('ZREM', KEYS[1], ARGV[1])`)
 
 // recordScript: KEYS[1] the jti key, KEYS[2] the thumbprint's counter set.
 // ARGV: record JSON, ttl ms, now ms, max per key, expiry ms.
 // Returns {1} stored, {0, json} already there, {2} the key's share is full.
-var recordScript = redis.NewScript(`
+var recordScript = rueidis.NewLuaScript(`
 local v = redis.call('GET', KEYS[1])
 if v then return {0, v} end
 redis.call('ZREMRANGEBYSCORE', KEYS[2], '-inf', ARGV[3])
@@ -252,9 +253,10 @@ func (s *RedisJTIStore) Record(ctx context.Context, key string, rec dpop.JTIReco
 	totalKey := s.prefix + "{all}:n"
 	now := rec.FirstSeen.UnixMilli()
 	exp := now + ttl.Milliseconds()
+	nowS, expS, ttlS := strconv.FormatInt(now, 10), strconv.FormatInt(exp, 10), strconv.FormatInt(ttl.Milliseconds(), 10)
 
-	reserved, err := reserveScript.Run(ctx, s.rdb, []string{totalKey},
-		jtiKey, now, s.maxTotal, exp, ttl.Milliseconds()).Int64()
+	reserved, err := reserveScript.Exec(ctx, s.rdb, []string{totalKey},
+		[]string{jtiKey, nowS, strconv.Itoa(s.maxTotal), expS, ttlS}).AsInt64()
 	switch {
 	case err != nil:
 		return dpop.JTIRecord{}, false, fmt.Errorf("dpopstore: redis reserve: %w", err)
@@ -264,9 +266,9 @@ func (s *RedisJTIStore) Record(ctx context.Context, key string, rec dpop.JTIReco
 		// recorded while its member is gone (the record landed but the
 		// client saw an error and released), so a full store still answers
 		// for what it holds: a stored jti is a repeat, never "full".
-		raw, err := storedScript.Run(ctx, s.rdb, []string{jtiKey}).Text()
+		raw, err := storedScript.Exec(ctx, s.rdb, []string{jtiKey}, nil).ToString()
 		switch {
-		case errors.Is(err, redis.Nil):
+		case rueidis.IsRedisNil(err):
 			return dpop.JTIRecord{}, false, dpop.ErrJTIStoreFull
 		case err != nil:
 			return dpop.JTIRecord{}, false, fmt.Errorf("dpopstore: redis read: %w", err)
@@ -277,12 +279,12 @@ func (s *RedisJTIStore) Record(ctx context.Context, key string, rec dpop.JTIReco
 	// failed release leaves the place taken until the entry's ttl.
 	release := func() {
 		if reserved == 1 {
-			_ = releaseScript.Run(context.WithoutCancel(ctx), s.rdb, []string{totalKey}, jtiKey).Err()
+			_ = releaseScript.Exec(context.WithoutCancel(ctx), s.rdb, []string{totalKey}, []string{jtiKey}).Error()
 		}
 	}
 
-	res, err := recordScript.Run(ctx, s.rdb, []string{jtiKey, setKey},
-		string(body), ttl.Milliseconds(), now, s.maxKey, exp).Slice()
+	res, err := recordScript.Exec(ctx, s.rdb, []string{jtiKey, setKey},
+		[]string{string(body), ttlS, nowS, strconv.Itoa(s.maxKey), expS}).ToArray()
 	if err != nil {
 		release()
 		return dpop.JTIRecord{}, false, fmt.Errorf("dpopstore: redis record: %w", err)
@@ -291,7 +293,7 @@ func (s *RedisJTIStore) Record(ctx context.Context, key string, rec dpop.JTIReco
 		release()
 		return dpop.JTIRecord{}, false, errors.New("dpopstore: redis record: empty reply")
 	}
-	switch code, _ := res[0].(int64); code {
+	switch code, _ := res[0].AsInt64(); code {
 	case 1:
 		return rec, true, nil
 	case 2:
@@ -303,7 +305,7 @@ func (s *RedisJTIStore) Record(ctx context.Context, key string, rec dpop.JTIReco
 		if len(res) < 2 {
 			return dpop.JTIRecord{}, false, errors.New("dpopstore: redis record: no stored record")
 		}
-		raw, _ := res[1].(string)
+		raw, _ := res[1].ToString()
 		return decodeStored(raw)
 	}
 	release()

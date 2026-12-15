@@ -1591,7 +1591,8 @@ replica is a replay on all of them (E35's memory store is per process).
 | Schema | not created | `EnsureSchema` creates it (idempotent); `Schema()` gives the DDL for migrations |
 
 **Shares.** E35 (`JTIStore` contract, `ErrJTIStoreFull`, `ErrUnavailable`). The Redis store
-uses the repository's `go-redis` client; the SQL store `database/sql` with the caller's driver.
+uses a `rueidis.Client` (as `lib/redisdsn` opens it: auto-pipelined, the record script never retried);
+the SQL store `database/sql` with the caller's driver.
 
 **Guarantees.**
 

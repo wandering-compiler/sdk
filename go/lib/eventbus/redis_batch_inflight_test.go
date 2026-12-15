@@ -94,7 +94,7 @@ func TestRedisBus_BatchSiblingIsNotReclaimedWhileQueued(t *testing.T) {
 	}
 
 	raw := rawRedisClient(t, dsn)
-	xlen, err := raw.XLen(context.Background(), "default.dlq").Result()
+	xlen, err := streamLen(raw, "default.dlq")
 	if err != nil {
 		t.Fatalf("XLEN default.dlq: %v", err)
 	}

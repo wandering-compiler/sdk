@@ -143,7 +143,7 @@ func TestIsIrreversibleMarkerBody(t *testing.T) {
 }
 
 // TestParseDSN_Empty pins the explicit empty-DSN guard ahead of
-// go-redis's own URL parsing.
+// redisdsn's own URL parsing.
 func TestParseDSN_Empty(t *testing.T) {
 	if _, err := ParseDSN(""); err == nil {
 		t.Error("empty DSN should be refused")

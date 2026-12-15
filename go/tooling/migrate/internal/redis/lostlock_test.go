@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
-	goredis "github.com/redis/go-redis/v9"
+	"github.com/redis/rueidis"
 
 	applyfetchpb "github.com/wandering-compiler/sdk/go/pb/applyfetch"
 	"github.com/wandering-compiler/sdk/go/tooling/migrate"
@@ -106,22 +106,22 @@ func TestRunLock_LeaseRunsOutWithoutARefresh(t *testing.T) {
 }
 
 // scanRepeater makes every SCAN page repeat its keys, as a real Redis may
-// while the keyspace is rehashed.
-type scanRepeater struct{}
+// while the keyspace is rehashed. It runs the SCAN inside a script that
+// answers the page twice over, so the reply is a real server reply.
+type scanRepeater struct{ rueidis.Client }
 
-func (scanRepeater) DialHook(next goredis.DialHook) goredis.DialHook { return next }
-func (scanRepeater) ProcessPipelineHook(next goredis.ProcessPipelineHook) goredis.ProcessPipelineHook {
-	return next
-}
-func (scanRepeater) ProcessHook(next goredis.ProcessHook) goredis.ProcessHook {
-	return func(ctx context.Context, cmd goredis.Cmder) error {
-		err := next(ctx, cmd)
-		if sc, ok := cmd.(*goredis.ScanCmd); ok && err == nil {
-			page, cursor := sc.Val()
-			sc.SetVal(append(append([]string{}, page...), page...), cursor)
-		}
-		return err
+const repeatScan = `local r = redis.call('SCAN', ARGV[1], unpack(ARGV, 2))
+local out = {}
+for _, k in ipairs(r[2]) do table.insert(out, k) end
+for _, k in ipairs(r[2]) do table.insert(out, k) end
+return {r[1], out}`
+
+func (c scanRepeater) Do(ctx context.Context, cmd rueidis.Completed) rueidis.RedisResult {
+	argv := cmd.Commands()
+	if len(argv) < 2 || argv[0] != "SCAN" {
+		return c.Client.Do(ctx, cmd)
 	}
+	return c.Client.Do(ctx, c.B().Eval().Script(repeatScan).Numkeys(0).Arg(argv[1:]...).Build())
 }
 
 // A key SCAN returns twice is transformed once. TRANSFORM_FIELD runs a user
@@ -129,7 +129,7 @@ func (scanRepeater) ProcessHook(next goredis.ProcessHook) goredis.ProcessHook {
 // corrupts that key with no error.
 func TestApply_YAMLTransformAppliesOncePerKeyDespiteScanRepeats(t *testing.T) {
 	a, mr := liveApplier(t)
-	a.AddHookForTest(scanRepeater{})
+	a.WrapClientForTest(func(c rueidis.Client) rueidis.Client { return scanRepeater{c} })
 	if err := mr.Set("item:1", "a"); err != nil {
 		t.Fatal(err)
 	}

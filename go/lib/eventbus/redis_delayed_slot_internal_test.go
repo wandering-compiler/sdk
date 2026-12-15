@@ -6,7 +6,7 @@ import (
 )
 
 // crc16 is Redis Cluster's key hash (CRC16-XMODEM), copied so the test does
-// not depend on go-redis internals.
+// not depend on a client library.
 func crc16(b string) uint16 {
 	var crc uint16
 	for i := 0; i < len(b); i++ {

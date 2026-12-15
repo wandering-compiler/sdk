@@ -10,12 +10,19 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/redis/go-redis/v9"
+	"github.com/redis/rueidis"
 )
 
 // configGetter is the part of a Redis client the eviction check uses.
 type configGetter interface {
-	ConfigGet(ctx context.Context, parameter string) *redis.MapStringStringCmd
+	ConfigGet(ctx context.Context, parameter string) (map[string]string, error)
+}
+
+// clientConfig is a Redis client's CONFIG GET.
+type clientConfig struct{ c rueidis.Client }
+
+func (c clientConfig) ConfigGet(ctx context.Context, parameter string) (map[string]string, error) {
+	return c.c.Do(ctx, c.c.B().ConfigGet().Parameter(parameter).Build()).AsStrMap()
 }
 
 // serverPolicy is one server's answer.
@@ -26,11 +33,11 @@ type serverPolicy struct {
 
 // readPolicy asks one server for maxmemory and maxmemory-policy.
 func readPolicy(ctx context.Context, c configGetter) (serverPolicy, error) {
-	mm, err := c.ConfigGet(ctx, "maxmemory").Result()
+	mm, err := c.ConfigGet(ctx, "maxmemory")
 	if err != nil {
 		return serverPolicy{}, err
 	}
-	pol, err := c.ConfigGet(ctx, "maxmemory-policy").Result()
+	pol, err := c.ConfigGet(ctx, "maxmemory-policy")
 	if err != nil {
 		return serverPolicy{}, err
 	}
@@ -59,11 +66,11 @@ func readPolicy(ctx context.Context, c configGetter) (serverPolicy, error) {
 // On a cluster every master is asked: each holds a share of the keys. Every
 // answer that arrives is judged; a master that does not answer is logged once
 // by address, and the ones that did answer are still checked.
-func checkEviction(ctx context.Context, spec StoreSpec, env string, c redis.UniversalClient, log *slog.Logger) error {
-	if cc, ok := c.(*redis.ClusterClient); ok {
-		return checkMasters(ctx, spec, env, clusterMasters(cc), log)
+func checkEviction(ctx context.Context, spec StoreSpec, env string, c rueidis.Client, log *slog.Logger) error {
+	if c.Mode() == rueidis.ClientModeCluster {
+		return checkMasters(ctx, spec, env, clusterMasters(c), log)
 	}
-	p, err := readPolicy(ctx, c)
+	p, err := readPolicy(ctx, clientConfig{c})
 	if err != nil {
 		if cerr := bootDone(ctx, spec, env); cerr != nil {
 			return cerr
@@ -85,21 +92,52 @@ func bootDone(ctx context.Context, spec StoreSpec, env string) error {
 }
 
 // eachMaster calls fn for every master of a cluster, concurrently, and
-// returns once every call has (redis.ClusterClient.ForEachMaster).
+// returns once every call has. err is the failure to list the masters.
 type eachMaster func(ctx context.Context, fn func(ctx context.Context, addr string, c configGetter) error) error
 
-func clusterMasters(cc *redis.ClusterClient) eachMaster {
+// clusterMasters asks every node the cluster client holds a connection to
+// for its ROLE, and calls fn, concurrently, for each one that is a master.
+// A node that does not say is a master that did not answer: its share of
+// the keys is not checked, and the failure names it.
+func clusterMasters(cc rueidis.Client) eachMaster {
 	return func(ctx context.Context, fn func(context.Context, string, configGetter) error) error {
-		return cc.ForEachMaster(ctx, func(ctx context.Context, m *redis.Client) error {
-			return fn(ctx, m.Options().Addr, m)
-		})
+		nodes := cc.Nodes()
+		if len(nodes) == 0 {
+			return errors.New("the cluster client holds no node")
+		}
+		var wg sync.WaitGroup
+		for addr, n := range nodes {
+			wg.Go(func() {
+				role, err := n.Do(ctx, n.B().Role().Build()).ToArray()
+				if err == nil && len(role) > 0 {
+					if r, _ := role[0].ToString(); r != "master" {
+						return
+					}
+					_ = fn(ctx, addr, clientConfig{n})
+					return
+				}
+				if err == nil {
+					err = errors.New("ROLE answered nothing")
+				}
+				_ = fn(ctx, addr, unanswered{err})
+			})
+		}
+		wg.Wait()
+		return nil
 	}
+}
+
+// unanswered is a node whose role could not be read.
+type unanswered struct{ err error }
+
+func (u unanswered) ConfigGet(context.Context, string) (map[string]string, error) {
+	return nil, u.err
 }
 
 // readMasters asks every master. The answers and the failures are collected
 // under one mutex — never through a bounded channel, which a cluster with
-// more masters than its buffer would fill while ForEachMaster still waits
-// for every call to return. err is ForEachMaster's own failure (the cluster
+// more masters than its buffer would fill while eachMaster still waits
+// for every call to return. err is eachMaster's own failure (the cluster
 // could not be listed at all).
 func readMasters(ctx context.Context, each eachMaster) (answers []serverPolicy, failed []string, err error) {
 	var mu sync.Mutex

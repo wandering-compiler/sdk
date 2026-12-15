@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
-	goredis "github.com/redis/go-redis/v9"
+	"github.com/redis/rueidis"
 )
 
 // Settling an event's handlers one by one — the arm ledger.
@@ -196,7 +196,7 @@ func (l natsArmLedger) store(ctx context.Context, arms []string) error {
 // --- Redis: one set per delivery.
 
 type redisArmLedger struct {
-	client goredis.UniversalClient
+	client rueidis.Client
 	key    string
 }
 
@@ -205,7 +205,7 @@ func redisArmKey(channel, group, id string) string {
 }
 
 func (l redisArmLedger) load(ctx context.Context) (map[string]bool, error) {
-	names, err := l.client.SMembers(ctx, l.key).Result()
+	names, err := l.client.Do(ctx, l.client.B().Smembers().Key(l.key).Build()).AsStrSlice()
 	if err != nil {
 		return nil, err
 	}
@@ -220,14 +220,28 @@ func (l redisArmLedger) load(ctx context.Context) (map[string]bool, error) {
 }
 
 func (l redisArmLedger) store(ctx context.Context, arms []string) error {
-	members := make([]any, len(arms))
-	for i, a := range arms {
-		members[i] = a
+	// MULTI/EXEC on the one key: the set and its expiry land together.
+	c := l.client
+	res := c.DoMulti(ctx,
+		c.B().Multi().Build(),
+		c.B().Sadd().Key(l.key).Member(arms...).Build(),
+		c.B().Expire().Key(l.key).Seconds(int64(armLedgerTTL/time.Second)).Build(),
+		c.B().Exec().Build(),
+	)
+	for _, r := range res {
+		if err := r.Error(); err != nil {
+			return err
+		}
 	}
-	_, err := l.client.TxPipelined(ctx, func(p goredis.Pipeliner) error {
-		p.SAdd(ctx, l.key, members...)
-		p.Expire(ctx, l.key, armLedgerTTL)
-		return nil
-	})
-	return err
+	// A nil EXEC reply is an aborted transaction.
+	replies, err := res[len(res)-1].ToArray()
+	if err != nil {
+		return err
+	}
+	for _, r := range replies {
+		if err := r.Error(); err != nil {
+			return err
+		}
+	}
+	return nil
 }

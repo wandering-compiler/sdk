@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
-	"github.com/redis/go-redis/v9"
 
 	"github.com/wandering-compiler/sdk/go/lib/kvfs"
 	localfs "github.com/wandering-compiler/sdk/go/lib/kvfs/local_fs"
@@ -599,14 +598,11 @@ func TestEviction_AHiddenConfigIsLogged(t *testing.T) {
 
 type fakeConfig map[string]string
 
-func (f fakeConfig) ConfigGet(ctx context.Context, p string) *redis.MapStringStringCmd {
-	cmd := redis.NewMapStringStringCmd(ctx, "config", "get", p)
+func (f fakeConfig) ConfigGet(_ context.Context, p string) (map[string]string, error) {
 	if v, ok := f[p]; ok {
-		cmd.SetVal(map[string]string{p: v})
-	} else {
-		cmd.SetVal(map[string]string{})
+		return map[string]string{p: v}, nil
 	}
-	return cmd
+	return map[string]string{}, nil
 }
 
 func TestReadPolicy(t *testing.T) {
@@ -825,8 +821,6 @@ func TestCheckMasters_ADoneContextIsNotSilence(t *testing.T) {
 // ctxConfig answers with its context's error, as a client does.
 type ctxConfig struct{}
 
-func (ctxConfig) ConfigGet(ctx context.Context, p string) *redis.MapStringStringCmd {
-	cmd := redis.NewMapStringStringCmd(ctx, "config", "get", p)
-	cmd.SetErr(ctx.Err())
-	return cmd
+func (ctxConfig) ConfigGet(ctx context.Context, _ string) (map[string]string, error) {
+	return nil, ctx.Err()
 }

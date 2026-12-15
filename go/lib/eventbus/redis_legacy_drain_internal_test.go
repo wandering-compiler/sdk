@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
-	goredis "github.com/redis/go-redis/v9"
+	"github.com/redis/rueidis"
 )
 
 // legacyHook stands between the mover and Redis: it counts the reads of the
@@ -21,39 +21,37 @@ type legacyHook struct {
 	afterZRem   func() // runs after a ZREM of the legacy key returns
 }
 
-func (h *legacyHook) DialHook(next goredis.DialHook) goredis.DialHook { return next }
-func (h *legacyHook) ProcessPipelineHook(next goredis.ProcessPipelineHook) goredis.ProcessPipelineHook {
-	return next
-}
-func (h *legacyHook) ProcessHook(next goredis.ProcessHook) goredis.ProcessHook {
-	return func(ctx context.Context, cmd goredis.Cmder) error {
-		args := cmd.Args()
-		if len(args) < 2 {
-			return next(ctx, cmd)
-		}
-		name, _ := args[0].(string)
-		key, _ := args[1].(string)
-		switch {
-		case key == h.legacy && h.failLegacy:
-			err := errors.New("MOVED 1234 10.0.0.9:6379 (the legacy key's shard is unreachable)")
-			cmd.SetErr(err)
-			return err
-		case key == h.legacy && (name == "zrange" || name == "ZRANGE"):
-			h.reads.Add(1)
-		case key == h.key && (name == "zadd" || name == "ZADD") && h.hangZAddKey:
-			<-ctx.Done()
-			cmd.SetErr(ctx.Err())
-			return ctx.Err()
-		}
-		err := next(ctx, cmd)
-		if key == h.legacy && (name == "zrem" || name == "ZREM") && h.afterZRem != nil {
-			h.afterZRem()
-		}
-		return err
-	}
+// legacyHookClient is the bus's client with h in front of every command
+// the mover sends (each a single Do).
+type legacyHookClient struct {
+	rueidis.Client
+	h *legacyHook
 }
 
-func legacyDrainBus(t *testing.T) (*RedisBus, *miniredis.Miniredis, *goredis.Client, *legacyHook) {
+func (c legacyHookClient) Do(ctx context.Context, cmd rueidis.Completed) rueidis.RedisResult {
+	h := c.h
+	args := cmd.Commands()
+	if len(args) < 2 {
+		return c.Client.Do(ctx, cmd)
+	}
+	name, key := args[0], args[1]
+	switch {
+	case key == h.legacy && h.failLegacy:
+		return rueidis.NewErrorResult(errors.New("MOVED 1234 10.0.0.9:6379 (the legacy key's shard is unreachable)"))
+	case key == h.legacy && name == "ZRANGE":
+		h.reads.Add(1)
+	case key == h.key && name == "ZADD" && h.hangZAddKey:
+		<-ctx.Done()
+		return rueidis.NewErrorResult(ctx.Err())
+	}
+	res := c.Client.Do(ctx, cmd)
+	if key == h.legacy && name == "ZREM" && h.afterZRem != nil {
+		h.afterZRem()
+	}
+	return res
+}
+
+func legacyDrainBus(t *testing.T) (*RedisBus, *miniredis.Miniredis, rueidis.Client, *legacyHook) {
 	t.Helper()
 	mr := miniredis.RunT(t)
 	bus, err := NewRedisBus(RedisBusOptions{DSN: "redis://" + mr.Addr(), GroupPrefix: "drain", PublishTimeout: 200 * time.Millisecond})
@@ -62,14 +60,30 @@ func legacyDrainBus(t *testing.T) (*RedisBus, *miniredis.Miniredis, *goredis.Cli
 	}
 	t.Cleanup(func() { _ = bus.Close(context.Background()) })
 	h := &legacyHook{legacy: redisLegacyDelayedKey("orders"), key: redisDelayedKey("orders")}
-	bus.client.AddHook(h)
-	raw := goredis.NewClient(&goredis.Options{Addr: mr.Addr()})
-	t.Cleanup(func() { _ = raw.Close() })
+	bus.client = legacyHookClient{Client: bus.client, h: h}
+	raw, err := rueidis.NewClient(rueidis.ClientOption{InitAddress: []string{mr.Addr()}, DisableCache: true, ForceSingleClient: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(raw.Close)
 	return bus, mr, raw, h
 }
 
-func legacyMember(id string) goredis.Z {
-	return goredis.Z{Score: float64(time.Now().Add(-time.Second).UnixMilli()), Member: "w17d1\n" + id + "\norder.legacy\n\npayload"}
+// zaddLegacyMember adds a due delayed member named id to key.
+func zaddLegacyMember(raw rueidis.Client, key, id string) error {
+	member := "w17d1\n" + id + "\norder.legacy\n\npayload"
+	return raw.Do(context.Background(), raw.B().Zadd().Key(key).ScoreMember().
+		ScoreMember(float64(time.Now().Add(-time.Second).UnixMilli()), member).Build()).Error()
+}
+
+func xlenOf(raw rueidis.Client, key string) int64 {
+	n, _ := raw.Do(context.Background(), raw.B().Xlen().Key(key).Build()).AsInt64()
+	return n
+}
+
+func zcardOf(raw rueidis.Client, key string) int64 {
+	n, _ := raw.Do(context.Background(), raw.B().Zcard().Key(key).Build()).AsInt64()
+	return n
 }
 
 // Once the legacy set is found empty the drain backs off: no read of it on
@@ -77,7 +91,7 @@ func legacyMember(id string) goredis.Z {
 func TestRedisLegacyDrain_BacksOffOnceTheLegacySetIsEmpty(t *testing.T) {
 	setLegacyDrainBound(t, time.Hour)
 	bus, _, raw, h := legacyDrainBus(t)
-	if err := raw.ZAdd(context.Background(), h.legacy, legacyMember("a")).Err(); err != nil {
+	if err := zaddLegacyMember(raw, h.legacy, "a"); err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < 5; i++ {
@@ -90,7 +104,7 @@ func TestRedisLegacyDrain_BacksOffOnceTheLegacySetIsEmpty(t *testing.T) {
 	if n := h.reads.Load(); n != 2 {
 		t.Errorf("the legacy set was read %d times over five immediate ticks, want 2", n)
 	}
-	if n, _ := raw.XLen(context.Background(), "orders").Result(); n != 1 {
+	if n := xlenOf(raw, "orders"); n != 1 {
 		t.Errorf("stream holds %d event(s), want the legacy one", n)
 	}
 }
@@ -100,11 +114,11 @@ func TestRedisLegacyDrain_BacksOffOnceTheLegacySetIsEmpty(t *testing.T) {
 func TestRedisLegacyDrain_AFailingLegacySetDoesNotGateTheMover(t *testing.T) {
 	bus, _, raw, h := legacyDrainBus(t)
 	h.failLegacy = true
-	if err := raw.ZAdd(context.Background(), h.key, legacyMember("current")).Err(); err != nil {
+	if err := zaddLegacyMember(raw, h.key, "current"); err != nil {
 		t.Fatal(err)
 	}
 	_ = bus.moveDue(context.Background(), "orders")
-	if n, _ := raw.XLen(context.Background(), "orders").Result(); n != 1 {
+	if n := xlenOf(raw, "orders"); n != 1 {
 		t.Errorf("a due event of the current delayed set was not moved while the legacy set failed (stream holds %d)", n)
 	}
 }
@@ -116,12 +130,12 @@ func TestRedisLegacyDrain_ARemovedMemberIsNeverLost(t *testing.T) {
 	t.Run("the ZADD times out", func(t *testing.T) {
 		bus, _, raw, h := legacyDrainBus(t)
 		h.hangZAddKey = true
-		if err := raw.ZAdd(context.Background(), h.legacy, legacyMember("a")).Err(); err != nil {
+		if err := zaddLegacyMember(raw, h.legacy, "a"); err != nil {
 			t.Fatal(err)
 		}
 		_ = bus.moveDue(context.Background(), "orders")
-		legacy, _ := raw.ZCard(context.Background(), h.legacy).Result()
-		cur, _ := raw.ZCard(context.Background(), h.key).Result()
+		legacy := zcardOf(raw, h.legacy)
+		cur := zcardOf(raw, h.key)
 		if legacy+cur != 1 {
 			t.Errorf("the member is gone: legacy set %d, current set %d", legacy, cur)
 		}
@@ -130,12 +144,12 @@ func TestRedisLegacyDrain_ARemovedMemberIsNeverLost(t *testing.T) {
 		bus, _, raw, h := legacyDrainBus(t)
 		ctx, cancel := context.WithCancel(context.Background())
 		h.afterZRem = cancel
-		if err := raw.ZAdd(context.Background(), h.legacy, legacyMember("a")).Err(); err != nil {
+		if err := zaddLegacyMember(raw, h.legacy, "a"); err != nil {
 			t.Fatal(err)
 		}
 		_ = bus.moveDue(ctx, "orders")
-		legacy, _ := raw.ZCard(context.Background(), h.legacy).Result()
-		cur, _ := raw.ZCard(context.Background(), h.key).Result()
+		legacy := zcardOf(raw, h.legacy)
+		cur := zcardOf(raw, h.key)
 		if legacy+cur != 1 {
 			t.Errorf("the member is gone: legacy set %d, current set %d", legacy, cur)
 		}
@@ -156,7 +170,7 @@ func TestRedisLegacyDrain_ALateMemberIsStillMoved(t *testing.T) {
 		}
 		time.Sleep(bound)
 	}
-	if err := raw.ZAdd(context.Background(), h.legacy, legacyMember("late")).Err(); err != nil {
+	if err := zaddLegacyMember(raw, h.legacy, "late"); err != nil {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(3 * bound)
@@ -166,8 +180,8 @@ func TestRedisLegacyDrain_ALateMemberIsStillMoved(t *testing.T) {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	stream, _ := raw.XLen(context.Background(), "orders").Result()
-	legacy, _ := raw.ZCard(context.Background(), h.legacy).Result()
+	stream := xlenOf(raw, "orders")
+	legacy := zcardOf(raw, h.legacy)
 	if stream != 1 || legacy != 0 {
 		t.Errorf("a legacy member written after the drain found the set empty was not moved within %s: stream=%d legacy=%d", 3*bound, stream, legacy)
 	}
