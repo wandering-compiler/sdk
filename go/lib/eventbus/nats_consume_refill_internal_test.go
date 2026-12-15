@@ -23,7 +23,7 @@ import (
 // nothing ran it again. The consumer then held no pull request on the
 // server, so it got neither messages nor heartbeats until the missing
 // heartbeat timer fired — 30 s later with the defaults
-// (nats-io/nats.go#2240, fixed by #2275).
+// (fixed upstream in nats.go after v1.56.0; srcgo pins a commit with the fix).
 //
 // With one message per pull that window opens on EVERY delivery, so a busy
 // channel hit it now and then under load: the /w17-events hub sat on an
