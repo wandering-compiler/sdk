@@ -382,7 +382,7 @@ func (r *Recorder) HTTPMiddleware(opts HTTPOptions) func(http.Handler) http.Hand
 				}
 			}
 			md, _ := metadata.FromIncomingContext(ctx)
-			t := newTrace(req.Header.Get(TraceparentKey))
+			t := newTrace(traceparentHeader(req.Header))
 			c := &hc.call
 			c.syncWait = r.cfg.SyncWait
 			c.finish = func(status int) <-chan error {
@@ -424,6 +424,21 @@ func (r *Recorder) HTTPMiddleware(opts HTTPOptions) func(http.Handler) http.Hand
 			returned = true
 		})
 	}
+}
+
+// canonicalTraceparent is TraceparentKey as net/http keys a request's
+// header (textproto.CanonicalMIMEHeaderKey): the header is read by that key
+// directly, so the lower-case key is not canonicalised again per request as
+// Header.Get does — the same entry Get finds.
+const canonicalTraceparent = "Traceparent"
+
+// traceparentHeader is the request's `traceparent` header (Header.Get's
+// answer): its first value, "" when there is none.
+func traceparentHeader(h http.Header) string {
+	if vs := h[canonicalTraceparent]; len(vs) > 0 {
+		return vs[0]
+	}
+	return ""
 }
 
 // knownHTTPMethod is m when it is a standard HTTP method, else "_OTHER"
