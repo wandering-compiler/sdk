@@ -60,7 +60,7 @@ func userIDFromEnvelope(s string) string {
 	// src is a read-only view of s's bytes instead of the []byte(s) copy
 	// DecodeString makes: Decode only reads src and keeps no reference to
 	// it, and nothing else holds this slice, so s is never written.
-	src := unsafe.Slice(unsafe.StringData(s), len(s))
+	src := unsafe.Slice(unsafe.StringData(s), len(s)) //nolint:gosec // G103: a read-only view of an immutable string (see above)
 	n, err := base64.StdEncoding.Decode(dst, src)
 	if err != nil {
 		return ""
