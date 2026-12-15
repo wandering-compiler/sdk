@@ -46,8 +46,12 @@ func GatewayStampMiddleware(stamps []GatewayStamp, next http.Handler) http.Handl
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
-		md, _ := metadata.FromOutgoingContext(ctx)
-		md = md.Copy()
+		// FromOutgoingContext already returns a fresh copy the caller owns;
+		// copying it again cost a map and one slice per key on every request.
+		md, ok := metadata.FromOutgoingContext(ctx)
+		if !ok {
+			md = make(metadata.MD, len(kept))
+		}
 		for _, s := range kept {
 			md.Set(s.Key, s.Value)
 		}
