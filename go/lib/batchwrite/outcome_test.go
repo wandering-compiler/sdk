@@ -30,7 +30,7 @@ func newSink(want int) *outcomeSink {
 	return &outcomeSink{got: map[string]error{}, rows: map[string]Row{}, all: make(chan struct{}), want: want}
 }
 
-func (s *outcomeSink) outcome(_ context.Context, r Row, err error) {
+func (s *outcomeSink) outcome(_, _ context.Context, r Row, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.got[r.Key] = err
@@ -102,7 +102,7 @@ func TestAcceptRefusals(t *testing.T) {
 		t.Fatalf("no Outcome: %v", err)
 	}
 
-	b := New(Config{Method: "S.M", Flush: rec.flush, Outcome: func(context.Context, Row, error) {}})
+	b := New(Config{Method: "S.M", Flush: rec.flush, Outcome: func(context.Context, context.Context, Row, error) {}})
 	if err := b.Close(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +120,7 @@ func TestAFullBufferRefusesAtTheCallersDeadline(t *testing.T) {
 	rec := &recorder{gate: make(chan struct{})}
 	var outcomes sync.Map
 	b := New(Config{Method: "S.M", MaxRows: 1, MaxWait: time.Millisecond, Writers: 1, Flush: rec.flush,
-		Outcome: func(_ context.Context, r Row, err error) { outcomes.Store(r.Key, err) }})
+		Outcome: func(_, _ context.Context, r Row, err error) { outcomes.Store(r.Key, err) }})
 	defer func() { _ = b.Close(context.Background()) }()
 	// One row in the held flush, one waiting for the writer, the channel's
 	// room (MaxRows × (Writers+1) = 2): the next caller waits for room.
@@ -155,7 +155,7 @@ func TestCloseWaitsForTheOutcomes(t *testing.T) {
 	var mu sync.Mutex
 	delivered := 0
 	b := New(Config{Method: "S.M", MaxRows: 50, MaxWait: time.Hour, Writers: 2, OutcomeWorkers: 2, Flush: rec.flush,
-		Outcome: func(context.Context, Row, error) {
+		Outcome: func(context.Context, context.Context, Row, error) {
 			time.Sleep(2 * time.Millisecond) // a publish
 			mu.Lock()
 			delivered++
@@ -180,11 +180,11 @@ func TestAnOutcomePanicIsContained(t *testing.T) {
 	rec := &recorder{}
 	sink := newSink(2)
 	b := New(Config{Method: "S.M", MaxRows: 10, MaxWait: time.Millisecond, Writers: 1, OutcomeWorkers: 1, Flush: rec.flush,
-		Outcome: func(ctx context.Context, r Row, err error) {
+		Outcome: func(ctx, _ context.Context, r Row, err error) {
 			if r.Key == "boom" {
 				panic("publish")
 			}
-			sink.outcome(ctx, r, err)
+			sink.outcome(ctx, ctx, r, err)
 		}})
 	defer func() { _ = b.Close(context.Background()) }()
 	for _, k := range []string{"boom", "a", "b"} {
@@ -229,11 +229,11 @@ func TestOutcomesPublishesTheRowsResult(t *testing.T) {
 	f := Outcomes("S.M", publish, wrap)
 
 	ctx := context.Background()
-	f(ctx, Row{Key: "id-1", User: "u1", Labels: map[string]string{"org_id": "o"}}, nil)
-	f(ctx, Row{Key: "id-2", User: "u1"}, errors.New("pq: duplicate key"))
-	f(ctx, Row{Key: "id-3", User: "u1"}, ErrClosed)
+	f(ctx, ctx, Row{Key: "id-1", User: "u1", Labels: map[string]string{"org_id": "o"}}, nil)
+	f(ctx, ctx, Row{Key: "id-2", User: "u1"}, errors.New("pq: duplicate key"))
+	f(ctx, ctx, Row{Key: "id-3", User: "u1"}, ErrClosed)
 	pubErr = errors.New("broker down")
-	f(ctx, Row{Key: "id-4", User: "u1"}, nil) // counted, logged, not fatal
+	f(ctx, ctx, Row{Key: "id-4", User: "u1"}, nil) // counted, logged, not fatal
 
 	if len(got) != 4 {
 		t.Fatalf("published %d", len(got))

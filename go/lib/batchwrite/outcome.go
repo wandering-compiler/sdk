@@ -21,7 +21,8 @@ import (
 // domain's events hub channel.
 type Publish func(ctx context.Context, written bool, out *w17pb.WriteOutcome) error
 
-// OutcomePublishTimeout bounds one outcome's publish.
+// OutcomePublishTimeout is one outcome's share of its batch's publish
+// budget ([Config.Outcome]'s publishCtx).
 const OutcomePublishTimeout = 10 * time.Second
 
 // Caller is who an accepted row's outcome is for — the verified caller's
@@ -43,10 +44,14 @@ func Caller(ctx context.Context) (user string, labels map[string]string) {
 // false) and logged; the row is written either way. The caller recovers an
 // outcome it never received by sending the same row again: an identical
 // row is answered written.
-func Outcomes(method string, publish Publish, wrap func(ctx context.Context, err error) error) func(context.Context, Row, error) {
+//
+// Each row's publish is its own: one that fails is counted and logged, and
+// the next row is published regardless. They share publishCtx, the batch's
+// deadline ([Config.Outcome]).
+func Outcomes(method string, publish Publish, wrap func(ctx context.Context, err error) error) func(callCtx, publishCtx context.Context, r Row, err error) {
 	inst := newOutcomeInstruments(method)
 	var lost atomic.Int64
-	return func(callCtx context.Context, r Row, err error) {
+	return func(callCtx, publishCtx context.Context, r Row, err error) {
 		out := &w17pb.WriteOutcome{Method: method, Id: r.Key, User: r.User, Labels: r.Labels}
 		if err != nil {
 			st := status.Convert(outcomeStatus(callCtx, method, err, wrap))
@@ -59,9 +64,7 @@ func Outcomes(method string, publish Publish, wrap func(ctx context.Context, err
 				}
 			}
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), OutcomePublishTimeout)
-		perr := publish(ctx, err == nil, out)
-		cancel()
+		perr := publish(publishCtx, err == nil, out)
 		inst.add(err == nil, perr == nil)
 		if perr != nil {
 			// One line for the first loss, then one per power of two: an

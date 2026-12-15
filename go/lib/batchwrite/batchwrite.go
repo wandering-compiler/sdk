@@ -154,7 +154,14 @@ type Config struct {
 	// metadata (the caller's language, trace) without its deadline. It runs
 	// on the buffer's outcome workers, never on a writer, and [Buffer.Close]
 	// waits for it. nil: Accept is refused ([ErrNoOutcome]).
-	Outcome func(ctx context.Context, r Row, err error)
+	//
+	// publishCtx bounds the delivery of the outcome. It is ONE context per
+	// written batch, shared by its accepted rows: its deadline is
+	// [OutcomePublishTimeout] for every accepted row of the batch, counted
+	// from the batch's first answer — the budget the rows had when each
+	// had its own context — and it is cancelled once every one of them was
+	// delivered.
+	Outcome func(ctx, publishCtx context.Context, r Row, err error)
 	// OutcomeWorkers is how many outcomes are delivered at once.
 	// 0 → DefaultOutcomeWorkers.
 	OutcomeWorkers int
@@ -201,8 +208,38 @@ type pending struct {
 
 // outcome is one accepted row's result on its way to Config.Outcome.
 type outcome struct {
-	p   *pending
-	err error
+	p     *pending
+	err   error
+	batch *outcomeBatch
+}
+
+// outcomeBatch is the publish context the accepted rows of one written
+// batch share ([Config.Outcome]).
+type outcomeBatch struct {
+	ctx    context.Context
+	cancel context.CancelFunc
+	left   atomic.Int64 // outcomes not delivered yet
+}
+
+func newOutcomeBatch(rows int) *outcomeBatch {
+	ob := &outcomeBatch{}
+	ob.ctx, ob.cancel = context.WithTimeout(context.Background(), time.Duration(rows)*OutcomePublishTimeout)
+	ob.left.Store(int64(rows))
+	return ob
+}
+
+// delivered counts one outcome delivered; the last one ends the context.
+func (ob *outcomeBatch) delivered() {
+	if ob.left.Add(-1) == 0 {
+		ob.cancel()
+	}
+}
+
+// answers is what the answers of one written batch share: the number of
+// its accepted rows, and their outcome context once the first is answered.
+type answers struct {
+	accepted int
+	batch    *outcomeBatch
 }
 
 // Buffer collects the rows of one batched method and writes them in
@@ -506,12 +543,18 @@ func (b *Buffer) write(batch []*pending) error {
 	}
 	b.inst.batch(len(live))
 	b.stats.batches.Add(1)
-	return b.writeRows(live)
+	var a answers
+	for _, p := range live {
+		if p.accepted {
+			a.accepted++
+		}
+	}
+	return b.writeRows(live, &a)
 }
 
 // writeRows writes rows as one statement; a statement error splits them.
 // It returns that first statement's error.
-func (b *Buffer) writeRows(ps []*pending) error {
+func (b *Buffer) writeRows(ps []*pending, a *answers) error {
 	rows := make([]Row, len(ps))
 	for i, p := range ps {
 		rows[i] = p.row
@@ -520,27 +563,27 @@ func (b *Buffer) writeRows(ps []*pending) error {
 	if err == nil && len(perRow) != len(ps) {
 		err = fmt.Errorf("%w: %d rows, %d answers", ErrResult, len(ps), len(perRow))
 		for _, p := range ps {
-			b.answer(p, err)
+			b.answer(p, err, a)
 		}
 		return err
 	}
 	if err == nil {
 		for i, p := range ps {
-			b.answer(p, perRow[i])
+			b.answer(p, perRow[i], a)
 		}
 		return nil
 	}
 	if len(ps) == 1 || !b.cfg.Splittable(err) {
 		for _, p := range ps {
-			b.answer(p, err)
+			b.answer(p, err, a)
 		}
 		return err
 	}
 	b.stats.splits.Add(1)
 	b.inst.split()
 	half := len(ps) / 2
-	_ = b.writeRows(ps[:half])
-	_ = b.writeRows(ps[half:])
+	_ = b.writeRows(ps[:half], a)
+	_ = b.writeRows(ps[half:], a)
 	return err
 }
 
@@ -557,7 +600,7 @@ func (b *Buffer) flush(rows []Row) (perRow []error, err error) {
 	return b.cfg.Flush(ctx, rows)
 }
 
-func (b *Buffer) answer(p *pending, err error) {
+func (b *Buffer) answer(p *pending, err error, a *answers) {
 	if err == nil {
 		b.stats.written.Add(1)
 	} else {
@@ -566,7 +609,10 @@ func (b *Buffer) answer(p *pending, err error) {
 	b.inst.row(err == nil)
 	if p.accepted {
 		b.inst.wait(time.Since(p.start), err == nil)
-		b.outcomes <- outcome{p: p, err: err}
+		if a.batch == nil {
+			a.batch = newOutcomeBatch(a.accepted)
+		}
+		b.outcomes <- outcome{p: p, err: err, batch: a.batch}
 		return
 	}
 	p.done <- err
@@ -575,12 +621,13 @@ func (b *Buffer) answer(p *pending, err error) {
 // deliver hands one accepted row's result to Config.Outcome. A panic there
 // is the outcome's own failure: logged, and the worker goes on.
 func (b *Buffer) deliver(o outcome) {
+	defer o.batch.delivered()
 	defer func() {
 		if r := recover(); r != nil {
 			log.Printf("batchwrite %s: outcome panicked: %v\n%s", b.cfg.Method, r, debug.Stack())
 		}
 	}()
-	b.cfg.Outcome(o.p.ctx, o.p.row, o.err)
+	b.cfg.Outcome(o.p.ctx, o.batch.ctx, o.p.row, o.err)
 	b.stats.outcomes.Add(1)
 }
 
