@@ -804,7 +804,9 @@ func (s clientStream) RecvMsg(m any) error {
 		}
 		return io.EOF
 	case v := <-s.p.s2c:
-		return copyProto(m, v)
+		// v is the bridge's own clone (serverStream.SendMsg), so it is moved,
+		// not copied a second time: nothing else holds it.
+		return moveProto(m, v)
 	}
 }
 
@@ -876,13 +878,16 @@ func (s serverStream) RecvMsg(m any) error {
 		if !ok {
 			return io.EOF // client called CloseSend
 		}
-		return copyProto(m, v)
+		// v is the bridge's own clone (clientStream.SendMsg): moved, as above.
+		return moveProto(m, v)
 	}
 }
 
 // cloneMsg deep-copies a stream message at SEND time so the sender may
 // reuse its value the moment SendMsg returns (the grpc contract), mirroring
-// Invoke's copy-in/copy-out for unary. The receiver lands it via copyProto.
+// Invoke's copy-in/copy-out for unary. The receiver lands the clone with
+// moveProto: the clone is the bridge's alone, so one copy per message is all
+// the grpc contract needs.
 func cloneMsg(m any) (proto.Message, error) {
 	pm, ok := m.(proto.Message)
 	if !ok {
