@@ -150,25 +150,32 @@ func WithUnaryInterceptors(interceptors ...grpc.UnaryServerInterceptor) option {
 
 // chainUnary composes interceptors into a single one, outermost first
 // (matching grpc-go's chainUnaryInterceptors). Empty → nil.
+//
+// The chain is folded ONCE, at New: each level wraps the levels inside it,
+// so a call allocates only the handler closure each wrapping level hands
+// to its interceptor (n-1 per call). Every level's closure captures only
+// values fixed for that call, so an interceptor that calls its handler
+// more than once (a retry) re-runs the inner levels and the final handler
+// exactly as the first time.
 func chainUnary(interceptors []grpc.UnaryServerInterceptor) grpc.UnaryServerInterceptor {
 	n := len(interceptors)
 	if n == 0 {
 		return nil
 	}
-	if n == 1 {
-		return interceptors[0]
+	chained := interceptors[n-1]
+	for i := n - 2; i >= 0; i-- {
+		chained = wrapUnary(interceptors[i], chained)
 	}
+	return chained
+}
+
+// wrapUnary runs outer with a handler that runs inner around the call's
+// own handler, both seeing the same info.
+func wrapUnary(outer, inner grpc.UnaryServerInterceptor) grpc.UnaryServerInterceptor {
 	return func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
-		var build func(i int) grpc.UnaryHandler
-		build = func(i int) grpc.UnaryHandler {
-			if i == n {
-				return handler
-			}
-			return func(ctx context.Context, req any) (any, error) {
-				return interceptors[i](ctx, req, info, build(i+1))
-			}
-		}
-		return build(0)(ctx, req)
+		return outer(ctx, req, info, func(ctx context.Context, req any) (any, error) {
+			return inner(ctx, req, info, handler)
+		})
 	}
 }
 
@@ -210,26 +217,27 @@ func WithStreamInterceptors(interceptors ...grpc.StreamServerInterceptor) option
 }
 
 // chainStream composes stream interceptors into one, outermost first
-// (matching grpc-go's chainStreamInterceptors). Empty → nil.
+// (matching grpc-go's chainStreamInterceptors). Empty → nil. Folded once,
+// like [chainUnary], and re-entrant for the same reason.
 func chainStream(interceptors []grpc.StreamServerInterceptor) grpc.StreamServerInterceptor {
 	n := len(interceptors)
 	if n == 0 {
 		return nil
 	}
-	if n == 1 {
-		return interceptors[0]
+	chained := interceptors[n-1]
+	for i := n - 2; i >= 0; i-- {
+		chained = wrapStream(interceptors[i], chained)
 	}
+	return chained
+}
+
+// wrapStream runs outer with a handler that runs inner around the call's
+// own handler, both seeing the same info.
+func wrapStream(outer, inner grpc.StreamServerInterceptor) grpc.StreamServerInterceptor {
 	return func(srv any, ss grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
-		var build func(i int) grpc.StreamHandler
-		build = func(i int) grpc.StreamHandler {
-			if i == n {
-				return handler
-			}
-			return func(srv any, ss grpc.ServerStream) error {
-				return interceptors[i](srv, ss, info, build(i+1))
-			}
-		}
-		return build(0)(srv, ss)
+		return outer(srv, ss, info, func(srv any, ss grpc.ServerStream) error {
+			return inner(srv, ss, info, handler)
+		})
 	}
 }
 
