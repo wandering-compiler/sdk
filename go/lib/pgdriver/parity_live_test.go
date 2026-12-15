@@ -42,6 +42,9 @@ var values = []string{
 	`'2024-01-02 03:04:05.123456+02'::timestamptz`, `'infinity'::timestamptz`, `'-infinity'::timestamptz`, `'1969-12-31 23:59:59.999999+00'::timestamptz`, `'2024-03-31 02:30:00 Europe/Prague'::timestamptz`,
 	`'13:14:15.5'::time`, `'00:00:00'::time`, `'13:14:15+05:30'::timetz`, `'23:59:59.999999-08'::timetz`,
 	`'1 day 02:03:04'::interval`, `'-1 mon'::interval`, `'1 year 2 mons 3 days 04:05:06.789'::interval`, `'0'::interval`,
+	// declared precisions and lengths (column metadata since pgx v5.13)
+	`'13:14:15.5'::time(2)`, `'12:00:00.25+01'::timetz(1)`, `'2024-01-02 03:04:05.123456'::timestamp(3)`, `'2024-01-02 03:04:05.5+02'::timestamptz(0)`,
+	`'1 day'::interval day`, `'1.25 sec'::interval second(1)`, `'3.5'::interval(2)`, `'x'::varchar`, `'1.5'::numeric(4,1)`,
 	// enums, system and other text-handled types
 	`'happy'::pgdriver_mood`, `12345::oid`, `'5'::xid`, `'3'::cid`, `'10.0.0.1/8'::inet`, `'12.34'::money`,
 	`'101'::bit(3)`, `'1101'::varbit`, `'[1,5)'::int4range`, `'(1,2)'::point`, `'a b'::tsvector`, `'abc'::bpchar`,
@@ -95,7 +98,7 @@ func TestScanParity_EveryTypeIntoEveryDestination(t *testing.T) {
 			for _, tg := range targets {
 				want := scanOne(ctx, ref.QueryRowContext, expr, tg)
 				got := scanOne(ctx, ours.QueryRowContext, expr, tg)
-				if got != want {
+				if !sameOutcome(expr, tg, got, want) {
 					t.Errorf("tz %q: SELECT %s into %s:\n got %s\nwant %s", tz, expr, tg.name, got, want)
 				}
 				compared++
@@ -131,7 +134,7 @@ func TestScanParity_PreparedAndInTx(t *testing.T) {
 				b := scanOne(ctx, tx.QueryRowContext, expr, tg)
 				return a + " | " + b
 			}
-			if got, want := outcome(ours), outcome(ref); got != want {
+			if got, want := outcome(ours), outcome(ref); !sameOutcome(expr, tg, got, want) {
 				t.Errorf("SELECT %s into %s:\n got %s\nwant %s", expr, tg.name, got, want)
 			}
 		}

@@ -12,6 +12,7 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	"google.golang.org/protobuf/encoding/prototext"
 	"google.golang.org/protobuf/proto"
 
@@ -41,7 +42,10 @@ func withOption(t testing.TB, dsn, opt string) string {
 	}
 	q := u.Query()
 	q.Set("options", strings.TrimSpace(q.Get("options")+" "+opt))
-	u.RawQuery = q.Encode()
+	// pgx (since v5.11) parses a URI as libpq does: a '+' is literal, so a
+	// space is written %20, not the '+' url.Values.Encode writes. Encode
+	// escapes a literal '+' as %2B, so every '+' it wrote is a space.
+	u.RawQuery = strings.ReplaceAll(q.Encode(), "+", "%20")
 	return u.String()
 }
 
@@ -126,6 +130,10 @@ var targets = []target{
 	ptrTarget[myInt64]("*myInt64"),
 	ptrTarget[json.RawMessage]("*json.RawMessage"),
 	ptrTarget[dqlbind.Interval]("*dqlbind.Interval"),
+	// not database/sql destinations: pgx's own scan (Go 1.27, pgx ≥ v5.11)
+	ptrTarget[[]int64]("*[]int64"),
+	ptrTarget[[]string]("*[]string"),
+	ptrTarget[pgtype.Range[pgtype.Int4]]("*pgtype.Range[pgtype.Int4]"),
 	scannerTarget("dqlbind.ScanTime", dqlbind.ScanTime),
 	scannerTarget("dqlbind.ScanNullTime", dqlbind.ScanNullTime),
 	scannerTarget("dqlbind.ScanArray[string]", dqlbind.ScanArray[string]),
@@ -195,4 +203,55 @@ func errText(err error) string {
 		return "<nil>"
 	}
 	return err.Error()
+}
+
+// sameOutcome reports whether two outcomes of SELECT expr (scanOne's text,
+// or several joined by " | ") agree. One case is compared loosely, because
+// pgx itself does not repeat it: a NULL scanned into a destination
+// database/sql does not handle (both drivers hand it to pgx's own type-map
+// scan, the same call) is resolved by pgtype's scanPlanFail.Scan, which
+// ranges over a Go map of every registered type for one that takes a NULL —
+// so whether it succeeds, and the wording when it does not, differ between
+// two runs of pgx's own driver. Each outcome must still be that success or
+// that refusal, leaving the same value in the destination.
+func sameOutcome(expr string, tg target, got, want string) bool {
+	if got == want {
+		return true
+	}
+	if !strings.HasPrefix(expr, "NULL") {
+		return false
+	}
+	dest, _ := tg.make()
+	if isSQLScanDestination(reflect.TypeOf(dest)) {
+		return false
+	}
+	gs, ws := strings.Split(got, " | "), strings.Split(want, " | ")
+	if len(gs) != len(ws) {
+		return false
+	}
+	for i := range gs {
+		if gs[i] == ws[i] {
+			continue
+		}
+		gv, gok := nullScanOutcome(gs[i])
+		wv, wok := nullScanOutcome(ws[i])
+		if !gok || !wok || gv != wv {
+			return false
+		}
+	}
+	return true
+}
+
+// nullScanOutcome reports the destination's value when outcome is a success
+// or pgx's refusal of a NULL.
+func nullScanOutcome(outcome string) (value string, ok bool) {
+	i := strings.LastIndex(outcome, " value=")
+	if i < 0 {
+		return "", false
+	}
+	head := outcome[:i]
+	if head != "err=<nil>" && (!strings.HasPrefix(head, "err=sql: Scan error on column index 0") || !strings.Contains(head, "cannot scan NULL into ")) {
+		return "", false
+	}
+	return outcome[i:], true
 }

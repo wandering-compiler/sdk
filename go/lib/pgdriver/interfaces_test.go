@@ -67,8 +67,8 @@ func exportedMethods(t reflect.Type) []string {
 // TestInterfaceSetMatchesStdlib: each wrapper value offers database/sql
 // exactly the optional interfaces pgx's own value does — and every method
 // it has — so a pgx update that adds one shows up here instead of silently
-// going missing behind the wrapper. The rows add RowsColumnScanner and
-// nothing else.
+// going missing behind the wrapper. Since pgx v5.11 stdlib's rows are a
+// RowsColumnScanner themselves, so the rows add nothing either.
 func TestInterfaceSetMatchesStdlib(t *testing.T) {
 	stdConnector, err := stdlib.GetDefaultDriver().(driver.DriverContext).OpenConnector("postgres://localhost/x")
 	if err != nil {
@@ -88,7 +88,7 @@ func TestInterfaceSetMatchesStdlib(t *testing.T) {
 		{"connector", reflect.TypeOf(stdConnector), reflect.TypeOf(ourConnector), nil, nil},
 		{"conn", reflect.TypeFor[*stdlib.Conn](), reflect.TypeFor[*conn](), nil, nil},
 		{"stmt", reflect.TypeFor[*stdlib.Stmt](), reflect.TypeFor[*stmt](), nil, nil},
-		{"rows", reflect.TypeFor[*stdlib.Rows](), reflect.TypeFor[*rows](), []string{"RowsColumnScanner"}, []string{"NextRow", "ScanColumn"}},
+		{"rows", reflect.TypeFor[*stdlib.Rows](), reflect.TypeFor[*rows](), nil, nil},
 	}
 	for _, c := range cases {
 		want := append(implemented(c.std), c.extraIface...)

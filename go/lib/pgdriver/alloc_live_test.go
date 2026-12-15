@@ -73,6 +73,8 @@ func getNote(ctx context.Context, db *sql.DB, id string) (noteItem, error) {
 // 35; this one list 611, get 19. Per row it saves the 5 boxes of the
 // driver.Value row (4 strings, 1 time); per query, stdlib's per-column decode
 // closures and their captured variables (11 for 5 columns) become one slice.
+// pgx v5.13.0's driver scans by column too but still boxes each value: list
+// 1121, get 34; this one unchanged at 611 and 19.
 const (
 	noteListCeiling = 615
 	noteGetCeiling  = 20

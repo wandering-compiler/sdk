@@ -6,8 +6,10 @@
 // pgx driver decodes every column into an interface value — a heap box per
 // string, integer and timestamp — and Scan converts that box once more. Go
 // 1.27 added driver.RowsColumnScanner: a driver whose rows implement it is
-// asked for one column at a time, into the destination itself. This package
-// implements it and nothing else:
+// asked for one column at a time, into the destination itself. pgx's driver
+// implements it since v5.11, but still boxes every value it hands a
+// database/sql destination. This package implements it without the box and
+// changes nothing else:
 //
 //   - Opening, connecting, Exec, transactions, Ping, session reset, argument
 //     checking and prepared statements are pgx's stdlib driver, unchanged —
@@ -15,16 +17,19 @@
 //   - A query runs on the connection's *pgx.Conn exactly as stdlib runs it:
 //     the same arguments, the same result formats, the same first-row
 //     preload and the same retry classification.
-//   - Each column is decoded exactly as stdlib decodes it, by the same pgtype
-//     scan plan into the same Go type. Where database/sql would merely copy
-//     that value into the destination (a string into *string, an int64 into
-//     *int64, a time into *time.Time or a sql.NullString, …) the copy is
-//     made directly; for every other destination, for NULL and for every
-//     value stdlib does not hand over as itself, the value is boxed as
-//     stdlib boxes it and given to sql.ConvertAssign — the conversion
-//     database/sql performs for a classic driver. A destination the copy
-//     does not recognise therefore gets today's behaviour, error text
-//     included.
+//   - Each destination is routed as stdlib's ScanColumn routes it: one
+//     database/sql scans into (a scalar, []byte, time.Time, a sql.Scanner,
+//     pointers to them) gets the column decoded exactly as stdlib decodes
+//     it, by the same pgtype scan plan into the same Go type; any other
+//     (a slice, a pgtype.Range, …) is pgx's own scan by the type map, as
+//     stdlib does it. Where database/sql would merely copy the decoded value
+//     into the destination (a string into *string, an int64 into *int64, a
+//     time into *time.Time or a sql.NullString, …) the copy is made
+//     directly; for every other destination, for NULL and for every value
+//     stdlib does not hand over as itself, the value is boxed as stdlib
+//     boxes it and given to sql.ConvertAssign, as stdlib gives it. A
+//     destination the copy does not recognise therefore gets stdlib's
+//     behaviour, error text included.
 //
 // Register name: [DriverName]. The pgx driver stays registered as "pgx";
 // tooling that opens it directly is unaffected.

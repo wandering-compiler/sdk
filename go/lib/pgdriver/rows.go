@@ -2,8 +2,10 @@ package pgdriver
 
 // The query path, the per-column decode and the column metadata below mirror
 // github.com/jackc/pgx/v5/stdlib (sql.go: Conn.QueryContext, Rows), MIT
-// licensed, Copyright (c) 2013-2021 Jack Christensen. They are mirrored, not
-// called, because stdlib keeps the pgx.Rows its Rows wrap unexported. The
+// licensed, Copyright (c) 2013-2021 Jack Christensen, as of pgx v5.13.0 (and
+// sql_go1.27.go: Rows.NextRow, Rows.ScanColumn, isSQLScanDestination). They
+// are mirrored, not called, because stdlib keeps the pgx.Rows its Rows wrap
+// unexported. The
 // live tests in this package compare every one of them with stdlib's own on
 // a real server — result formats, driver values per type, column metadata —
 // so a pgx update that changes stdlib is caught there.
@@ -12,12 +14,14 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"errors"
 	"fmt"
 	"io"
 	"math"
 	"reflect"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -93,11 +97,10 @@ const (
 
 // column is one column of the current row, decoded. Exactly one holder is
 // used per column; like stdlib's per-column closure variables they live as
-// long as the rows and are overwritten row by row, so decoding a row boxes
-// nothing.
+// long as the rows and are overwritten each time the column is decoded, so
+// decoding boxes nothing.
 type column struct {
 	kind kind
-	null bool
 	plan pgtype.ScanPlan
 
 	str  string
@@ -177,11 +180,8 @@ func (c *column) decode(src []byte) error {
 }
 
 // value is the driver.Value stdlib hands database/sql for the decoded
-// column.
+// (non-NULL) column.
 func (c *column) value() (driver.Value, error) {
-	if c.null {
-		return nil, nil
-	}
 	switch c.kind {
 	case kindBool:
 		return c.b, nil
@@ -394,6 +394,10 @@ func (r *rows) ColumnTypeDatabaseTypeName(index int) string {
 
 const varHeaderSize = 4
 
+// noTypeModifier is the type modifier PostgreSQL reports for a column whose
+// type was used without a precision or length specifier.
+const noTypeModifier = -1
+
 // ColumnTypeLength returns the length of a variable length column type.
 func (r *rows) ColumnTypeLength(index int) (int64, bool) {
 	fd := r.rows.FieldDescriptions()[index]
@@ -401,8 +405,16 @@ func (r *rows) ColumnTypeLength(index int) (int64, bool) {
 	case pgtype.TextOID, pgtype.ByteaOID:
 		return math.MaxInt64, true
 	case pgtype.VarcharOID, pgtype.BPCharOID:
+		// An unconstrained varchar or bpchar is not limited, which
+		// database/sql represents as math.MaxInt64.
+		if fd.TypeModifier == noTypeModifier {
+			return math.MaxInt64, true
+		}
 		return int64(fd.TypeModifier - varHeaderSize), true
 	case pgtype.VarbitOID:
+		if fd.TypeModifier == noTypeModifier {
+			return math.MaxInt64, true
+		}
 		return int64(fd.TypeModifier), true
 	default:
 		return 0, false
@@ -410,15 +422,30 @@ func (r *rows) ColumnTypeLength(index int) (int64, bool) {
 }
 
 // ColumnTypePrecisionScale returns the precision and scale of a numeric
-// column.
+// column with a declared precision; for timestamp, timestamptz, time, timetz
+// and interval a precision of 0 and the fractional seconds precision as the
+// scale (6 when none was declared).
 func (r *rows) ColumnTypePrecisionScale(index int) (precision, scale int64, ok bool) {
 	fd := r.rows.FieldDescriptions()[index]
 	switch fd.DataTypeOID {
 	case pgtype.NumericOID:
+		if fd.TypeModifier == noTypeModifier {
+			return 0, 0, false
+		}
 		mod := fd.TypeModifier - varHeaderSize
 		precision = int64((mod >> 16) & 0xffff)
 		scale = int64(mod & 0xffff)
 		return precision, scale, true
+	case pgtype.TimestampOID, pgtype.TimestamptzOID, pgtype.TimeOID, pgtype.TimetzOID:
+		if fd.TypeModifier == noTypeModifier {
+			return 0, 6, true
+		}
+		return 0, int64(fd.TypeModifier), true
+	case pgtype.IntervalOID:
+		if fd.TypeModifier == noTypeModifier || fd.TypeModifier&0xffff == 0xffff {
+			return 0, 6, true
+		}
+		return 0, int64(fd.TypeModifier & 0xffff), true
 	default:
 		return 0, 0, false
 	}
@@ -457,9 +484,9 @@ func (r *rows) Close() error {
 	return r.rows.Err()
 }
 
-// NextRow advances to the next row and decodes every column of it, as
-// stdlib's Next does — a value that does not decode fails the row here, with
-// stdlib's error, not later in Scan.
+// NextRow advances to the next row, as stdlib's NextRow does: a column is
+// decoded when it is scanned, so a value that does not decode fails that
+// Scan with stdlib's error.
 func (r *rows) NextRow() error {
 	if r.cols == nil {
 		m := r.conn.TypeMap()
@@ -483,28 +510,25 @@ func (r *rows) NextRow() error {
 		}
 		return io.EOF
 	}
-
-	for i, rv := range r.rows.RawValues() {
-		c := &r.cols[i]
-		c.null = rv == nil
-		if c.null {
-			continue
-		}
-		if err := c.decode(rv); err != nil {
-			return fmt.Errorf("convert field %d failed: %w", i, err)
-		}
-	}
 	return nil
 }
 
 // Next is the classic row interface, for a database/sql older than Go 1.27
-// (which calls NextRow and ScanColumn instead).
+// (which calls NextRow and ScanColumn instead): stdlib's Next.
 func (r *rows) Next(dest []driver.Value) error {
 	if err := r.NextRow(); err != nil {
 		return err
 	}
-	for i := range r.cols {
-		v, err := r.cols[i].value()
+	for i, rv := range r.rows.RawValues() {
+		if rv == nil {
+			dest[i] = nil
+			continue
+		}
+		c := &r.cols[i]
+		if err := c.decode(rv); err != nil {
+			return fmt.Errorf("convert field %d failed: %w", i, err)
+		}
+		v, err := c.value()
 		if err != nil {
 			return fmt.Errorf("convert field %d failed: %w", i, err)
 		}
@@ -513,25 +537,103 @@ func (r *rows) Next(dest []driver.Value) error {
 	return nil
 }
 
-// ScanColumn copies column index of the current row into dest.
+// ScanColumn scans column index of the current row into dest, deciding as
+// stdlib's ScanColumn does: a database/sql destination gets the column's
+// driver value through sql.ConvertAssign, any other one pgx's own scan by
+// the type map. For a database/sql destination whose conversion is a plain
+// copy (see [column.assign]) the decoded value is copied without the
+// driver-value box.
 func (r *rows) ScanColumn(scanCtx driver.ScanContext, index int, dest any) error {
-	if index < 0 || index >= len(r.cols) {
-		return fmt.Errorf("pgdriver: column %d of %d", index, len(r.cols))
+	if dest == nil {
+		return errors.New("destination not a pointer")
+	}
+	rv := reflect.ValueOf(dest)
+	if rv.Kind() == reflect.Pointer && rv.IsNil() {
+		return errors.New("destination pointer is nil")
+	}
+
+	src := r.rows.RawValues()[index]
+	if !isSQLScanDestination(rv.Type()) {
+		fd := r.rows.FieldDescriptions()[index]
+		return r.conn.TypeMap().Scan(fd.DataTypeOID, fd.Format, src, dest)
+	}
+	if src == nil {
+		return sql.ConvertAssign(scanCtx, dest, nil)
 	}
 	c := &r.cols[index]
-	if !c.null {
-		if c.assign(dest) {
-			return nil
-		}
-		if s, ok := dest.(TimeValueScanner); ok {
-			if t, ok := c.timeValue(); ok {
-				return s.ScanTimeValue(t)
-			}
+	if err := c.decode(src); err != nil {
+		return err
+	}
+	if c.assign(dest) {
+		return nil
+	}
+	if s, ok := dest.(TimeValueScanner); ok {
+		if t, ok := c.timeValue(); ok {
+			return s.ScanTimeValue(t)
 		}
 	}
 	v, err := c.value()
 	if err != nil {
-		return fmt.Errorf("convert field %d failed: %w", index, err)
+		return err
 	}
 	return sql.ConvertAssign(scanCtx, dest, v)
+}
+
+// sqlScanDestinationCache maps reflect.Type -> bool.
+var sqlScanDestinationCache sync.Map
+
+// isSQLScanDestination is stdlib's: named scalar types and nullable
+// pointers to database/sql destinations. The choice is made before
+// scanning: retrying a failed scan could call user code twice or discard its
+// error.
+func isSQLScanDestination(t reflect.Type) bool {
+	if cached, ok := sqlScanDestinationCache.Load(t); ok {
+		return cached.(bool)
+	}
+	result := isSQLScanDestinationUncached(t)
+	sqlScanDestinationCache.Store(t, result)
+	return result
+}
+
+func isSQLScanDestinationUncached(t reflect.Type) bool {
+	var namedPointers map[reflect.Type]bool
+	for {
+		if t.Implements(reflect.TypeFor[sql.Scanner]()) {
+			return true
+		}
+		// These interfaces distinguish native byte slices, such as
+		// FlatArray[byte] and PreallocBytes, from ordinary []byte
+		// destinations.
+		if t.Implements(reflect.TypeFor[pgtype.ArraySetter]()) || t.Implements(reflect.TypeFor[pgtype.BytesScanner]()) {
+			return false
+		}
+		if t.Kind() != reflect.Pointer {
+			break
+		}
+		// Only defined pointer types can form a cycle without reaching a
+		// non-pointer type. Leave those to pgx's bounded scan planning.
+		if t.Name() != "" {
+			if namedPointers[t] {
+				return false
+			}
+			if namedPointers == nil {
+				namedPointers = make(map[reflect.Type]bool)
+			}
+			namedPointers[t] = true
+		}
+		t = t.Elem()
+	}
+
+	switch t.Kind() {
+	case reflect.Bool, reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
+		reflect.Float32, reflect.Float64, reflect.String, reflect.Interface:
+		return true
+	case reflect.Slice:
+		return t.Elem().Kind() == reflect.Uint8
+	case reflect.Struct:
+		return t.ConvertibleTo(reflect.TypeFor[time.Time]())
+	default:
+		return false
+	}
 }
