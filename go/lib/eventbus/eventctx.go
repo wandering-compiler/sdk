@@ -114,12 +114,41 @@ func MetadataFromMD(md metadata.MD) map[string]string {
 	if len(md) == 0 {
 		return nil
 	}
-	for k := range md {
-		if hasUpper(k) {
-			return MetadataFromContext(metadata.NewIncomingContext(context.Background(), md))
-		}
+	if !MetadataIsLower(md) {
+		return MetadataFromContext(metadata.NewIncomingContext(context.Background(), md))
 	}
 	return flattenMD(md)
+}
+
+// MetadataIsLower reports whether every key of md is lower case: md is
+// then filtered as it is ([MetadataEntry] per key), as a context reads it.
+// One that is not is read through [MetadataFromMD], which lower-cases it
+// first.
+func MetadataIsLower(md metadata.MD) bool {
+	for k := range md {
+		if hasUpper(k) {
+			return false
+		}
+	}
+	return true
+}
+
+// MetadataEntry is the envelope filter for ONE key of lower-cased
+// metadata ([MetadataIsLower]): the value key k carries in an event's
+// Metadata, and whether it is carried at all — never a reserved key
+// ([ReservedMetadataKey]) nor one without a value; the first value of a
+// gateway-owned key, the last non-blank value of any other
+// ([MetadataFromContext]). [MetadataFromMD] is it over every key; a
+// serializer that writes the entries straight from md (the system events'
+// encoder) calls it per key so the two cannot choose differently.
+func MetadataEntry(k string, vs []string) (string, bool) {
+	if len(vs) == 0 || ReservedMetadataKey(k) {
+		return "", false
+	}
+	if principal.IsGatewayOwnedKey(k) {
+		return vs[0], true
+	}
+	return lastNonEmpty(vs), true
 }
 
 func hasUpper(s string) bool {
@@ -135,13 +164,8 @@ func hasUpper(s string) bool {
 func flattenMD(md metadata.MD) map[string]string {
 	flat := make(map[string]string, len(md))
 	for k, vs := range md {
-		if len(vs) == 0 || ReservedMetadataKey(k) {
-			continue
-		}
-		if principal.IsGatewayOwnedKey(k) {
-			flat[k] = vs[0]
-		} else {
-			flat[k] = lastNonEmpty(vs)
+		if v, ok := MetadataEntry(k, vs); ok {
+			flat[k] = v
 		}
 	}
 	return flat

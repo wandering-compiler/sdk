@@ -6,6 +6,7 @@ import (
 	"math"
 	"time"
 
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
@@ -39,6 +40,9 @@ func (r *Recorder) write(q *queue) {
 		_, encodes = r.cfg.Sink.(encodedSink)
 		raws       [][]byte
 		rawsOK     = true
+		// mds[i] is the md batch[i]'s metadata was encoded from directly
+		// (encode); nil when the event carries its metadata itself.
+		mds []metadata.MD
 		// enc hand-encodes the events (wire.go) into arena, which the next
 		// batch reuses: raws are views into it, read only while the batch
 		// is written.
@@ -53,6 +57,13 @@ func (r *Recorder) write(q *queue) {
 		if len(batch) > 0 {
 			if !encodes || !rawsOK {
 				raws = nil
+				// Written as messages: an event whose metadata was encoded
+				// from its call's md gets it as a map now.
+				for i, md := range mds {
+					if md != nil {
+						batch[i].Metadata = eventbus.MetadataFromMD(md)
+					}
+				}
 			}
 			err = r.flush(batch, raws)
 		}
@@ -62,6 +73,8 @@ func (r *Recorder) write(q *queue) {
 		batch, size, waiters, rawsOK = nil, 0, nil, true
 		clear(raws)
 		raws = raws[:0]
+		clear(mds)
+		mds = mds[:0]
 		// A batch is BatchBytes and one event; an arena grown far past that
 		// by an outsized event is let go rather than held.
 		if cap(arena) > 4*r.cfg.BatchBytes {
@@ -77,26 +90,18 @@ func (r *Recorder) write(q *queue) {
 				return
 			}
 			q.release()
-			ev := r.event(p)
 			if len(batch) == 0 {
 				timer.Reset(r.cfg.BatchWait)
 				timerC = timer.C
 			}
-			// Every event is encoded, whatever the sink: the encoding is the
-			// batch budget, and it is the check that the event encodes at
-			// all. One that does not (a string that is not UTF-8) is made
-			// valid here, alone — kept in a batch, it would fail the whole
-			// batch on every retry until Close.
 			start := len(arena)
-			var err error
-			if arena, err = enc.appendEvent(arena, ev); err != nil {
-				arena = arena[:start]
-				ev = r.sanitize(ev)
-				if arena, err = enc.appendEvent(arena, ev); err != nil {
-					rawsOK = false
-				}
+			ev, out, md, encoded := r.encode(&enc, arena, p, encodes)
+			arena = out
+			if !encoded {
+				rawsOK = false
 			}
 			batch = append(batch, ev)
+			mds = append(mds, md)
 			b := arena[start:len(arena):len(arena)]
 			raws = append(raws, b)
 			size += protowire.SizeTag(3) + protowire.SizeBytes(len(b))
@@ -116,6 +121,42 @@ func (r *Recorder) write(q *queue) {
 	}
 }
 
+// encode builds p's event and appends its encoding to arena. Every event
+// is encoded, whatever the sink: the encoding is the batch budget, and it
+// is the check that the event encodes at all. One that does not (a string
+// that is not UTF-8) is made valid here, alone — kept in a batch, it would
+// fail the whole batch on every retry until Close; ok is false when even
+// that does not encode.
+//
+// For a sink that takes encoded events (direct) the call's metadata is
+// encoded from its md, filtered entry by entry as eventbus.MetadataFromMD
+// filters it, instead of being built into a map first: md is then that
+// md and the event carries no metadata of its own — the writer sets it
+// should the batch be written as messages after all. Otherwise, and when
+// md's keys are not lower case, the event carries the map.
+func (r *Recorder) encode(enc *eventEncoder, arena []byte, p *pending, direct bool) (ev *syseventspb.SystemEvent, out []byte, md metadata.MD, ok bool) {
+	if direct && p.ev == nil && len(p.md) > 0 && eventbus.MetadataIsLower(p.md) {
+		md = p.md
+	}
+	ev = r.event(p, md == nil)
+	start := len(arena)
+	var err error
+	if md != nil {
+		out, err = enc.appendEventMD(arena, ev, md)
+	} else {
+		out, err = enc.appendEvent(arena, ev)
+	}
+	if err == nil {
+		return ev, out, md, true
+	}
+	if md != nil {
+		ev.Metadata = eventbus.MetadataFromMD(md)
+	}
+	ev = r.sanitize(ev)
+	out, err = enc.appendEvent(out[:start], ev)
+	return ev, out, nil, err == nil
+}
+
 // event builds a call's SystemEvent: here, off the request path, each
 // message is marshalled once and the metadata filtered as an event
 // envelope's is.
@@ -124,7 +165,10 @@ func (r *Recorder) write(q *queue) {
 // alone — built once on the request path, never pooled, reused or changed
 // once queued — and the event only reads them. The event keeps p alive as
 // long as it is held; a sink that keeps a batch keeps its calls' records.
-func (r *Recorder) event(p *pending) *syseventspb.SystemEvent {
+//
+// withMD: the event carries the call's metadata (filtered); without it the
+// caller writes the metadata itself (encode).
+func (r *Recorder) event(p *pending, withMD bool) *syseventspb.SystemEvent {
 	if p.ev != nil {
 		return p.ev
 	}
@@ -156,7 +200,7 @@ func (r *Recorder) event(p *pending) *syseventspb.SystemEvent {
 	if p.edge != nil && (p.err == nil || p.edge.code != 0) {
 		ev.Code = uint32(p.edge.code)
 	}
-	if len(p.md) > 0 {
+	if withMD && len(p.md) > 0 {
 		// The very filter an event envelope passes: the verified principal,
 		// scopes, labels, locale and trace keys; never a credential or a
 		// transport-internal key (eventbus.ReservedMetadataKey).

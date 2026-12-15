@@ -14,6 +14,8 @@ import (
 	syseventspb "github.com/wandering-compiler/sdk/go/pb/w17/sysevents"
 )
 
+const echoMethod = "/allocs.Svc/Echo"
+
 // allocRecorder is a Recorder with one queue and no writer goroutine: a
 // test drains the queue itself, so the allocations of the request path and
 // of the writer's work on one event are counted on one goroutine.
@@ -67,7 +69,7 @@ func TestEvent_TraceIDsAreTheCallsOwn(t *testing.T) {
 	r, _ := allocRecorder()
 	child := tracectx.New("00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01")
 	root := tracectx.New("")
-	a, b := r.event(&pending{trace: child}), r.event(&pending{trace: root})
+	a, b := r.event(&pending{trace: child}, true), r.event(&pending{trace: root}, true)
 	if !bytes.Equal(a.GetTraceId(), child.TraceID[:]) || !bytes.Equal(a.GetSpanId(), child.SpanID[:]) || !bytes.Equal(a.GetParentSpanId(), child.ParentSpanID[:]) {
 		t.Fatalf("child event %x %x %x, trace %+v", a.GetTraceId(), a.GetSpanId(), a.GetParentSpanId(), child)
 	}

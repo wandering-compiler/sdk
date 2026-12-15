@@ -4,11 +4,14 @@ import (
 	"errors"
 	"math"
 	"slices"
+	"strings"
 	"unicode/utf8"
 
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/wandering-compiler/sdk/go/lib/eventbus"
 	syseventspb "github.com/wandering-compiler/sdk/go/pb/w17/sysevents"
 )
 
@@ -27,12 +30,21 @@ import (
 // is not UTF-8 would not decode at the subscriber.
 var errInvalidUTF8 = errors.New("sysevents: string field contains invalid UTF-8")
 
-// eventEncoder appends events. keys is the scratch its maps are sorted in;
-// one encoder serves one goroutine.
+// eventEncoder appends events. keys is the scratch its maps are sorted in,
+// pairs the metadata entries appendEventMD writes; one encoder serves one
+// goroutine.
 type eventEncoder struct {
 	keys    []string
+	pairs   []mdPair
 	badUTF8 bool
 }
+
+// mdPair is one entry of an event's metadata, written from the call's md.
+type mdPair struct{ k, v string }
+
+// errMetadataTwice: appendEventMD was handed an event that has metadata of
+// its own — the two would be written side by side.
+var errMetadataTwice = errors.New("sysevents: an event's metadata given both as a map and as metadata")
 
 // marshalEvent is ev encoded, in a buffer of its own.
 func marshalEvent(ev *syseventspb.SystemEvent) ([]byte, error) {
@@ -43,8 +55,42 @@ func marshalEvent(ev *syseventspb.SystemEvent) ([]byte, error) {
 // appendEvent appends ev's encoding to b. On an error b holds a partial
 // encoding past its old length.
 func (e *eventEncoder) appendEvent(b []byte, ev *syseventspb.SystemEvent) ([]byte, error) {
+	e.pairs = e.pairs[:0]
+	return e.append(b, ev)
+}
+
+// appendEventMD is appendEvent for an event whose metadata (field 10) is
+// md as an event envelope carries it, written from md itself: the bytes
+// appendEvent gives for ev with Metadata = eventbus.MetadataFromMD(md),
+// without building that map. Every key is filtered by the envelope's own
+// rule (eventbus.MetadataEntry): a reserved key is never written. md's
+// keys must be lower case (eventbus.MetadataIsLower) and ev must carry no
+// metadata of its own.
+func (e *eventEncoder) appendEventMD(b []byte, ev *syseventspb.SystemEvent, md metadata.MD) ([]byte, error) {
+	if len(ev.GetMetadata()) > 0 {
+		return b, errMetadataTwice
+	}
+	e.pairs = e.pairs[:0]
+	for k, vs := range md {
+		if v, ok := eventbus.MetadataEntry(k, vs); ok {
+			e.pairs = append(e.pairs, mdPair{k, v})
+		}
+	}
+	// In key order, as a deterministic marshal writes a map's entries.
+	slices.SortFunc(e.pairs, func(a, b mdPair) int { return strings.Compare(a.k, b.k) })
+	b, err := e.append(b, ev)
+	clear(e.pairs) // md's strings: hold no reference past this call
+	e.pairs = e.pairs[:0]
+	return b, err
+}
+
+func (e *eventEncoder) append(b []byte, ev *syseventspb.SystemEvent) ([]byte, error) {
 	e.badUTF8 = false
-	b = slices.Grow(b, sizeEvent(ev))
+	n := sizeEvent(ev)
+	for _, p := range e.pairs {
+		n += szLen(10, szEntry(p.k, p.v))
+	}
+	b = slices.Grow(b, n)
 	b = e.event(b, ev)
 	if e.badUTF8 {
 		return b, errInvalidUTF8
@@ -335,6 +381,11 @@ func (e *eventEncoder) event(b []byte, ev *syseventspb.SystemEvent) []byte {
 	b = apBytes(b, 8, ev.GetSpanId())
 	b = apBytes(b, 9, ev.GetParentSpanId())
 	b = e.smap(b, 10, ev.GetMetadata())
+	for _, p := range e.pairs {
+		b = apLen(b, 10, szEntry(p.k, p.v))
+		b = e.str(b, 1, p.k)
+		b = e.str(b, 2, p.v)
+	}
 	b = apVarint(b, 11, uint64(int64(ev.GetKind())))
 	b = apVarint(b, 12, uint64(ev.GetMessagesIn()))
 	b = apVarint(b, 13, uint64(ev.GetMessagesOut()))

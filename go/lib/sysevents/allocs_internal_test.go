@@ -4,6 +4,7 @@ package sysevents
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -13,24 +14,25 @@ import (
 	"google.golang.org/protobuf/types/known/wrapperspb"
 )
 
-// writeOne is the writer's work on one queued call: built and encoded.
+// writeOne is the writer's work on one queued call, for a sink that takes
+// encoded events (StreamSink): built and encoded.
 func writeOne(r *Recorder, q *queue, enc *eventEncoder, arena []byte) []byte {
 	p := <-q.items
 	q.release()
-	ev := r.event(p)
-	arena, _ = enc.appendEvent(arena[:0], ev)
+	_, arena, _, _ = r.encode(enc, arena[:0], p, true)
 	return arena
 }
-
-const echoMethod = "/allocs.Svc/Echo"
 
 // The ceilings: what one recorded call allocates today, request path and
 // writer together, including what the test itself builds per call (the
 // handler's metadata map, the request's context).
 const (
-	ceilHTTP      = 28
-	ceilUnary     = 27
-	ceilStartEdge = 27
+	ceilHTTP      = 26
+	ceilUnary     = 25
+	ceilStartEdge = 25
+	// 24 metadata keys: the md copy the interceptor makes (out of this
+	// block: the receiving side's metadata) is most of it.
+	ceilUnaryManyKeys = 43
 )
 
 func TestAllocs_TraceparentHeader(t *testing.T) {
@@ -86,6 +88,38 @@ func TestAllocs_UnaryCall(t *testing.T) {
 		arena = writeOne(r, q, &enc, arena)
 	})
 	atMost(t, "unary call + writer", n, ceilUnary)
+}
+
+// The metadata of an encoded sink's event is written from the call's md:
+// no map per event, however many keys the call carries. The same call
+// through the map (a sink handed messages) is the comparison.
+func TestAllocs_MetadataWrittenFromMD(t *testing.T) {
+	r, q := allocRecorder()
+	icpt := r.UnaryServerInterceptor()
+	info := &grpc.UnaryServerInfo{FullMethod: echoMethod}
+	md := allocMD()
+	for i := range 16 {
+		md[fmt.Sprintf("x-custom-%02d", i)] = []string{"v"}
+	}
+	ctx := metadata.NewIncomingContext(context.Background(), md)
+	req := wrapperspb.String("hi")
+	handler := func(context.Context, any) (any, error) { return req, nil }
+	var enc eventEncoder
+	arena := make([]byte, 0, 8192)
+	each := func(direct bool) float64 {
+		return testing.AllocsPerRun(200, func() {
+			_, _ = icpt(ctx, req, info, handler)
+			p := <-q.items
+			q.release()
+			_, arena, _, _ = r.encode(&enc, arena[:0], p, direct)
+		})
+	}
+	viaMap, direct := each(false), each(true)
+	t.Logf("24 keys: %v allocations through the map, %v written from md", viaMap, direct)
+	atMost(t, "unary call, 24 metadata keys, written from md", direct, ceilUnaryManyKeys)
+	if direct >= viaMap {
+		t.Errorf("written from md %v, through the map %v", direct, viaMap)
+	}
 }
 
 func TestAllocs_StartEdge(t *testing.T) {
