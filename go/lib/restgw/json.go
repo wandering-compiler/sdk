@@ -213,7 +213,7 @@ func DecodeRequestRewrite(r *http.Request, msg proto.Message, rewriteJSON func([
 		}
 		body = rewriteJSON(body)
 	}
-	return unmarshalProto(body, msg, form)
+	return unmarshalProto(body, msg, form, true)
 }
 
 // isFormMedia reports an HTML form's encoding.
@@ -265,14 +265,29 @@ func formToJSON(body []byte) ([]byte, error) {
 // handlers answer both 400 / INVALID_ARGUMENT with a details entry
 // ([WriteDecodeError]). testdata/json_input_golden.txt pins every
 // accepted and refused form.
+//
+// A message with a generated unmarshaler (RegisterJSONUnmarshaler) is read
+// by it once the check has taken the body — the same message, without the
+// rewrites and the reflective decode; whatever it is not certain to read
+// as the reflective path would, it leaves to that path (jsondecode.go).
 func UnmarshalProto(data []byte, msg proto.Message) error {
-	return unmarshalProto(data, msg, false)
+	return unmarshalProto(data, msg, false, true)
+}
+
+// UnmarshalProtoReflective is [UnmarshalProto] by the REFLECTIVE path alone
+// — the strict check, the oneof expansion, the alias restore, the enum and
+// w17.time rewrites and protojson — whether or not a generated unmarshaler
+// is registered for the type. It is the path UnmarshalProto falls back to,
+// exported so a parity test can decode one body through both and compare;
+// not a production entry point.
+func UnmarshalProtoReflective(data []byte, msg proto.Message) error {
+	return unmarshalProto(data, msg, false, false)
 }
 
 // unmarshalProto is UnmarshalProto; form says data is an HTML form's POST
 // turned into JSON, whose unknown keys are dropped rather than refused
-// (protojsonx.CheckFormInput).
-func unmarshalProto(data []byte, msg proto.Message, form bool) error {
+// (protojsonx.CheckFormInput); fast lets a generated unmarshaler read it.
+func unmarshalProto(data []byte, msg proto.Message, form, fast bool) error {
 	trimmed := bytes.TrimSpace(data)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
 		return nil
@@ -290,6 +305,19 @@ func unmarshalProto(data []byte, msg proto.Message, form bool) error {
 		}
 		if err := check(payload, desc, aliasFor); err != nil {
 			return fmt.Errorf("invalid JSON: %w", err)
+		}
+		// The generated unmarshaler, on a JSON body (a form keeps the keys
+		// that name nothing, for protojson to drop): the message
+		// protojson would produce, or a decline — then the message is reset
+		// and the reflective path below decodes the body from the start.
+		if fast && !form {
+			if fn := lookupJSONUnmarshaler(desc); fn != nil {
+				proto.Reset(msg)
+				if fn(payload, msg) == nil {
+					return nil
+				}
+				proto.Reset(msg)
+			}
 		}
 		// Expand the collapsed-oneof dialect back to protojson's
 		// flat shape BEFORE the alias restore (so inner variant
