@@ -6,6 +6,7 @@ import (
 
 	"google.golang.org/grpc/metadata"
 
+	"github.com/wandering-compiler/sdk/go/internal/reqstate"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 )
 
@@ -47,8 +48,16 @@ const LabelKeyPrefix = principal.LabelKeyPrefix
 // principal onto (the interceptor installs it on BOTH sides for exactly
 // this reason — see principal.WithGatewayMD). Merging would let whichever
 // side is not that copy contribute keys.
+//
+// Callers only read the answer. On the outgoing side, a context that is the
+// very one a gateway build attached (lib/reqmd) is answered with the build's
+// map in place when it is exactly what the copy would be
+// (reqstate.AttachedMDAsCopied); any other context is copied.
 func contextMD(ctx context.Context) (metadata.MD, bool) {
 	if md, ok := metadata.FromIncomingContext(ctx); ok && len(md) > 0 {
+		return md, true
+	}
+	if md := reqstate.AttachedMDAsCopied(ctx); len(md) > 0 {
 		return md, true
 	}
 	md, ok := metadata.FromOutgoingContext(ctx)

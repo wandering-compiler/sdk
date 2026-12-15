@@ -12,6 +12,7 @@ import (
 	"context"
 	"net/http"
 	"testing"
+	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
@@ -20,6 +21,7 @@ import (
 	"github.com/wandering-compiler/sdk/go/lib/listsort"
 	"github.com/wandering-compiler/sdk/go/lib/paging"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
+	"github.com/wandering-compiler/sdk/go/lib/sysevents"
 	"github.com/wandering-compiler/sdk/go/service/inprocgrpc"
 	"github.com/wandering-compiler/sdk/go/service/tx/grpcrollback"
 	"github.com/wandering-compiler/sdk/go/service/tx/txregistry"
@@ -34,7 +36,7 @@ type composedRegistry struct{ txregistry.Registry }
 // composedConn is a composed binary's storage tier: one unary method behind
 // the rollback interceptor, whose handler reads what the generated create
 // (list=false) or list (list=true) reads off its incoming metadata.
-func composedConn(list bool, seen *metadata.MD) *inprocgrpc.Conn {
+func composedConn(list bool, seen *metadata.MD, recorder ...grpc.UnaryServerInterceptor) *inprocgrpc.Conn {
 	var reg txregistry.Registry = composedRegistry{}
 	handle := func(ctx context.Context) {
 		if list {
@@ -69,26 +71,56 @@ func composedConn(list bool, seen *metadata.MD) *inprocgrpc.Conn {
 			},
 		}},
 	}
-	conn := inprocgrpc.New(inprocgrpc.WithUnaryInterceptor(grpcrollback.Interceptor(nil)))
+	conn := inprocgrpc.New(inprocgrpc.WithUnaryInterceptors(append(recorder, grpcrollback.Interceptor(nil))...))
 	conn.RegisterService(desc, struct{}{})
 	return conn
 }
 
 var composedReply = new(wrapperspb.StringValue)
 
-func composedAllocs(t *testing.T, list bool) float64 {
+// composedAllocs: events adds what a generated deployment with system
+// events adds to the path: the gateway route hands its build to the call's
+// event (sysevents.Call.SetCaller, as reqevents.Caller does right after the
+// build's Attach), and the storage tier records the call (its Recorder's
+// interceptor, outermost). The harness's sinks never take a batch, so past
+// the first few the events are dropped: the request path is what is
+// measured, as in the gateway-only cases.
+func composedAllocs(t *testing.T, list, events bool) float64 {
 	rec := newMDRecorder(t)
-	conn := composedConn(list, nil)
+	var conn *inprocgrpc.Conn
+	if events {
+		sink := mdSink{release: make(chan struct{})}
+		storage := sysevents.New(sysevents.Config{Sink: sink, HardMax: 4, BatchBytes: 1, Origin: sysevents.OriginStorage})
+		t.Cleanup(func() {
+			close(sink.release)
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_ = storage.Close(ctx)
+		})
+		conn = composedConn(list, nil, storage.UnaryServerInterceptor())
+	} else {
+		conn = composedConn(list, nil)
+	}
 	req := wrapperspb.String("n")
 	s := routeShape{auth: true, extras: true}
 	h := mdChain(rec, true, nil, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx, _ := routeCtx(r.Context(), s)
+		if events {
+			sysevents.CallFrom(ctx).SetCaller(ctx, 0)
+		}
 		if err := conn.Invoke(ctx, composedMethod, req, composedReply); err != nil {
 			t.Fatalf("Invoke: %v", err)
 		}
 	}))
 	hr := mdRequest(false)
 	w := &mdWriter{h: http.Header{}}
+	// Fill the recorders' queues first (their sinks hold the first batch):
+	// every measured call then has its event dropped, not some queued and
+	// some dropped as the writers happen to have taken them.
+	for range 20 {
+		clear(w.h)
+		h.ServeHTTP(w, hr)
+	}
 	return testing.AllocsPerRun(300, func() {
 		clear(w.h)
 		h.ServeHTTP(w, hr)
@@ -108,12 +140,19 @@ func TestReqMD_ComposedAllocCeiling(t *testing.T) {
 	for _, c := range []struct {
 		name    string
 		list    bool
+		events  bool
 		ceiling float64
 	}{
-		{"create", false, 43},
-		{"list", true, 44},
+		{"create", false, false, 43},
+		{"list", true, false, 44},
+		// With system events on both tiers, measured when the event's
+		// readers stopped copying (sdk next: SetCaller reads the attached
+		// build in place, the storage recorder's trace and chain cost one
+		// allocation less): create and list 116 → 89.
+		{"create, system events", false, true, 89},
+		{"list, system events", true, true, 89},
 	} {
-		n := composedAllocs(t, c.list)
+		n := composedAllocs(t, c.list, c.events)
 		t.Logf("%s: %v allocs", c.name, n)
 		if n > c.ceiling {
 			t.Errorf("%s: %v allocs, ceiling %v", c.name, n, c.ceiling)

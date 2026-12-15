@@ -29,17 +29,22 @@ func writeOne(r *Recorder, q *queue, enc *eventEncoder, arena []byte) []byte {
 // The ceilings: what one recorded call allocates today, request path and
 // writer together, including what the test itself builds per call (the
 // handler's metadata map, the request's context).
+//
+// One fewer each but StartEdge's since the handler's traceparent and chain
+// share one backing array (withTraceChainMD) and an incoming chain is read
+// without a split (incomingChain); StartEdge's is the same, its incoming
+// metadata copied when the call ends instead of when it begins.
 const (
-	ceilHTTP      = 26
-	ceilUnary     = 25
+	ceilHTTP      = 25
+	ceilUnary     = 24
 	ceilStartEdge = 25
 	// 24 metadata keys: the md copy the interceptor makes (out of this
 	// block: the receiving side's metadata) is most of it.
-	ceilUnaryManyKeys = 43
+	ceilUnaryManyKeys = 42
 	// A REST call recording its request and a list page as its response,
 	// the page sent as protobuf with nothing sensitive in it: its body is
 	// recorded as it was sent (Call.SetSentResponse), one copy.
-	ceilHTTPProtoResponse = 19
+	ceilHTTPProtoResponse = 18
 )
 
 func TestAllocs_TraceparentHeader(t *testing.T) {

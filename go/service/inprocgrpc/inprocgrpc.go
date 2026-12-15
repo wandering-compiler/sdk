@@ -80,7 +80,6 @@ import (
 
 	grpcerrgen "github.com/wandering-compiler/sdk/go/core/grpcerr/gen"
 	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
-	"github.com/wandering-compiler/sdk/go/internal/mdview"
 	"github.com/wandering-compiler/sdk/go/internal/otelhook"
 	"github.com/wandering-compiler/sdk/go/internal/reqstate"
 	"github.com/wandering-compiler/sdk/go/lib/paging"
@@ -578,7 +577,7 @@ func serverContext(ctx context.Context) context.Context {
 func serve(ctx context.Context) (context.Context, metadata.MD) {
 	// Read before anything wraps ctx: the gateway build's map, when ctx is
 	// the very context the build returned (see [delivered]).
-	attached := reqstate.AttachedMD(ctx)
+	attached := reqstate.AttachedMDAsCopied(ctx)
 	// Step 1 first: it is the one step that may change the outgoing side
 	// (the two marks below change neither side's metadata), and a context
 	// it returns unchanged is still the build's own.
@@ -608,7 +607,7 @@ func serve(ctx context.Context) (context.Context, metadata.MD) {
 // the copy would be. Then the callee gets that very map.
 //
 // attached is that map when [serverContext] was handed the very context the
-// build returned (reqstate.AttachedMD) and relayed no principal onto it: a
+// build returned (reqstate.AttachedMDAsCopied) and relayed no principal onto it: a
 // context nothing was derived from since, so its outgoing side is the map
 // as stored — not replaced by a later NewOutgoingContext, nothing appended
 // by AppendToOutgoingContext (which keeps the map and adds lists beside it,
@@ -627,24 +626,14 @@ func serve(ctx context.Context) (context.Context, metadata.MD) {
 //     call either.
 //
 // The copy also lower-cases every key and gives a key without values an
-// empty list; a map with either is copied as before.
+// empty list; a map with either is copied as before (AttachedMDAsCopied
+// answers nil for it).
 func delivered(ctx context.Context, attached metadata.MD) metadata.MD {
-	if attached != nil && asDelivered(attached) {
+	if attached != nil {
 		return attached
 	}
 	md, _ := metadata.FromOutgoingContext(ctx)
 	return md
-}
-
-// asDelivered reports whether md is already what metadata.FromOutgoingContext
-// makes of it: every key lower-case, every key with a value.
-func asDelivered(md metadata.MD) bool {
-	for k, v := range md {
-		if len(v) == 0 || !mdview.IsLower(k) {
-			return false
-		}
-	}
-	return true
 }
 
 // NewStream implements grpc.ClientConnInterface for streaming methods. It

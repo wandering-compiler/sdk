@@ -16,6 +16,8 @@ import (
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/wandering-compiler/sdk/go/internal/mdview"
+	"github.com/wandering-compiler/sdk/go/internal/reqstate"
 	"github.com/wandering-compiler/sdk/go/lib/ratelimit"
 	"github.com/wandering-compiler/sdk/go/lib/reqmd"
 	syseventspb "github.com/wandering-compiler/sdk/go/pb/w17/sysevents"
@@ -118,8 +120,21 @@ func (c *Call) SetCaller(ctx context.Context, consentField int32) {
 		return
 	}
 	// What a backend call made with ctx carries — built from the request's
-	// metadata when the gateway keeps it in its state (lib/reqmd).
-	md, ok := reqmd.Metadata(ctx)
+	// metadata when the gateway keeps it in its state (lib/reqmd). When ctx
+	// is the very context a gateway build attached (the generated route
+	// calls this right after its Attach) and nothing is pending on it, that
+	// is the build's map exactly as reqmd.Metadata would copy it, read in
+	// place: the event only reads it, and nothing writes into an attached
+	// build again (reqmd.Builder).
+	var md metadata.MD
+	ok := false
+	if reqstate.Pending(ctx) == nil {
+		md = reqstate.AttachedMDAsCopied(ctx)
+		ok = md != nil
+	}
+	if !ok {
+		md, ok = reqmd.Metadata(ctx)
+	}
 	if !ok {
 		md, ok = metadata.FromIncomingContext(ctx)
 	}
@@ -205,13 +220,18 @@ func (s *edgeStream) SendMsg(m any) error {
 // handler describes, the edge's own fields, the queued record (with its
 // event), and what recording it takes.
 type callRec struct {
-	call   Call
-	edge   edgeCall
-	p      pending
-	r      *Recorder
-	q      *queue
-	slot   bool
-	md     metadata.MD
+	call Call
+	edge edgeCall
+	p    pending
+	r    *Recorder
+	q    *queue
+	slot bool
+	md   metadata.MD
+	// in is the context a StartEdge call began with: its incoming metadata
+	// is copied for the event when the call ends, only if the handler
+	// handed over none of its own (SetMetadata, SetCaller), which replaces
+	// it. nil for an HTTP request (md is what it arrived with).
+	in     context.Context
 	start  time.Time
 	t      Trace
 	origin string
@@ -229,7 +249,11 @@ func (rec *callRec) finish(httpStatus int) <-chan error {
 // what the handler handed over, over what the edge saw. Called once, by
 // whoever claimed the call (Call.finished).
 func (rec *callRec) pending() *pending {
-	return rec.call.fill(&rec.p, rec.md, rec.start, rec.t, rec.origin, &rec.edge)
+	md := rec.md
+	if rec.in != nil && !rec.call.hasMetadata() {
+		md, _ = metadata.FromIncomingContext(rec.in)
+	}
+	return rec.call.fill(&rec.p, md, rec.start, rec.t, rec.origin, &rec.edge)
 }
 
 // end is a StartEdge call's end: it records the call unless that was done
@@ -309,7 +333,6 @@ func (r *Recorder) StartEdge(ctx context.Context, s EdgeStart) (context.Context,
 		return ctx, func() {}, nil
 	}
 	start := time.Now()
-	md, _ := metadata.FromIncomingContext(ctx)
 	// Like the middleware's: the method is not named yet, so the queue is
 	// picked by what the edge knows, its origin.
 	origin := s.Origin
@@ -321,8 +344,11 @@ func (r *Recorder) StartEdge(ctx context.Context, s EdgeStart) (context.Context,
 	if err != nil {
 		return ctx, func() {}, err
 	}
-	t := callTrace(md)
-	rec := &callRec{r: r, q: q, slot: slot, md: md, start: start, t: t, origin: origin}
+	// The incoming traceparent alone now; the whole incoming metadata only
+	// when the call ends without metadata of the handler's (callRec.in).
+	tp, _ := mdview.Get(ctx, TraceparentKey)
+	t := newTrace(tp)
+	rec := &callRec{r: r, q: q, slot: slot, in: ctx, start: start, t: t, origin: origin}
 	c := &rec.call
 	c.syncWait, c.rec = r.cfg.SyncWait, rec
 	e := &rec.edge
@@ -337,10 +363,7 @@ func (r *Recorder) StartEdge(ctx context.Context, s EdgeStart) (context.Context,
 // `x-forwarded-for` metadata, as ratelimit.ClientIP reads it) and the
 // `user-agent`.
 func GRPCClient(ctx context.Context, trusted []netip.Prefix) (ip, userAgent string) {
-	md, _ := metadata.FromIncomingContext(ctx)
-	if vs := md.Get("user-agent"); len(vs) > 0 {
-		userAgent = vs[0]
-	}
+	userAgent, _ = mdview.Get(ctx, "user-agent")
 	p, ok := peer.FromContext(ctx)
 	if !ok || p.Addr == nil {
 		return "", userAgent
@@ -353,7 +376,7 @@ func GRPCClient(ctx context.Context, trusted []netip.Prefix) (ip, userAgent stri
 	if err != nil {
 		return "", userAgent
 	}
-	if got := ratelimit.ClientIP(addr, md.Get("x-forwarded-for"), trusted); got.IsValid() {
+	if got := ratelimit.ClientIP(addr, metadata.ValueFromIncomingContext(ctx, "x-forwarded-for"), trusted); got.IsValid() {
 		return got.Unmap().String(), userAgent
 	}
 	return "", userAgent

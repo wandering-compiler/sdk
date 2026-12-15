@@ -287,6 +287,11 @@ func (r *Recorder) UnaryServerInterceptor() grpc.UnaryServerInterceptor {
 		if err != nil {
 			return nil, err
 		}
+		// The call's one copy of its incoming metadata: the event keeps the
+		// whole filtered set, read on the writer's goroutine after the call
+		// returned, so it is taken here (grpc-go's public API has no
+		// narrower read of every key); the trace and the chain are read
+		// from it.
 		md, _ := metadata.FromIncomingContext(ctx)
 		t := callTrace(md)
 		chain := incomingChain(md)
@@ -325,6 +330,7 @@ func (r *Recorder) StreamServerInterceptor() grpc.StreamServerInterceptor {
 		if err != nil {
 			return err
 		}
+		// The call's one copy, as the unary interceptor's.
 		md, _ := metadata.FromIncomingContext(ctx)
 		t := callTrace(md)
 		chain := incomingChain(md)

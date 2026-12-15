@@ -178,6 +178,14 @@ func (c *Call) SetMetadata(md metadata.MD) {
 	c.mu.Unlock()
 }
 
+// hasMetadata reports whether the handler handed over the call's metadata
+// (SetMetadata).
+func (c *Call) hasMetadata() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.md != nil
+}
+
 // SetError records the call's error text (its status message for a gRPC
 // error); SetCode records its code.
 func (c *Call) SetError(err error) {

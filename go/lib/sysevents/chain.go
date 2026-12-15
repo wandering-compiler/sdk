@@ -31,13 +31,18 @@ func incomingChain(md metadata.MD) []string {
 	if len(vs) == 0 || vs[0] == "" {
 		return nil
 	}
-	// The first value: one a node set, never one appended after it.
-	var out []string
-	for _, o := range strings.Split(vs[0], ",") {
+	// The first value: one a node set, never one appended after it. Its
+	// origins are read in place, into one list sized for them.
+	v := vs[0]
+	out := make([]string, 0, min(strings.Count(v, ",")+1, MaxChain))
+	for o := range strings.SplitSeq(v, ",") {
 		if len(out) == MaxChain || !validOrigin(o) {
 			break
 		}
 		out = append(out, o)
+	}
+	if len(out) == 0 {
+		return nil
 	}
 	return out
 }

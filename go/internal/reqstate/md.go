@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	"google.golang.org/grpc/metadata"
+
+	"github.com/wandering-compiler/sdk/go/internal/mdview"
 )
 
 // The request's outgoing metadata (State.MD): the pairs the gateway's
@@ -85,6 +87,23 @@ func AttachedMD(ctx context.Context) metadata.MD {
 		return m.md
 	}
 	return nil
+}
+
+// AttachedMDAsCopied is [AttachedMD] when that map is also exactly what
+// metadata.FromOutgoingContext(ctx) answers — every key lower-case, every
+// key with a value — and nil otherwise: a reader that would copy ctx's
+// outgoing metadata only to read it can read this map in place and see the
+// same keys and values. Read-only, like AttachedMD's answer: the map is on
+// a context, and a composed binary's callee may be handed it as its
+// incoming metadata (service/inprocgrpc).
+func AttachedMDAsCopied(ctx context.Context) metadata.MD {
+	md := AttachedMD(ctx)
+	for k, v := range md {
+		if len(v) == 0 || !mdview.IsLower(k) {
+			return nil
+		}
+	}
+	return md
 }
 
 // Built reports whether ctx's outgoing metadata carries st's metadata

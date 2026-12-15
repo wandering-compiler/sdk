@@ -63,6 +63,15 @@ func withTrace(ctx context.Context, t Trace) context.Context {
 // `traceparent` and (for a non-empty chain) `w17-origins` set — the same
 // context values and the same outgoing metadata, one copy and one
 // NewOutgoingContext instead of two.
+//
+// A served call's outgoing side is empty when this runs (a server context
+// has none; a composed binary's callee gets an empty one), so the copy is
+// of nothing. The two keys stay on the outgoing metadata rather than being
+// written only where an onward call is built (as a gateway's lib/reqmd
+// build does): every call the handler makes carries them that way —
+// through a client the SDK did not build too — and a handler that replaces
+// its outgoing metadata, or appends to it, keeps today's answer to which
+// traceparent the callee reads.
 func withTraceChain(ctx context.Context, t Trace, chain []string) context.Context {
 	return withTraceChainMD(ctx, t, chain, false)
 }
@@ -106,9 +115,14 @@ func withTraceChainMD(ctx context.Context, t Trace, chain []string, edge bool) c
 	if !ok {
 		out = make(metadata.MD, 2)
 	}
-	out[TraceparentKey] = []string{t.Traceparent()}
+	// The two one-value lists share one backing array, each capped at its
+	// own value: an append to either makes a list of its own.
+	vals := make([]string, 1, 2)
+	vals[0] = t.Traceparent()
+	out[TraceparentKey] = vals[0:1:1]
 	if len(chain) > 0 {
-		out[OriginsKey] = []string{strings.Join(chain, ",")}
+		vals = append(vals, strings.Join(chain, ","))
+		out[OriginsKey] = vals[1:2:2]
 	}
 	return metadata.NewOutgoingContext(ctx, out)
 }

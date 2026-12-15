@@ -34,6 +34,9 @@ func ScopeFrom(ctx context.Context, org string, scopes []string) (context.Contex
 	if org == "" {
 		return ctx, Permanent(fmt.Errorf("%w: the payload names no organization", ErrScopeFrom))
 	}
+	// One copy of each side, read for the checks and rewritten for the
+	// handler: metadata.FromIncomingContext and FromOutgoingContext hand
+	// back copies of their own, so writing them leaves ctx as it was.
 	in, _ := metadata.FromIncomingContext(ctx)
 	carried := false
 	for _, s := range scopes {
@@ -50,9 +53,13 @@ func ScopeFrom(ctx context.Context, org string, scopes []string) (context.Contex
 	if !carried && len(in.Get(userMetadataKey)) == 0 {
 		return ctx, Permanent(fmt.Errorf("%w: the event was emitted by an anonymous call, which never chooses the organization a handler runs in", ErrScopeFrom))
 	}
-	in = in.Copy()
+	if in == nil {
+		in = metadata.MD{}
+	}
 	out, _ := metadata.FromOutgoingContext(ctx)
-	out = out.Copy()
+	if out == nil {
+		out = metadata.MD{}
+	}
 	for _, s := range scopes {
 		in.Set(principal.ScopeKey(s), org)
 		out.Set(principal.ScopeKey(s), org)
