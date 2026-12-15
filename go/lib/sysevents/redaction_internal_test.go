@@ -273,20 +273,23 @@ func TestRecord_UnplannedTypeRecordsNothing(t *testing.T) {
 // test tells a body recorded as sent from one encoded again.
 func body(t testing.TB, m proto.Message) []byte {
 	t.Helper()
-	var parts [][]byte
-	m.ProtoReflect().Range(func(fd protoreflect.FieldDescriptor, v protoreflect.Value) bool {
-		one := m.ProtoReflect().New()
-		one.Set(fd, v)
+	// Field by field in reverse declaration order (Range's order is not
+	// fixed): the plan's encoding is in declaration order.
+	mr := m.ProtoReflect()
+	fields := mr.Descriptor().Fields()
+	var out []byte
+	for i := fields.Len() - 1; i >= 0; i-- {
+		fd := fields.Get(i)
+		if !mr.Has(fd) {
+			continue
+		}
+		one := mr.New()
+		one.Set(fd, mr.Get(fd))
 		b, err := proto.Marshal(one.Interface())
 		if err != nil {
 			t.Fatal(err)
 		}
-		parts = append(parts, b)
-		return true
-	})
-	var out []byte
-	for i := len(parts) - 1; i >= 0; i-- {
-		out = append(out, parts[i]...)
+		out = append(out, b...)
 	}
 	if got := decodeAs(t, m.ProtoReflect().Descriptor(), out); !proto.Equal(got, m) {
 		t.Fatalf("the reordered body decodes to %v", got)
