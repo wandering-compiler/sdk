@@ -115,13 +115,25 @@ func mustMarshal(t testing.TB, m proto.Message) []byte {
 	return b
 }
 
-// unary is a written unary event of Create.
+// mustRecord is m as a recorder writes it into an event: redacted at the
+// source (sysevents' record), its sensitive fields left out.
+func mustRecord(t testing.TB, m proto.Message) []byte {
+	t.Helper()
+	b, _, err := redact.Default.Append(nil, m, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// unary is a written unary event of Create: its bodies as the recorder
+// writes them, from messages whose sensitive fields are all set.
 func unary(t testing.TB, n byte) *syseventspb.SystemEvent {
 	return &syseventspb.SystemEvent{
 		TypeId:   sysevents.TypeID(createMethod),
 		Kind:     syseventspb.Kind_KIND_UNARY,
-		Request:  mustMarshal(t, newReq("t", "hunter2", "n", "tok")),
-		Response: mustMarshal(t, newRes("id-1", "s3cret")),
+		Request:  mustRecord(t, newReq("t", "hunter2", "n", "tok")),
+		Response: mustRecord(t, newRes("id-1", "s3cret")),
 		TraceId:  []byte{n, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16},
 		SpanId:   []byte{n, 1, 1, 1, 1, 1, 1, 1},
 		Origin:   sysevents.OriginStorage,
@@ -267,7 +279,7 @@ func TestDecode_ByTypeIDAndRedacted(t *testing.T) {
 		t.Fatalf("event: %+v", e)
 	}
 	if e.Raw().GetRequest() != nil || e.Raw().GetResponse() != nil {
-		t.Fatal("Raw still carries the unredacted bodies")
+		t.Fatal("Raw still carries the bodies")
 	}
 	if e.TraceID() != [16]byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16} {
 		t.Fatalf("trace id %x", e.TraceID())

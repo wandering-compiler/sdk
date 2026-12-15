@@ -12,6 +12,7 @@ import (
 	"google.golang.org/protobuf/types/descriptorpb"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
+	"github.com/wandering-compiler/sdk/go/lib/redact"
 	"github.com/wandering-compiler/sdk/go/lib/sysevents"
 	syseventspb "github.com/wandering-compiler/sdk/go/pb/w17/sysevents"
 )
@@ -33,6 +34,12 @@ func (s *sysSink) Write(_ context.Context, b *syseventspb.SystemEvents) error {
 // the request and the caller the auth method stamped; the response only when
 // the tool keeps it.
 func TestCallUnary_SystemEvents(t *testing.T) {
+	// A recorder writes only a message whose type has a redaction plan; the
+	// tools here answer a wrapper, which has none.
+	redact.Register(map[string]redact.Plan{
+		"google.protobuf.StringValue":          {},
+		"google.protobuf.FieldDescriptorProto": {},
+	})
 	sink := &sysSink{}
 	r := sysevents.New(sysevents.Config{Service: "gw", Sink: sink})
 	s := NewServer("t", "1", func(context.Context, ConnectionInfo) (metadata.MD, error) {

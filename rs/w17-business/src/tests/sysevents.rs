@@ -214,14 +214,14 @@ fn config(f: impl FnOnce(&mut Config)) -> Config {
     c
 }
 
-/// Records one unary call as the middleware would.
-async fn record(rec: &Recorder, ctx: &Ctx, req: &[u8]) -> Result<(), Status> {
+/// Records one unary call as the middleware would. Its request (`_req`,
+/// named for the reader) is not recorded: an event carries no bodies.
+async fn record(rec: &Recorder, ctx: &Ctx, _req: &[u8]) -> Result<(), Status> {
     let mut call = rec
         .begin("/pkg.Service/Method", Kind::Unary, ctx)
         .await?
         .expect("open");
     call.set_ctx(ctx.clone());
-    call.set_request(Bytes::copy_from_slice(req));
     call.finish(Code::Ok, "");
     Ok(())
 }
@@ -262,7 +262,7 @@ async fn a_batch_closes_at_its_size_or_its_wait() {
         assert_eq!(b[0].service, "svc");
         assert_eq!(b[0].instance, "replica-1");
         assert_eq!(b[0].events.len(), 3);
-        assert_eq!(b[0].events[2].request, vec![2]);
+        assert!(b[0].events.iter().all(|e| e.request.is_empty()));
     }
     assert_eq!(rec.stats().written, 3);
     rec.close(Duration::from_secs(1)).await.unwrap();
@@ -604,8 +604,21 @@ async fn the_middleware_records_unary_calls_and_streams() {
     let ev = by("Stat");
     assert_eq!(ev.kind, Kind::Unary as i32);
     assert_eq!(ev.code, 0);
-    assert_eq!(StatRequest::decode(&ev.request[..]).unwrap(), stat);
-    assert_eq!(StatResponse::decode(&ev.response[..]).unwrap().size, 4);
+    // No bodies: this SDK has no redaction plans, so it writes none (deny by
+    // default) — the stream never holds a secret.
+    assert!(ev.request.is_empty() && ev.response.is_empty());
+    let written: Vec<u8> = sink
+        .batches
+        .lock()
+        .unwrap()
+        .iter()
+        .flat_map(|b| b.encode_to_vec())
+        .collect();
+    let sent = stat.encode_to_vec();
+    assert!(
+        !sent.is_empty() && !written.windows(sent.len()).any(|w| w == sent),
+        "the request is in what the recorder wrote"
+    );
     assert_eq!(
         hex::encode(&ev.trace_id),
         "4bf92f3577b34da6a3ce929d0e0e4736"

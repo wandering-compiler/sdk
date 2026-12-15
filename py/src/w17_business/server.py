@@ -490,12 +490,8 @@ def _handler(m: _Method, served: Served) -> grpclib.const.Handler:
         async def unary(stream) -> None:
             async def body(ctx: Context, call) -> None:
                 req = await stream.recv_message()
-                if call is not None:
-                    call.req = req
                 ctx, headers = paging.with_response_headers(ctx)
                 resp = await m.invoke_unary(ctx, req)
-                if call is not None:
-                    call.resp = resp
                 if headers:
                     # The page position a forwarded storage call reported
                     # (paging._relay_position) answers as this method's own.

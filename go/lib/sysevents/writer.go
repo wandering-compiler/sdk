@@ -4,6 +4,7 @@ import (
 	"context"
 	"log"
 	"math"
+	"sync"
 	"time"
 
 	"google.golang.org/grpc/metadata"
@@ -12,6 +13,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/wandering-compiler/sdk/go/lib/eventbus"
+	"github.com/wandering-compiler/sdk/go/lib/redact"
 	syseventspb "github.com/wandering-compiler/sdk/go/pb/w17/sysevents"
 )
 
@@ -178,7 +180,7 @@ func (r *Recorder) event(p *pending, withMD bool) *syseventspb.SystemEvent {
 	ev.Kind = p.kind
 	ev.StartUnixNano = p.start.UnixNano()
 	ev.DurationNanos = int64(p.dur)
-	ev.Request = marshal(p.req)
+	ev.Request = record(p.req)
 	ev.Response = p.response()
 	ev.TraceId = p.trace.TraceID[:]
 	ev.SpanId = p.trace.SpanID[:]
@@ -219,28 +221,56 @@ func (r *Recorder) sanitize(ev *syseventspb.SystemEvent) *syseventspb.SystemEven
 	return validUTF8(ev)
 }
 
-// marshal encodes a request or response; anything that is not a protobuf
-// message (or does not encode) is carried as no bytes.
-// response is the call's response on the wire: marshalled already on the
-// request path (a unary server call), else marshalled now.
+// response is the call's response as recorded: encoded already on the
+// request path (a unary server call's, redacted there; an HTTP edge's body
+// as it was sent, when nothing in it is left out — Call.SetSentResponse),
+// else encoded now.
 func (p *pending) response() []byte {
 	if p.respWired {
 		return p.respWire
 	}
-	return marshal(p.resp)
+	return record(p.resp)
 }
 
-func marshal(m any) []byte {
+// record is a request or response as an event carries it: its redacted
+// encoding (redact.Default — every generated type registers its plan
+// there), without the fields that may never leave the request. Anything
+// that is not a protobuf message, a message of a type without a plan, and
+// one that does not encode is carried as no bytes: what is not known to be
+// safe to keep is not written to the stream at all.
+//
+// The encoding is made in a pooled scratch buffer and copied out at its
+// size: one allocation of its own. (Sizing it first would walk the message
+// twice, and proto.Size allocates per map.)
+func record(m any) []byte {
 	pm, ok := m.(proto.Message)
 	if !ok || pm == nil {
 		return nil
 	}
-	b, err := proto.Marshal(pm)
-	if err != nil {
+	mr := pm.ProtoReflect()
+	if !mr.IsValid() || !redact.Default.Has(mr.Descriptor().FullName()) {
 		return nil
 	}
-	return b
+	bp := recordBufs.Get().(*[]byte)
+	b, _, err := redact.Default.Append((*bp)[:0], pm, 0)
+	var out []byte
+	if err == nil && len(b) > 0 {
+		out = append([]byte(nil), b...)
+	}
+	// A buffer grown far past a usual body by an outsized one is let go
+	// rather than held.
+	if cap(b) <= maxRecordBuf {
+		*bp = b
+		recordBufs.Put(bp)
+	}
+	return out
 }
+
+// recordBufs are record's scratch buffers; one larger than maxRecordBuf is
+// not kept.
+var recordBufs = sync.Pool{New: func() any { b := make([]byte, 0, 1024); return &b }}
+
+const maxRecordBuf = 64 << 10
 
 // flush writes one batch, retrying with backoff while the sink fails —
 // the queue fills meanwhile and the overload rule applies. The drops since

@@ -1,6 +1,6 @@
 // Package subscriber reads system events: ONE subscriber (one consumer
 // group on the `w17-system` channel) reads each batch the recorders wrote
-// ONCE, decodes and redacts every event in it once, and hands the batch,
+// ONCE, decodes every event in it once, and hands the batch,
 // in one iteration, to every registered [Consumer] — marketing, audit,
 // telemetry, the project's own.
 //
@@ -28,13 +28,16 @@
 //
 // # Redaction
 //
-// A consumer never sees a sensitive field. The request and response are
-// decoded with the method's types, re-encoded through the generated
+// A consumer never sees a sensitive field, and neither does the stream:
+// the recorders write the request and response through the generated
 // redaction plans ([redact.Default]: `sensitive` and credential fields
-// left out) and decoded again; [Event.Request] and [Event.Response] are
-// that result. A message type without a plan is left nil (deny by
-// default). [Event.Raw] is the event as written with its request and
-// response bytes CLEARED, so the unredacted bodies cannot be misused.
+// left out), and write no bytes at all for a message type without one
+// (sysevents' recorder; the Python, TypeScript and Rust business SDKs,
+// which have no plans, write none). [Event.Request] and [Event.Response]
+// are those bytes decoded once, with the method's types; a message type
+// without a plan in this process is left nil (deny by default) whatever
+// the bytes. [Event.Raw] is the event's envelope: its request and response
+// bytes are CLEARED, the bodies are read through the two accessors.
 //
 // It is runtime support for generated code (the generated wiring registers
 // the eventlog and telemetry consumers) and carries no compatibility
@@ -154,8 +157,8 @@ func NewEvent(raw *syseventspb.SystemEvent, method string, request, response pro
 }
 
 // Raw is the event as written, with its request and response bytes
-// CLEARED: they are unredacted, so they are not handed on. Read the bodies
-// from [Event.Request] and [Event.Response]. Its metadata is empty when
+// CLEARED: the bodies are read from [Event.Request] and [Event.Response],
+// decoded, and only there (deny by default for a type without a plan). Its metadata is empty when
 // every registered consumer omits [Metadata].
 //
 // Engine-coupled: the generated wire type is handed out as it is today; it
@@ -182,7 +185,7 @@ func (e *Event) Method() string { return e.method }
 // first call.
 func (e *Event) Request() proto.Message {
 	if l := e.lazy; l != nil && l.wantRequest {
-		l.requestOnce.Do(func() { l.requestMsg = l.dec.redacted(l.md.Input(), l.request) })
+		l.requestOnce.Do(func() { l.requestMsg = l.dec.body(l.md.Input(), l.request) })
 		return l.requestMsg
 	}
 	return e.request
@@ -193,7 +196,7 @@ func (e *Event) Request() proto.Message {
 // call.
 func (e *Event) Response() proto.Message {
 	if l := e.lazy; l != nil && l.wantResponse {
-		l.responseOnce.Do(func() { l.responseMsg = l.dec.redacted(l.md.Output(), l.response) })
+		l.responseOnce.Do(func() { l.responseMsg = l.dec.body(l.md.Output(), l.response) })
 		return l.responseMsg
 	}
 	return e.response
@@ -710,31 +713,28 @@ func (s *runner) event(ev *syseventspb.SystemEvent) *Event {
 	// only what its handler handed over.
 	grpcCall := ev.GetEdge() == nil
 	if len(req) > 0 || grpcCall {
-		out.request = s.redacted(m.Input(), req)
+		out.request = s.body(m.Input(), req)
 	}
 	if ev.GetCode() == 0 && (len(resp) > 0 || grpcCall) {
-		out.response = s.redacted(m.Output(), resp)
+		out.response = s.body(m.Output(), resp)
 	}
 	return out
 }
 
-// redacted decodes b as md, and returns the message re-encoded through
-// its redaction plan and decoded again; nil when b does not decode or the
-// type has no plan.
-func (s *runner) redacted(md protoreflect.MessageDescriptor, b []byte) proto.Message {
+// body decodes b, a request or response as the recorder wrote it —
+// redacted at the source — as md, once; nil when the type has no
+// redaction plan here (deny by default: a recorder writes no bytes for
+// one, and empty bytes are not taken for an empty message of it) or b
+// does not decode.
+func (s *runner) body(md protoreflect.MessageDescriptor, b []byte) proto.Message {
+	if !redact.Default.Has(md.FullName()) {
+		return nil
+	}
 	m := s.newMessage(md)
 	if err := proto.Unmarshal(b, m); err != nil {
 		return nil
 	}
-	clean, _, err := redact.Default.Append(nil, m, 0)
-	if err != nil {
-		return nil
-	}
-	out := s.newMessage(md)
-	if err := proto.Unmarshal(clean, out); err != nil {
-		return nil
-	}
-	return out
+	return m
 }
 
 func (s *runner) newMessage(md protoreflect.MessageDescriptor) proto.Message {

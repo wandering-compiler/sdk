@@ -99,6 +99,7 @@ func (c *Call) SetResult(resp proto.Message, err error) {
 	c.code = status.Code(err)
 	if err == nil && c.keepResponse && resp != nil {
 		c.resp = resp
+		c.respWire, c.respWired = nil, false
 	}
 	c.mu.Unlock()
 }
@@ -261,6 +262,7 @@ func (c *Call) fill(p *pending, md metadata.MD, start time.Time, t Trace, origin
 	}
 	if c.resp != nil {
 		p.resp = c.resp
+		p.respWire, p.respWired = c.respWire, c.respWired
 	}
 	if c.md != nil {
 		p.md = c.md

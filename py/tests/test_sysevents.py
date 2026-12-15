@@ -125,13 +125,10 @@ def _ctx(**md):
     return Context(incoming=base)
 
 
-async def _record(rec, pool, path=PATH, ctx=None, code=0, message="", text="hi"):
+async def _record(rec, pool, path=PATH, ctx=None, code=0, message=""):
     started = await rec.start(path, ctx or _ctx())
     assert started is not None
     p, hctx = started
-    p.req = pool.message("conformance.v1.CreateNoteRequest")(text=text)
-    if code == 0:
-        p.resp = pool.message("conformance.v1.Note")(id=7, text=text)
     rec.finish(p, code, message)
     return p, hctx
 
@@ -159,8 +156,9 @@ async def test_one_unary_call_is_one_event(pool):
     ev = b.events[0]
     assert ev.type_id == TYPE_IDS[PATH] and ev.kind == sysevents.KIND_UNARY and ev.origin == "business"
     assert ev.code == 0 and ev.error == ""
-    assert pool.message("conformance.v1.CreateNoteRequest").FromString(ev.request).text == "hi"
-    assert pool.message("conformance.v1.Note").FromString(ev.response).id == 7
+    # No bodies: this SDK has no redaction plans, so it writes none (deny by
+    # default) — the stream never holds a secret.
+    assert ev.request == b"" and ev.response == b""
     assert before <= ev.start_unix_nano <= time.time_ns() and ev.duration_nanos > 0
     assert ev.trace_id.hex() == "4bf92f3577b34da6a3ce929d0e0e4736" and ev.parent_span_id.hex() == "00f067aa0ba902b7"
     assert ev.span_id == p.trace.span_id
@@ -180,7 +178,7 @@ async def test_a_failed_call_carries_its_status_and_no_response(pool):
     await _record(rec, pool, ctx=Context(), code=Status.FAILED_PRECONDITION.value, message="NoteService.Refuse: no")
     await rec.close(1.0)
     ev = _events(sink)[0]
-    assert ev.code == 9 and ev.error == "NoteService.Refuse: no" and ev.response == b"" and ev.request
+    assert ev.code == 9 and ev.error == "NoteService.Refuse: no" and ev.response == b"" and ev.request == b""
     assert len(ev.parent_span_id) == 0 and len(ev.metadata) == 0
 
 
@@ -188,8 +186,8 @@ async def test_batches_close_by_size_and_by_time(pool):
     sink = MemorySink()
     # Every event is well past 10 bytes: one event per batch.
     rec = Recorder(Config(service="s", batch_bytes=10, batch_wait=60), sink)
-    for i in range(3):
-        await _record(rec, pool, text=f"t{i}")
+    for _ in range(3):
+        await _record(rec, pool)
     await _until(lambda: len(sink.batches) == 3)
     assert [len(b.events) for b in sink.batches] == [1, 1, 1]
     await rec.close(1.0)
@@ -197,12 +195,11 @@ async def test_batches_close_by_size_and_by_time(pool):
     sink = MemorySink()
     rec = Recorder(Config(service="s", batch_wait=0.2), sink)
     t0 = time.monotonic()
-    for i in range(5):
-        await _record(rec, pool, text=f"t{i}")
+    for _ in range(5):
+        await _record(rec, pool)
     await _until(lambda: sink.batches)
     assert time.monotonic() - t0 >= 0.15, "the batch waits for BatchWait after its first event"
-    assert [e.request for e in sink.batches[0].events] == [
-        pool.message("conformance.v1.CreateNoteRequest")(text=f"t{i}").SerializeToString() for i in range(5)]
+    assert len(sink.batches[0].events) == 5
     await rec.close(1.0)
 
 
@@ -405,7 +402,11 @@ async def test_a_served_tier_records_unary_and_streaming_calls(stack, msg, pool)
     assert ins.kind == sysevents.KIND_UNARY and ins.code == 0
     assert ins.trace_id.hex() == "4bf92f3577b34da6a3ce929d0e0e4736"
     assert ins.parent_span_id.hex() == "00f067aa0ba902b7"
-    assert msg("InspectResponse").FromString(ins.response) == resp
+    # No bodies (no redaction plans here): neither the request nor the
+    # response the caller got is anywhere in what the recorder wrote.
+    assert ins.request == b"" and ins.response == b""
+    written = b"".join(b.SerializeToString() for b in sink.batches)
+    assert resp.SerializeToString() and resp.SerializeToString() not in written
     assert "authorization" not in ins.metadata and ins.metadata["x-w17-scope-org_id"] == "o-1"
     # Storage saw the call's span as its parent.
     sent = {h.key: tuple(h.values) for h in resp.headers}["traceparent"]

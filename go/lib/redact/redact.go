@@ -51,8 +51,16 @@ type Plan struct {
 // process's: every generated `_redact.pb.go` registers its file's plans there
 // at init, so a binary has the plan of every message type it links.
 type Set struct {
-	mu    sync.Mutex // serialises Register; reads take no lock
-	plans atomic.Pointer[map[protoreflect.FullName]Plan]
+	mu   sync.Mutex // serialises Register; reads take no lock
+	snap atomic.Pointer[snapshot]
+}
+
+// snapshot is one registration state: the plans, and what [Set.Verbatim]
+// derived from them per message type. Register replaces the whole snapshot,
+// so a derivation never outlives the plans it was made from.
+type snapshot struct {
+	plans  map[protoreflect.FullName]Plan
+	checks sync.Map // protoreflect.MessageDescriptor → *check
 }
 
 // Default is the process-wide set the generated code registers into.
@@ -76,22 +84,29 @@ func (s *Set) Register(plans map[string]Plan) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	next := map[protoreflect.FullName]Plan{}
-	if cur := s.plans.Load(); cur != nil {
-		for k, v := range *cur {
+	if cur := s.snap.Load(); cur != nil {
+		for k, v := range cur.plans {
 			next[k] = v
 		}
 	}
 	for name, p := range plans {
 		next[protoreflect.FullName(strings.TrimPrefix(name, "."))] = p
 	}
-	s.plans.Store(&next)
+	s.snap.Store(&snapshot{plans: next})
 }
 
 func (s *Set) load() map[protoreflect.FullName]Plan {
-	if p := s.plans.Load(); p != nil {
-		return *p
+	if p := s.snap.Load(); p != nil {
+		return p.plans
 	}
 	return nil
+}
+
+// Has reports whether the set has a plan for the message type named: what
+// [Set.Append] needs of a top-level message.
+func (s *Set) Has(name protoreflect.FullName) bool {
+	_, ok := s.load()[name]
+	return ok
 }
 
 // ErrNoPlan is returned for a top-level message the set has no plan for.

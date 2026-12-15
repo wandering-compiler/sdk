@@ -606,7 +606,7 @@ describe("served calls", () => {
     return sink.events().find((e) => e.metadata["x-case"] === m)!;
   }
 
-  it("a unary call: the request, the response, the caller's trace continued, storage its child", async () => {
+  it("a unary call: no bodies, the caller's trace continued, storage its child", async () => {
     const ctx = marked("unary").withOutgoing(marked("unary").outgoing.withSet("traceparent", `00-${T}-${S}-01`));
     const req = msg("InspectRequest")({ staleOutgoing: false });
     const resp = await client.Inspect(ctx, req);
@@ -620,9 +620,10 @@ describe("served calls", () => {
     expect(ev.durationNanos).toBeGreaterThan(0n);
     const now = BigInt(Date.now()) * 1_000_000n;
     expect(ev.startUnixNano > now - 10_000_000_000n && ev.startUnixNano <= now).toBe(true);
-    expect(msg("InspectRequest").fromBinary(ev.request).staleOutgoing).toBe(false);
-    const back = msg("InspectResponse").fromBinary(ev.response);
-    expect(back.headers.length).toBe(resp.headers.length);
+    // No bodies: this SDK has no redaction plans, so it writes none (deny
+    // by default) — the stream never holds a secret.
+    expect(ev.request).toHaveLength(0);
+    expect(ev.response).toHaveLength(0);
     expect(ev.metadata["x-custom"]).toBe("c");
     expect(ev.metadata.authorization).toBeUndefined();
     const seen = Object.fromEntries((resp.headers as AnyMessage[]).map((h) => [h.key, h.values]));
@@ -648,7 +649,7 @@ describe("served calls", () => {
     expect(ev.parentSpanId).toHaveLength(0);
     expect(ev.traceId).toHaveLength(16);
     expect(resp.userId).toBe(hex(ev.spanId));
-    expect(msg("WhoamiResponse").fromBinary(ev.response).userId).toBe(resp.userId);
+    expect(ev.response).toHaveLength(0);
   });
 
   it("a failed call: the code and message the caller got, no response", async () => {
@@ -657,6 +658,7 @@ describe("served calls", () => {
     expect(ev.code).toBe(Code.FAILED_PRECONDITION);
     expect(ev.error).toBe("NoteService.Refuse: note 7 is locked");
     expect((e as { details?: string; message: string }).message).toContain(ev.error);
+    expect(ev.request).toHaveLength(0);
     expect(ev.response).toHaveLength(0);
   });
 

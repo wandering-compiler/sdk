@@ -178,10 +178,12 @@ type pending struct {
 	typeID    uint64
 	kind      syseventspb.Kind
 	req, resp any
-	// respWire is resp already marshalled, when respWired: a unary server
-	// call's response is marshalled before the interceptor returns it (see
-	// UnaryServerInterceptor), so the writer never reads the handler's
-	// message after the caller got it.
+	// respWire is resp already encoded as the event carries it, when
+	// respWired: a unary server call's response is redacted before the
+	// interceptor returns it (see UnaryServerInterceptor), so the writer
+	// never reads the handler's message after the caller got it; an HTTP
+	// edge's is the body it sent, when nothing in it is left out
+	// (Call.SetSentResponse).
 	respWire  []byte
 	respWired bool
 	md        metadata.MD
@@ -291,15 +293,15 @@ func (r *Recorder) UnaryServerInterceptor() grpc.UnaryServerInterceptor {
 		resp, err := handler(withTraceChain(ctx, t, under(chain, r.origin)), req)
 		p := &pending{typeID: id, kind: syseventspb.Kind_KIND_UNARY, req: req, md: md, start: start, dur: time.Since(start), err: err, trace: t, origin: r.origin, chain: chain}
 		if err == nil {
-			// Marshalled HERE, before the response goes back to the caller,
+			// Encoded HERE, before the response goes back to the caller,
 			// not by the writer later. In a composed binary the caller's
 			// reply is not a copy of resp: inprocgrpc moves resp into it, so
 			// its nested messages, lists and maps are the caller's from now
 			// on — a gateway filling in the page's cursors, say — and the
 			// writer reading them on its goroutine would race with that.
-			// The bytes are the same the writer would have made; only the
-			// goroutine that makes them changed.
-			p.respWire, p.respWired = marshal(resp), true
+			// The bytes are the same the writer would have made (redacted,
+			// record); only the goroutine that makes them changed.
+			p.respWire, p.respWired = record(resp), true
 		}
 		r.enqueue(q, p, slot)
 		return resp, err

@@ -8,9 +8,9 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
-	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
+	"github.com/wandering-compiler/sdk/go/lib/redact"
 	"github.com/wandering-compiler/sdk/go/lib/sysevents"
 	syseventspb "github.com/wandering-compiler/sdk/go/pb/w17/sysevents"
 	"github.com/wandering-compiler/sdk/go/service/inprocgrpc"
@@ -106,7 +106,7 @@ func TestConn_CallerMutatesTheReplyWhileTheRecorderRuns(t *testing.T) {
 		Methods: []grpc.MethodDesc{{
 			MethodName: "List",
 			Handler: func(_ any, ctx context.Context, dec func(any) error, ic grpc.UnaryServerInterceptor) (any, error) {
-				in := new(structpb.Struct)
+				in := new(syseventspb.MetricsSnapshot)
 				if err := dec(in); err != nil {
 					return nil, err
 				}
@@ -118,21 +118,21 @@ func TestConn_CallerMutatesTheReplyWhileTheRecorderRuns(t *testing.T) {
 
 	const calls = 200
 	for range calls {
-		reply := new(structpb.Struct)
-		if err := conn.Invoke(context.Background(), "/test.Rows/List", &structpb.Struct{}, reply); err != nil {
+		reply := new(syseventspb.MetricsSnapshot)
+		if err := conn.Invoke(context.Background(), "/test.Rows/List", &syseventspb.MetricsSnapshot{}, reply); err != nil {
 			t.Fatal(err)
 		}
 		// The paging envelope: a nested message, written into.
-		reply.Fields["paging"].GetStructValue().Fields["next_cursor"] = structpb.NewStringValue("minted")
+		reply.Series[0].GetHistogram().Count = 99
 		// A backward page: the rows reversed in place.
-		rows := reply.Fields["items"].GetListValue().Values
+		rows := reply.Series
 		for i, j := 0, len(rows)-1; i < j; i, j = i+1, j-1 {
 			rows[i], rows[j] = rows[j], rows[i]
 		}
 		// The scopes: a nested map, entries deleted and added.
-		scopes := reply.Fields["scopes"].GetStructValue().Fields
+		scopes := reply.Series[1].Attributes
 		delete(scopes, "org_product_roles")
-		scopes["org_permissions"] = structpb.NewStringValue("2,3")
+		scopes["org_permissions"] = "2,3"
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -144,7 +144,7 @@ func TestConn_CallerMutatesTheReplyWhileTheRecorderRuns(t *testing.T) {
 	n := 0
 	for b := range sink.ch {
 		for _, ev := range b.GetEvents() {
-			got := new(structpb.Struct)
+			got := new(syseventspb.MetricsSnapshot)
 			if err := proto.Unmarshal(ev.GetResponse(), got); err != nil {
 				t.Fatal(err)
 			}
@@ -160,18 +160,29 @@ func TestConn_CallerMutatesTheReplyWhileTheRecorderRuns(t *testing.T) {
 }
 
 // page is a list response: a paging envelope, ten rows, a scopes map.
-func page() *structpb.Struct {
-	rows := make([]any, 10)
-	for i := range rows {
-		rows[i] = map[string]any{"id": float64(i), "title": "row"}
-	}
-	s, err := structpb.NewStruct(map[string]any{
-		"paging": map[string]any{"limit": float64(10), "total": float64(100)},
-		"items":  rows,
-		"scopes": map[string]any{"org_id": "o1", "org_product_roles": "notes.read"},
+// The page as a response: a list of nested messages, each with a map and a
+// nested message in a oneof. A recorder writes only what a redaction plan
+// covers (generated types register theirs); these types are given one that
+// leaves nothing out.
+func init() {
+	redact.Register(map[string]redact.Plan{
+		"w17.sysevents.MetricsSnapshot": {},
+		"w17.sysevents.MetricSeries":    {},
+		"w17.sysevents.HistogramData":   {},
 	})
-	if err != nil {
-		panic(err)
+}
+
+func page() *syseventspb.MetricsSnapshot {
+	p := &syseventspb.MetricsSnapshot{StartUnixNano: 10, TimeUnixNano: 100}
+	for i := range 10 {
+		p.Series = append(p.Series, &syseventspb.MetricSeries{
+			Name:       "row",
+			Unit:       string(rune('a' + i)),
+			Attributes: map[string]string{"org_id": "o1", "org_product_roles": "notes.read"},
+			Value: &syseventspb.MetricSeries_Histogram{Histogram: &syseventspb.HistogramData{
+				Bounds: []float64{1, 2}, BucketCounts: []uint64{1, 2, 3}, Count: 6,
+			}},
+		})
 	}
-	return s
+	return p
 }

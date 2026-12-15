@@ -40,6 +40,7 @@ import (
 
 	"github.com/wandering-compiler/sdk/go/lib/protojsonx"
 	"github.com/wandering-compiler/sdk/go/lib/secheaders"
+	"github.com/wandering-compiler/sdk/go/lib/sysevents"
 )
 
 // readBufPool recycles the request-body read buffer across calls so
@@ -577,7 +578,10 @@ func writeNegotiated(ctx context.Context, w http.ResponseWriter, format WireForm
 		h["Content-Type"] = ctProtobuf // shared slice — see ctProtobuf
 		w.WriteHeader(status)
 		_, _ = w.Write(data) // client disconnects mid-write are normal — drop the error.
-		*bp = data           // keep the grown capacity for reuse
+		// The request's system event records the body as it was sent (it
+		// copies it when it keeps it: the buffer goes back to the pool).
+		sysevents.CallFrom(ctx).SetSentResponse(msg, data)
+		*bp = data // keep the grown capacity for reuse
 		pbMarshalBufPool.Put(bp)
 		return
 	}

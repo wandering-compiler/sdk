@@ -802,9 +802,6 @@ impl Served {
                 }
             };
             req_msg = Some(frame_message(bytes.clone()));
-            if let (Some(c), Some(Ok(m))) = (call.as_mut(), &req_msg) {
-                c.set_request(m.clone());
-            }
             req = http::Request::from_parts(parts, Body::new(Full::new(bytes)));
         } else if let Some(c) = &call {
             let tap = c.request_tap();

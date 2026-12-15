@@ -1,15 +1,24 @@
 //! System events: every call the tier serves becomes ONE
-//! `w17.sysevents.SystemEvent` — its request and response, timing, outcome,
-//! trace context and the verified metadata — written to the domain's broker,
+//! `w17.sysevents.SystemEvent` — its timing, outcome, trace context and the
+//! verified metadata, no request or response body (below) — written to the domain's broker,
 //! where telemetry, marketing and audit subscribe. Wire-compatible with Go's
 //! recorder (`go/lib/sysevents`): the same batches (`SystemEvents`), the
 //! same stream (channel `w17-system`, topic `sysevents.<service>`, kept a
 //! day), the same type ids, trace rules, overload rules and environment.
 //!
+//! No bodies: everything written to the stream is redacted at the source,
+//! through the redaction plans the compiler generates per message type (the
+//! `sensitive` and credential fields left out), and a message of a type
+//! without a plan is not written at all — deny by default. sdk/go links those
+//! plans with its generated types; this SDK has none, so it writes no request
+//! or response, and the stream never holds a secret such as a token shown
+//! once at its creation. The gateway's own events (sdk/go) carry the caller's
+//! request and response, redacted.
+//!
 //! The request path takes one step: the middleware ([`crate::server`])
-//! hands the call over as references — the request and response gRPC frames
-//! it already holds (no re-encoding), the call's context (its incoming
-//! metadata), the trace context, the code and the timing — into ONE
+//! hands the call over as references — the call's context (its incoming
+//! metadata), the trace context, a stream's message counts, the code and
+//! the timing — into ONE
 //! in-process queue (split by type id into `W17_SYSEVENTS_QUEUES` queues),
 //! and nothing else happens there. A background writer per queue builds each
 //! event (the metadata filtered as an event envelope's is: no credentials,
@@ -623,8 +632,6 @@ pub struct Stats {
 pub(crate) struct Pending {
     type_id: u64,
     kind: Kind,
-    req: Option<Bytes>,
-    resp: Option<Bytes>,
     /// The call's context: its incoming metadata, filtered in the writer.
     ctx: Option<Ctx>,
     start: SystemTime,
@@ -962,8 +969,10 @@ impl Core {
         };
         SystemEvent {
             type_id: p.type_id,
-            request: p.req.map(|b| b.to_vec()).unwrap_or_default(),
-            response: p.resp.map(|b| b.to_vec()).unwrap_or_default(),
+            // No bodies (see the module doc): nothing this SDK could write
+            // is known to be free of a secret.
+            request: Vec::new(),
+            response: Vec::new(),
             start_unix_nano: start,
             duration_nanos: i64::try_from(p.dur.as_nanos()).unwrap_or(i64::MAX),
             code: p.code,
@@ -1303,10 +1312,8 @@ impl Recorder {
             trace,
             chain,
             ctx: None,
-            req: Arc::new(Tap::new(kind == Kind::Unary)),
-            req_msg: None,
+            req: Arc::new(Tap::new()),
             resp: TapState::default(),
-            keep_resp: kind == Kind::Unary,
             done: false,
         }))
     }
@@ -1349,43 +1356,27 @@ impl FrameCounter {
     }
 }
 
-/// What one direction of a call carried: its message count and, for a
-/// unary call, its data (the frames, shared, not copied).
+/// What one direction of a call carried: its message count. (Its data is
+/// not kept: an event carries no bodies.)
 #[derive(Default)]
 pub(crate) struct TapState {
     counter: FrameCounter,
-    kept: Vec<Bytes>,
 }
 
 impl TapState {
-    fn observe(&mut self, data: &Bytes, keep: bool) {
+    fn observe(&mut self, data: &Bytes) {
         self.counter.feed(data);
-        if keep {
-            self.kept.push(data.clone());
-        }
-    }
-
-    /// The first message of the kept data.
-    fn message(&self) -> Option<Bytes> {
-        let whole = match self.kept.len() {
-            0 => return None,
-            1 => self.kept[0].clone(),
-            _ => Bytes::from(self.kept.concat()),
-        };
-        crate::server::frame_message(whole).ok()
     }
 }
 
 /// The request side's tap, shared with the request body the handler reads.
 pub(crate) struct Tap {
-    keep: bool,
     state: Mutex<TapState>,
 }
 
 impl Tap {
-    fn new(keep: bool) -> Self {
+    fn new() -> Self {
         Tap {
-            keep,
             state: Mutex::new(TapState::default()),
         }
     }
@@ -1394,7 +1385,7 @@ impl Tap {
         self.state
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .observe(data, self.keep);
+            .observe(data);
     }
 }
 
@@ -1415,11 +1406,7 @@ pub(crate) struct Call {
     chain: Vec<String>,
     ctx: Option<Ctx>,
     req: Arc<Tap>,
-    /// The request message, when the middleware read it whole already (an
-    /// emitting method).
-    req_msg: Option<Bytes>,
     resp: TapState,
-    keep_resp: bool,
     done: bool,
 }
 
@@ -1448,13 +1435,9 @@ impl Call {
         self.req.clone()
     }
 
-    pub(crate) fn set_request(&mut self, msg: Bytes) {
-        self.req_msg = Some(msg);
-    }
-
     /// A response data frame the caller is sent.
     pub(crate) fn observe_response(&mut self, data: &Bytes) {
-        self.resp.observe(data, self.keep_resp);
+        self.resp.observe(data);
     }
 
     /// The call ended with `code` and `message`, as the caller reads them.
@@ -1464,17 +1447,6 @@ impl Call {
         }
         self.done = true;
         let req_state = self.req.state.lock().unwrap_or_else(|e| e.into_inner());
-        let (req, resp) = if self.kind == Kind::Unary {
-            let req = self.req_msg.clone().or_else(|| req_state.message());
-            let resp = if code == tonic::Code::Ok {
-                self.resp.message()
-            } else {
-                None
-            };
-            (req, resp)
-        } else {
-            (None, None)
-        };
         let (messages_in, messages_out) = if self.kind == Kind::Stream {
             (req_state.counter.messages, self.resp.counter.messages)
         } else {
@@ -1484,8 +1456,6 @@ impl Call {
         let p = Pending {
             type_id: self.type_id,
             kind: self.kind,
-            req,
-            resp,
             ctx: self.ctx.take(),
             start: self.start,
             dur: self.began.elapsed(),

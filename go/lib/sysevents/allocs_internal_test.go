@@ -11,7 +11,10 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/wrapperspb"
+
+	syseventspb "github.com/wandering-compiler/sdk/go/pb/w17/sysevents"
 )
 
 // writeOne is the writer's work on one queued call, for a sink that takes
@@ -33,6 +36,10 @@ const (
 	// 24 metadata keys: the md copy the interceptor makes (out of this
 	// block: the receiving side's metadata) is most of it.
 	ceilUnaryManyKeys = 43
+	// A REST call recording its request and a list page as its response,
+	// the page sent as protobuf with nothing sensitive in it: its body is
+	// recorded as it was sent (Call.SetSentResponse), one copy.
+	ceilHTTPProtoResponse = 19
 )
 
 func TestAllocs_TraceparentHeader(t *testing.T) {
@@ -135,4 +142,58 @@ func TestAllocs_StartEdge(t *testing.T) {
 		arena = writeOne(r, q, &enc, arena)
 	})
 	atMost(t, "StartEdge call + writer", n, ceilStartEdge)
+}
+
+// listPage is a list response: twenty rows, each a nested message with a
+// two-entry map and text, nothing sensitive (plans_internal_test.go).
+func listPage() *syseventspb.MetricsSnapshot {
+	page := &syseventspb.MetricsSnapshot{StartUnixNano: 1, TimeUnixNano: 2}
+	for i := range 20 {
+		page.Series = append(page.Series, &syseventspb.MetricSeries{
+			Name: fmt.Sprintf("row-%02d", i), Unit: "1", Kind: syseventspb.MetricKind_METRIC_KIND_COUNTER,
+			Description: "a row of the page, long enough that its encoding takes a two-byte length",
+			Attributes:  map[string]string{"org": "org-1", "region": "eu"},
+			Value:       &syseventspb.MetricSeries_IntValue{IntValue: int64(i)},
+		})
+	}
+	return page
+}
+
+// A REST call that records its response, answered as protobuf with nothing
+// sensitive in it: the body it sent is recorded as it is — one copy — where
+// the response would otherwise be encoded again through its redaction plan
+// by the writer. Request path and writer together, as above.
+func TestAllocs_HTTPProtobufResponse(t *testing.T) {
+	r, q := allocRecorder()
+	req, resp := wrapperspb.String("list"), listPage()
+	wire, err := proto.Marshal(resp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := &Method{FullMethod: echoMethod, Route: "/api/rows", Response: true}
+	each := func(sent bool) float64 {
+		h := r.HTTPMiddleware(HTTPOptions{Origin: OriginREST})(http.HandlerFunc(func(_ http.ResponseWriter, hr *http.Request) {
+			c := CallFrom(hr.Context())
+			c.Describe(m)
+			c.SetRequest(req)
+			c.SetResult(resp, nil)
+			if sent {
+				c.SetSentResponse(resp, wire)
+			}
+		}))
+		hreq := httptest.NewRequest(http.MethodGet, "/api/rows", nil)
+		w := httptest.NewRecorder()
+		var enc eventEncoder
+		arena := make([]byte, 0, 16384)
+		return testing.AllocsPerRun(200, func() {
+			h.ServeHTTP(w, hreq)
+			arena = writeOne(r, q, &enc, arena)
+		})
+	}
+	encoded, sent := each(false), each(true)
+	t.Logf("protobuf list page: %v allocations encoded by the writer, %v recorded as sent", encoded, sent)
+	atMost(t, "REST call + protobuf response recorded as sent + writer", sent, ceilHTTPProtoResponse)
+	if sent > encoded {
+		t.Errorf("recorded as sent %v, encoded %v", sent, encoded)
+	}
 }

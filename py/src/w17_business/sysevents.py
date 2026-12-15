@@ -5,14 +5,23 @@ events, batched into the same ``SystemEvents``, written to the same stream of
 the domain's broker — channel ``w17-system``, topic ``sysevents.<service>``,
 kept 24 hours — where sdk/go's subscriber (telemetry, marketing, audit) reads
 them. Each event names the method by its type id (FNV-1a 64 of
-``/pkg.Service/Method``), carries the request and the response
-(protobuf-encoded; a stream carries its message counts instead), timing, the
+``/pkg.Service/Method``), carries NO request or response body (see below;
+a stream carries its message counts), timing, the
 code and status message the caller received, the W3C trace context and the
 request metadata filtered as an event envelope's is (no credential, no
 transport key); its origin is ``business``.
 
+No bodies: everything written to the stream is redacted at the source,
+through the redaction plans the compiler generates per message type (the
+``sensitive`` and credential fields left out), and a message of a type
+without a plan is not written at all — deny by default. sdk/go links those
+plans with its generated types; this SDK has none, so it writes no request
+or response, and the stream never holds a secret such as a token shown once
+at its creation. The gateway's own events (sdk/go) carry the caller's
+request and response, redacted.
+
 The request path takes one step: the server hands the call's references (the
-request and response messages, the incoming metadata, the trace, the timing)
+incoming metadata, the trace, the timing)
 to ONE in-process queue, nothing serialized. One writer task per queue builds
 the events, closes a batch at ``W17_SYSEVENTS_BATCH_BYTES`` or
 ``W17_SYSEVENTS_BATCH_WAIT`` after its first event, and writes it, retrying
@@ -531,14 +540,12 @@ class _Pending:
     """One call as the request path hands it over: references and scalars,
     nothing serialized."""
 
-    __slots__ = ("type_id", "kind", "req", "resp", "md", "start_ns", "dur_ns", "code", "message", "trace",
+    __slots__ = ("type_id", "kind", "md", "start_ns", "dur_ns", "code", "message", "trace",
                  "n_in", "n_out", "origin", "chain", "_t0", "_slot", "_queue")
 
     def __init__(self, tid: int, kind: int, md: Metadata, trace: Trace, origin: str, queue: _Queue) -> None:
         self.type_id = tid
         self.kind = kind
-        self.req: Any = None
-        self.resp: Any = None
         self.md = md
         self.start_ns = time.time_ns()
         self._t0 = time.perf_counter_ns()
@@ -843,8 +850,6 @@ class Recorder:
         p.dur_ns = time.perf_counter_ns() - p._t0
         p.code = code
         p.message = message
-        if code != 0:
-            p.resp = None
         q = p._queue
         if self._closed:
             # Close ran while the handler did: the writers may be gone.
@@ -924,8 +929,9 @@ class Recorder:
                 await asyncio.sleep(0)  # let the calls run between events
 
     def _event(self, p: _Pending) -> Any:
-        """A call's SystemEvent: here, off the request path, each message
-        serialized once and the metadata filtered as an envelope's."""
+        """A call's SystemEvent: here, off the request path, the metadata
+        filtered as an envelope's. No request or response: nothing this SDK
+        could write is known to be free of a secret (see the module doc)."""
         from . import events
 
         t = p.trace
@@ -945,10 +951,6 @@ class Recorder:
         )
         if not t.is_root:
             ev.parent_span_id = t.parent_span_id
-        if p.req is not None:
-            ev.request = _marshal(p.req)
-        if p.resp is not None:
-            ev.response = _marshal(p.resp)
         if len(p.md) > 0:
             md = events.metadata_from_context(Context(incoming=p.md))
             if md:
@@ -1046,13 +1048,6 @@ class Recorder:
 
 def _varint_len(n: int) -> int:
     return max(1, math.ceil(n.bit_length() / 7))
-
-
-def _marshal(m: Any) -> bytes:
-    try:
-        return m.SerializeToString()
-    except Exception:  # noqa: BLE001 — not a message, or it does not encode: no bytes
-        return b""
 
 
 # --- outbound calls (outbound.go) ---------------------------------------------------

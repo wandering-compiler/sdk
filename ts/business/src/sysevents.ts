@@ -1,15 +1,24 @@
 /**
  * System events: every call the tier serves becomes ONE `w17.sysevents.SystemEvent`
- * — its request and response, timing, outcome, trace context and the
- * gateway-verified metadata — batched into `SystemEvents` and written to the
+ * — its timing, outcome, trace context and the gateway-verified metadata,
+ * no request or response body (below) — batched into `SystemEvents` and written to the
  * domain's broker, wire-compatible with sdk/go's recorder (go/lib/sysevents):
  * channel `w17-system`, topic `sysevents.<service>`, stream max age 24h,
  * origin `business`.
  *
+ * No bodies: everything written to the stream is redacted at the source,
+ * through the redaction plans the compiler generates per message type (the
+ * `sensitive` and credential fields left out), and a message of a type
+ * without a plan is not written at all — deny by default. sdk/go links those
+ * plans with its generated types; this SDK has none, so it writes no request
+ * or response, and the stream never holds a secret such as a token shown
+ * once at its creation. The gateway's own events (sdk/go) carry the caller's
+ * request and response, redacted.
+ *
  * The request path takes one step: the server hands the recorder the
- * request and response messages, the incoming metadata, the trace and the
- * timing — references, nothing encoded. One background writer per queue
- * encodes each message, filters the metadata as an event envelope is
+ * incoming metadata, the trace and the timing — references, nothing
+ * encoded. One background writer per queue
+ * builds each event, filters the metadata as an event envelope is
  * filtered (`events.metadataFromContext`: no credential, no transaction
  * key), closes a batch at `W17_SYSEVENTS_BATCH_BYTES` or
  * `W17_SYSEVENTS_BATCH_WAIT` after its first event, and writes it, retrying
@@ -44,7 +53,7 @@
 import { randomFillSync } from "node:crypto";
 import { hostname } from "node:os";
 import { performance } from "node:perf_hooks";
-import { create, toBinary, type DescMessage, type Message } from "@bufbuild/protobuf";
+import { create, toBinary, type DescMessage } from "@bufbuild/protobuf";
 import { BinaryWriter, WireType } from "@bufbuild/protobuf/wire";
 import { Context, type Metadata } from "./context.js";
 import { getDefaultPool } from "./descriptors.js";
@@ -515,11 +524,6 @@ export interface Stats {
 export interface Pending {
   typeId: bigint;
   kind: number;
-  /** The request and response messages with their schemas; undefined: none. */
-  req?: Message | undefined;
-  reqSchema?: DescMessage | undefined;
-  resp?: Message | undefined;
-  respSchema?: DescMessage | undefined;
   md: Metadata;
   startNs: bigint;
   durNs: bigint;
@@ -870,10 +874,6 @@ class Core {
       origin: p.origin,
     };
     if (p.chain.length > 0) init.chain = [...p.chain];
-    const req = p.req !== undefined && p.reqSchema !== undefined ? marshal(p.reqSchema, p.req) : undefined;
-    if (req !== undefined) init.request = req;
-    const resp = p.resp !== undefined && p.respSchema !== undefined ? marshal(p.respSchema, p.resp) : undefined;
-    if (resp !== undefined) init.response = resp;
     if (!isRoot(p.trace)) init.parentSpanId = p.trace.parentSpanId;
     if (p.md.size > 0) {
       // The very filter an event envelope passes: no credential, no
@@ -942,14 +942,6 @@ class Core {
     }
     this.sinceBatch = 0;
     return n;
-  }
-}
-
-function marshal(schema: DescMessage, m: Message): Uint8Array | undefined {
-  try {
-    return toBinary(schema, m);
-  } catch {
-    return undefined;
   }
 }
 

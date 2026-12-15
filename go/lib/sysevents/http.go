@@ -19,6 +19,7 @@ import (
 
 	"github.com/wandering-compiler/sdk/go/internal/reqstate"
 	"github.com/wandering-compiler/sdk/go/lib/ratelimit"
+	"github.com/wandering-compiler/sdk/go/lib/redact"
 	syseventspb "github.com/wandering-compiler/sdk/go/pb/w17/sysevents"
 )
 
@@ -70,15 +71,19 @@ type HTTPOptions struct {
 // (no middleware, or system events off), so a handler calls them
 // unconditionally.
 //
-// The messages are kept as pointers and marshalled in the background
-// after the request ended, as the gRPC interceptors' are: a handler must
-// not change a request or response after handing it over.
+// The messages are kept as pointers and encoded — redacted — in the
+// background after the request ended, as the gRPC interceptors' are: a
+// handler must not change a request or response after handing it over.
 type Call struct {
 	mu        sync.Mutex
 	method    string
 	typeID    uint64
 	route     string
 	req, resp proto.Message
+	// respWire is the body the edge sent for resp, copied, when respWired:
+	// recorded as it is instead of resp being encoded (SetSentResponse).
+	respWire  []byte
+	respWired bool
 	code      codes.Code
 	consent   *bool
 	refused   bool
@@ -225,7 +230,37 @@ func (c *Call) SetResponse(msg proto.Message) {
 	}
 	c.mu.Lock()
 	c.resp = msg
+	c.respWire, c.respWired = nil, false
 	c.mu.Unlock()
+}
+
+// SetSentResponse hands over the response as the edge sent it: msg is the
+// message the body was encoded from (with the fields the surface leaves out
+// of it cleared — restgw.WriteResponseFiltered's copy), wire the body, its
+// protobuf encoding. It changes nothing unless the call records its
+// response (SetResult kept one, of msg's type) and is not recorded yet.
+//
+// The event then records what left the system: msg. When nothing in msg is
+// a value the event may not carry (redact.Set.Verbatim — no sensitive
+// field set, at any depth), the body itself is recorded, copied (it is
+// usually a pooled buffer, reused once written), instead of msg being
+// encoded again; otherwise msg is encoded through its redaction plan, as
+// any response is. wire must be msg's encoding: a JSON body is not one.
+func (c *Call) SetSentResponse(msg proto.Message, wire []byte) {
+	if c == nil || msg == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.resp == nil || c.finished.Load() ||
+		c.resp.ProtoReflect().Descriptor().FullName() != msg.ProtoReflect().Descriptor().FullName() {
+		return
+	}
+	c.resp = msg
+	c.respWire, c.respWired = nil, false
+	if redact.Default.Verbatim(msg) {
+		c.respWire, c.respWired = append([]byte(nil), wire...), true
+	}
 }
 
 // SetCode sets the call's gRPC status code (SystemEvent.code). Unset, the
