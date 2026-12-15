@@ -26,7 +26,9 @@
 // Every gateway surface the generator emits builds its backend calls here:
 // the REST chain and the admin through [Middleware], an MCP tool call and a
 // call of the rpc surface through [Begin] — the rpc surface attaching the
-// sanitized copy of its client's metadata whole ([AttachMD]).
+// sanitized copy of its client's metadata whole ([AttachMD]) — and the
+// OAuth authorization server's backend calls, outside the API chain,
+// through a [NewBuilder] of their own (lib/oauthas.BackendContext).
 //
 // The library is the gateway's: a backend handler's helpers
 // (principal.ActAs, the scope and user setters) keep writing the context.

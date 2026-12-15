@@ -452,7 +452,9 @@ its metadata once (`NewOutgoingStamp` … `Attach`, sized exactly): the request'
 the order written, the context's own outgoing metadata after them, and the call-scoped keys —
 `traceparent` and `w17-origins` — written from the context of that call, so a call made under
 a nested span names that span and each callee makes its own. A chain without the middleware
-(admin, a hand-made chain) writes the context exactly as before. Business-side helpers
+(a hand-made chain) writes the context exactly as before. The OAuth authorization server's
+backend calls, outside the API chain, build theirs through the same builder
+(`oauthas.BackendContext`, E43.14). Business-side helpers
 (`principal.ActAs`, the scope and user setters) are not part of it: they write the context.
 A build's attached map is final (a builder write after `Attach` goes to a copy) and the
 context `Attach` returns names it, so a composed binary's in-process hop handed exactly that
@@ -1878,7 +1880,7 @@ instead of a JSON document — a file a link opens.
 
 ## E43. OAuth 2.1 authorization-server wire
 
-**Code.** `go/lib/oauthas/oauthas.go` — `Mount`, `Config`, `Backend`, `Error`, `DPoPFunc`, `ErrDPoPUseNonce`, `ErrDPoPUnavailable`, `ErrDPoPSlowDown`; `endpoints.go` — authorize, token, register, revoke; `page.go`, `codepage.go` — `CodePath`, `CodeRedirectURI`.
+**Code.** `go/lib/oauthas/oauthas.go` — `Mount`, `Config`, `Backend`, `Error`, `DPoPFunc`, `ErrDPoPUseNonce`, `ErrDPoPUnavailable`, `ErrDPoPSlowDown`; `endpoints.go` — authorize, token, register, revoke; `backendmd.go` — `BackendContext`; `page.go`, `codepage.go` — `CodePath`, `CodeRedirectURI`.
 
 **Purpose.** The HTTP protocol of an OAuth 2.1 authorization server that MCP clients and native apps
 speak — RFC 8414 metadata, the authorization endpoint (PKCE, RFC 8707 resources, RFC 9207 `iss`),
@@ -1921,6 +1923,7 @@ is which refusal goes where, the request-shape refusals, the per-address limits 
 | E43.11 | The JSON endpoints MUST answer a CORS preflight with `Access-Control-Allow-Origin: *` and allow the `DPoP` header (no credential travels by cookie, so the wildcard grants nothing) | `TestCORSPreflight` |
 | E43.12 | Every page shown to a person MUST escape every value it displays, carry a fresh per-response CSP nonce (`default-src 'none'`, `base-uri`, `form-action` and `frame-ancestors` `'none'`), allow a script only on the code page, and send `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy: no-referrer` and `Cache-Control: no-store` | `TestCodePage`, `TestPagesCarryTheirOwnNonce` |
 | E43.13 | The code page MUST show `code#state` only for a response with both, refuse a response whose `iss` names another server (without showing its code), and show a declined sign-in as declined | `TestCodePage` |
+| E43.14 | A backend call's outgoing metadata (`BackendContext`, built once through `go/lib/reqmd`) MUST carry exactly the caller's address (`x-forwarded-for`), user agent (`x-forwarded-user-agent`) and verified proof key (`x-w17-dpop-jkt`), each only when set — the wire the generated adapter wrote by hand — and no key from the request's headers (`x-w17-*`, `w17-label-*`, `traceparent`); outside the API chain it writes no call-scoped key and never the caller's context | `TestBackendContext_WireIdentity`, `TestBackendContext_EmptyValues`, `TestBackendContext_NoCallScopedKeysOutsideTheChain`, `TestBackendContext_UnderTheLibrary` |
 
 **Deliberate limits.**
 - A redirectable error is sent to the request's `redirect_uri` as the backend answered it: the
