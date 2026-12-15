@@ -2,6 +2,7 @@ package restgw
 
 import (
 	"context"
+	"github.com/wandering-compiler/sdk/go/lib/reqmd"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -141,7 +142,7 @@ func TestAuthRespOf_ReadersDoNotMutate(t *testing.T) {
 	m, _ := AuthRespOf(ctx, data, newStruct)
 	snapshot := proto.Clone(m)
 	readAll(t, ctx, data)
-	s := NewMDStamp(nil, 2)
+	s := MDStamp{reqmd.NewBuilderOn(nil, 2)}
 	s.Labels(map[string]string{"k": m.GetFields()["user"].GetStringValue()})
 	if !proto.Equal(m, snapshot) {
 		t.Fatal("a reader changed the shared message")
@@ -173,7 +174,7 @@ func TestMDStamp_SameMetadataAsSetAndAppend(t *testing.T) {
 	}
 	want, _ := metadata.FromOutgoingContext(ctx)
 
-	s := NewMDStamp(base(), 3+len(scopes))
+	s := MDStamp{reqmd.NewBuilderOn(base(), 3+len(scopes))}
 	s.Device("jkt")
 	s.Set(principal.KindKey, principal.KindBearer)
 	s.User(user)
@@ -198,7 +199,7 @@ func TestMDStamp_SameMetadataAsSetAndAppend(t *testing.T) {
 
 // An append to one carved list never writes into its neighbour's.
 func TestMDStamp_ListsDoNotAlias(t *testing.T) {
-	s := NewMDStamp(nil, 4)
+	s := MDStamp{reqmd.NewBuilderOn(nil, 4)}
 	s.Set("a", "1")
 	s.Set("b", "2")
 	s.Set("c", "3")
@@ -259,7 +260,7 @@ func TestAuthRespOf_AllocsPerRequest(t *testing.T) {
 	md := metadata.MD{}
 	pinAllocs(t, "stamp: device, kind, user, 2 scopes", 1, func() {
 		clear(md)
-		s := NewMDStamp(md, 3+len(scopes))
+		s := MDStamp{reqmd.NewBuilderOn(md, 3+len(scopes))}
 		s.Device("jkt")
 		s.Set(principal.KindKey, principal.KindBearer)
 		s.User(data)

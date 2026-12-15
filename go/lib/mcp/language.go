@@ -36,8 +36,9 @@ func requestLanguageFromHeaders(h http.Header) string {
 	return strings.TrimSpace(h.Get("Accept-Language"))
 }
 
-// withLanguage carries lang where i18n.T reads it (the outgoing metadata
-// the backend call also sends). An empty lang changes nothing.
+// withLanguage carries lang where i18n.T reads it, for a sentence written
+// outside a tool call (a tool call keeps its language with its metadata,
+// lib/reqmd). An empty lang changes nothing.
 func withLanguage(ctx context.Context, lang string) context.Context {
 	if lang == "" {
 		return ctx

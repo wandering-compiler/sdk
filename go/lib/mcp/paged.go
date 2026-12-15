@@ -22,6 +22,7 @@ import (
 
 	"github.com/wandering-compiler/sdk/go/lib/i18n"
 	"github.com/wandering-compiler/sdk/go/lib/paging"
+	"github.com/wandering-compiler/sdk/go/lib/reqmd"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 	w17pb "github.com/wandering-compiler/sdk/go/pb/w17"
 )
@@ -107,10 +108,14 @@ func (s *Server) callPaged(
 		return nil, err
 	}
 
+	// The backend call's metadata, built once (lib/reqmd): the call's, and
+	// the paging keys below.
+	b := reqmd.NewBuilder(ctx, 3)
+
 	// The cursor carries the minting request whole, so it is signed for the
 	// caller it was minted for: presented by anyone else it fails as
 	// malformed. Authorization and scopes are still applied on every page.
-	key := paging.CallerKey(s.cursorKey, callerParts(ctx)...)
+	key := paging.CallerKey(s.cursorKey, callerParts(b.MD)...)
 
 	var (
 		boundaries  []*w17pb.KeysetValue
@@ -137,18 +142,19 @@ func (s *Server) callPaged(
 
 	if len(boundaries) > 0 {
 		if v, err := paging.EncodeBoundariesMD(boundaries, dir); err == nil && v != "" {
-			ctx = metadata.AppendToOutgoingContext(ctx, paging.BoundariesMDKey, v)
+			b.Append(paging.BoundariesMDKey, v)
 		}
 	}
 	limit := paging.ClampLimit(limitReq, p.DefaultLimit, p.MaxLimit)
 	if v := paging.EncodeLimitMD(limit); v != "" {
-		ctx = metadata.AppendToOutgoingContext(ctx, paging.LimitMDKey, v)
+		b.Append(paging.LimitMDKey, v)
 	}
 	if cachedTotal != 0 {
 		if v := paging.EncodeTotalMD(cachedTotal); v != "" {
-			ctx = metadata.AppendToOutgoingContext(ctx, paging.TotalMDKey, v)
+			b.Append(paging.TotalMDKey, v)
 		}
 	}
+	ctx = b.Attach(ctx)
 
 	var (
 		hdr  metadata.MD
@@ -260,15 +266,14 @@ func badArgument(ctx context.Context, field, code string, cause error) error {
 	return st.Err()
 }
 
-// callerParts is the verified caller a cursor is bound to, read from the
-// metadata the auth function attached for the backend: the user (field 2 of
+// callerParts is the verified caller a cursor is bound to, read from md, the
+// backend call's metadata (what the auth function attached): the user (field 2 of
 // the auth response, the user_id every w17 auth response carries there), and
 // the scopes and broadcast labels the request runs under, sorted so one
 // caller always derives one key. Not the whole auth response: its
 // permission_ids come in no fixed order, so the same caller would mint a
 // different key per call.
-func callerParts(ctx context.Context) []string {
-	md, _ := metadata.FromOutgoingContext(ctx)
+func callerParts(md metadata.MD) []string {
 	parts := []string{"user:" + userIDFromMD(md)}
 	var rest []string
 	for k, vs := range md {

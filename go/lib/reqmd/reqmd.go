@@ -23,6 +23,11 @@
 // made under the same span name the same parent, and each callee makes its
 // own span under it.
 //
+// Every gateway surface the generator emits builds its backend calls here:
+// the REST chain and the admin through [Middleware], an MCP tool call and a
+// call of the rpc surface through [Begin] — the rpc surface attaching the
+// sanitized copy of its client's metadata whole ([AttachMD]).
+//
 // The library is the gateway's: a backend handler's helpers
 // (principal.ActAs, the scope and user setters) keep writing the context.
 // A request that never passed [Middleware] keeps writing the context too —
@@ -70,6 +75,14 @@ func Middleware(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// Begin is ctx carrying a request state of its own that keeps its
+// outgoing metadata in the library: what [Middleware] does for an HTTP
+// request, for a unit of work that is none — an MCP tool call. The state is
+// always new, so two calls never share their pairs.
+func Begin(ctx context.Context) context.Context {
+	return reqstate.With(ctx, &reqstate.State{MDOn: true})
 }
 
 // deferred is ctx's state when the request keeps its metadata in the
@@ -414,6 +427,34 @@ func (b *Builder) AttachCopy(ctx context.Context) context.Context {
 		ctx = reqstate.MarkBuilt(ctx, b.st)
 	}
 	return metadata.NewOutgoingContext(ctx, maps.Clone(b.MD))
+}
+
+// AttachMD attaches md — a backend call's metadata the caller holds whole:
+// the rpc surface's sanitized copy of its client's metadata with the
+// gateway's stamps — as the call's build: the request's pending pairs in
+// front of md's values (none on the rpc surface), then the call-scoped keys
+// written from ctx, which replace md's, marked like [Builder.Attach]. md is
+// the build's from here on. Without a request that keeps its metadata in the
+// library ([On]) md is attached as it is.
+func AttachMD(ctx context.Context, md metadata.MD) context.Context {
+	st := deferred(ctx)
+	if st == nil {
+		return metadata.NewOutgoingContext(ctx, md)
+	}
+	if md == nil {
+		md = metadata.MD{}
+	}
+	b := Builder{MD: md, vals: make([]string, 0, len(st.MD)/2+2), st: st, ok: true}
+	b.mergePairs(st.MD)
+	if tp, origins := callKeys(ctx, st); tp != "" || origins != "" {
+		if tp != "" {
+			b.Set(TraceparentKey, tp)
+		}
+		if origins != "" {
+			b.Set(OriginsKey, origins)
+		}
+	}
+	return b.Attach(ctx)
 }
 
 // Outgoing returns ctx carrying the metadata a backend call made with it

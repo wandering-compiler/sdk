@@ -36,7 +36,7 @@
 // A deferred propagation layer ([DeferredMetadataPropagationMiddleware])
 // keeps the verbatim forwards in the request's state instead of on the
 // context; they still come first, in front of every value above, in the
-// one build of the backend call's metadata ([OutgoingMetadata]).
+// one build of the backend call's metadata ([NewOutgoingStamp]).
 //
 // Nothing in the chain OVERWRITES: every writer appends. Consumers
 // reading the metadata key must therefore pick the LAST value of

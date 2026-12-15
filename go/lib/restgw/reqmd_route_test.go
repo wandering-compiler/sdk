@@ -8,7 +8,7 @@ package restgw_test
 //   - wire identity: the metadata the backend receives is exactly what the
 //     same chain made when every layer wrote the context (the chain without
 //     RequestMetadataMiddleware, and the route's old build: OutgoingMetadata,
-//     NewMDStamp, WithOutgoingMetadata, AppendToOutgoingContext), key by key
+//     one build attached, AppendToOutgoingContext), key by key
 //     and value by value, on every path that builds a call — a unary route,
 //     a stream route (its re-auth probe included), an auth call at the
 //     route and at the DPoP edge's position, a download's record gate;
@@ -97,15 +97,11 @@ func appendOnContext(ctx context.Context, s routeShape) context.Context {
 // probe authenticates with it), nil for a unary route.
 func routeCtx(ctx context.Context, s routeShape) (call, probe context.Context) {
 	if s.oldMode {
-		md, ok := restgw.OutgoingMetadata(ctx)
-		if !ok {
-			md = metadata.MD{}
-		}
-		st := restgw.NewMDStamp(md, 4)
+		st := restgw.NewOutgoingStamp(ctx, 4)
 		if s.auth {
 			stampIdentity(&st)
 		}
-		ctx = restgw.WithOutgoingMetadata(ctx, st.MD)
+		ctx = st.Attach(ctx)
 		if s.stream {
 			probe = ctx
 		}

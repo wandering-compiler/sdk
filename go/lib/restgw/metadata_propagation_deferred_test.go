@@ -19,6 +19,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/wandering-compiler/sdk/go/lib/i18n"
+	"github.com/wandering-compiler/sdk/go/lib/reqmd"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 	"github.com/wandering-compiler/sdk/go/service/inprocgrpc"
 )
@@ -118,14 +119,9 @@ func runPropagation(t *testing.T, topology string, deferred, withState bool) pro
 		run.format = i18n.FormatLocaleFromContext(r.Context())
 		// The generated handler's one build (rest_handler.ftmpl).
 		rpcCtx := r.Context()
-		md, ok := restgw.OutgoingMetadata(rpcCtx)
-		if !ok {
-			md = metadata.MD{}
-		}
-		restgw.StampUserMetadata(md, []byte("user"))
-		if ok || len(md) > 0 {
-			rpcCtx = restgw.WithOutgoingMetadata(rpcCtx, md)
-		}
+		st := restgw.NewOutgoingStamp(rpcCtx, 1)
+		st.User([]byte("user"))
+		rpcCtx = st.Attach(rpcCtx)
 		rpcCtx = metadata.AppendToOutgoingContext(rpcCtx, restgw.ScopeKey("org_id"), "o1")
 		if again := restgw.WithPropagatedMetadata(rpcCtx); again != rpcCtx {
 			t.Error("the built context was given the propagated headers a second time")
@@ -286,11 +282,11 @@ func TestDeferredPropagation_AttachedOnce(t *testing.T) {
 	if again := restgw.WithPropagatedMetadata(built); again != built {
 		t.Error("attached a second time")
 	}
-	if md, ok := restgw.OutgoingMetadata(built); !ok || len(md.Get("x-request-id")) != 1 {
-		t.Errorf("OutgoingMetadata of the attached context = %v", md)
+	if md, ok := reqmd.Metadata(built); !ok || len(md.Get("x-request-id")) != 1 {
+		t.Errorf("reqmd.Metadata of the attached context = %v", md)
 	}
-	if md, ok := restgw.OutgoingMetadata(outer); !ok || len(md.Get("x-request-id")) != 1 {
-		t.Errorf("OutgoingMetadata of the outer context = %v", md)
+	if md, ok := reqmd.Metadata(outer); !ok || len(md.Get("x-request-id")) != 1 {
+		t.Errorf("reqmd.Metadata of the outer context = %v", md)
 	}
 	if again := restgw.WithPropagatedMetadata(outer); again == outer {
 		t.Error("the outer context, which lacks them, was not given them")
@@ -302,7 +298,7 @@ func TestDeferredPropagation_AttachedOnce(t *testing.T) {
 func TestDeferredPropagation_SecondLayerAppends(t *testing.T) {
 	var md metadata.MD
 	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		md, _ = restgw.OutgoingMetadata(r.Context())
+		md, _ = reqmd.Metadata(r.Context())
 	})
 	h := restgw.RecoverPanicMiddleware(restgw.DeferredMetadataPropagationMiddleware([]string{"X-Request-Id"},
 		restgw.DeferredMetadataPropagationMiddleware([]string{"x-request-id"}, inner)))
@@ -321,7 +317,7 @@ func TestPropagation_HeaderNamesAnyCase(t *testing.T) {
 	for _, deferred := range []bool{false, true} {
 		var md metadata.MD
 		h := restgw.RecoverPanicMiddleware(propagate(deferred, []string{"TRACEPARENT", "x-request-ID", "baggage"}, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			md, _ = restgw.OutgoingMetadata(r.Context())
+			md, _ = reqmd.Metadata(r.Context())
 		})))
 		req := httptest.NewRequest(http.MethodGet, "/x", nil)
 		req.Header.Set("traceparent", "tp")

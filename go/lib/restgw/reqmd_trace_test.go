@@ -15,13 +15,17 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/mark3labs/mcp-go/mcp"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/test/bufconn"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/wandering-compiler/sdk/go/core/tracectx"
+	mcpserver "github.com/wandering-compiler/sdk/go/lib/mcp"
+	"github.com/wandering-compiler/sdk/go/lib/reqmd"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 	"github.com/wandering-compiler/sdk/go/lib/sysevents"
 	"github.com/wandering-compiler/sdk/go/service/inprocgrpc"
@@ -180,6 +184,157 @@ func TestReqMD_EveryCallIsItsOwnSpan(t *testing.T) {
 			}
 			if out.traceparent != outbound.Traceparent() || out.span.ParentSpanID != outbound.SpanID {
 				t.Errorf("out: called with %q (span parent %x), want the outbound span %q", out.traceparent, out.span.ParentSpanID, outbound.Traceparent())
+			}
+		})
+	}
+}
+
+// The MCP surface: a tool call is its edge's span (sysevents.StartEdge);
+// its auth call and its backend calls are each a span of their own under
+// it, and a business handler's own call is under that handler's span.
+func TestReqMD_EveryCallIsItsOwnSpan_MCP(t *testing.T) {
+	for _, composed := range []bool{true, false} {
+		name := "split"
+		if composed {
+			name = "composed"
+		}
+		t.Run(name, func(t *testing.T) {
+			log := &traceLog{m: map[string]seen{}}
+			gw := newMDRecorder(t)
+			backend := newMDRecorder(t).WithOrigin("business")
+			storage := newMDRecorder(t).WithOrigin("storage")
+			leaf := grpc_health_v1.NewHealthClient(dial(t, composed, storage, &tier{log: log}))
+			client := grpc_health_v1.NewHealthClient(dial(t, composed, backend, &tier{log: log, next: leaf}))
+
+			s := mcpserver.NewServer("t", "1", func(ctx context.Context, _ mcpserver.ConnectionInfo) (metadata.MD, error) {
+				if _, err := client.Check(ctx, &grpc_health_v1.HealthCheckRequest{Service: "auth"}); err != nil {
+					return nil, err
+				}
+				return metadata.Pairs("x-w17-user", "YWJj"), nil
+			})
+			s.SetSystemEvents(gw, nil, 0)
+			var edge tracectx.Trace
+			req := mcp.CallToolRequest{}
+			req.Params.Name = "tool"
+			if _, err := s.CallUnary(context.Background(), req, &grpc_health_v1.HealthCheckRequest{},
+				func(ctx context.Context, _ proto.Message) (proto.Message, error) {
+					edge, _ = tracectx.FromContext(ctx)
+					for _, svc := range []string{"a", "nested"} {
+						if _, err := client.Check(ctx, &grpc_health_v1.HealthCheckRequest{Service: svc}); err != nil {
+							return nil, err
+						}
+					}
+					return &grpc_health_v1.HealthCheckResponse{}, nil
+				}); err != nil {
+				t.Fatal(err)
+			}
+			if !edge.Valid() {
+				t.Fatal("the tool call's context carries no trace")
+			}
+			auth, a, nested, leafCall := log.get(t, "auth"), log.get(t, "a"), log.get(t, "nested"), log.get(t, "leaf")
+			for n, c := range map[string]seen{"auth": auth, "a": a, "nested": nested} {
+				if c.traceparent != edge.Traceparent() || c.origins != "mcp" {
+					t.Errorf("%s: called with traceparent %q origins %q, want the edge's %q, mcp", n, c.traceparent, c.origins, edge.Traceparent())
+				}
+				if c.span.TraceID != edge.TraceID || c.span.ParentSpanID != edge.SpanID || c.span.SpanID == edge.SpanID {
+					t.Errorf("%s: span %x parent %x, want a new span under the edge's %x", n, c.span.SpanID, c.span.ParentSpanID, edge.SpanID)
+				}
+			}
+			if auth.span.SpanID == a.span.SpanID || a.span.SpanID == nested.span.SpanID {
+				t.Errorf("sibling calls share a span: %x %x %x", auth.span.SpanID, a.span.SpanID, nested.span.SpanID)
+			}
+			if leafCall.traceparent != nested.span.Traceparent() || leafCall.origins != "mcp,business" || leafCall.span.ParentSpanID != nested.span.SpanID {
+				t.Errorf("leaf: called with %q %q (parent %x), want the nested call's span %q and mcp,business", leafCall.traceparent, leafCall.origins, leafCall.span.ParentSpanID, nested.span.Traceparent())
+			}
+		})
+	}
+}
+
+// The admin surface: its edge's span is the request's; the identity lookup,
+// a list call (its own build) and a detail call are each a span of their own
+// under it, and a business handler's own call is under that handler's span.
+func TestReqMD_EveryCallIsItsOwnSpan_Admin(t *testing.T) {
+	for _, composed := range []bool{true, false} {
+		name := "split"
+		if composed {
+			name = "composed"
+		}
+		t.Run(name, func(t *testing.T) {
+			log := &traceLog{m: map[string]seen{}}
+			gw := newMDRecorder(t)
+			backend := newMDRecorder(t).WithOrigin("business")
+			storage := newMDRecorder(t).WithOrigin("storage")
+			leaf := grpc_health_v1.NewHealthClient(dial(t, composed, storage, &tier{log: log}))
+			client := grpc_health_v1.NewHealthClient(dial(t, composed, backend, &tier{log: log, next: leaf}))
+			check := func(ctx context.Context, svc string) {
+				if _, err := client.Check(ctx, &grpc_health_v1.HealthCheckRequest{Service: svc}); err != nil {
+					t.Errorf("%s: %v", svc, err)
+				}
+			}
+			var edge tracectx.Trace
+			h := adminChain(gw, true, nil, func(r *http.Request, _ bool) {
+				ctx := r.Context()
+				edge, _ = tracectx.FromContext(ctx)
+				check(reqmd.Outgoing(ctx), "lookup")
+				st := restgw.NewOutgoingStamp(ctx, 1)
+				st.Append("x-w17-paging-limit", "20")
+				check(st.Attach(ctx), "list")
+				check(reqmd.Outgoing(ctx), "nested")
+			})
+			h.ServeHTTP(&mdWriter{h: http.Header{}}, adminRequest())
+			if !edge.Valid() {
+				t.Fatal("the edge put no trace on the handler's context")
+			}
+			lookup, list, nested, leafCall := log.get(t, "lookup"), log.get(t, "list"), log.get(t, "nested"), log.get(t, "leaf")
+			for n, c := range map[string]seen{"lookup": lookup, "list": list, "nested": nested} {
+				if c.traceparent != edge.Traceparent() || c.origins != "admin" {
+					t.Errorf("%s: called with traceparent %q origins %q, want the edge's %q, admin", n, c.traceparent, c.origins, edge.Traceparent())
+				}
+				if c.span.TraceID != edge.TraceID || c.span.ParentSpanID != edge.SpanID || c.span.SpanID == edge.SpanID {
+					t.Errorf("%s: span %x parent %x, want a new span under the edge's %x", n, c.span.SpanID, c.span.ParentSpanID, edge.SpanID)
+				}
+			}
+			if lookup.span.SpanID == list.span.SpanID || list.span.SpanID == nested.span.SpanID {
+				t.Errorf("sibling calls share a span")
+			}
+			if leafCall.traceparent != nested.span.Traceparent() || leafCall.origins != "admin,business" || leafCall.span.ParentSpanID != nested.span.SpanID {
+				t.Errorf("leaf: called with %q %q (parent %x), want the nested call's span %q and admin,business", leafCall.traceparent, leafCall.origins, leafCall.span.ParentSpanID, nested.span.Traceparent())
+			}
+		})
+	}
+}
+
+// The rpc surface: its edge's span is the call's (a child of the client's
+// traceparent); the forward handler's backend call is a span of its own
+// under it, and a business handler's own call is under that handler's span.
+func TestReqMD_EveryCallIsItsOwnSpan_RPC(t *testing.T) {
+	for _, composed := range []bool{true, false} {
+		name := "split"
+		if composed {
+			name = "composed"
+		}
+		t.Run(name, func(t *testing.T) {
+			log := &traceLog{m: map[string]seen{}}
+			gw := newMDRecorder(t)
+			backend := newMDRecorder(t).WithOrigin("business")
+			storage := newMDRecorder(t).WithOrigin("storage")
+			leaf := grpc_health_v1.NewHealthClient(dial(t, composed, storage, &tier{log: log}))
+			client := grpc_health_v1.NewHealthClient(dial(t, composed, backend, &tier{log: log, next: leaf}))
+			c := rpcAugment(t, gw, true, func(ctx context.Context) {
+				if _, err := client.Check(ctx, &grpc_health_v1.HealthCheckRequest{Service: "nested"}); err != nil {
+					t.Error(err)
+				}
+			})
+			edge := c.trace
+			nested, leafCall := log.get(t, "nested"), log.get(t, "leaf")
+			if nested.traceparent != edge.Traceparent() || nested.origins != "rpc" {
+				t.Errorf("forward: called with traceparent %q origins %q, want the edge's %q, rpc", nested.traceparent, nested.origins, edge.Traceparent())
+			}
+			if nested.span.TraceID != edge.TraceID || nested.span.ParentSpanID != edge.SpanID || nested.span.SpanID == edge.SpanID {
+				t.Errorf("forward: span %x parent %x, want a new span under the edge's %x", nested.span.SpanID, nested.span.ParentSpanID, edge.SpanID)
+			}
+			if leafCall.traceparent != nested.span.Traceparent() || leafCall.origins != "rpc,business" || leafCall.span.ParentSpanID != nested.span.SpanID {
+				t.Errorf("leaf: called with %q %q (parent %x), want the nested call's span %q and rpc,business", leafCall.traceparent, leafCall.origins, leafCall.span.ParentSpanID, nested.span.Traceparent())
 			}
 		})
 	}

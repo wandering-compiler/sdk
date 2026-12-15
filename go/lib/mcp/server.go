@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/wandering-compiler/sdk/go/lib/eventlog"
+	"github.com/wandering-compiler/sdk/go/lib/reqmd"
 	"github.com/wandering-compiler/sdk/go/lib/sysevents"
 	"log"
 	"maps"
@@ -31,6 +32,7 @@ import (
 	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
 	"github.com/wandering-compiler/sdk/go/lib/acllock"
 	"github.com/wandering-compiler/sdk/go/lib/envgate"
+	"github.com/wandering-compiler/sdk/go/lib/i18n"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 	"github.com/wandering-compiler/sdk/go/lib/protojsonx"
 	"github.com/wandering-compiler/sdk/go/lib/ratelimit"
@@ -711,12 +713,20 @@ func (s *Server) CallUnary(
 	reqMsg proto.Message,
 	invoke func(ctx context.Context, reqMsg proto.Message) (proto.Message, error),
 ) (result *mcp.CallToolResult, callErr error) {
-	return s.callUnary(ctx, req, reqMsg, invoke)
+	return s.callUnary(ctx, req, reqMsg, func(ctx context.Context, reqMsg proto.Message) (proto.Message, error) {
+		// The backend call's metadata, built once (lib/reqmd).
+		return invoke(reqmd.Outgoing(ctx), reqMsg)
+	})
 }
 
 // callUnary is CallUnary; toolArgs names the arguments the tool takes beside
 // the request's own fields (a paged tool's cursor and limit), which the
 // strict request decode must not see.
+//
+// The call keeps its backend metadata in a request state of its own
+// (lib/reqmd.Begin): the language, the auth translator's keys, the edge's
+// trace context. invoke gets the call's context unbuilt and builds it once
+// for the backend call; the auth calls carry the metadata built so far.
 func (s *Server) callUnary(
 	ctx context.Context,
 	req mcp.CallToolRequest,
@@ -726,13 +736,15 @@ func (s *Server) callUnary(
 ) (result *mcp.CallToolResult, callErr error) {
 	// One call, one scope: the permission gate and the auth translator
 	// share what they resolve through OncePerCall.
-	ctx = withCallMemo(ctx)
+	ctx = reqmd.Begin(withCallMemo(ctx))
 	conn := s.connInfo(ctx)
 	conn.Method = s.toolMethods[req.Params.Name]
 	// Every sentence this call answers with — the gate's, the decode's, the
 	// backend's — is in the caller's language, and the backend renders its
 	// own in it too.
-	ctx = withLanguage(ctx, requestLanguage(conn))
+	if lang := requestLanguage(conn); lang != "" {
+		reqmd.Append(ctx, i18n.LanguageMetadataKey, lang)
+	}
 
 	// The call's record in the request event stream: begun before the
 	// permission gate, so a refused call is recorded too; finished with the
@@ -783,15 +795,18 @@ func (s *Server) callUnary(
 	// already hides what the token can't reach; this is the enforcement
 	// half (a client that calls a tool by name anyway is refused).
 	// Ungated tools + open surfaces (no PermResolver) skip it.
+	// The auth method's call (the gate's and the translator's one ask)
+	// carries the call's metadata so far: the language and the trace.
+	authCtx := reqmd.Outgoing(ctx)
 	if s.permResolver != nil {
 		if permIDs, gated := s.toolPerms[req.Params.Name]; gated {
 			var perms []int32
 			var scopes map[string]string
 			var err error
 			if s.permScopes != nil {
-				perms, scopes, err = s.permScopes(ctx, conn)
+				perms, scopes, err = s.permScopes(authCtx, conn)
 			} else {
-				perms, err = s.permResolver(ctx, conn)
+				perms, err = s.permResolver(authCtx, conn)
 			}
 			if err != nil {
 				return nil, publicError(ctx, fmt.Errorf("mcp auth: %w", err))
@@ -802,18 +817,14 @@ func (s *Server) callUnary(
 		}
 	}
 
-	md, err := s.auth(ctx, conn)
+	md, err := s.auth(authCtx, conn)
 	if err != nil {
 		return nil, publicError(ctx, fmt.Errorf("mcp auth: %w", err))
 	}
-	if len(md) > 0 {
-		// Merge with any pre-existing outgoing metadata
-		// instead of replacing — middlewares or callers may
-		// have already attached their own.
-		if existing, ok := metadata.FromOutgoingContext(ctx); ok {
-			md = metadata.Join(existing, md)
-		}
-		ctx = metadata.NewOutgoingContext(ctx, md)
+	// The translator's keys go after what the call holds, as
+	// metadata.Join put them.
+	for k, vs := range md {
+		reqmd.Append(ctx, k, vs...)
 	}
 	rec.SetCallerOutgoing(ctx)
 	sysCall.SetCaller(ctx, s.sysEventsField)

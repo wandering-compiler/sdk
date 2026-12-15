@@ -4,6 +4,8 @@ import (
 	"context"
 
 	"google.golang.org/grpc/metadata"
+
+	"github.com/wandering-compiler/sdk/go/lib/reqmd"
 )
 
 // LabelKeyPrefix is the metadata prefix carrying an event's BROADCAST
@@ -99,7 +101,15 @@ func SanitizeGatewayMD(ctx context.Context) metadata.MD {
 // before the principal is stamped and names its span in `traceparent` and
 // its chain in `w17-origins`; replacing them with the incoming copy would
 // make the backend's calls the client's children, not the edge's.
+//
+// A call that keeps its metadata in the library (lib/reqmd.Begin: the
+// generated rpc surface) gets its outgoing side built there
+// (reqmd.AttachMD): the edge's span and chain are written from ctx by the
+// build, as for every other gateway call, and nothing is carried over.
 func WithGatewayMD(ctx context.Context, md metadata.MD) context.Context {
+	if reqmd.On(ctx) {
+		return reqmd.AttachMD(metadata.NewIncomingContext(ctx, md.Copy()), md.Copy())
+	}
 	out := md.Copy()
 	if prev, ok := metadata.FromOutgoingContext(ctx); ok {
 		for _, k := range runtimeOutgoingKeys {

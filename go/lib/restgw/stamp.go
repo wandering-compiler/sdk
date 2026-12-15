@@ -6,8 +6,6 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"google.golang.org/grpc/metadata"
-
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 	"github.com/wandering-compiler/sdk/go/lib/reqmd"
 )
@@ -25,12 +23,6 @@ import (
 // lower-cased once, when their key is first made.
 type MDStamp struct {
 	reqmd.Builder
-}
-
-// NewMDStamp is a stamp onto md (made when nil) with room for n values in
-// one backing array; more are carved from a further one.
-func NewMDStamp(md metadata.MD, n int) MDStamp {
-	return MDStamp{reqmd.NewBuilderOn(md, n)}
 }
 
 // NewOutgoingStamp is the stamp of one backend call made with ctx, built

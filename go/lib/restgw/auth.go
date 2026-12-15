@@ -48,6 +48,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/wandering-compiler/sdk/go/lib/principal"
+	"github.com/wandering-compiler/sdk/go/lib/reqmd"
 )
 
 // AuthFunc authenticates an HTTP request and returns the
@@ -253,8 +254,16 @@ const userMetadataKey = "x-w17-user"
 // outgoing gRPC metadata. Downstream handlers recover via
 // [GetUserMetadata]. nil / empty userData is a no-op so the
 // NoAuth path doesn't pollute metadata.
+//
+// A gateway request that keeps its metadata in its state (lib/reqmd: the
+// admin's sign-in check) gets it there, for every backend call it builds
+// after; any other context — a backend handler's — gets it on its own
+// outgoing metadata, as always.
 func SetUserMetadata(ctx context.Context, userData []byte) context.Context {
 	if len(userData) == 0 {
+		return ctx
+	}
+	if reqmd.Set(ctx, userMetadataKey, userMetadataValue(userData)) {
 		return ctx
 	}
 	// FromOutgoingContext answers a copy of its own: setting on it leaves

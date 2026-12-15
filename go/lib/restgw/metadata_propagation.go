@@ -71,7 +71,7 @@ import (
 // The pairs are appended to the request's context
 // (metadata.AppendToOutgoingContext), where any reader finds them. A
 // chain whose every reader builds the backend call's metadata through
-// [OutgoingMetadata] (the generated gateway) uses
+// [NewOutgoingStamp] (the generated gateway) uses
 // [DeferredMetadataPropagationMiddleware] instead, which keeps them in
 // the request's state.
 func MetadataPropagationMiddleware(headers []string, next http.Handler) http.Handler {
@@ -94,8 +94,8 @@ func MetadataPropagationMiddleware(headers []string, next http.Handler) http.Han
 // key's other values — exactly where appending them here put them — for
 // every reader that asks this package or the SDK layers that read it:
 //
-//   - [OutgoingMetadata] and [WithOutgoingMetadata], the generated
-//     handler's one build of the backend call's metadata;
+//   - [NewOutgoingStamp], the generated handler's one build of the
+//     backend call's metadata;
 //   - [WithPropagatedMetadata], for a backend call made outside it (an
 //     auth call, a download's record gate, [MakeAuthFunc]);
 //   - [MetadataDefaultStampMiddleware]'s guard, lib/sysevents' HTTP edge
@@ -204,29 +204,6 @@ func (p *propagation) value(r *http.Request, i int) string {
 		return vs[0]
 	}
 	return ""
-}
-
-// OutgoingMetadata is a copy of the outgoing metadata a backend call made
-// with ctx carries: metadata.FromOutgoingContext(ctx), with the request's
-// metadata kept in its state (a [DeferredMetadataPropagationMiddleware]'s
-// headers, everything the layers wrote under [RequestMetadataMiddleware],
-// and then the call-scoped keys) in front of each key's values
-// (lib/reqmd). ok is true when either holds anything. A caller that sets
-// keys on md and attaches it with [WithOutgoingMetadata] builds the call's
-// metadata once; [NewOutgoingStamp] does the same in one step, sized
-// exactly.
-func OutgoingMetadata(ctx context.Context) (metadata.MD, bool) {
-	return reqmd.Metadata(ctx)
-}
-
-// WithOutgoingMetadata is metadata.NewOutgoingContext(ctx, md) for an md
-// built on [OutgoingMetadata](ctx): it also records that the context now
-// carries the request's metadata, so no later build adds it twice.
-func WithOutgoingMetadata(ctx context.Context, md metadata.MD) context.Context {
-	if st := reqstate.Pending(ctx); st != nil {
-		ctx = reqstate.MarkBuilt(ctx, st)
-	}
-	return metadata.NewOutgoingContext(ctx, md)
 }
 
 // WithPropagatedMetadata returns ctx carrying on its outgoing metadata the

@@ -250,8 +250,9 @@ type EdgeStart struct {
 // StartEdge begins one call of an edge that serves it outside
 // HTTPMiddleware: an MCP tool call, a call of a gateway's gRPC surface. The
 // returned ctx carries the call's [Call] and its trace (the incoming
-// `traceparent`, else a new root), as the middleware's handler ctx does;
-// end records it, with whatever the handler told the Call, and is safe to
+// `traceparent`, else a new root), as the middleware's handler ctx does
+// (in its outgoing metadata too, unless the call keeps its metadata in the
+// library — lib/reqmd.Begin — whose builds write it); end records it, with whatever the handler told the Call, and is safe to
 // call once. Under OverloadSlow a full queue answers the call's error
 // (RESOURCE_EXHAUSTED) before anything ran: the caller returns it.
 //
@@ -296,7 +297,7 @@ func (r *Recorder) StartEdge(ctx context.Context, s EdgeStart) (context.Context,
 	}
 	// An edge starts the chain: whatever `w17-origins` a client sent is
 	// not read.
-	return context.WithValue(withTraceChain(ctx, t, under(nil, origin)), callKey{}, c), end, nil
+	return context.WithValue(withEdgeTraceChain(ctx, t, under(nil, origin)), callKey{}, c), end, nil
 }
 
 // GRPCClient is the client of a gRPC call as an edge reads it: the peer's
