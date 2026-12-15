@@ -61,9 +61,6 @@ func fill(m protoreflect.Message, depth int, seed int) {
 	fds := m.Descriptor().Fields()
 	for i := 0; i < fds.Len(); i++ {
 		fd := fds.Get(i)
-		if fd.IsWeak() {
-			continue
-		}
 		if od := fd.ContainingOneof(); od != nil && !od.IsSynthetic() && m.WhichOneof(od) != nil {
 			continue
 		}
