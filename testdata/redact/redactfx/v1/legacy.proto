@@ -1,0 +1,21 @@
+// proto2 shapes of the cross-language redaction vectors: a group (its type
+// has a plan of its own) and an extension (never written).
+syntax = "proto2";
+
+package redactfx.v1;
+
+// plan: 2 left out; Legacy.Block's plan: 5 left out.
+message Legacy {
+  optional string name = 1;
+  optional string secret = 2;
+  optional group Block = 3 {
+    optional string text = 4;
+    optional string hidden = 5;
+  }
+  repeated int32 numbers = 6;
+  extensions 100 to 199;
+}
+
+extend Legacy {
+  optional string ext_secret = 100;
+}

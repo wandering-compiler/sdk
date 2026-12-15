@@ -21,6 +21,10 @@
 //! - format 2 is format 1 plus the `companion` section; a manifest whose
 //!   `companion` is null stays format 1, and a format-1 manifest carrying one
 //!   is refused;
+//! - `redaction` (optional, any format) carries the compiler's redaction
+//!   plans, `{"plans": {"<message full name>": [<field numbers left out>]}}`;
+//!   the system events encode a request or response through them
+//!   ([`crate::redact`]) and write nothing for a type without one;
 //! - a field is never repurposed, so unknown keys are ignored;
 //! - `null` (or an empty list) means "this domain has none".
 
@@ -359,6 +363,10 @@ pub struct Manifest {
     pub env_legacy: Vec<EnvLegacy>,
     /// The optional `system_events` section (see [`SystemEvents`]).
     pub system_events: Option<SystemEvents>,
+    /// The optional `redaction` section's plans: message full name → the
+    /// field numbers a system event's body leaves out
+    /// ([`crate::redact`]). Absent, no type has a plan (no bodies).
+    pub redaction_plans: crate::redact::Plans,
     pub base_dir: PathBuf,
 }
 
@@ -1425,6 +1433,11 @@ pub fn from_value(v: &Value, base_dir: &Path) -> Result<Manifest, ManifestError>
             },
         }),
     };
+    let redaction_plans = match obj(d, "redaction", "")? {
+        None => crate::redact::Plans::new(),
+        Some(r) => crate::redact::parse_plans(r.get("plans").unwrap_or(&Value::Null))
+            .map_err(|e| ManifestError(format!("manifest: {e}")))?,
+    };
     let companion = companion_of(d)?;
     if companion.is_some() && fmt < 2 {
         return err(format!(
@@ -1489,6 +1502,7 @@ pub fn from_value(v: &Value, base_dir: &Path) -> Result<Manifest, ManifestError>
         requires,
         env_legacy,
         system_events,
+        redaction_plans,
         base_dir: base_dir.to_path_buf(),
         domain,
         env_prefix: prefix,

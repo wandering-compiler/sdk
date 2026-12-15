@@ -214,8 +214,9 @@ fn config(f: impl FnOnce(&mut Config)) -> Config {
     c
 }
 
-/// Records one unary call as the middleware would. Its request (`_req`,
-/// named for the reader) is not recorded: an event carries no bodies.
+/// Records one unary call as the middleware would, without the method's
+/// types: its request (`_req`, named for the reader) is not recorded (a body
+/// is written only through its type's redaction plan).
 async fn record(rec: &Recorder, ctx: &Ctx, _req: &[u8]) -> Result<(), Status> {
     let mut call = rec
         .begin("/pkg.Service/Method", Kind::Unary, ctx)
@@ -538,6 +539,18 @@ async fn the_middleware_records_unary_calls_and_streams() {
     let pool =
         prost_reflect::DescriptorPool::decode(&include_bytes!("../sdk_descriptors.binpb")[..])
             .unwrap();
+    // The plans the runtime registers from the manifest: Stat's handle left
+    // out, Delete's request without a plan (nothing written).
+    crate::redact::register(
+        [
+            ("w17.common.files.StatRequest".to_string(), [2].into()),
+            (
+                "w17.common.files.StatResponse".to_string(),
+                Default::default(),
+            ),
+        ]
+        .into(),
+    );
     let mut r = Registry::new(pool, &["w17.common.files.W17Files".to_string()], &[], &[]);
     r.register(W17FilesServer::new(Files)).unwrap();
     let sink = Arc::new(MemorySink::default());
@@ -547,7 +560,7 @@ async fn the_middleware_records_unary_calls_and_streams() {
 
     let stat = StatRequest {
         connection: "c".into(),
-        handle: "abcd".into(),
+        handle: "handle-SECRET".into(),
     };
     let resp = served
         .clone()
@@ -586,7 +599,10 @@ async fn the_middleware_records_unary_calls_and_streams() {
         .clone()
         .serve_wire(wire_request(
             "/w17.common.files.W17Files/Delete",
-            frame(&DeleteRequest::default()),
+            frame(&DeleteRequest {
+                connection: "c".into(),
+                handle: "unplanned-SECRET".into(),
+            }),
         ))
         .await;
     let st = Status::from_header_map(resp.headers()).expect("a trailers-only answer");
@@ -604,9 +620,16 @@ async fn the_middleware_records_unary_calls_and_streams() {
     let ev = by("Stat");
     assert_eq!(ev.kind, Kind::Unary as i32);
     assert_eq!(ev.code, 0);
-    // No bodies: this SDK has no redaction plans, so it writes none (deny by
-    // default) — the stream never holds a secret.
-    assert!(ev.request.is_empty() && ev.response.is_empty());
+    // The request through its plan (the handle left out), the response
+    // whole (its plan leaves nothing out).
+    assert_eq!(
+        StatRequest::decode(&ev.request[..]).unwrap(),
+        StatRequest {
+            connection: "c".into(),
+            handle: String::new(),
+        }
+    );
+    assert_eq!(StatResponse::decode(&ev.response[..]).unwrap().size, 13);
     let written: Vec<u8> = sink
         .batches
         .lock()
@@ -614,11 +637,11 @@ async fn the_middleware_records_unary_calls_and_streams() {
         .iter()
         .flat_map(|b| b.encode_to_vec())
         .collect();
-    let sent = stat.encode_to_vec();
     assert!(
-        !sent.is_empty() && !written.windows(sent.len()).any(|w| w == sent),
-        "the request is in what the recorder wrote"
+        !written.windows(6).any(|w| w == b"SECRET"),
+        "the handle is in what the recorder wrote"
     );
+
     assert_eq!(
         hex::encode(&ev.trace_id),
         "4bf92f3577b34da6a3ce929d0e0e4736"
@@ -652,7 +675,8 @@ async fn the_middleware_records_unary_calls_and_streams() {
     let ev = by("Delete");
     assert_eq!(ev.code, Code::NotFound as u32);
     assert_eq!(ev.error, "no such object");
-    assert!(ev.response.is_empty());
+    // A request of a type without a plan: nothing; a failed call: no response.
+    assert!(ev.request.is_empty() && ev.response.is_empty());
 }
 
 // --- metrics snapshots and outbound calls (round 2d) --------------------------------

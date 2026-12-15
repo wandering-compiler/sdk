@@ -1,0 +1,87 @@
+// The messages of the cross-language redaction vectors (testdata/redact):
+// every shape a redaction plan has to reach — a skipped field at the top, in
+// a nested message, in a repeated one, in a map's value, in a oneof; the
+// types whose content has no declared type (Any, Struct, Value, ListValue);
+// a nested type without a plan; the plain well-known types.
+syntax = "proto3";
+
+package redactfx.v1;
+
+import "google/protobuf/any.proto";
+import "google/protobuf/duration.proto";
+import "google/protobuf/struct.proto";
+import "google/protobuf/timestamp.proto";
+import "google/protobuf/wrappers.proto";
+
+// plan: 2 and 4 left out.
+message Login {
+  string user = 1;
+  string password = 2;
+  int64 attempts = 3;
+  bytes token = 4;
+}
+
+// plan: 2 left out.
+message Item {
+  string title = 1;
+  string secret = 2;
+  repeated string notes = 3;
+}
+
+// plan: 2 left out.
+message Profile {
+  string bio = 1;
+  string api_key = 2;
+  Item best = 3;
+  repeated Item items = 4;
+}
+
+// No plan: never written, at the top or nested.
+message Opaque {
+  string anything = 1;
+}
+
+enum Kind {
+  KIND_UNSPECIFIED = 0;
+  KIND_A = 1;
+  KIND_B = 2;
+}
+
+// plan: 2 (sensitive) and 21 (a credential field) left out.
+message Everything {
+  string name = 1;
+  string password = 2;
+  repeated Item items = 3;
+  map<string, string> tags = 4;
+  map<string, Item> by_key = 5;
+  map<int32, Opaque> opaque_by_id = 6;
+  Profile profile = 7;
+  repeated int64 counts = 8;
+  oneof pick {
+    string code = 9;
+    Item chosen = 10;
+    Opaque hidden = 11;
+  }
+  google.protobuf.Any any = 12;
+  google.protobuf.Struct meta = 13;
+  google.protobuf.Value value = 14;
+  google.protobuf.ListValue list = 15;
+  repeated google.protobuf.Any anys = 16;
+  map<string, google.protobuf.Value> values = 17;
+  google.protobuf.Timestamp at = 18;
+  google.protobuf.StringValue label = 19;
+  google.protobuf.Duration took = 20;
+  string credential = 21;
+  Opaque opaque = 22;
+  repeated Opaque opaques = 23;
+  optional int32 maybe = 24;
+  double ratio = 25;
+  fixed32 f32 = 26;
+  sint64 s64 = 27;
+  bool flag = 28;
+  Kind kind = 29;
+  repeated Kind kinds = 30;
+  map<string, Profile> profiles = 31;
+  Everything child = 32;
+  bytes blob = 33;
+}

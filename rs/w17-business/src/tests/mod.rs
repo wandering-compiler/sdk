@@ -10,6 +10,7 @@ mod manifest;
 mod mf2;
 mod misc;
 mod otlp;
+mod redact;
 mod remote_emit;
 mod servicebus;
 mod stores;

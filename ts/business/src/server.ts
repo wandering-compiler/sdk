@@ -570,10 +570,14 @@ function startSpan(ctx: Context, path: string): [Context, { end(err?: unknown): 
 }
 
 /**
- * What a call's system event is built from, collected while it runs: a
- * stream's message counts. (No bodies: see sysevents.ts.)
+ * What a call's system event is built from, collected while it runs: the
+ * request and response messages (unary; references, encoded through their
+ * redaction plans later by the recorder's writer) and a stream's message
+ * counts.
  */
 interface CallRecord {
+  req?: unknown;
+  resp?: unknown;
   in: number;
   out: number;
 }
@@ -600,6 +604,7 @@ async function guarded(
   const recorder = reg.recorder !== undefined && !reg.recorder.closed ? reg.recorder : undefined;
   const rec: CallRecord = { in: 0, out: 0 };
   let admitted: sysevents.Admitted | undefined;
+  let failed = false;
   let code = 0;
   let message = "";
   try {
@@ -624,6 +629,7 @@ async function guarded(
     } catch (e) {
       span?.end(e);
       const se = toServiceError(e, path, ctx);
+      failed = true;
       code = se.code;
       message = se.details ?? "";
       markAnswered(call, se);
@@ -634,6 +640,10 @@ async function guarded(
       const unary = !info.clientStreaming && !info.serverStreaming;
       recorder.enqueue(admitted, {
         kind: unary ? sysevents.KIND_UNARY : sysevents.KIND_STREAM,
+        req: unary ? (rec.req as Message | undefined) : undefined,
+        reqSchema: info.input,
+        resp: unary && !failed ? (rec.resp as Message | undefined) : undefined,
+        respSchema: info.output,
         md: root.incoming,
         code,
         error: message,
@@ -773,9 +783,11 @@ function handler(m: MethodImpl, reg: Registry): UntypedHandleCall {
         call,
         reg,
         info,
-        async (ctx) => {
+        async (ctx, rec) => {
           const [c, headers] = paging.withResponseHeaders(ctx);
+          rec.req = call.request;
           const resp = await m.invokeUnary(c, call.request as Message);
+          rec.resp = resp;
           if (headers.size) {
             // The page position a forwarded storage call reported
             // (paging.relayPosition) answers as this method's own.

@@ -21,6 +21,11 @@ spec ``bundles/business-manifest`` is the contract; this module is its reader:
 - ``system_events`` (optional, any format) names the tier's service on the
   system-event stream: ``{"service": "<name>"}``; absent, null or without a
   service, it is the bundle. The broker is the ``events`` section's;
+- ``redaction`` (optional, any format) carries the compiler's redaction
+  plans: ``{"plans": {"<message full name>": [<field numbers left out>]}}``,
+  one per message type; the system events encode a request or response
+  through them (``redact``) and write nothing for a type without one. Absent,
+  no type has a plan;
 - a field is never repurposed, so unknown keys are ignored (kept in ``extra``);
 - ``null`` (or an empty list) means "this domain has none".
 
@@ -33,10 +38,12 @@ from __future__ import annotations
 import json
 import logging
 import os
-from collections.abc import Iterable, MutableMapping
+from collections.abc import Iterable, Mapping, MutableMapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+from . import redact
 
 __all__ = [
     "SUPPORTED_FORMAT",
@@ -352,6 +359,9 @@ class Manifest:
     requires: tuple[str, ...] = ()
     env_legacy: tuple[EnvLegacy, ...] = ()
     system_events: SystemEvents | None = None
+    #: The ``redaction`` section's plans: message full name → the field
+    #: numbers left out of a system event's body (``redact``).
+    redaction_plans: Mapping[str, frozenset[int]] = field(default_factory=dict, compare=False, hash=False)
     base_dir: str = "."
     extra: dict[str, Any] = field(default_factory=dict, compare=False, hash=False)
 
@@ -387,7 +397,7 @@ class Manifest:
 _TOP = (
     "format", "domain", "bundle", "language", "sdk_version", "env_prefix", "listen", "reflection_env",
     "shutdown_timeout_seconds", "descriptor_set", "register", "services", "config", "storage", "events",
-    "plugin_hooks", "companion", "requires", "env_legacy", "system_events",
+    "plugin_hooks", "companion", "requires", "env_legacy", "system_events", "redaction",
 )
 
 
@@ -1049,6 +1059,11 @@ def from_dict(d: dict, base_dir: str = ".") -> Manifest:
     )
     se = _obj(d, "system_events", "")
     system_events = SystemEvents(service=_str(se, "service", "system_events.") or bundle) if se is not None else None
+    red = _obj(d, "redaction", "")
+    try:
+        redaction_plans = redact.parse_plans(red.get("plans") if red is not None else None)
+    except ValueError as e:
+        raise ManifestError(f"manifest: {e}") from None
     return Manifest(
         format=fmt,
         domain=domain,
@@ -1071,6 +1086,7 @@ def from_dict(d: dict, base_dir: str = ".") -> Manifest:
         requires=requires,
         env_legacy=env_legacy,
         system_events=system_events,
+        redaction_plans=redaction_plans,
         base_dir=base_dir,
         extra={k: v for k, v in d.items() if k not in _TOP},
     )

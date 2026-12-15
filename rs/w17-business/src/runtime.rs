@@ -394,6 +394,9 @@ impl App {
         let pool = DescriptorPool::decode(descriptors)
             .map_err(|e| BootError::new(format!("descriptor_set: {}: {e}", set.display())))?;
         install_auth_resp(&pool);
+        // The redaction plans the system events encode bodies through (a
+        // type without one is not written).
+        crate::redact::register(manifest.redaction_plans.clone());
         let resolver = if manifest.config.iter().any(|k| k.secret) || manifest.events.is_some() {
             Some(secrets::new_resolver(&env).map_err(|e| BootError::new(format!("secrets: {e}")))?)
         } else {
