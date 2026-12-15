@@ -97,9 +97,10 @@ func composedAllocs(t *testing.T, list bool) float64 {
 
 // TestReqMD_ComposedAllocCeiling: one composed REST create and one list,
 // gateway chain → route build → in-process hop → storage readers. Before
-// the receiving side read the gateway's build in place (the hop copying it
-// into the callee's incoming metadata, each reader copying that again) the
-// same paths cost 68 (create) and 120 (list).
+// the hop handed the callee the gateway's build by reference and the
+// readers copied one key's list instead of the whole metadata (the hop
+// copying the build into the callee's incoming metadata, each reader
+// copying that again) the same paths cost 68 (create) and 120 (list).
 func TestReqMD_ComposedAllocCeiling(t *testing.T) {
 	if restgw.RaceEnabled {
 		t.Skip("the race detector's instrumentation allocates")
@@ -109,8 +110,8 @@ func TestReqMD_ComposedAllocCeiling(t *testing.T) {
 		list    bool
 		ceiling float64
 	}{
-		{"create", false, 41},
-		{"list", true, 41},
+		{"create", false, 43},
+		{"list", true, 44},
 	} {
 		n := composedAllocs(t, c.list)
 		t.Logf("%s: %v allocs", c.name, n)

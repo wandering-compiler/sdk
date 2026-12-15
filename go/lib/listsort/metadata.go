@@ -56,13 +56,12 @@ func EncodeSortByMD(index int64) string {
 // storage's emitted ORDER BY then leaves `__sort_by` at 0 and the list
 // falls back to its DQL-declared default order.
 //
-// It reads the one key in place (internal/mdview, matching the key
-// case-insensitively as metadata.ValueFromIncomingContext does) instead of
-// copying the whole incoming metadata the way metadata.FromIncomingContext
-// does, or even that key's values: every sortable list call runs it, with
-// or without a sort.
+// It reads the one key with metadata.ValueFromIncomingContext (matching it
+// case-insensitively; internal/mdview) instead of copying the whole
+// incoming metadata the way metadata.FromIncomingContext does: every
+// sortable list call runs it, with or without a sort.
 func SortByFromIncomingMD(ctx context.Context) (int64, bool) {
-	v, cnt := mdview.GetFold(ctx, SortByMDKey)
+	v, cnt := mdview.Get(ctx, SortByMDKey)
 	if cnt == 0 {
 		return 0, false
 	}

@@ -233,6 +233,6 @@ func Interceptor(roller TxRoller) grpc.UnaryServerInterceptor {
 // gRPC metadata, returning empty when absent / empty / no
 // metadata at all.
 func readTxID(ctx context.Context) string {
-	v, _, _ := mdview.Get(ctx, txregistry.HeaderName)
+	v, _ := mdview.Get(ctx, txregistry.HeaderName)
 	return v
 }

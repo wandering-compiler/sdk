@@ -62,22 +62,26 @@ func MarkBuilt(ctx context.Context, st *State) context.Context {
 	return &built{Context: ctx, st: st}
 }
 
-// MarkBuiltMD is [MarkBuilt] naming md, the map the build attaches to the
-// returned context's child as its outgoing metadata (lib/reqmd's
-// Builder.Attach): a map no one writes into again, which a composed
-// binary's in-process hop may hand its callee as the incoming metadata
-// instead of copying it ([BuiltMD]).
-func MarkBuiltMD(ctx context.Context, st *State, md metadata.MD) context.Context {
-	return &built{Context: ctx, st: st, md: md}
+// AttachBuilt returns ctx carrying md as its outgoing metadata
+// (metadata.NewOutgoingContext) under a mark recording that it carries st's
+// metadata ([MarkBuilt]) and naming md: lib/reqmd's Builder.Attach, whose md
+// no one writes into again. The mark is the returned context itself, the
+// outgoing metadata the context right below it.
+func AttachBuilt(ctx context.Context, st *State, md metadata.MD) context.Context {
+	return &built{Context: metadata.NewOutgoingContext(ctx, md), st: st, md: md}
 }
 
-// BuiltMD is the map the nearest build on ctx attached (MarkBuiltMD), nil
-// when none. It says nothing about whether ctx's outgoing metadata is still
-// that map — a later NewOutgoingContext or AppendToOutgoingContext replaces
-// it — which the caller checks (internal/mdview.IsOutgoing). Read-only: the
-// map is on a context.
-func BuiltMD(ctx context.Context) metadata.MD {
-	if m := mark(ctx); m != nil {
+// AttachedMD is the map [AttachBuilt] attached when ctx is the very context
+// it returned, nil otherwise — for any context derived from it, which may
+// have appended to or replaced the outgoing metadata (or for one that
+// carries no build). So a non-nil answer is ctx's outgoing metadata exactly
+// as stored, nothing appended: the condition under which a composed
+// binary's in-process hop hands it to the callee instead of copying it
+// (service/inprocgrpc). The rule reads nothing of grpc-go's: only this
+// package builds the node, and only around metadata.NewOutgoingContext of
+// the map it names. Read-only: the map is on a context.
+func AttachedMD(ctx context.Context) metadata.MD {
+	if m, ok := ctx.(*built); ok {
 		return m.md
 	}
 	return nil

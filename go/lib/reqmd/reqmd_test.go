@@ -210,7 +210,8 @@ func TestAttachCopy(t *testing.T) {
 	}
 }
 
-// Attach names the map it attaches in its mark, and the map is final: the
+// Attach names the map it attaches in its mark — the context it returns, and
+// no context derived from it — and the map is final: the
 // builder's writes after it — Set, Append, Delete — go to a copy, so a
 // callee reading it by reference (service/inprocgrpc) never sees one. A
 // copy attached (AttachCopy) is named by no mark.
@@ -221,13 +222,26 @@ func TestAttach_NamesItsMapAndKeepsIt(t *testing.T) {
 	b.Set("x-w17-user", "u")
 	b.Append("w17-language", "de")
 	probe := b.AttachCopy(ctx)
-	if reqstate.BuiltMD(probe) != nil {
+	if reqstate.AttachedMD(probe) != nil {
 		t.Error("AttachCopy's mark names a map")
 	}
 	call := b.Attach(ctx)
-	attached := reqstate.BuiltMD(call)
+	attached := reqstate.AttachedMD(call)
 	if attached == nil || reflect.ValueOf(attached).Pointer() != reflect.ValueOf(b.MD).Pointer() {
 		t.Fatal("Attach's mark does not name the map it attached")
+	}
+	type below struct{}
+	for name, c := range map[string]context.Context{
+		"a value":   context.WithValue(call, below{}, 1),
+		"an append": metadata.AppendToOutgoingContext(call, "x", "1"),
+		"a replace": metadata.NewOutgoingContext(call, b.MD),
+	} {
+		if reqstate.AttachedMD(c) != nil {
+			t.Errorf("a context derived from Attach's (%s) names its map", name)
+		}
+	}
+	if !reqstate.Built(context.WithValue(call, below{}, 1), b.st) {
+		t.Error("a context derived from Attach's lost the mark")
 	}
 	before := attached.Copy()
 	b.Set("x-w17-user", "other")

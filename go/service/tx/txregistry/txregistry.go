@@ -201,9 +201,9 @@ func AdoptTx(ctx context.Context, reg Registry, connectionName string) (*sql.Tx,
 	if reg == nil {
 		return nil, false, noopRelease, nil
 	}
-	// One key's first value, read in place (internal/mdview): not a copy of
-	// the whole incoming metadata, nor of that key's values.
-	txID, _ := mdview.GetFold(ctx, HeaderName)
+	// One key's first value (internal/mdview): a copy of that key's list
+	// only, not of the whole incoming metadata.
+	txID, _ := mdview.Get(ctx, HeaderName)
 	if txID == "" {
 		return nil, false, noopRelease, nil
 	}
@@ -310,7 +310,7 @@ func AdoptTxIsolated(ctx context.Context, reg Registry, connectionName string, w
 // txIDFrom re-reads the adopted transaction id off ctx. AdoptTx has
 // already validated it by the time this runs.
 func txIDFrom(ctx context.Context) string {
-	v, _, _ := mdview.Get(ctx, HeaderName)
+	v, _ := mdview.Get(ctx, HeaderName)
 	return v
 }
 
@@ -457,6 +457,6 @@ func DeferUntilCommit(ctx context.Context, reg CommitHook, fn func()) DeferOutco
 // without touching the registry so a caller can tell "is this request
 // part of someone else's transaction?" on its own.
 func RequestTxID(ctx context.Context) string {
-	v, _, _ := mdview.Get(ctx, HeaderName)
+	v, _ := mdview.Get(ctx, HeaderName)
 	return v
 }

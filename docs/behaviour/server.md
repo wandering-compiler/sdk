@@ -705,15 +705,19 @@ directly, with behaviour equivalent to a wire hop.
 
 **Behaviour.**
 - Unary `Invoke`: refuses a done context with the matching status before the method lookup;
-  unknown method → `Unimplemented`; opens an internal span; recovers a panic into a generic
-  `Internal`; rebuilds the context (detaches the transaction scope, relays the principal
-  stamps to outgoing, drops the caller's `paging.Forward` mark, turns outgoing metadata into
-  incoming, clears outgoing — the last two as one context node); the incoming metadata is a
-  copy of the caller's outgoing side, except when that side is a gateway build
-  (`reqmd.Builder.Attach`) still exactly as attached — same map, nothing appended or replaced
-  since, every key lower-case and with a value — which the callee gets by reference: the
-  builder copies before any write after `Attach`, and every reader of the incoming side either
-  copies (grpc-go) or reads in place without a way to write (`go/internal/mdview`); deep-copies
+  unknown method → `Unimplemented`; rebuilds the context (relays the principal stamps to
+  outgoing, detaches the transaction scope, drops the caller's `paging.Forward` mark, turns
+  outgoing metadata into incoming, clears outgoing — grpc-go's own `NewIncomingContext` /
+  `NewOutgoingContext`); opens an internal span; recovers a panic into a generic `Internal`;
+  the incoming metadata is a copy of the caller's outgoing side, except when the bridge is
+  handed the very context a gateway build returned (`reqmd.Builder.Attach`; nothing derived
+  from it since, no principal relayed onto it, every key lower-case and with a value) — then
+  the callee gets the build's map by reference: the builder copies before any write after
+  `Attach`, every grpc-go reader of the incoming side copies, and no SDK API returns the map.
+  The rule is the context's identity, which the SDK builds: nothing reads grpc-go's
+  unexported context keys or structures. The SDK's incoming readers (`go/internal/mdview`)
+  copy one key's list (`ValueFromIncomingContext`), or the whole metadata once for a
+  namespace, so a handler's own `NewIncomingContext` shadows what it was handed; deep-copies
   request and reply; honours `grpc.Header` /
   `grpc.Trailer` call options and ignores the others (they configure a wire call); for a call
   made with a `paging.Forward` context, relays the page position the handler reported onto
@@ -745,7 +749,7 @@ directly, with behaviour equivalent to a wire hop.
 | S21.16 | A nested call MUST NOT be granted more than a wire hop. | covered by the S21.4 tests |
 | S21.17 | Registering a service twice, or an impl that does not satisfy the handler type, MUST panic instead of replacing or accepting it. | `TestConn_RegisterService_DuplicateIsRefused`, `TestConn_RegisterService_WrongImplIsRefused` |
 | S21.18 | Repeated interceptor options MUST append to one chain in option order; a later option MUST NOT drop an earlier one. | `TestConn_UnaryInterceptorOptionsAppend`, `TestConn_StreamInterceptorOptionsAppend` |
-| S21.20 | The callee's context MUST be observationally the one the bridge built before it read the caller's build in place (incoming and outgoing metadata value for value, nil and empty told apart, the transaction scope, the forward mark, the caller's other values, every SDK reader), for every caller shape: a gateway build, a build followed by a hand-written append or a replacement, `ActAs`, `paging.Forward`, a transaction scope, a relayed principal, keys a copy changes, none; and the same as over the wire for every shape the wire can carry. Only an untouched gateway build MUST be handed over by reference, and nothing the callee or the caller's builder does afterwards (any SDK or grpc-go writer, a nested call, concurrently under `-race`) MUST change it. | `TestServerContext_MatchesLegacy`, `TestSharedBuild_MatchesTheWire`, `TestSharedBuild_NeverWritten`, `TestSharedBuild_ConcurrentReaders`, `TestReaders_MatchGRPC`, `TestServer_MatchesTwoLayers`, `TestIsOutgoing`, `TestEnabled` |
+| S21.20 | The callee's context MUST be observationally the one the bridge built before it handed over the caller's build by reference (incoming and outgoing metadata value for value, nil and empty told apart, the transaction scope, the forward mark, the caller's other values, every SDK reader), for every caller shape: a gateway build, a build followed by a hand-written append or a replacement, `ActAs`, `paging.Forward`, a transaction scope, a relayed principal, keys a copy changes, none; and the same as over the wire for every shape the wire can carry. A handler's own `NewIncomingContext` MUST shadow what it was handed, for every reader. Only the very context a gateway build returned MUST be handed over by reference (any context derived from it is copied), and nothing the callee or the caller's builder does afterwards (any SDK or grpc-go writer, a nested call, concurrently under `-race`) MUST change it. | `TestServerContext_MatchesLegacy`, `TestSharedBuild_MatchesTheWire`, `TestSharedBuild_NeverWritten`, `TestSharedBuild_ConcurrentReaders`, `TestReaders_MatchGRPC`, `TestReaders_SeeTheInnermostMetadata`, `TestGet_FoldAgainstLower`, `TestAttach_NamesItsMapAndKeepsIt` |
 | S21.21 | Allocation ceilings of the receiving side: the server context of a gateway build is one allocation (was 13); the incoming-metadata readers (`principal.CallerUserID`, `Scope`, `Label`, `KindFrom`, `DataScope`, `DeviceID`, `batchwrite.InCallerTx`, `listsort.SortByFromIncomingMD`, `paging.LimitFromIncomingMD` / `TotalFromIncomingMD`, `txregistry.RequestTxID`, `i18n.LocaleFromContext`) allocate nothing (were 10 each on a ten-key request), `CallerLabels` only its result; a composed REST create and list, gateway to storage readers, 41 each (were 68 and 120). | `TestServerContext_Allocs`, `TestIncomingReaders_Allocs`, `TestAllocs`, `TestReqMD_ComposedAllocCeiling` |
 | S21.19 | A unary call made with a `paging.Forward` context MUST relay the page position its handler reported (only when the call succeeded) onto the caller's response headers, and an unforwarded sibling call MUST relay nothing; the handler itself MUST serve under a context without its caller's mark (`paging.WithoutForward`), so its own unforwarded calls relay nothing onto the response the caller reads its page from. | `TestConn_Invoke_RelaysThePagePositionOfAForwardedCall`, `TestConn_Invoke_AForwardedCallersMarkDoesNotReachTheHandler` |
 

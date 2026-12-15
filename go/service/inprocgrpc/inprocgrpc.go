@@ -359,6 +359,12 @@ func (c *Conn) invoke(ctx context.Context, method string, args, reply any, opts 
 		return status.Errorf(grpccodes.Unimplemented, "inprocgrpc: no in-process handler registered for %s", method)
 	}
 
+	// The server context first, from the caller's context exactly as the
+	// caller passed it (serverContext hands over a gateway build only when
+	// it is handed the very context the build returned); the span goes
+	// on top, as NewStream's does.
+	ctx = serverContext(ctx)
+
 	ctx, span := startSpan(ctx, method)
 	defer span.End()
 	// A re-hosted unary handler runs in-process on the caller's
@@ -368,8 +374,6 @@ func (c *Conn) invoke(ctx context.Context, method string, args, reply any, opts 
 	// the panic value never reaches the client. Reuses the same helper
 	// generated handlers emit.
 	defer grpcerrgen.RecoverPanic(ctx, method, &err)
-
-	ctx = serverContext(ctx)
 
 	// A handler may set response header / trailer metadata through
 	// grpc.SetHeader & friends, which need a ServerTransportStream in the
@@ -565,6 +569,23 @@ var _ grpc.ServerTransportStream = (*inprocServerTransportStream)(nil)
 // storage's scope guard) — the propagation was accidental, and this makes
 // it deliberate and identical to the wire's.
 func serverContext(ctx context.Context) context.Context {
+	ctx, _ = serve(ctx)
+	return ctx
+}
+
+// serve is [serverContext], also answering the map the callee is handed as
+// its incoming metadata (for the tests: grpc-go answers only copies of it).
+func serve(ctx context.Context) (context.Context, metadata.MD) {
+	// Read before anything wraps ctx: the gateway build's map, when ctx is
+	// the very context the build returned (see [delivered]).
+	attached := reqstate.AttachedMD(ctx)
+	// Step 1 first: it is the one step that may change the outgoing side
+	// (the two marks below change neither side's metadata), and a context
+	// it returns unchanged is still the build's own.
+	ctx = principal.ForwardToOutgoing(ctx)
+	if reqstate.AttachedMD(ctx) == nil {
+		attached = nil
+	}
 	// A tier hop is a process boundary in meaning: the callee sees the
 	// caller's transaction through its metadata (w17-tx-id, moved to the
 	// incoming side below), exactly as over the wire — never through the
@@ -574,12 +595,10 @@ func serverContext(ctx context.Context) context.Context {
 	// The caller's paging.Forward mark is the caller's: the handler's own
 	// calls relay nothing unless it forwards the page itself.
 	ctx = paging.WithoutForward(ctx)
-	ctx = principal.ForwardToOutgoing(ctx)
-	// Steps 2 and 3 in one context: the caller's outgoing metadata as the
-	// incoming side, and no outgoing side (internal/mdview.Server answers
-	// exactly what NewOutgoingContext(NewIncomingContext(ctx, md), nil)
-	// answers).
-	return mdview.Server(ctx, delivered(ctx))
+	// Steps 2 and 3: the caller's outgoing metadata as the incoming side,
+	// and no outgoing side.
+	in := delivered(ctx, attached)
+	return metadata.NewOutgoingContext(metadata.NewIncomingContext(ctx, in), nil), in
 }
 
 // delivered is the incoming metadata the callee is handed: what
@@ -588,26 +607,30 @@ func serverContext(ctx context.Context) context.Context {
 // build attached (lib/reqmd's Builder.Attach) and is already exactly what
 // the copy would be. Then the callee gets that very map.
 //
-// Handing it over is safe because nothing can write into it again:
+// attached is that map when [serverContext] was handed the very context the
+// build returned (reqstate.AttachedMD) and relayed no principal onto it: a
+// context nothing was derived from since, so its outgoing side is the map
+// as stored — not replaced by a later NewOutgoingContext, nothing appended
+// by AppendToOutgoingContext (which keeps the map and adds lists beside it,
+// which a copy would merge). Any context derived from the build's (a
+// hand-written append, ActAs, paging.Forward, a deadline, a value) is
+// copied, whether or not it touched the metadata: the rule is the identity
+// of the context, which this SDK builds, and reads nothing of grpc-go's.
 //
-//   - the builder copies its map before any later write (reqmd.Builder),
-//     and the build's mark names the map it attached (reqstate.BuiltMD);
-//   - it is still the caller's outgoing side, as stored: not replaced by a
-//     later NewOutgoingContext (principal.ForwardToOutgoing makes one when
-//     it relays a principal), with nothing appended after it
-//     (AppendToOutgoingContext keeps the map and adds lists beside it, which
-//     a copy would merge) — mdview.IsOutgoing checks both on the context;
-//   - every reader of the callee's incoming side either copies
-//     (metadata.FromIncomingContext, ValueFromIncomingContext) or reads in
-//     place without a way to write (internal/mdview), and the callee's own
-//     outgoing side starts empty, so the map never reaches a writer through
-//     a nested call either.
+// Handing the map over is safe because nothing can write into it again:
+//
+//   - the builder copies its map before any later write (reqmd.Builder);
+//   - grpc-go's readers of the callee's incoming side copy
+//     (metadata.FromIncomingContext, ValueFromIncomingContext), no SDK API
+//     returns the map (reqstate is internal), and the callee's own outgoing
+//     side starts empty, so the map never reaches a writer through a nested
+//     call either.
 //
 // The copy also lower-cases every key and gives a key without values an
 // empty list; a map with either is copied as before.
-func delivered(ctx context.Context) metadata.MD {
-	if md := reqstate.BuiltMD(ctx); md != nil && mdview.IsOutgoing(ctx, md) && asDelivered(md) {
-		return md
+func delivered(ctx context.Context, attached metadata.MD) metadata.MD {
+	if attached != nil && asDelivered(attached) {
+		return attached
 	}
 	md, _ := metadata.FromOutgoingContext(ctx)
 	return md

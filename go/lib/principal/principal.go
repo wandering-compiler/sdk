@@ -110,11 +110,9 @@ type UserIDMessage interface {
 // Fails closed — returns ("", [ErrNoPrincipal]) rather than an empty
 // string a caller might mistake for a real id.
 func UserID(ctx context.Context, dst UserIDMessage) (string, error) {
-	uid, _, ok := mdview.Get(ctx, scopeKeyPrefix+"user_id")
-	if !ok {
-		return "", ErrNoPrincipal
-	}
-	if uid != "" {
+	// No incoming metadata at all falls through to the envelope read, which
+	// finds none and fails closed with the same error.
+	if uid, _ := mdview.Get(ctx, scopeKeyPrefix+"user_id"); uid != "" {
 		return uid, nil
 	}
 	if err := envelopeFromMD(ctx, dst); err != nil {
@@ -145,10 +143,10 @@ func Envelope(ctx context.Context, dst proto.Message) error {
 // envelopeFromMD is the shared base64 + unmarshal step. Any decode
 // failure collapses to ErrNoPrincipal (see the sentinel's doc) while
 // staying wrapped so a server-side log can still tell the modes apart. It
-// reads the envelope off ctx's incoming metadata in place (internal/mdview):
-// one key, not a copy of the whole metadata.
+// reads the envelope off ctx's incoming metadata: that key's list, not a
+// copy of the whole metadata (internal/mdview).
 func envelopeFromMD(ctx context.Context, dst proto.Message) error {
-	env, _, _ := mdview.Get(ctx, userMetadataKey)
+	env, _ := mdview.Get(ctx, userMetadataKey)
 	if env == "" {
 		return ErrNoPrincipal
 	}
@@ -175,7 +173,7 @@ func envelopeFromMD(ctx context.Context, dst proto.Message) error {
 //	    return nil, status.Error(codes.PermissionDenied, "missing required scope: org_id")
 //	}
 func Scope(ctx context.Context, name string) (string, bool) {
-	v, _, _ := mdview.Get(ctx, mdview.Lower(ScopeKey(name)))
+	v, _ := mdview.Get(ctx, mdview.Lower(ScopeKey(name)))
 	return v, v != ""
 }
 
@@ -194,7 +192,7 @@ func Scope(ctx context.Context, name string) (string, bool) {
 //	    return nil, status.Error(codes.PermissionDenied, "machines only")
 //	}
 func Label(ctx context.Context, name string) (string, bool) {
-	v, _, _ := mdview.Get(ctx, mdview.Lower(LabelKey(name)))
+	v, _ := mdview.Get(ctx, mdview.Lower(LabelKey(name)))
 	return v, v != ""
 }
 
@@ -295,23 +293,20 @@ func ScopeKey(name string) string {
 // tiers are reachable only from trusted tiers. Any peer that can open a gRPC
 // connection to a backend can stamp them itself; see the package doc.
 func ForwardToOutgoing(ctx context.Context) context.Context {
-	// The incoming side is read in place (internal/mdview: never written),
-	// each key lower-cased as metadata.FromIncomingContext's copy has it;
-	// only the relayed keys' values are copied.
-	in, ok := mdview.Incoming(ctx)
+	// One copy of the incoming side (every key lower-cased): a namespace
+	// has no narrower public read. Its lists are this call's own, so the
+	// relayed ones go onto the outgoing side as they are.
+	in, ok := metadata.FromIncomingContext(ctx)
 	if !ok {
 		return ctx
 	}
 	var relayed metadata.MD
 	for key, vals := range in {
-		if len(vals) == 0 {
-			continue
-		}
-		if key = mdview.Lower(key); isRelayedKey(key) {
+		if len(vals) > 0 && isRelayedKey(key) {
 			if relayed == nil {
 				relayed = metadata.MD{}
 			}
-			relayed[key] = append([]string(nil), vals...)
+			relayed[key] = vals
 		}
 	}
 	if len(relayed) == 0 {

@@ -59,7 +59,7 @@ func IsKind(k string) bool {
 //	    return nil, status.Error(codes.PermissionDenied, "a browser session is required")
 //	}
 func KindFrom(ctx context.Context) string {
-	v, n, _ := mdview.Get(ctx, KindKey)
+	v, n := mdview.Get(ctx, KindKey)
 	if n != 1 || !IsKind(v) {
 		return ""
 	}

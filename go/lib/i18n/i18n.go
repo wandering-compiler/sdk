@@ -700,8 +700,8 @@ func propagatedValue(ctx context.Context, key string) string {
 }
 
 // lastIncoming is the last non-blank value of key on ctx's incoming
-// metadata, "" when none — read in place (internal/mdview), not off a copy
-// of the whole metadata.
+// metadata, "" when none — read off a copy of that key's list
+// (internal/mdview), not of the whole metadata.
 func lastIncoming(ctx context.Context, key string) string {
 	last := ""
 	mdview.Each(ctx, key, func(v string) bool {

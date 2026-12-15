@@ -124,7 +124,7 @@ func DecodeBoundariesMD(value string) (*Boundaries, bool) {
 // callers may use WithBoundaries + ctx values instead. Both
 // paths converge at FromContext.
 func BoundariesFromIncomingMD(ctx context.Context) (*Boundaries, bool) {
-	v, n, _ := mdview.Get(ctx, BoundariesMDKey)
+	v, n := mdview.Get(ctx, BoundariesMDKey)
 	if n == 0 {
 		return nil, false
 	}
@@ -153,7 +153,7 @@ func EncodeLimitMD(limit uint32) string {
 // emitted LIMIT carried it. The gateway's own clamp still applies first
 // ([ClampLimit]); this is the ceiling that holds when it did not run.
 func LimitFromIncomingMD(ctx context.Context) (uint32, bool) {
-	v, cnt, _ := mdview.Get(ctx, LimitMDKey)
+	v, cnt := mdview.Get(ctx, LimitMDKey)
 	if cnt == 0 {
 		return 0, false
 	}
@@ -185,7 +185,7 @@ func EncodeTotalMD(total uint64) string {
 // absent or malformed — storage then runs the COUNT(*) query
 // on every page.
 func TotalFromIncomingMD(ctx context.Context) (uint64, bool) {
-	v, cnt, _ := mdview.Get(ctx, TotalMDKey)
+	v, cnt := mdview.Get(ctx, TotalMDKey)
 	if cnt == 0 {
 		return 0, false
 	}

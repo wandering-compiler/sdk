@@ -29,7 +29,6 @@ import (
 	"google.golang.org/grpc/test/bufconn"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
-	"github.com/wandering-compiler/sdk/go/internal/mdview"
 	"github.com/wandering-compiler/sdk/go/internal/reqstate"
 	"github.com/wandering-compiler/sdk/go/lib/batchwrite"
 	"github.com/wandering-compiler/sdk/go/lib/i18n"
@@ -42,8 +41,8 @@ import (
 	"github.com/wandering-compiler/sdk/go/service/tx/txscope"
 )
 
-// legacyServerContext is serverContext before the receiving side read the
-// caller's build in place: the reference the differential test holds the
+// legacyServerContext is serverContext before the bridge handed the callee
+// the caller's build by reference: the reference the differential test holds the
 // new one to.
 func legacyServerContext(ctx context.Context) context.Context {
 	ctx = txscope.Detach(ctx)
@@ -88,6 +87,10 @@ func callerShapes() []callerShape {
 		{"gateway build", build, true},
 		{"build, then a hand-written append", func(t *testing.T) context.Context {
 			return metadata.AppendToOutgoingContext(build(t), "x-custom", "1", "w17-language", "en")
+		}, false},
+		{"build, then a context value (metadata untouched, copied all the same)", func(t *testing.T) context.Context {
+			type later struct{}
+			return context.WithValue(build(t), later{}, 1)
 		}, false},
 		{"build, then replaced", func(t *testing.T) context.Context {
 			out, _ := metadata.FromOutgoingContext(build(t))
@@ -199,7 +202,13 @@ func TestServerContext_MatchesLegacy(t *testing.T) {
 			if g, w := nested(got), nested(want); !reflect.DeepEqual(g, w) {
 				t.Errorf("a nested call sees\n %#v\nwas\n %#v", g, w)
 			}
-			in, _ := mdview.Incoming(got)
+			// A handler's own NewIncomingContext shadows what it was handed,
+			// for every reader.
+			shadow := metadata.Pairs("x-w17-user", "c2hhZG93", "w17-language", "fr")
+			if g, w := observe(metadata.NewIncomingContext(got, shadow)), observe(metadata.NewIncomingContext(want, shadow)); !reflect.DeepEqual(g, w) {
+				t.Errorf("a shadowed callee sees\n %#v\nwas\n %#v", g, w)
+			}
+			_, in := serve(caller)
 			built := builtOf(caller)
 			isShared := built != nil && in != nil && reflect.ValueOf(in).Pointer() == reflect.ValueOf(built).Pointer()
 			if isShared != s.shared {
@@ -209,8 +218,9 @@ func TestServerContext_MatchesLegacy(t *testing.T) {
 	}
 }
 
-// builtOf is the map the caller's build attached, nil when none.
-func builtOf(ctx context.Context) metadata.MD { return reqstate.BuiltMD(ctx) }
+// builtOf is the map the caller's build attached, nil when ctx is not the
+// context the build returned.
+func builtOf(ctx context.Context) metadata.MD { return reqstate.AttachedMD(ctx) }
 
 // snapshot is a deep copy of md, to compare the map with afterwards.
 func snapshot(md metadata.MD) metadata.MD { return md.Copy() }
@@ -225,8 +235,8 @@ func TestSharedBuild_NeverWritten(t *testing.T) {
 	}
 	before := snapshot(attached)
 
-	callee := serverContext(caller)
-	if in, _ := mdview.Incoming(callee); reflect.ValueOf(in).Pointer() != reflect.ValueOf(attached).Pointer() {
+	callee, in := serve(caller)
+	if reflect.ValueOf(in).Pointer() != reflect.ValueOf(attached).Pointer() {
 		t.Fatal("the callee did not get the build by reference")
 	}
 
@@ -326,8 +336,9 @@ func TestSharedBuild_ConcurrentReaders(t *testing.T) {
 var sinkCtx context.Context
 
 // The receiving side's allocations: the server context of a gateway build
-// is one context (was: a copy of the metadata — a map and a list per key —
-// and three context nodes).
+// is grpc-go's two context nodes and the cleared outgoing value they box,
+// the build handed over by reference (was: a copy of the metadata — a map
+// and a list per key — and three context nodes).
 func TestServerContext_Allocs(t *testing.T) {
 	if raceEnabled {
 		t.Skip("the race detector's instrumentation allocates")
@@ -336,13 +347,13 @@ func TestServerContext_Allocs(t *testing.T) {
 	legacy := testing.AllocsPerRun(200, func() { sinkCtx = legacyServerContext(caller) })
 	got := testing.AllocsPerRun(200, func() { sinkCtx = serverContext(caller) })
 	t.Logf("server context of a gateway build: %v allocs (was %v)", got, legacy)
-	if got > 1 {
-		t.Errorf("server context of a gateway build: %v allocs, ceiling 1 (was %v)", got, legacy)
+	if got > 3 {
+		t.Errorf("server context of a gateway build: %v allocs, ceiling 3 (was %v)", got, legacy)
 	}
 	appended := metadata.AppendToOutgoingContext(caller, "x-custom", "1")
 	if n, was := testing.AllocsPerRun(200, func() { sinkCtx = serverContext(appended) }),
-		testing.AllocsPerRun(200, func() { sinkCtx = legacyServerContext(appended) }); n > was-2 {
-		t.Errorf("a copied build: %v allocs, want the copy and two context nodes fewer than %v", n, was)
+		testing.AllocsPerRun(200, func() { sinkCtx = legacyServerContext(appended) }); n > was {
+		t.Errorf("a copied build: %v allocs, more than the %v it took", n, was)
 	}
 }
 
@@ -427,32 +438,34 @@ func TestSharedBuild_MatchesTheWire(t *testing.T) {
 }
 
 // readerCeilings are the receiving side's readers on a callee's context
-// with their allocation ceilings: every one used to copy the whole incoming
-// metadata (a map and a list per key) — or, the ValueFromIncomingContext
-// readers, the key's list — to read one key or one namespace. On this
-// context (ten keys) that was 10 allocations per reader (CallerLabels 12,
-// LocaleFromContext 11, SortByFromIncomingMD 1, ForwardToOutgoing 19).
+// with their allocation ceilings. A one-key reader copies that key's list
+// (metadata.ValueFromIncomingContext; nothing when the key is absent or
+// empty) where it used to copy the whole incoming metadata: on this context
+// (ten keys) 10 allocations per reader (LocaleFromContext 11). A namespace
+// reader copies the whole metadata once (metadata.FromIncomingContext:
+// grpc-go has no narrower public read) — CallerLabels as before (12), and
+// ForwardToOutgoing no longer copies the relayed lists a second time (19).
 var readerCeilings = []struct {
 	name    string
 	read    func(ctx context.Context)
 	ceiling float64
 }{
-	{"principal.CallerUserID", func(ctx context.Context) { sinkS = principal.CallerUserID(ctx) }, 0},
-	{"principal.CallerLabels", func(ctx context.Context) { sinkM = principal.CallerLabels(ctx) }, 2}, // the map it returns
-	{"principal.Scope", func(ctx context.Context) { sinkS, _ = principal.Scope(ctx, "org_id") }, 0},
-	{"principal.Label", func(ctx context.Context) { sinkS, _ = principal.Label(ctx, "org") }, 0},
+	{"principal.CallerUserID", func(ctx context.Context) { sinkS = principal.CallerUserID(ctx) }, 1},
+	{"principal.CallerLabels", func(ctx context.Context) { sinkM = principal.CallerLabels(ctx) }, 12}, // the copy and the map it returns
+	{"principal.Scope", func(ctx context.Context) { sinkS, _ = principal.Scope(ctx, "org_id") }, 1},
+	{"principal.Label", func(ctx context.Context) { sinkS, _ = principal.Label(ctx, "org") }, 1},
 	{"principal.KindFrom", func(ctx context.Context) { sinkS = principal.KindFrom(ctx) }, 0},
 	{"principal.DataScope", func(ctx context.Context) { sinkS = principal.DataScope(ctx) }, 0},
 	{"principal.DeviceID", func(ctx context.Context) { sinkS, _ = principal.DeviceID(ctx) }, 0},
-	// A business handler's call to storage: the relayed keys copied onto a
-	// new outgoing side (a map, a list per relayed key, the context).
-	{"principal.ForwardToOutgoing", func(ctx context.Context) { sinkCtx = principal.ForwardToOutgoing(ctx) }, 11},
+	// A business handler's call to storage: one copy of the incoming side,
+	// its relayed lists moved onto a new outgoing side (a map, the context).
+	{"principal.ForwardToOutgoing", func(ctx context.Context) { sinkCtx = principal.ForwardToOutgoing(ctx) }, 17},
 	{"batchwrite.InCallerTx", func(ctx context.Context) { sinkB = batchwrite.InCallerTx(ctx) }, 0},
-	{"listsort.SortByFromIncomingMD", func(ctx context.Context) { sinkI, _ = listsort.SortByFromIncomingMD(ctx) }, 0},
-	{"paging.LimitFromIncomingMD", func(ctx context.Context) { _, sinkB = paging.LimitFromIncomingMD(ctx) }, 0},
+	{"listsort.SortByFromIncomingMD", func(ctx context.Context) { sinkI, _ = listsort.SortByFromIncomingMD(ctx) }, 1},
+	{"paging.LimitFromIncomingMD", func(ctx context.Context) { _, sinkB = paging.LimitFromIncomingMD(ctx) }, 1},
 	{"paging.TotalFromIncomingMD", func(ctx context.Context) { _, sinkB = paging.TotalFromIncomingMD(ctx) }, 0},
 	{"txregistry.RequestTxID", func(ctx context.Context) { sinkS = txregistry.RequestTxID(ctx) }, 0},
-	{"i18n.LocaleFromContext", func(ctx context.Context) { sinkS = i18n.LocaleFromContext(ctx) }, 0},
+	{"i18n.LocaleFromContext", func(ctx context.Context) { sinkS = i18n.LocaleFromContext(ctx) }, 1},
 }
 
 var (

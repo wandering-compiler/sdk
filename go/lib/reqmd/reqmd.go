@@ -270,8 +270,8 @@ func callKeys(ctx context.Context, st *reqstate.State) (tp, origins string) {
 // neighbour's. MD is the metadata built so far.
 //
 // A map the builder attached is never written again: the context it went on
-// may be read by anyone holding it — a composed binary's callee reads it in
-// place as its incoming metadata (service/inprocgrpc) — so a write after
+// may be read by anyone holding it — a composed binary's callee may be
+// handed it as its incoming metadata (service/inprocgrpc) — so a write after
 // [Builder.Attach] (Set, Append, Delete) first moves the builder onto a copy
 // of its own. Write MD only through those methods.
 type Builder struct {
@@ -431,17 +431,18 @@ func (b *Builder) Append(key, v string) {
 // ctx, nothing set).
 //
 // The map attached is final: the builder's later writes go to a copy (see
-// [Builder]), and the mark names the map, so a composed binary's in-process
-// hop can hand it to the callee as its incoming metadata without copying it
-// (service/inprocgrpc).
+// [Builder]), and the mark — the returned context itself — names the map,
+// so a composed binary's in-process hop handed exactly that context can hand
+// the map to the callee as its incoming metadata without copying it
+// (service/inprocgrpc, reqstate.AttachedMD).
 func (b *Builder) Attach(ctx context.Context) context.Context {
 	if !b.ok && len(b.MD) == 0 {
 		return ctx
 	}
-	if b.st != nil && !reqstate.Built(ctx, b.st) {
-		ctx = reqstate.MarkBuiltMD(ctx, b.st, b.MD)
-	}
 	b.attached = true
+	if b.st != nil && !reqstate.Built(ctx, b.st) {
+		return reqstate.AttachBuilt(ctx, b.st, b.MD)
+	}
 	return metadata.NewOutgoingContext(ctx, b.MD)
 }
 

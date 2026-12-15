@@ -55,7 +55,7 @@ const MintKeyMetadataKey = "x-w17-dpop-jkt"
 //	    return nil, status.Error(codes.Unauthenticated, "device-bound credential required")
 //	}
 func DeviceID(ctx context.Context) (string, bool) {
-	v, n, _ := mdview.Get(ctx, DeviceMetadataKey)
+	v, n := mdview.Get(ctx, DeviceMetadataKey)
 	if n != 1 || v == "" {
 		return "", false
 	}

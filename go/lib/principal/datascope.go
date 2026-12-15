@@ -39,7 +39,7 @@ const (
 // DataScope returns the data range the incoming request carries, "" when it
 // carries none (the request did not come through an audience gateway).
 func DataScope(ctx context.Context) string {
-	v, n, _ := mdview.Get(ctx, DataScopeMetadataKey)
+	v, n := mdview.Get(ctx, DataScopeMetadataKey)
 	if n == 0 {
 		return ""
 	}

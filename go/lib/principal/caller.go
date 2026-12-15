@@ -28,7 +28,7 @@ const authRespUserIDField = 2
 // generic over projects, such as the batched writer naming the caller an
 // accepted row's outcome is published to.
 func CallerUserID(ctx context.Context) string {
-	env, _, _ := mdview.Get(ctx, userMetadataKey)
+	env, _ := mdview.Get(ctx, userMetadataKey)
 	if env == "" {
 		return ""
 	}
