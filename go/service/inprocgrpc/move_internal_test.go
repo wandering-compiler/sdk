@@ -219,6 +219,31 @@ func TestMoveProto_FallbacksAndErrors(t *testing.T) {
 		t.Error("a dynamic message was shared, not deep-copied")
 	}
 
+	// Another Go type of the same message lands by a deep copy, both ways —
+	// a dynamicpb reply for a generated response (lib/egress), and back.
+	gen := &timestamppb.Timestamp{Seconds: 9}
+	dyn := dynamicpb.NewMessage(md)
+	if err := moveProto(dyn, gen); err != nil {
+		t.Fatalf("dynamicpb <- generated: %v", err)
+	}
+	if !proto.Equal(dyn, gen) {
+		t.Error("dynamicpb <- generated: not landed")
+	}
+	gen.Seconds = 10
+	if dyn.Get(md.Fields().ByName("seconds")).Int() != 9 {
+		t.Error("dynamicpb <- generated: shared, not copied")
+	}
+	back := &timestamppb.Timestamp{Seconds: 77}
+	if err := moveProto(back, dyn); err != nil {
+		t.Fatalf("generated <- dynamicpb: %v", err)
+	}
+	if back.GetSeconds() != 9 {
+		t.Errorf("generated <- dynamicpb: seconds %d", back.GetSeconds())
+	}
+	if err := moveProto(dynamicpb.NewMessage((&wrapperspb.StringValue{}).ProtoReflect().Descriptor()), gen); err == nil {
+		t.Error("a Timestamp landed in a dynamic StringValue")
+	}
+
 	if err := moveProto(&timestamppb.Timestamp{}, wrapperspb.String("x")); err == nil {
 		t.Error("landing a StringValue in a Timestamp was not refused")
 	}

@@ -28,7 +28,8 @@ import (
 // move too. A type with any other state — extensions, the opaque or hybrid
 // API's hidden fields and presence bits, a dynamicpb message, a hand-written
 // proto.Message — is deep-copied instead ([movePlanOf] decides once per
-// type). dst and src must be the same concrete type; a mismatch is an error.
+// type), and so is a src of another Go type for the same message (a dynamicpb
+// reply, say). Messages of different types are an error.
 func moveProto(dst, src any) error {
 	dm, ok := dst.(proto.Message)
 	if !ok {
@@ -39,10 +40,16 @@ func moveProto(dst, src any) error {
 		return fmt.Errorf("inprocgrpc: source %T is not a proto.Message", src)
 	}
 	dv, sv := reflect.ValueOf(dm), reflect.ValueOf(sm)
-	if dv.Type() != sv.Type() {
-		return fmt.Errorf("inprocgrpc: cannot land a %T in a %T", src, dst)
-	}
 	plan := movePlanOf(dv.Type())
+	if dv.Type() != sv.Type() {
+		// Two Go types of one message (a dynamicpb reply for a generated
+		// response, say): a deep copy lands it, as it always did. Two
+		// different messages do not land in each other at all.
+		if dm.ProtoReflect().Descriptor().FullName() != sm.ProtoReflect().Descriptor().FullName() {
+			return fmt.Errorf("inprocgrpc: cannot land a %T in a %T", src, dst)
+		}
+		plan = nil
+	}
 	if plan == nil {
 		proto.Reset(dm)
 		proto.Merge(dm, sm)
