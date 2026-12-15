@@ -354,6 +354,37 @@ func TestHotPath_DoesNotMarshalOrWaitForTheSink(t *testing.T) {
 	}
 }
 
+// The response is the one thing marshalled on the request path: once the
+// interceptor returned it, the caller owns it — in a composed binary the
+// caller's reply holds the very same nested values — so a change the caller
+// makes afterwards is not what the event carries.
+func TestHotPath_MarshalsTheResponseBeforeReturningIt(t *testing.T) {
+	sink := newCollect()
+	g := newGate(sink)
+	r := New(Config{Service: "orders", BatchBytes: 1, Sink: g})
+
+	_, _ = call(t, r, context.Background(), "first", echo)
+	<-g.entered // the writer is in the sink, holding the first batch
+
+	res, err := call(t, r, context.Background(), "second", echo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.(*wrapperspb.StringValue).Value = "changed by the caller"
+	close(g.open)
+	closeOK(t, r)
+
+	evs := sink.events()
+	if len(evs) != 2 {
+		t.Fatalf("events: %d", len(evs))
+	}
+	var got wrapperspb.StringValue
+	_ = proto.Unmarshal(evs[1].GetResponse(), &got)
+	if got.GetValue() != "re: second" {
+		t.Fatalf("the response was encoded after the interceptor returned it: %q", got.GetValue())
+	}
+}
+
 func TestBatches_CloseAtBatchBytes(t *testing.T) {
 	sink := newCollect()
 	const limit = 1000

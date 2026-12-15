@@ -7,13 +7,16 @@
 // The request path takes one step. The [Recorder]'s interceptors call the
 // handler and put one pending entry into an in-memory queue: the request
 // and response message pointers, the incoming metadata, the trace context,
-// the code and the timing. Nothing is copied or marshalled there: gRPC
-// does not reuse a decoded request, and a handler must not mutate its
-// response after returning (already gRPC's contract), so the pointers are
-// safe to read later.
+// the code and the timing. The request is not copied: gRPC does not reuse
+// a decoded request, so the pointer is safe to read later. The response of
+// a unary call is the one thing marshalled on the request path, before the
+// interceptor returns it: the CALLER owns it from then on, and in a
+// composed binary that is the very same nested messages (inprocgrpc moves
+// the response into the caller's reply instead of copying it), which the
+// caller may change while a writer would still be reading them.
 //
 // Everything else happens in the background, once: one writer per queue
-// marshals each message, filters the metadata exactly as an event envelope
+// marshals each remaining message, filters the metadata exactly as an event envelope
 // is filtered ([eventbus.MetadataFromContext]: no credentials, no
 // transport-internal keys), closes a [syseventspb.SystemEvents] batch at
 // [Config.BatchBytes] or [Config.BatchWait] after its first event, and

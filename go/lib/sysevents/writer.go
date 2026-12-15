@@ -129,7 +129,7 @@ func (r *Recorder) event(p *pending) *syseventspb.SystemEvent {
 		StartUnixNano: p.start.UnixNano(),
 		DurationNanos: int64(p.dur),
 		Request:       marshal(p.req),
-		Response:      marshal(p.resp),
+		Response:      p.response(),
 		TraceId:       append([]byte(nil), p.trace.TraceID[:]...),
 		SpanId:        append([]byte(nil), p.trace.SpanID[:]...),
 		MessagesIn:    p.in,
@@ -172,6 +172,15 @@ func (r *Recorder) sanitize(ev *syseventspb.SystemEvent) *syseventspb.SystemEven
 
 // marshal encodes a request or response; anything that is not a protobuf
 // message (or does not encode) is carried as no bytes.
+// response is the call's response on the wire: marshalled already on the
+// request path (a unary server call), else marshalled now.
+func (p *pending) response() []byte {
+	if p.respWired {
+		return p.respWire
+	}
+	return marshal(p.resp)
+}
+
 func marshal(m any) []byte {
 	pm, ok := m.(proto.Message)
 	if !ok || pm == nil {
