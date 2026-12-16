@@ -492,17 +492,7 @@ func (t *table) buildShapes() *http.ServeMux {
 			continue
 		}
 		done[e.path] = true
-		rep := strings.TrimSuffix(e.path, "{$}")
-		if strings.HasSuffix(rep, "/") && !strings.HasSuffix(e.path, "{$}") {
-			rep += "~w17~"
-		}
-		segs := strings.Split(rep, "/")
-		for i, sg := range segs {
-			if strings.HasPrefix(sg, "{") {
-				segs[i] = "~w17~"
-			}
-		}
-		req := &http.Request{Method: probeMethod, URL: &url.URL{Path: strings.Join(segs, "/")}, Header: http.Header{}}
+		req := &http.Request{Method: probeMethod, URL: &url.URL{Path: shapeRep(e.path)}, Header: http.Header{}}
 		if handle(m, e.path, allowSet(t.allow(req))) != nil {
 			return nil
 		}
@@ -511,6 +501,23 @@ func (t *table) buildShapes() *http.ServeMux {
 		return nil
 	}
 	return m
+}
+
+// shapeRep is a request path only p matches among paths of its shape: every
+// wildcard (and a subtree's remainder) filled with a value no literal
+// segment uses.
+func shapeRep(p string) string {
+	rep := strings.TrimSuffix(p, "{$}")
+	if strings.HasSuffix(rep, "/") && !strings.HasSuffix(p, "{$}") {
+		rep += "~w17~"
+	}
+	segs := strings.Split(rep, "/")
+	for i, sg := range segs {
+		if strings.HasPrefix(sg, "{") {
+			segs[i] = "~w17~"
+		}
+	}
+	return strings.Join(segs, "/")
 }
 
 var noop = http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})
