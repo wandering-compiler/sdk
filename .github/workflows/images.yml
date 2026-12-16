@@ -89,6 +89,10 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      # The runner's daemon comes logged in to Docker Hub with credentials
+      # Docker Hub can refuse ("incorrect username or password"), which fails
+      # the buildkit and base-image pulls; anonymous pulls are within the limit.
+      - run: docker logout
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
@@ -130,6 +134,10 @@ jobs:
           pattern: digest-*
           merge-multiple: true
           path: digests
+      # The runner's daemon comes logged in to Docker Hub with credentials
+      # Docker Hub can refuse ("incorrect username or password"), which fails
+      # the buildkit and base-image pulls; anonymous pulls are within the limit.
+      - run: docker logout
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
@@ -194,6 +202,10 @@ jobs:
           ref: go/${{ needs.plan.outputs.sdk }}
       - name: package.json from the dependency set
         run: jq '{name:"w17-admin-spa",private:true,dependencies,devDependencies}' go/tooling/adminspa/deps.json > images/admin-spa/package.json
+      # The runner's daemon comes logged in to Docker Hub with credentials
+      # Docker Hub can refuse ("incorrect username or password"), which fails
+      # the buildkit and base-image pulls; anonymous pulls are within the limit.
+      - run: docker logout
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
@@ -232,6 +244,10 @@ jobs:
           pattern: admin-spa-digest-*
           merge-multiple: true
           path: digests
+      # The runner's daemon comes logged in to Docker Hub with credentials
+      # Docker Hub can refuse ("incorrect username or password"), which fails
+      # the buildkit and base-image pulls; anonymous pulls are within the limit.
+      - run: docker logout
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
