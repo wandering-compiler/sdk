@@ -155,3 +155,85 @@ func RelayCustom(dst context.Context, src Incoming) context.Context {
 	})
 	return ctx
 }
+
+// The request context a gateway states beside the principal, read the
+// typed way: each is the first value the gateway stamped, "" when none (a
+// surface that does not stamp it, a call that bypassed the gateway). Code
+// that decides on one fails closed on "".
+
+// ClientAddr is the client's address as the gateway saw it.
+func (in Incoming) ClientAddr() string { return in.first(callmeta.ClientAddr) }
+
+// Host is the host the request arrived on, as an audience gateway relays it.
+func (in Incoming) Host() string { return in.first(callmeta.Host) }
+
+// Audience is the audience the gateway serves.
+func (in Incoming) Audience() string { return in.first(callmeta.Audience) }
+
+// OrgFrom is the audience's comma-separated list of places it takes the
+// organization from.
+func (in Incoming) OrgFrom() string { return in.first(callmeta.OrgFrom) }
+
+// MembershipKinds is the audience's comma-separated list of admitted
+// membership kinds.
+func (in Incoming) MembershipKinds() string { return in.first(callmeta.MembershipKinds) }
+
+// RestPrefix is the REST prefix the request was asked under.
+func (in Incoming) RestPrefix() string { return in.first(callmeta.RestPrefix) }
+
+// Surface is the surface the request was asked on (rest, mcp, rpc, cli, …).
+func (in Incoming) Surface() string { return in.first(callmeta.Surface) }
+
+// Method is the method the gateway was asked for.
+func (in Incoming) Method() string { return in.first(callmeta.Method) }
+
+// MCPResource is the MCP resource the request names.
+func (in Incoming) MCPResource() string { return in.first(callmeta.MCPResource) }
+
+// Product is the product a private surface's caller asks as.
+func (in Incoming) Product() string { return in.first(callmeta.Product) }
+
+// CallerDomain is the calling domain a private surface admitted.
+func (in Incoming) CallerDomain() string { return in.first(callmeta.CallerDomain) }
+
+// ProofKey is the thumbprint of the key the gateway verified a DPoP proof
+// for that is not (yet) a device: a token mint's key, a 0.2 caller's bound
+// key (x-w17-dpop-jkt). Prefer [Incoming.Device] for "the device".
+func (in Incoming) ProofKey() string { return in.first(callmeta.DPoPJKT) }
+
+// OrgSelector is the organization the client asked for (its w17-org), as
+// the gateway forwards it: a request, not a verified scope.
+func (in Incoming) OrgSelector() string { return in.first(callmeta.Org) }
+
+// Header is a copy of the values a trusted tier forwarded under key (lower
+// case) that is no system value — a forwarded HTTP header (user-agent,
+// x-forwarded-for, a webhook's signature) or a custom value — nil when
+// none, and always nil for a system value's key, a scope or a label (read
+// those through their typed getters).
+func (in Incoming) Header(key string) []string {
+	if callmeta.System(key) {
+		return nil
+	}
+	v := in.m.Lookup(key)
+	if len(v) == 0 {
+		return nil
+	}
+	return append([]string(nil), v...)
+}
+
+func (in Incoming) first(k callmeta.Key) string { v, _ := in.m.First(k); return v }
+
+// DeclareCustom registers custom keys a project declares (generated code,
+// at init): each gets an indexed slot, and a public edge accepts it from a
+// client. It panics on a reserved or invalid key.
+func DeclareCustom(keys ...string) { callmeta.DeclareCustom(keys...) }
+
+// DeclarePluginCustom registers the custom keys a plugin owns — which may
+// lie in the w17-* namespace (the cluster's w17-cluster-ticket) but never
+// name a system value, a scope, a label or another reserved key. trusted
+// says only trusted tiers set them: a public edge then drops a client's
+// copy. Declaring a key twice for the same plugin keeps its slot; for
+// another owner it panics.
+func DeclarePluginCustom(plugin string, trusted bool, keys ...string) {
+	callmeta.DeclarePluginCustom(plugin, trusted, keys...)
+}

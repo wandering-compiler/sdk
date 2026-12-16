@@ -38,6 +38,7 @@ import (
 	"fmt"
 
 	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
+	"github.com/wandering-compiler/sdk/go/internal/callmeta"
 	"github.com/wandering-compiler/sdk/go/internal/mdview"
 	"github.com/wandering-compiler/sdk/go/service/tx/txscope"
 )
@@ -459,4 +460,16 @@ func DeferUntilCommit(ctx context.Context, reg CommitHook, fn func()) DeferOutco
 func RequestTxID(ctx context.Context) string {
 	v, _ := mdview.Get(ctx, HeaderName)
 	return v
+}
+
+// WithoutRouting is ctx whose outgoing side names no transaction
+// (w17-tx-id, w17-conn-id): the calls it makes run outside the
+// transaction the caller is in. Pair it with txscope.Detach for the
+// in-process scope.
+func WithoutRouting(ctx context.Context) context.Context {
+	out := callmeta.Outgoing(ctx)
+	if out == nil {
+		return ctx
+	}
+	return callmeta.WithOutgoing(ctx, out.Edit().Set(callmeta.TxID).Set(callmeta.ConnID).Meta())
 }

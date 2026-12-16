@@ -8,6 +8,7 @@ import (
 	w17pb "github.com/wandering-compiler/sdk/go/pb/w17"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta"
 	"github.com/wandering-compiler/sdk/go/internal/mdview"
 )
 
@@ -194,4 +195,11 @@ func TotalFromIncomingMD(ctx context.Context) (uint64, bool) {
 		return 0, false
 	}
 	return n, true
+}
+
+// WithLimit is ctx asking the storage calls it makes for pages of limit
+// rows (x-w17-paging-limit on the outgoing side, replacing any): for a
+// tier that reads a list whole (storage clamps it to MaxLimit).
+func WithLimit(ctx context.Context, limit uint32) context.Context {
+	return callmeta.WithOutgoing(ctx, callmeta.Outgoing(ctx).Edit().Set(callmeta.PagingLimit, EncodeLimitMD(limit)).Meta())
 }

@@ -113,6 +113,15 @@ func KeyOf(name string) (Key, bool) {
 	return 0, false
 }
 
+// System reports whether the (lower-case) wire key is a system value's, a
+// scope's or a label's.
+func System(key string) bool {
+	if _, ok := KeyOf(key); ok {
+		return true
+	}
+	return strings.HasPrefix(key, ScopePrefix) || strings.HasPrefix(key, LabelPrefix)
+}
+
 // Reserved reports whether key (any case) belongs to the system: a custom
 // value may never use it, so it can never spoof a system value, a
 // transport key or a credential.

@@ -95,3 +95,23 @@ func TestScopeValuesAndTransaction(t *testing.T) {
 		t.Error("InTransaction")
 	}
 }
+
+func TestGatewayContextGetters(t *testing.T) {
+	in := reqmeta.From(callmeta.WithIncoming(context.Background(), callmeta.Parse(metadata.MD{
+		"x-w17-client-addr": {"10.0.0.1"}, "x-w17-host": {"a.example", "b"}, "x-w17-rest-prefix": {"/api"},
+		"x-w17-dpop-jkt": {"jkt"}, "w17-org": {"acme"}, "x-w17-surface": {"mcp"},
+		"user-agent": {"ua"}, "x-forwarded-user-agent": {"fua"}, "x-w17-scope-org_id": {"o"},
+	})))
+	if in.ClientAddr() != "10.0.0.1" || in.Host() != "a.example" || in.RestPrefix() != "/api" ||
+		in.ProofKey() != "jkt" || in.OrgSelector() != "acme" || in.Surface() != "mcp" {
+		t.Errorf("getters: %q %q %q %q %q %q", in.ClientAddr(), in.Host(), in.RestPrefix(), in.ProofKey(), in.OrgSelector(), in.Surface())
+	}
+	if h := in.Header("user-agent"); len(h) != 1 || h[0] != "ua" || in.Header("x-forwarded-user-agent")[0] != "fua" {
+		t.Errorf("Header %v", h)
+	}
+	for _, k := range []string{"x-w17-client-addr", "w17-org", "x-w17-scope-org_id"} {
+		if in.Header(k) != nil {
+			t.Errorf("Header(%s) answered a system value", k)
+		}
+	}
+}

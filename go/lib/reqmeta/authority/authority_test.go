@@ -65,3 +65,14 @@ func TestRelayCustomNeverSystem(t *testing.T) {
 		t.Errorf("relayed %v, want %v", got, want)
 	}
 }
+
+func TestWithoutOrgSelector(t *testing.T) {
+	ctx := callmeta.WithIncoming(context.Background(), callmeta.Parse(metadata.MD{"w17-org": {"acme"}, "w17-language": {"cs"}}))
+	got := authority.WithoutOrgSelector(ctx)
+	if reqmeta.From(got).OrgSelector() != "" || reqmeta.From(got).Language() != "cs" || reqmeta.From(ctx).OrgSelector() != "acme" {
+		t.Error("WithoutOrgSelector")
+	}
+	if md, _ := metadata.FromIncomingContext(got); len(md["w17-org"]) != 0 {
+		t.Error("the raw form still names the organization")
+	}
+}

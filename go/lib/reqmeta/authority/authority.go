@@ -67,3 +67,14 @@ func scopeName(n string) bool {
 	}
 	return true
 }
+
+// WithoutOrgSelector is ctx whose incoming metadata carries no
+// organization selector (w17-org): for an auth surface that resolves the
+// caller for no particular organization (resolve_user).
+func WithoutOrgSelector(ctx context.Context) context.Context {
+	in := callmeta.Incoming(ctx)
+	if in == nil || len(in.Values(callmeta.Org)) == 0 {
+		return ctx
+	}
+	return install(ctx, in.Edit().Set(callmeta.Org).Meta())
+}
