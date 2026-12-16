@@ -8,10 +8,11 @@ import (
 	"time"
 
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
 	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
+	"github.com/wandering-compiler/sdk/go/internal/callmeta"
+	"github.com/wandering-compiler/sdk/go/internal/mdview"
 	distxpb "github.com/wandering-compiler/sdk/go/pb/common/distx"
 	"github.com/wandering-compiler/sdk/go/service/tx/txregistry"
 )
@@ -88,19 +89,17 @@ func (r *RemoteCommits) DeferRemote(ctx context.Context, txID string, fn func())
 	if r == nil || fn == nil {
 		return txregistry.EmitNow
 	}
-	md := metadata.MD{}
-	if in, ok := metadata.FromIncomingContext(ctx); ok {
-		if v := firstNonEmpty(in.Get(ConnIDHeader)); v != "" {
-			md.Set(ConnIDHeader, v)
-		}
+	var out callmeta.Builder
+	if v := firstNonEmpty(mdview.Values(ctx, ConnIDHeader)); v != "" {
+		out.Set(callmeta.ConnID, v)
 	}
 	// A fresh outgoing set: only the routing token. Whatever else the
 	// request carried is not this call's to forward — and the incoming side
 	// is cleared too, or the principal relay every generated dial installs
 	// (principal.ForwardToOutgoing) would copy the caller's principal,
 	// scopes and labels back onto the call.
-	wctx, cancel := context.WithCancel(metadata.NewOutgoingContext(
-		metadata.NewIncomingContext(context.WithoutCancel(ctx), metadata.MD{}), md))
+	wctx, cancel := context.WithCancel(callmeta.WithOutgoing(
+		callmeta.ReplaceIncoming(context.WithoutCancel(ctx), &callmeta.Meta{}), out.Meta()))
 	reportCtx := context.WithoutCancel(ctx)
 
 	timer := time.AfterFunc(registerWait, cancel)

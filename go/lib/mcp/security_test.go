@@ -62,23 +62,37 @@ func TestConnInfo_HTTPCallerGetsNoEnvIdentity(t *testing.T) {
 
 // DefaultAuthFunc's process-environment fallback is a stdio feature.
 func TestDefaultAuthFunc_HTTPHasNoEnvFallback(t *testing.T) {
-	t.Setenv("AUTHORIZATION", "Bearer operator-token")
-	fn := DefaultAuthFunc("authorization")
+	t.Setenv("X_TENANT", "operator-tenant")
+	fn := DefaultAuthFunc("x-tenant")
 
 	md, err := fn(context.Background(), ConnectionInfo{
 		HTTPHeaders: http.Header{},
-		Env:         map[string]string{"AUTHORIZATION": "Bearer env-map"},
+		Env:         map[string]string{"X_TENANT": "env-map"},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v := md.Get("authorization"); len(v) != 0 {
-		t.Errorf("HTTP caller without a credential got authorization=%v", v)
+	if v := md.Get("x-tenant"); len(v) != 0 {
+		t.Errorf("HTTP caller without the header got x-tenant=%v", v)
 	}
 
 	md, _ = fn(context.Background(), ConnectionInfo{})
-	if v := md.Get("authorization"); len(v) != 1 || v[0] != "Bearer operator-token" {
+	if v := md.Get("x-tenant"); len(v) != 1 || v[0] != "operator-tenant" {
 		t.Errorf("stdio must keep the env fallback, got %v", v)
+	}
+}
+
+// Deliberate change (TODO #1): what DefaultAuthFunc forwards is client
+// input, parsed as the rpc surface parses its client's metadata — a
+// credential (authorization) or a transport key is never forwarded to the
+// backend as metadata, whatever the operator listed; the auth method gets
+// the credential through CollectAuthHeaders, as before.
+func TestDefaultAuthFunc_NeverForwardsACredential(t *testing.T) {
+	t.Setenv("AUTHORIZATION", "Bearer operator-token")
+	t.Setenv("USER_AGENT", "ua")
+	md, _ := DefaultAuthFunc("authorization", "user-agent")(context.Background(), ConnectionInfo{})
+	if len(md) != 0 {
+		t.Errorf("forwarded %v", md)
 	}
 }
 

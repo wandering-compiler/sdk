@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"net/netip"
 
-	"google.golang.org/grpc/metadata"
+	"github.com/wandering-compiler/sdk/go/internal/mdview"
 )
 
 // HTTPClientAddr is [ClientIP] of an HTTP request — its RemoteAddr and its
@@ -32,9 +32,5 @@ func GRPCClientAddr(ctx context.Context, trusted []netip.Prefix) string {
 	if !p.IsValid() {
 		return ""
 	}
-	var forwarded []string
-	if md, ok := metadata.FromIncomingContext(ctx); ok {
-		forwarded = md.Get("x-forwarded-for")
-	}
-	return ClientIP(p, forwarded, trusted).Unmap().WithZone("").String()
+	return ClientIP(p, mdview.Values(ctx, "x-forwarded-for"), trusted).Unmap().WithZone("").String()
 }

@@ -25,6 +25,19 @@ func oldContextMD(ctx context.Context) (metadata.MD, bool) {
 	return md, ok && len(md) > 0
 }
 
+// contextMD is what rangeContext hands its fn, collected.
+func contextMD(ctx context.Context) (metadata.MD, bool) {
+	md := metadata.MD{}
+	ok := rangeContext(ctx, func(k string, vs []string) bool {
+		md[k] = vs
+		return true
+	})
+	if !ok {
+		return nil, false
+	}
+	return md, true
+}
+
 // TestContextReaders_SameAsTheCopy: every reader over contextMD answers
 // what it answered over the copy — the event's metadata (no reserved key),
 // its labels and the row scopes — for an attached build read in place and
@@ -92,9 +105,9 @@ func TestContextReaders_SameAsTheCopy(t *testing.T) {
 		}
 		_ = RowScopes(ctx, scopes)
 	}
-	// The attached build: the answer is the build's map, not a copy.
+	// The attached build is read in place: its lists, not copies.
 	got, _ := contextMD(attached)
-	if reflect.ValueOf(got).UnsafePointer() != reflect.ValueOf(reqstate.AttachedMD(attached)).UnsafePointer() {
+	if g, w := got["x-w17-user"], reqstate.AttachedMD(attached)["x-w17-user"]; len(g) == 0 || &g[0] != &w[0] {
 		t.Error("the attached build was copied")
 	}
 	if g, w := RowScopes(attached, scopes), RowScopes(context.WithValue(attached, mdTestKey{}, 2), scopes); !reflect.DeepEqual(g, w) {

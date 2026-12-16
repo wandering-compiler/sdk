@@ -5,8 +5,7 @@ import (
 	"net/http"
 	"strings"
 
-	"google.golang.org/grpc/metadata"
-
+	"github.com/wandering-compiler/sdk/go/internal/callmeta"
 	"github.com/wandering-compiler/sdk/go/lib/i18n"
 )
 
@@ -43,7 +42,7 @@ func withLanguage(ctx context.Context, lang string) context.Context {
 	if lang == "" {
 		return ctx
 	}
-	return metadata.AppendToOutgoingContext(ctx, i18n.LanguageMetadataKey, lang)
+	return callmeta.WithOutgoing(ctx, callmeta.Outgoing(ctx).Edit().Append(callmeta.Language, lang).Meta())
 }
 
 // requestContext is an HTTP request's context with its language, for a

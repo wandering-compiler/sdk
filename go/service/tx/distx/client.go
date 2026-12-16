@@ -13,6 +13,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
+	"github.com/wandering-compiler/sdk/go/internal/callmeta"
 	distxpb "github.com/wandering-compiler/sdk/go/pb/common/distx"
 	"github.com/wandering-compiler/sdk/go/service/tx/txregistry"
 	"github.com/wandering-compiler/sdk/go/service/tx/txscope"
@@ -440,15 +441,13 @@ func (h *TxHandle) ConnID() string { return h.connID }
 // past the end of its transaction — went out with two `w17-tx-id`
 // values, and storage adopts the first: the wrong transaction.
 func (h *TxHandle) attach(ctx context.Context) context.Context {
-	md, _ := metadata.FromOutgoingContext(ctx)
-	md = md.Copy()
-	md.Set(txregistry.HeaderName, h.txID)
+	b := callmeta.Outgoing(ctx).Edit().Set(callmeta.TxID, h.txID)
 	if h.connID != "" {
-		md.Set(ConnIDHeader, h.connID)
+		b.Set(callmeta.ConnID, h.connID)
 	} else {
-		md.Delete(ConnIDHeader)
+		b.Set(callmeta.ConnID)
 	}
-	return metadata.NewOutgoingContext(ctx, md)
+	return callmeta.WithOutgoing(ctx, b.Meta())
 }
 
 // firstNonEmpty returns the first non-empty value, or "" — the proxy

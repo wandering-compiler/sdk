@@ -294,36 +294,18 @@ func ScopeKey(name string) string {
 // tiers are reachable only from trusted tiers. Any peer that can open a gRPC
 // connection to a backend can stamp them itself; see the package doc.
 func ForwardToOutgoing(ctx context.Context) context.Context {
-	// One copy of the incoming side (every key lower-cased): a namespace
-	// has no narrower public read. Its lists are this call's own, so the
-	// relayed ones go onto the outgoing side as they are.
 	var relayed metadata.MD
-	if m := callmeta.Bound(ctx); m != nil {
-		// The call's typed metadata, in place: its lists are capped and
-		// never written, so they go onto the outgoing side as they are.
-		m.RangeWire(func(key string, vals []string) bool {
-			if isRelayedKey(key) {
-				if relayed == nil {
-					relayed = metadata.MD{}
-				}
-				relayed[key] = vals
+	// The call's typed metadata, in place: its lists are capped and never
+	// written, so they go onto the outgoing side as they are.
+	callmeta.Incoming(ctx).RangeWire(func(key string, vals []string) bool {
+		if isRelayedKey(key) {
+			if relayed == nil {
+				relayed = metadata.MD{}
 			}
-			return true
-		})
-	} else {
-		in, ok := metadata.FromIncomingContext(ctx)
-		if !ok {
-			return ctx
+			relayed[key] = vals
 		}
-		for key, vals := range in {
-			if len(vals) > 0 && isRelayedKey(key) {
-				if relayed == nil {
-					relayed = metadata.MD{}
-				}
-				relayed[key] = vals
-			}
-		}
-	}
+		return true
+	})
 	if len(relayed) == 0 {
 		return ctx
 	}

@@ -73,27 +73,30 @@ func rpcClientMD() context.Context {
 	)
 }
 
-// rpcClientKept is what survives the sanitizer of rpcClientMD: every
-// non-reserved key, the credential included, and — because the sanitized
-// copy is the gateway hop's whole incoming metadata — the hop's own
-// transport keys (:authority, content-type, user-agent).
+// rpcClientKept is what the edge accepts of rpcClientMD, parsed as
+// untrusted input (principal.SanitizeGatewayMD): the values a client may
+// state (its language, its trace context) and its custom keys.
+//
+// Deliberate change (TODO #1): the client's credential (authorization) and
+// the gateway hop's own transport keys (:authority, content-type,
+// user-agent) used to be forwarded to the backend as metadata — the
+// sanitized copy was the hop's whole incoming metadata minus the
+// gateway-owned namespaces. They are no longer: a credential is the
+// gateway's to verify, never the backend's to read, and the transport keys
+// are the transport's (over the wire the backend's transport writes its
+// own).
 var rpcClientKept = metadata.MD{
-	":authority":    {"mdcontract"},
-	"authorization": {"Bearer t"},
-	"content-type":  {"application/grpc"},
-	"traceparent":   {"00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"},
-	"w17-language":  {"de"},
-	"x-custom":      {"a", "b"},
+	"traceparent":  {"00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"},
+	"w17-language": {"de"},
+	"x-custom":     {"a", "b"},
 }
 
-// The public rpc surface forwards the client's non-reserved metadata to the
-// backend and trusts none of the gateway-owned keys a client sent: each is
-// cleared before the verified principal is set, so a scope or label the
-// auth answer omits is ABSENT (not the client's), and the transaction keys
-// never pass. The client's credential (authorization) is forwarded as it
-// came. In-process the backend sees the gateway hop's transport keys (the
-// client's user-agent included) as forwarded metadata; over the wire the
-// backend's transport writes its own in their place.
+// The public rpc surface forwards what it accepts of the client's metadata
+// to the backend and trusts none of the gateway-owned keys a client sent:
+// each is dropped before the verified principal is set, so a scope or label
+// the auth answer omits is ABSENT (not the client's), and the transaction
+// keys never pass. Neither do the client's credential nor the hop's
+// transport keys (see rpcClientKept).
 func TestRPC_ClientMetadataSanitizedThenStamped(t *testing.T) {
 	auth := &rpcAuth{
 		raw:       authResp("u-1"),
@@ -109,15 +112,20 @@ func TestRPC_ClientMetadataSanitizedThenStamped(t *testing.T) {
 			}
 			o := b.rec.last(t)
 			want := rpcClientKept.Copy()
-			want["user-agent"] = o.in["user-agent"] // grpc-go's, checked below
+			if b.tr.name == "wire" {
+				// The backend's own transport writes these.
+				for _, k := range []string{":authority", "content-type", "user-agent"} {
+					want[k] = o.in[k]
+				}
+			}
 			want["x-w17-user"] = []string{userEnc(authResp("u-1"))}
 			want["x-w17-scope-org_id"] = []string{"o1"}
 			want["x-w17-scope-empty"] = []string{""}
 			want["x-w17-data-scope"] = []string{"org"}
 			want["w17-label-org"] = []string{"o1"}
 			assertMD(t, "backend incoming", o.in, want)
-			if ua := o.in["user-agent"]; len(ua) != 1 || len(ua[0]) < 8 || ua[0][:8] != "grpc-go/" {
-				t.Errorf("user-agent = %q", ua)
+			if len(o.in["authorization"]) != 0 {
+				t.Error("the client's credential reached the backend")
 			}
 			if o.r.CallerUserID != "u-1" || o.r.Scopes["org_id"] != "o1" || o.r.DataScope != "org" || o.r.DeviceOK || o.r.Locale != "de" {
 				t.Errorf("readers = %+v", o.r)
@@ -137,7 +145,11 @@ func TestRPC_ExcludeAuthForwardsNoGatewayKey(t *testing.T) {
 			}
 			o := b.rec.last(t)
 			want := rpcClientKept.Copy()
-			want["user-agent"] = o.in["user-agent"]
+			if b.tr.name == "wire" {
+				for _, k := range []string{":authority", "content-type", "user-agent"} {
+					want[k] = o.in[k]
+				}
+			}
 			assertMD(t, "backend incoming", o.in, want)
 			if o.r.CallerUserID != "" || len(o.r.Scopes) != 0 || len(o.r.Labels) != 0 || o.r.DataScope != "" {
 				t.Errorf("readers = %+v, want no principal", o.r)
@@ -147,8 +159,11 @@ func TestRPC_ExcludeAuthForwardsNoGatewayKey(t *testing.T) {
 }
 
 // SanitizeGatewayMD and WithGatewayMD on their own: the sanitized copy
-// drops exactly the edge-reserved keys, and WithGatewayMD puts independent
-// copies on both sides.
+// keeps only what a client may state, and WithGatewayMD puts independent
+// copies on both sides. Deliberate change (TODO #1): a key in the w17-*
+// namespace that names no client-statable value (w17-tx-id-hint,
+// w17-labelled) and a grpc-* key (grpc-metadata-x-other) were kept; the
+// system's reserved namespaces are now never filled from client input.
 func TestRPC_SanitizeAndInstall(t *testing.T) {
 	in := metadata.MD{
 		"x-w17-user":                {"u"},
@@ -168,11 +183,8 @@ func TestRPC_SanitizeAndInstall(t *testing.T) {
 	ctx := metadata.NewIncomingContext(context.Background(), in)
 	md := principal.SanitizeGatewayMD(ctx)
 	assertMD(t, "sanitized", md, metadata.MD{
-		"w17-tx-id-hint":        {"kept"},
-		"w17-org":               {"kept"},
-		"grpc-metadata-x-other": {"kept"},
-		"x-custom":              {"1", "2"},
-		"w17-labelled":          {"kept"},
+		"w17-org":  {"kept"},
+		"x-custom": {"1", "2"},
 	})
 	md.Set("x-w17-user", "verified")
 	out := principal.WithGatewayMD(ctx, md)
@@ -180,12 +192,9 @@ func TestRPC_SanitizeAndInstall(t *testing.T) {
 	gotIn, _ := metadata.FromIncomingContext(out)
 	gotOut, _ := metadata.FromOutgoingContext(out)
 	want := metadata.MD{
-		"w17-tx-id-hint":        {"kept"},
-		"w17-org":               {"kept"},
-		"grpc-metadata-x-other": {"kept"},
-		"x-custom":              {"1", "2"},
-		"w17-labelled":          {"kept"},
-		"x-w17-user":            {"verified"},
+		"w17-org":    {"kept"},
+		"x-custom":   {"1", "2"},
+		"x-w17-user": {"verified"},
 	}
 	assertMD(t, "incoming after WithGatewayMD", gotIn, want)
 	assertMD(t, "outgoing after WithGatewayMD", gotOut, want)

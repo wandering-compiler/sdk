@@ -2,13 +2,12 @@ package principal
 
 import (
 	"context"
-	"encoding/base64"
 	"errors"
 	"fmt"
-	"strings"
 
-	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/proto"
+
+	"github.com/wandering-compiler/sdk/go/internal/callmeta"
 )
 
 // ActAs returns a context that calls a tier of THIS domain as user: the
@@ -64,7 +63,6 @@ func ActAs(ctx context.Context, user UserIDMessage, scopes map[string]string) (c
 	if err != nil {
 		return ctx, fmt.Errorf("principal: ActAs: marshal envelope: %w", err)
 	}
-	stamps := metadata.MD{userMetadataKey: {base64.StdEncoding.EncodeToString(raw)}}
 	for name, v := range scopes {
 		if !isScopeName(name) || v == "" {
 			return ctx, fmt.Errorf("principal: ActAs: scope %q=%q is not a scope", name, v)
@@ -75,30 +73,14 @@ func ActAs(ctx context.Context, user UserIDMessage, scopes map[string]string) (c
 		if name == "user_id" && v != user.GetUserId() {
 			return ctx, fmt.Errorf("principal: ActAs: scope user_id=%q disagrees with the envelope's user %q", v, user.GetUserId())
 		}
-		stamps[ScopeKey(name)] = []string{v}
 	}
 
-	in, _ := metadata.FromIncomingContext(ctx)
-	ctx = metadata.NewIncomingContext(ctx, withoutRelayed(in))
-	out, _ := metadata.FromOutgoingContext(ctx)
-	next := withoutRelayed(out)
-	for k, v := range stamps {
-		next[k] = v
+	ctx = callmeta.ReplaceIncoming(ctx, callmeta.Incoming(ctx).WithoutPrincipal())
+	b := callmeta.Outgoing(ctx).Edit().DropRelayed().SetPrincipal(callmeta.PrincipalFromBytes(raw))
+	for name, v := range scopes {
+		b.SetScope(name, v)
 	}
-	return metadata.NewOutgoingContext(ctx, next), nil
-}
-
-// withoutRelayed copies md without the principal keys [ForwardToOutgoing]
-// relays.
-func withoutRelayed(md metadata.MD) metadata.MD {
-	next := metadata.MD{}
-	for k, v := range md {
-		if isRelayedKey(strings.ToLower(k)) {
-			continue
-		}
-		next[k] = append([]string(nil), v...)
-	}
-	return next
+	return callmeta.WithOutgoing(ctx, b.Meta()), nil
 }
 
 // isScopeName reports whether name is a scope name: a declared field name,

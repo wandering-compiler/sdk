@@ -185,13 +185,26 @@ func (b *Builder) SetPrincipal(p Principal) *Builder {
 // SetScope / SetLabel make vals the scope's / label's only values (none
 // deletes it).
 func (b *Builder) SetScope(name string, vals ...string) *Builder {
-	setNamed(&b.m.scopes, name, vals)
+	setNamed(&b.m.scopes, ScopePrefix, name, vals)
 	return b
 }
 
 // SetLabel: see SetScope.
 func (b *Builder) SetLabel(name string, vals ...string) *Builder {
-	setNamed(&b.m.labels, name, vals)
+	setNamed(&b.m.labels, LabelPrefix, name, vals)
+	return b
+}
+
+// SetScopeOwned makes list the only values of the scope whose wire key is
+// wire (ScopePrefix+name), taking both as they are: list is never written
+// again by anyone (it may be shared by several Metas), wire is the key
+// already built. For an SDK writer setting one value on several sides.
+func (b *Builder) SetScopeOwned(wire string, list []string) *Builder {
+	name, ok := strings.CutPrefix(wire, ScopePrefix)
+	if !ok || name == "" || len(list) == 0 {
+		panic("callmeta: SetScopeOwned needs a scope key and a value")
+	}
+	b.m.scopes.set(name, wire, capped(list))
 	return b
 }
 
@@ -201,12 +214,16 @@ func (b *Builder) ClearScopes() *Builder { b.m.scopes = named{}; return b }
 // ClearLabels: see ClearScopes.
 func (b *Builder) ClearLabels() *Builder { b.m.labels = named{}; return b }
 
-func setNamed(v *named, name string, vals []string) {
+func setNamed(v *named, prefix, name string, vals []string) {
 	if len(vals) == 0 {
 		v.del(name)
 		return
 	}
-	v.set(name, capped(append([]string(nil), vals...)))
+	wire := ""
+	if v.find(name) < 0 {
+		wire = prefix + name
+	}
+	v.set(name, wire, capped(append([]string(nil), vals...)))
 }
 
 // SetCustom makes vals the custom key's only values (none deletes it). A
@@ -258,7 +275,7 @@ func (b *Builder) setCustom(key string, vals []string) {
 		b.m.custom.del(key)
 		return
 	}
-	b.m.custom.set(key, cp)
+	b.m.custom.set(key, key, cp)
 }
 
 // validValue: a printable-ASCII metadata value gRPC carries as is (RFC 7230
@@ -309,35 +326,115 @@ func parseInto(dst *Meta, md metadata.MD, copyLists bool) {
 		if len(vals) == 0 {
 			continue
 		}
-		k = strings.ToLower(k)
 		if copyLists {
 			vals = append([]string(nil), vals...)
 		}
-		vals = capped(vals)
-		if sk, ok := KeyOf(k); ok {
-			b.m.sys[sk] = vals
-			continue
-		}
-		if n, ok := strings.CutPrefix(k, ScopePrefix); ok && n != "" {
-			b.m.scopes.set(n, vals)
-			continue
-		}
-		if n, ok := strings.CutPrefix(k, LabelPrefix); ok && n != "" {
-			b.m.labels.set(n, vals)
-			continue
-		}
-		if _, ok := declaredIndex(k); ok {
-			b.setCustom(k, vals)
-			continue
-		}
-		if validCustomKey(k) && b.m.custom.n < MaxRuntimeCustom {
-			b.m.custom.set(k, vals)
-			continue
-		}
-		b.m.other.set(k, vals)
+		b.setWire(strings.ToLower(k), capped(vals))
 	}
 	b.m.principal = principalFromEnvelope(first(b.m.sys[User]))
 	*dst = b.m
+}
+
+// setWire makes vals (capped, the Meta's own) the lower-case wire key k's
+// values, classified as [Parse] classifies it; the principal is not
+// re-derived (the caller does).
+func (b *Builder) setWire(k string, vals []string) {
+	if sk, ok := KeyOf(k); ok {
+		b.m.sys[sk] = vals
+		return
+	}
+	if n, ok := strings.CutPrefix(k, ScopePrefix); ok && n != "" {
+		b.m.scopes.set(n, k, vals)
+		return
+	}
+	if n, ok := strings.CutPrefix(k, LabelPrefix); ok && n != "" {
+		b.m.labels.set(n, k, vals)
+		return
+	}
+	if _, ok := declaredIndex(k); ok {
+		b.setCustom(k, vals)
+		return
+	}
+	if b.m.custom.find(k) >= 0 || (validCustomKey(k) && b.m.custom.n < MaxRuntimeCustom) {
+		b.m.custom.set(k, k, vals)
+		return
+	}
+	b.m.other.set(k, k, vals)
+}
+
+// AppendWire adds vals after the (any case) wire key's values, the key
+// classified as [Parse] classifies it: what metadata.AppendToOutgoingContext
+// did, for an SDK source that is trusted to write any key (a restored
+// envelope, a declared binding the gateway resolved). Never for client
+// input.
+func (b *Builder) AppendWire(key string, vals ...string) *Builder {
+	if len(vals) == 0 {
+		return b
+	}
+	k := strings.ToLower(key)
+	cur := b.m.Lookup(k)
+	b.setWire(k, capped(append(cur[:len(cur):len(cur)], vals...)))
+	if k == wireName[User] {
+		b.m.principal = principalFromEnvelope(first(b.m.sys[User]))
+	}
+	return b
+}
+
+// SetWire makes vals the (any case) wire key's only values (none deletes
+// it), the key classified as [Parse] classifies it: md.Set over the
+// outgoing metadata, for an SDK source trusted to write any key (a
+// gateway's own stamps). Never for client input.
+func (b *Builder) SetWire(key string, vals ...string) *Builder {
+	k := strings.ToLower(key)
+	var cp []string
+	if len(vals) > 0 {
+		cp = capped(append([]string(nil), vals...))
+	}
+	if cp == nil {
+		b.deleteWire(k)
+	} else {
+		b.setWire(k, cp)
+	}
+	if k == wireName[User] {
+		b.m.principal = principalFromEnvelope(first(b.m.sys[User]))
+	}
+	return b
+}
+
+// deleteWire removes the lower-case wire key k.
+func (b *Builder) deleteWire(k string) {
+	if sk, ok := KeyOf(k); ok {
+		b.m.sys[sk] = nil
+		return
+	}
+	if n, ok := strings.CutPrefix(k, ScopePrefix); ok && n != "" {
+		b.m.scopes.del(n)
+		return
+	}
+	if n, ok := strings.CutPrefix(k, LabelPrefix); ok && n != "" {
+		b.m.labels.del(n)
+		return
+	}
+	if _, ok := declaredIndex(k); ok {
+		b.setCustom(k, nil)
+		return
+	}
+	b.m.custom.del(k)
+	b.m.other.del(k)
+}
+
+// ParseEnvelope is the Meta an event's (or an accepted queued write's)
+// persisted metadata names: one value per key, keys in any case (an old
+// envelope's included), every key skip reports dropped.
+func ParseEnvelope(env map[string]string, skip func(key string) bool) *Meta {
+	var b Builder
+	for k, v := range env {
+		if skip != nil && skip(k) {
+			continue
+		}
+		b.AppendWire(k, v)
+	}
+	return b.Meta()
 }
 
 // AppendMD writes every value of m into md under its wire key — what the
@@ -358,12 +455,12 @@ func (m *Meta) AppendMD(md metadata.MD) metadata.MD {
 	}
 	for i := 0; i < m.scopes.n; i++ {
 		if e := m.scopes.at(i); len(e.vals) > 0 {
-			md[ScopePrefix+e.name] = e.vals
+			md[e.wire] = e.vals
 		}
 	}
 	for i := 0; i < m.labels.n; i++ {
 		if e := m.labels.at(i); len(e.vals) > 0 {
-			md[LabelPrefix+e.name] = e.vals
+			md[e.wire] = e.vals
 		}
 	}
 	m.RangeCustom(func(k string, vals []string) bool { md[k] = vals; return true })
@@ -419,6 +516,18 @@ func (m *Meta) ReplacePrincipalIncoming(p Principal, scopes map[string]string) *
 	return b.Meta()
 }
 
+// DropRelayed drops every relayed system value, scope and label: the
+// verified principal a hop relays (principal.Without's set).
+func (b *Builder) DropRelayed() *Builder {
+	for k := Key(0); k < numKeys; k++ {
+		if Relayed(k) {
+			b.m.sys[k] = nil
+		}
+	}
+	b.m.scopes, b.m.labels, b.m.principal = named{}, named{}, Principal{}
+	return b
+}
+
 // WithoutPrincipal is m without the relayed system values, scopes and
 // labels (principal.Without's set).
 func (m *Meta) WithoutPrincipal() *Meta {
@@ -429,5 +538,92 @@ func (m *Meta) WithoutPrincipal() *Meta {
 		}
 	}
 	b.m.scopes, b.m.labels, b.m.principal = named{}, named{}, Principal{}
+	return b.Meta()
+}
+
+// ClientStatable reports whether a public client may state a system value
+// itself: its language, its formatting locale, the organization it asks
+// for, and its trace context. Every other system value is the gateway's
+// alone (the principal, the scopes, the device, the transaction, …).
+func ClientStatable(k Key) bool {
+	switch k {
+	case Language, FormatLocale, Org, Traceparent:
+		return true
+	}
+	return false
+}
+
+// validRequestID is the REST edge's rule for a client's request id: non-
+// empty, at most 128 characters safe to echo into a header and a log line.
+func validRequestID(id string) bool {
+	if id == "" || len(id) > 128 {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		switch c := id[i]; {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
+		case c == '-' || c == '_' || c == '.' || c == ':':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// ParseUntrusted is the Meta a public edge accepts of a client's metadata
+// (the rpc surface's): never a trusted parse. It keeps exactly
+//
+//   - the system values a client may state ([ClientStatable]) and the W3C
+//     trace context beside traceparent (tracestate, baggage), and one
+//     well-formed request id (the REST edge's rule);
+//   - a declared custom key that trusted tiers alone do not own
+//     (DeclareCustom, DeclarePluginCustom with trusted false);
+//   - any other valid, unreserved custom key, on the bounded slow path
+//     (MaxRuntimeCustom keys);
+//
+// each key with at most MaxValues values, every value printable and at
+// most MaxValueLen long (a key failing that is dropped whole). Everything
+// else is dropped: every other system value and namespace (x-w17-*, w17-*,
+// scope and label keys), credentials (authorization, cookie, dpop), the
+// transport's own keys (:authority, content-type, user-agent, te, grpc-*,
+// *-bin) and forwarding headers. Lists are copied.
+func ParseUntrusted(md metadata.MD) *Meta {
+	var b Builder
+	for k, vals := range md {
+		if len(vals) == 0 || len(vals) > MaxValues {
+			continue
+		}
+		ok := true
+		for _, v := range vals {
+			if !validValue(v) {
+				ok = false
+				break
+			}
+		}
+		if !ok {
+			continue
+		}
+		k = strings.ToLower(k)
+		cp := capped(append([]string(nil), vals...))
+		if sk, sys := KeyOf(k); sys {
+			if ClientStatable(sk) || (sk == RequestID && len(cp) == 1 && validRequestID(cp[0])) {
+				b.m.sys[sk] = cp
+			}
+			continue
+		}
+		if k == "tracestate" || k == "baggage" {
+			b.m.other.set(k, k, cp)
+			continue
+		}
+		if _, trusted, declared := Declared(k); declared {
+			if !trusted {
+				b.setCustom(k, cp)
+			}
+			continue
+		}
+		if validCustomKey(k) && (b.m.custom.find(k) >= 0 || b.m.custom.n < MaxRuntimeCustom) {
+			b.m.custom.set(k, k, cp)
+		}
+	}
 	return b.Meta()
 }

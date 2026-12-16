@@ -10,12 +10,11 @@ import (
 	"strings"
 
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta"
 	"github.com/wandering-compiler/sdk/go/lib/imagevariant"
 	"github.com/wandering-compiler/sdk/go/lib/kvfs"
-	"github.com/wandering-compiler/sdk/go/lib/principal"
 )
 
 // DownloadConfig drives one Slice C download endpoint. The
@@ -224,7 +223,7 @@ func serveDownload(w http.ResponseWriter, r *http.Request, cfg DownloadConfig, g
 			// metadata kept in its state (lib/reqmd).
 			gctx := WithPropagatedMetadata(r.Context())
 			if field.DataScope != "" {
-				gctx = metadata.AppendToOutgoingContext(gctx, principal.DataScopeMetadataKey, field.DataScope)
+				gctx = callmeta.WithOutgoing(gctx, callmeta.Outgoing(gctx).Edit().Append(callmeta.DataScope, field.DataScope).Meta())
 			}
 			readable, err = gate(gctx, key)
 		default:

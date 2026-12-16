@@ -129,3 +129,25 @@ func Range(ctx context.Context, fn func(key, first string) bool) (present bool) 
 	}
 	return true
 }
+
+// Values is a copy of key's values (lower-case ASCII, matched as [Get]
+// matches it) in ctx's incoming metadata, nil when none.
+func Values(ctx context.Context, key string) []string {
+	if m := callmeta.Bound(ctx); m != nil {
+		v := m.Lookup(key)
+		if len(v) == 0 {
+			return nil
+		}
+		return append([]string(nil), v...)
+	}
+	return metadata.ValueFromIncomingContext(ctx, key)
+}
+
+// Present reports whether ctx carries incoming metadata at all (empty or
+// not), as metadata.FromIncomingContext's ok does.
+func Present(ctx context.Context) bool {
+	if callmeta.Bound(ctx) != nil {
+		return true
+	}
+	return callmeta.Incoming(ctx) != nil
+}

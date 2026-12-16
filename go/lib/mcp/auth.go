@@ -15,6 +15,7 @@ import (
 
 	"google.golang.org/grpc/metadata"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 )
 
@@ -97,7 +98,11 @@ type MCPAuthFunc func(ctx context.Context, conn ConnectionInfo) (metadata.MD, er
 // deliberate fail-closed branch of an ambiguous scope resolver, not an exotic
 // case. The transaction keys decide which transaction a storage call joins.
 // The same keys routed through the REST gateway's header propagation are
-// refused there too.
+// refused there too. Beyond those, what is forwarded is parsed as client
+// input, as the rpc surface parses its client's metadata: no other system
+// key (x-w17-*, w17-* but the language, the formatting locale and the
+// organization), no credential (authorization, cookie, dpop), no transport
+// key, and no value with a control byte or over the size bound.
 func DefaultAuthFunc(forward ...string) MCPAuthFunc {
 	return func(_ context.Context, conn ConnectionInfo) (metadata.MD, error) {
 		md := metadata.MD{}
@@ -109,7 +114,11 @@ func DefaultAuthFunc(forward ...string) MCPAuthFunc {
 				md.Set(strings.ToLower(key), v)
 			}
 		}
-		return md, nil
+		// Client input: only what a public edge accepts of a client's
+		// metadata reaches the backend (callmeta.ParseUntrusted — never a
+		// system key, a credential or a transport key, every value
+		// printable and bounded), whatever the operator listed.
+		return callmeta.ParseUntrusted(md).MD(), nil
 	}
 }
 

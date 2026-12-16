@@ -350,10 +350,7 @@ func (r *Recorder) StreamServerInterceptor() grpc.StreamServerInterceptor {
 // by anyone; the record only reads it), else the copy
 // metadata.FromIncomingContext makes.
 func incomingMD(ctx context.Context) (metadata.MD, bool) {
-	if md := callmeta.BoundMD(ctx); md != nil {
-		return md, true
-	}
-	return metadata.FromIncomingContext(ctx)
+	return callmeta.IncomingMD(ctx)
 }
 
 // countingStream counts a stream's messages and hands the handler the

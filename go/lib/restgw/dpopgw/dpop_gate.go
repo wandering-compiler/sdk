@@ -48,6 +48,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta"
 	"github.com/wandering-compiler/sdk/go/internal/reqstate"
 	"github.com/wandering-compiler/sdk/go/lib/dpop"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
@@ -325,14 +326,13 @@ func (e *Error) GRPCStatus() *status.Status {
 // a key a client just generated never becomes a device. Pass what the gate
 // verified for this request ([FromContext], [WSAuth.Verified]).
 func SetDeviceMetadata(ctx context.Context, v Verified) context.Context {
-	// FromOutgoingContext answers a copy of its own: setting on it leaves
-	// the caller's metadata as it was.
-	md, ok := metadata.FromOutgoingContext(ctx)
-	if !ok {
-		md = metadata.MD{}
+	b := callmeta.Outgoing(ctx).Edit()
+	if id := v.DeviceID(); id != "" {
+		b.Set(callmeta.Device, id)
+	} else {
+		b.Set(callmeta.Device)
 	}
-	StampDeviceMetadata(md, v)
-	return metadata.NewOutgoingContext(ctx, md)
+	return callmeta.WithOutgoing(ctx, b.Meta())
 }
 
 // StampDeviceMetadata is [SetDeviceMetadata] on an outgoing metadata the

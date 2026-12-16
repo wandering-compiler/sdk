@@ -25,7 +25,7 @@ func TestForHop(t *testing.T) {
 	}
 	// Nothing relayed: the outgoing side as it is.
 	plain := WithOutgoing(WithIncoming(context.Background(), Parse(metadata.MD{"w17-tx-id": {"t"}})), out)
-	if ForHop(plain) != out {
+	if !reflect.DeepEqual(ForHop(plain).MD(), out.MD()) {
 		t.Error("without a principal the hop delivers the outgoing side itself")
 	}
 	if ForHop(context.Background()) != nil {

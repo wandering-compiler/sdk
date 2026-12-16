@@ -31,11 +31,11 @@ import (
 	"sync"
 
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/wandering-compiler/sdk/go/core/grpcerr/dialect"
+	"github.com/wandering-compiler/sdk/go/internal/callmeta"
 	"github.com/wandering-compiler/sdk/go/lib/batchwrite"
 	"github.com/wandering-compiler/sdk/go/lib/eventbus"
 	"github.com/wandering-compiler/sdk/go/lib/metrics"
@@ -160,19 +160,16 @@ func Handler(method string, newReq func() proto.Message, write func(ctx context.
 // the transport-internal keys (eventbus.ReservedMetadataKey — `w17-tx-id`
 // above all: the accepted call's transaction, if any, is long over).
 func WithMetadata(ctx context.Context, md map[string]string) context.Context {
-	carried := make(map[string]string, len(md))
-	pairs := make([]string, 0, 2*len(md))
-	for k, v := range md {
-		if eventbus.ReservedMetadataKey(k) {
-			continue
-		}
-		carried[k] = v
-		pairs = append(pairs, k, v)
+	carried := callmeta.ParseEnvelope(md, eventbus.ReservedMetadataKey)
+	if !carried.Empty() {
+		out := callmeta.Outgoing(ctx).Edit()
+		carried.RangeWire(func(k string, vals []string) bool {
+			out.AppendWire(k, vals...)
+			return true
+		})
+		ctx = callmeta.WithOutgoing(ctx, out.Meta())
 	}
-	if len(pairs) > 0 {
-		ctx = metadata.AppendToOutgoingContext(ctx, pairs...)
-	}
-	return metadata.NewIncomingContext(ctx, metadata.New(carried))
+	return callmeta.ReplaceIncoming(ctx, carried)
 }
 
 // Retryable reports whether a stored row's error may pass on a later

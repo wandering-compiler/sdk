@@ -124,6 +124,7 @@ func Reserved(key string) bool {
 		strings.HasPrefix(k, "x-w17-"),
 		strings.HasPrefix(k, "w17-"),
 		strings.HasPrefix(k, "grpc-"),
+		strings.HasPrefix(k, "grpcgateway-"),
 		strings.HasSuffix(k, "-bin"):
 		return true
 	}
@@ -167,8 +168,11 @@ var (
 )
 
 // entry is one named value list (a scope, a label, a custom or other key).
+// wire is its metadata key (prefix+name for a scope or label, kept so no
+// reader builds it again; name is then a substring of it).
 type entry struct {
 	name string
+	wire string
 	vals []string
 }
 
@@ -202,10 +206,11 @@ func (v *named) find(name string) int {
 	return -1
 }
 
-// set makes vals name's list (replacing it or adding it last). The spill is
+// set makes vals name's list (replacing it or adding it last; wire is its
+// metadata key when added). The spill is
 // copied before a write: a Meta's vectors may be shared with the Meta it was
 // derived from.
-func (v *named) set(name string, vals []string) {
+func (v *named) set(name, wire string, vals []string) {
 	if i := v.find(name); i >= 0 {
 		if i >= inlineNamed {
 			v.spill = slices.Clone(v.spill)
@@ -214,9 +219,9 @@ func (v *named) set(name string, vals []string) {
 		return
 	}
 	if v.n < inlineNamed {
-		v.inline[v.n] = entry{name, vals}
+		v.inline[v.n] = entry{name, wire, vals}
 	} else {
-		v.spill = append(v.spill[:len(v.spill):len(v.spill)], entry{name, vals})
+		v.spill = append(v.spill[:len(v.spill):len(v.spill)], entry{name, wire, vals})
 	}
 	v.n++
 }
@@ -234,7 +239,7 @@ func (v *named) del(name string) {
 	}
 	*v = named{}
 	for _, e := range all {
-		v.set(e.name, e.vals)
+		v.set(e.name, e.wire, e.vals)
 	}
 }
 
@@ -523,8 +528,7 @@ func (m *Meta) Lookup(key string) []string {
 }
 
 // RangeWire calls fn with every wire key m carries and its values (READ-
-// ONLY), until fn returns false. Scope and label keys are built (their
-// wire key is prefix+name).
+// ONLY), until fn returns false.
 func (m *Meta) RangeWire(fn func(key string, vals []string) bool) {
 	if m == nil {
 		return
@@ -534,12 +538,9 @@ func (m *Meta) RangeWire(fn func(key string, vals []string) bool) {
 			return
 		}
 	}
-	for _, p := range []struct {
-		v      *named
-		prefix string
-	}{{&m.scopes, ScopePrefix}, {&m.labels, LabelPrefix}, {&m.other, ""}} {
-		for i := 0; i < p.v.n; i++ {
-			if e := p.v.at(i); len(e.vals) > 0 && !fn(p.prefix+e.name, e.vals) {
+	for _, v := range [...]*named{&m.scopes, &m.labels, &m.other} {
+		for i := 0; i < v.n; i++ {
+			if e := v.at(i); len(e.vals) > 0 && !fn(e.wire, e.vals) {
 				return
 			}
 		}

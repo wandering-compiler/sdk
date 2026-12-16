@@ -116,14 +116,15 @@ func TestReqMD_RPCWireIdentity(t *testing.T) {
 // TestReqMD_RPCWireIdentityPinned pins the backend call's metadata under
 // the edge: the client's keys it may send, the principal, and the edge's
 // own span and chain — never the client's traceparent or origins, nor a
-// gateway-owned key it sent.
+// gateway-owned key it sent. Deliberate change (TODO #1): nor the client's
+// credential (authorization), which the edge verifies and the backend never
+// reads from a client.
 func TestReqMD_RPCWireIdentityPinned(t *testing.T) {
 	c := rpcAugment(t, newMDRecorder(t), true, nil)
 	if client, _ := tracectx.Parse(clientTraceparent); c.trace.TraceID != client.TraceID || c.trace.ParentSpanID != client.SpanID {
 		t.Fatalf("the edge's span %v is not the client's child", c.trace)
 	}
 	want := metadata.MD{
-		"authorization":      {"Bearer tok"},
 		"x-request-id":       {"rid-1"},
 		"traceparent":        {c.trace.Traceparent()},
 		"w17-origins":        {"rpc"},
@@ -141,7 +142,6 @@ func TestReqMD_RPCWireIdentityPinned(t *testing.T) {
 	// The incoming side: the sanitized copy with the stamps (what the
 	// gateway-tier emit reads) — the client's own traceparent stays there.
 	in := metadata.MD{
-		"authorization":      {"Bearer tok"},
 		"x-request-id":       {"rid-1"},
 		"traceparent":        {clientTraceparent},
 		"x-w17-user":         {"YWJj"},

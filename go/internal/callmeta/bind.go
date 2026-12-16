@@ -262,3 +262,19 @@ func bound(ctx context.Context) (*node, metadata.MD) {
 	}
 	return n, n.md
 }
+
+// IncomingMD is ctx's incoming metadata as raw metadata READ-ONLY — the
+// map the bound Meta was parsed from, in place, else grpc-go's copy — for
+// a record that keeps the map itself (the system events, the request
+// records); ok is false when ctx carries none.
+func IncomingMD(ctx context.Context) (metadata.MD, bool) {
+	if md := BoundMD(ctx); md != nil {
+		return md, true
+	}
+	if n, _ := ctx.Value(incomingKey{}).(*node); n != nil && n.md == nil {
+		if m := Incoming(ctx); m != nil {
+			return m.MD(), true
+		}
+	}
+	return metadata.FromIncomingContext(ctx)
+}

@@ -319,7 +319,7 @@ func TestForwarded_RefusesAnyForeignProductValue(t *testing.T) {
 	}
 	ctx = metadata.NewIncomingContext(context.Background(), metadata.Pairs("x-w17-unlisted", "v"))
 	md, err := privatesurface.Forwarded(ctx, alpha)
-	if err != nil || len(md) != 0 {
+	if err != nil || !md.Empty() {
 		t.Errorf("an unlisted key: %v %v, want nothing forwarded", md, err)
 	}
 }

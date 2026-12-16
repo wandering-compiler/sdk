@@ -55,7 +55,9 @@ func TestIsGatewayOwnedKey(t *testing.T) {
 // The rpc transport hands the backend a sanitized copy of the client's
 // metadata: the transaction keys must be gone from it like the principal
 // namespaces, whatever their case, while a key that only starts with the
-// same letters stays.
+// same letters stays outside the system's namespace. Deliberate change
+// (TODO #1): a w17-* key that names no value a client may state
+// (w17-tx-id-hint) is dropped too — the namespace is the system's.
 func TestSanitizeGatewayMD_StripsTransactionKeys(t *testing.T) {
 	ctx := metadata.NewIncomingContext(context.Background(), metadata.MD{
 		"w17-tx-id":      {"forged-tx"},
@@ -65,22 +67,21 @@ func TestSanitizeGatewayMD_StripsTransactionKeys(t *testing.T) {
 		"w17-org":        {"org-1"},
 	})
 	md := principal.SanitizeGatewayMD(ctx)
-	for _, k := range []string{"w17-tx-id", "W17-Conn-Id", "w17-conn-id", "x-w17-user"} {
+	for _, k := range []string{"w17-tx-id", "W17-Conn-Id", "w17-conn-id", "x-w17-user", "w17-tx-id-hint"} {
 		if v, ok := md[k]; ok {
 			t.Errorf("sanitized md[%s] = %v, want absent", k, v)
 		}
 	}
-	for _, k := range []string{"w17-tx-id-hint", "w17-org"} {
-		if len(md[k]) != 1 {
-			t.Errorf("sanitized md[%s] = %v, want kept (decoy)", k, md[k])
-		}
+	if len(md["w17-org"]) != 1 {
+		t.Errorf("sanitized md[w17-org] = %v, want kept (a client asks for its organization)", md["w17-org"])
 	}
 }
 
 // The rpc edge strips what the REST and MCP edges strip: a native gRPC
 // client's `grpcgateway-*` key, or a `grpc-metadata-` spelling of a
 // gateway-owned one, never reaches the backend; a key that merely
-// contains the words stays.
+// contains the words stays. Deliberate change (TODO #1): the client's
+// credential (authorization) is no longer forwarded to the backend.
 func TestSanitizeGatewayMD_StripsEdgeReservedKeys(t *testing.T) {
 	ctx := metadata.NewIncomingContext(context.Background(), metadata.MD{
 		"grpcgateway-authorization": {"forged"},
@@ -95,12 +96,10 @@ func TestSanitizeGatewayMD_StripsEdgeReservedKeys(t *testing.T) {
 			t.Errorf("sanitized md keeps edge-reserved %s = %v", k, md[k])
 		}
 	}
-	for _, k := range []string{"x-grpcgateway-note", "authorization"} {
-		if len(md[k]) != 1 {
-			t.Errorf("sanitized md[%s] = %v, want kept", k, md[k])
-		}
+	if len(md["x-grpcgateway-note"]) != 1 {
+		t.Errorf("sanitized md[x-grpcgateway-note] = %v, want kept", md["x-grpcgateway-note"])
 	}
-	if len(md) != 2 {
-		t.Errorf("sanitized md = %v, want only the two ordinary keys", md)
+	if len(md) != 1 {
+		t.Errorf("sanitized md = %v, want only the ordinary key", md)
 	}
 }

@@ -6,7 +6,8 @@ import (
 	"fmt"
 	"strings"
 
-	"google.golang.org/grpc/metadata"
+	"github.com/wandering-compiler/sdk/go/internal/callmeta"
+	"github.com/wandering-compiler/sdk/go/internal/mdview"
 )
 
 // The request context a gateway stamps beside the principal, read the
@@ -31,13 +32,10 @@ import (
 const callerDomainKey = "x-w17-caller-domain"
 
 // firstIncoming is the first value of key on ctx's incoming metadata, "" when
-// it carries none. ValueFromIncomingContext copies only that key's values,
-// not the whole metadata.
+// it carries none, read without a copy of the metadata.
 func firstIncoming(ctx context.Context, key string) string {
-	if vs := metadata.ValueFromIncomingContext(ctx, key); len(vs) > 0 {
-		return vs[0]
-	}
-	return ""
+	v, _ := mdview.Get(ctx, key)
+	return v
 }
 
 // ProofThumbprint is the RFC 7638 thumbprint of the key the request's
@@ -114,14 +112,14 @@ func splitList(v string) []string {
 //
 // Prefer [UserID] or [Envelope] where the generated type is at hand.
 func EnvelopeBytes(ctx context.Context) (raw []byte, present bool, err error) {
-	vals := metadata.ValueFromIncomingContext(ctx, userMetadataKey)
-	if len(vals) == 0 {
+	v, n := mdview.Get(ctx, userMetadataKey)
+	if n == 0 {
 		return nil, false, nil
 	}
-	if len(vals) != 1 || vals[0] == "" {
-		return nil, true, fmt.Errorf("%w: %d envelope values", ErrNoPrincipal, len(vals))
+	if n != 1 || v == "" {
+		return nil, true, fmt.Errorf("%w: %d envelope values", ErrNoPrincipal, n)
 	}
-	raw, err = base64.StdEncoding.DecodeString(vals[0])
+	raw, err = base64.StdEncoding.DecodeString(v)
 	if err != nil {
 		return nil, true, fmt.Errorf("%w: undecodable envelope: %w", ErrNoPrincipal, err)
 	}
@@ -147,11 +145,11 @@ func EnvelopeBytes(ctx context.Context) (raw []byte, present bool, err error) {
 // incoming key — the transaction routing and tracing included — and left a
 // principal already copied onto the outgoing side in place.
 func Without(ctx context.Context) context.Context {
-	if in, ok := metadata.FromIncomingContext(ctx); ok {
-		ctx = metadata.NewIncomingContext(ctx, withoutRelayed(in))
+	if in := callmeta.Incoming(ctx); in != nil {
+		ctx = callmeta.ReplaceIncoming(ctx, in.WithoutPrincipal())
 	}
-	if out, ok := metadata.FromOutgoingContext(ctx); ok {
-		ctx = metadata.NewOutgoingContext(ctx, withoutRelayed(out))
+	if out := callmeta.Outgoing(ctx); out != nil {
+		ctx = callmeta.WithOutgoing(ctx, out.Edit().DropRelayed().Meta())
 	}
 	return ctx
 }

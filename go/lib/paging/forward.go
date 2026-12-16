@@ -3,12 +3,12 @@ package paging
 import (
 	"context"
 
-	"google.golang.org/grpc/metadata"
+	"github.com/wandering-compiler/sdk/go/internal/callmeta"
 )
 
-// mdKeys are the paging keys a gateway stamps for one paged request. They
+// pagingKeys are the paging keys a gateway stamps for one paged request. They
 // describe ONE page and travel as one set.
-var mdKeys = [...]string{BoundariesMDKey, LimitMDKey, TotalMDKey}
+var pagingKeys = [...]callmeta.Key{callmeta.PagingBoundaries, callmeta.PagingLimit, callmeta.PagingTotal}
 
 // Forward returns a context that carries the INCOMING paging metadata
 // (`x-w17-paging-boundaries`, `-limit`, `-total`) on its OUTGOING side, for a
@@ -46,31 +46,21 @@ var mdKeys = [...]string{BoundariesMDKey, LimitMDKey, TotalMDKey}
 // The Python, TypeScript and Rust business SDKs carry the same function
 // (`paging.forward(ctx)`), checked by the Python SDK's conformance suite (py/tests/conformance).
 func Forward(ctx context.Context) context.Context {
-	in, ok := metadata.FromIncomingContext(ctx)
-	if !ok {
-		return ctx
-	}
-	paged := metadata.MD{}
-	for _, k := range mdKeys {
-		if vals := in.Get(k); len(vals) > 0 {
-			paged[k] = append([]string(nil), vals...)
+	in := callmeta.Incoming(ctx)
+	paged := false
+	for _, k := range pagingKeys {
+		if len(in.Values(k)) > 0 {
+			paged = true
 		}
 	}
-	if len(paged) == 0 {
+	if !paged {
 		return ctx
 	}
-	out, _ := metadata.FromOutgoingContext(ctx)
-	next := out.Copy()
-	if next == nil {
-		next = metadata.MD{}
+	b := callmeta.Outgoing(ctx).Edit()
+	for _, k := range pagingKeys {
+		b.Set(k, in.Values(k)...)
 	}
-	for _, k := range mdKeys {
-		next.Delete(k)
-	}
-	for k, v := range paged {
-		next[k] = v
-	}
-	return context.WithValue(metadata.NewOutgoingContext(ctx, next), forwardedKey{}, true)
+	return context.WithValue(callmeta.WithOutgoing(ctx, b.Meta()), forwardedKey{}, true)
 }
 
 type forwardedKey struct{}

@@ -7,8 +7,7 @@ import (
 	"net/netip"
 	"strings"
 
-	"google.golang.org/grpc/metadata"
-
+	"github.com/wandering-compiler/sdk/go/internal/callmeta"
 	"github.com/wandering-compiler/sdk/go/internal/reqstate"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 	"github.com/wandering-compiler/sdk/go/lib/ratelimit"
@@ -105,7 +104,11 @@ func AudienceContextMiddleware(stamps map[string]string, withHost bool) func(htt
 				}
 			}
 			if len(kv) > 0 {
-				r = r.WithContext(metadata.AppendToOutgoingContext(r.Context(), kv...))
+				b := callmeta.Outgoing(r.Context()).Edit()
+				for i := 0; i+1 < len(kv); i += 2 {
+					b.AppendWire(kv[i], kv[i+1])
+				}
+				r = r.WithContext(callmeta.WithOutgoing(r.Context(), b.Meta()))
 			}
 			next.ServeHTTP(w, r)
 		})

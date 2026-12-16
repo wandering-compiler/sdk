@@ -44,9 +44,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta"
+	"github.com/wandering-compiler/sdk/go/internal/mdview"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 	"github.com/wandering-compiler/sdk/go/lib/reqmd"
 )
@@ -266,14 +267,7 @@ func SetUserMetadata(ctx context.Context, userData []byte) context.Context {
 	if reqmd.Set(ctx, userMetadataKey, userMetadataValue(userData)) {
 		return ctx
 	}
-	// FromOutgoingContext answers a copy of its own: setting on it leaves
-	// the caller's metadata as it was.
-	md, ok := metadata.FromOutgoingContext(ctx)
-	if !ok {
-		md = metadata.MD{}
-	}
-	md.Set(userMetadataKey, userMetadataValue(userData))
-	return metadata.NewOutgoingContext(ctx, md)
+	return callmeta.WithOutgoing(ctx, callmeta.Outgoing(ctx).Edit().Set(callmeta.User, userMetadataValue(userData)).Meta())
 }
 
 // GetUserMetadata recovers the AuthResp bytes from incoming
@@ -286,15 +280,11 @@ func SetUserMetadata(ctx context.Context, userData []byte) context.Context {
 // "no auth" too — the encoded form for non-empty bytes is
 // always a non-empty base64 string.
 func GetUserMetadata(ctx context.Context) ([]byte, bool) {
-	md, ok := metadata.FromIncomingContext(ctx)
-	if !ok {
+	v, _ := mdview.Get(ctx, userMetadataKey)
+	if v == "" {
 		return nil, false
 	}
-	vals := md.Get(userMetadataKey)
-	if len(vals) == 0 || vals[0] == "" {
-		return nil, false
-	}
-	decoded, err := base64.StdEncoding.DecodeString(vals[0])
+	decoded, err := base64.StdEncoding.DecodeString(v)
 	if err != nil {
 		return nil, false
 	}

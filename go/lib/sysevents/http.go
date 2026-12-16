@@ -17,6 +17,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta"
 	"github.com/wandering-compiler/sdk/go/internal/reqstate"
 	"github.com/wandering-compiler/sdk/go/lib/ratelimit"
 	"github.com/wandering-compiler/sdk/go/lib/redact"
@@ -426,7 +427,7 @@ func (r *Recorder) HTTPMiddleware(opts HTTPOptions) func(http.Handler) http.Hand
 					reqOrigin = o
 				}
 			}
-			md, _ := metadata.FromIncomingContext(ctx)
+			md, _ := callmeta.IncomingMD(ctx)
 			t := newTrace(traceparentHeader(req.Header))
 			hc.r, hc.q, hc.slot, hc.md, hc.start, hc.t, hc.origin = r, q, slot, md, start, t, reqOrigin
 			c := &hc.call

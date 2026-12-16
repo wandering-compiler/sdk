@@ -16,6 +16,7 @@ import (
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta"
 	"github.com/wandering-compiler/sdk/go/internal/mdview"
 	"github.com/wandering-compiler/sdk/go/internal/reqstate"
 	"github.com/wandering-compiler/sdk/go/lib/ratelimit"
@@ -136,7 +137,7 @@ func (c *Call) SetCaller(ctx context.Context, consentField int32) {
 		md, ok = reqmd.Metadata(ctx)
 	}
 	if !ok {
-		md, ok = metadata.FromIncomingContext(ctx)
+		md, ok = callmeta.IncomingMD(ctx)
 	}
 	if !ok {
 		return
@@ -251,7 +252,7 @@ func (rec *callRec) finish(httpStatus int) <-chan error {
 func (rec *callRec) pending() *pending {
 	md := rec.md
 	if rec.in != nil && !rec.call.hasMetadata() {
-		md, _ = metadata.FromIncomingContext(rec.in)
+		md, _ = callmeta.IncomingMD(rec.in)
 	}
 	return rec.call.fill(&rec.p, md, rec.start, rec.t, rec.origin, &rec.edge)
 }
@@ -376,7 +377,7 @@ func GRPCClient(ctx context.Context, trusted []netip.Prefix) (ip, userAgent stri
 	if err != nil {
 		return "", userAgent
 	}
-	if got := ratelimit.ClientIP(addr, metadata.ValueFromIncomingContext(ctx, "x-forwarded-for"), trusted); got.IsValid() {
+	if got := ratelimit.ClientIP(addr, mdview.Values(ctx, "x-forwarded-for"), trusted); got.IsValid() {
 		return got.Unmap().String(), userAgent
 	}
 	return "", userAgent

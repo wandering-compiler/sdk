@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	"golang.org/x/text/language"
+
+	"github.com/wandering-compiler/sdk/go/internal/callmeta"
 )
 
 // FormatLocaleMetadataKey carries the per-request FORMAT locale — which is not
@@ -38,7 +40,7 @@ func FormatLocaleFromContext(ctx context.Context) string {
 	if v := lastIncoming(ctx, FormatLocaleMetadataKey); v != "" {
 		return negotiateFormatLocale(strings.TrimSpace(v))
 	}
-	vals := outgoingMD(ctx).Get(FormatLocaleMetadataKey)
+	vals := callmeta.OutgoingValues(ctx, callmeta.FormatLocale)
 	for i := len(vals) - 1; i >= 0; i-- {
 		if v := strings.TrimSpace(vals[i]); v != "" {
 			return negotiateFormatLocale(v)

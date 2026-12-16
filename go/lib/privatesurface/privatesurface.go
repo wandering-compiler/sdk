@@ -36,10 +36,11 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
-	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta"
+	"github.com/wandering-compiler/sdk/go/internal/mdview"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 )
 
@@ -230,12 +231,11 @@ func Caller(ctx context.Context, proxyID string) (Identity, error) {
 	if !hasURI(info.State.PeerCertificates[0], proxyID) {
 		return Identity{}, status.Error(codes.Unauthenticated, ErrNotProxy.Error())
 	}
-	md, _ := metadata.FromIncomingContext(ctx)
-	vals := md.Get(CallerMetadataKey)
-	if len(vals) != 1 {
+	v, n := mdview.Get(ctx, CallerMetadataKey)
+	if n != 1 {
 		return Identity{}, status.Error(codes.Unauthenticated, "private surface: the proxy forwarded no caller identity")
 	}
-	id, err := ParseIdentity(vals[0])
+	id, err := ParseIdentity(v)
 	if err != nil {
 		return Identity{}, status.Error(codes.Unauthenticated, "private surface: "+err.Error())
 	}
@@ -266,26 +266,45 @@ var ForwardedKeys = []string{
 	principal.ProductKey,
 }
 
+// Facts are the facts an admitted caller stated ([Forwarded]): read-only,
+// handed to [ToBackend].
+type Facts struct{ m *callmeta.Meta }
+
+// Get is a copy of key's (lower-case) values, nil when none.
+func (f Facts) Get(key string) []string {
+	v := f.m.Lookup(key)
+	if len(v) == 0 {
+		return nil
+	}
+	return append([]string(nil), v...)
+}
+
+// Empty reports whether the caller stated none.
+func (f Facts) Empty() bool { return f.m.Empty() }
+
+// String lists the facts, for diagnostics.
+func (f Facts) String() string { return fmt.Sprint(f.m.MD()) }
+
 // Forwarded is what the private gateway passes on to its backend of the
 // admitted caller's metadata: the ForwardedKeys it sent. A product key naming
 // another domain than the caller's is PERMISSION_DENIED — a product asks for
 // itself.
-func Forwarded(ctx context.Context, caller Identity) (metadata.MD, error) {
-	in, _ := metadata.FromIncomingContext(ctx)
-	out := metadata.MD{}
+func Forwarded(ctx context.Context, caller Identity) (Facts, error) {
+	in := callmeta.Incoming(ctx)
+	var out callmeta.Builder
 	for _, k := range ForwardedKeys {
-		vals := in.Get(k)
+		vals := in.Lookup(k)
 		if len(vals) == 0 {
 			continue
 		}
 		if k == principal.ProductKey {
 			for _, v := range vals {
 				if v != caller.Domain {
-					return nil, status.Errorf(codes.PermissionDenied, "private surface: domain %q may not ask as product %q", caller.Domain, v)
+					return Facts{}, status.Errorf(codes.PermissionDenied, "private surface: domain %q may not ask as product %q", caller.Domain, v)
 				}
 			}
 		}
-		out[k] = append([]string(nil), vals...)
+		out.AppendWire(k, vals...)
 	}
 	// A 0.3 gateway states a bound request's proof key once, as the device
 	// (principal.DeviceMetadataKey), no longer also as x-w17-dpop-jkt. The
@@ -294,25 +313,23 @@ func Forwarded(ctx context.Context, caller Identity) (metadata.MD, error) {
 	// pre-0.3 caller stated there for the same request. It never crosses as
 	// the device: principal.DeviceID answers only what THIS side's gateway
 	// verified, and an admitted caller may state a proof key, not a device.
-	if len(out.Get(principal.MintKeyMetadataKey)) == 0 {
-		if dev := in.Get(principal.DeviceMetadataKey); len(dev) > 0 && dev[0] != "" {
-			out.Set(principal.MintKeyMetadataKey, dev[0])
+	if len(in.Values(callmeta.DPoPJKT)) == 0 {
+		if dev, _ := in.First(callmeta.Device); dev != "" {
+			out.Set(callmeta.DPoPJKT, dev)
 		}
 	}
-	return out, nil
+	return Facts{out.Meta()}, nil
 }
 
 // ToBackend is ctx with what the private gateway tells its backend added to
 // the outgoing metadata: the calling domain it admitted (CallerDomainKey —
 // only this gateway writes it) and the facts the caller stated (Forwarded).
-func ToBackend(ctx context.Context, caller Identity, forwarded metadata.MD) context.Context {
-	kv := []string{CallerDomainKey, caller.Domain}
+func ToBackend(ctx context.Context, caller Identity, forwarded Facts) context.Context {
+	b := callmeta.Outgoing(ctx).Edit().AppendWire(CallerDomainKey, caller.Domain)
 	for _, k := range ForwardedKeys {
-		for _, v := range forwarded.Get(k) {
-			kv = append(kv, k, v)
-		}
+		b.AppendWire(k, forwarded.m.Lookup(k)...)
 	}
-	return metadata.AppendToOutgoingContext(ctx, kv...)
+	return callmeta.WithOutgoing(ctx, b.Meta())
 }
 
 // Admit refuses a caller whose domain is not one of callers.
