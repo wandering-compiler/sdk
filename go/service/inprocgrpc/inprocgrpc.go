@@ -1016,3 +1016,19 @@ var (
 	_ grpc.ServiceRegistrar    = (*Conn)(nil)
 	_ grpc.ClientConnInterface = (*Conn)(nil)
 )
+
+// CalleeContext is ctx as an in-process callee reached WITHOUT a Conn is
+// to be given it — a generated typed-client adapter calling a storage
+// server's method directly: what the caller put on its outgoing side,
+// with the verified principal relayed over it (the hop rule every call
+// follows, callmeta.ForHop), arrives as the incoming side, and the callee
+// starts with no outgoing side. ctx itself when the caller's outgoing side
+// is empty (the callee then reads the caller's own incoming side, as it
+// always did).
+func CalleeContext(ctx context.Context) context.Context {
+	if callmeta.Outgoing(ctx).Empty() {
+		return ctx
+	}
+	in := callmeta.ForHop(ctx)
+	return callmeta.WithOutgoing(callmeta.ReplaceIncoming(ctx, in), nil)
+}

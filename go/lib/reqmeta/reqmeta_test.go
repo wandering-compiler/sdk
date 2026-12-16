@@ -80,3 +80,18 @@ func TestWithCustom(t *testing.T) {
 		}
 	}
 }
+
+func TestScopeValuesAndTransaction(t *testing.T) {
+	in := reqmeta.From(callmeta.WithIncoming(context.Background(), callmeta.Parse(metadata.MD{
+		"x-w17-scope-org_id": {"o1", "o2"}, "x-w17-scope-empty": {""}, "w17-tx-id": {"t"},
+	})))
+	if v, n := in.ScopeValues("org_id"); v != "o1" || n != 2 {
+		t.Errorf("org_id %q %d", v, n)
+	}
+	if v, n := in.ScopeValues("empty"); v != "" || n != 1 {
+		t.Errorf("empty %q %d", v, n)
+	}
+	if !in.InTransaction() || (reqmeta.Incoming{}).InTransaction() {
+		t.Error("InTransaction")
+	}
+}

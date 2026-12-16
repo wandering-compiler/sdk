@@ -52,6 +52,20 @@ func (in Incoming) Label(name string) (string, bool) {
 	return v, n > 0
 }
 
+// ScopeValues is the caller's first value of the scope name ("" when
+// none, or when it is empty) and how many values it has: the generated
+// storage scope guard's reading (none refuses a required scope; the first
+// value filters). Prefer [Incoming.Scope] in a handler.
+func (in Incoming) ScopeValues(name string) (first string, n int) { return in.m.Scope(name) }
+
+// InTransaction reports whether the caller named a distributed
+// transaction this call is to join (a non-empty w17-tx-id): a method that
+// cannot take part in one refuses it.
+func (in Incoming) InTransaction() bool {
+	v, _ := in.m.First(callmeta.TxID)
+	return v != ""
+}
+
 // Labels are every label by name, nil when none.
 func (in Incoming) Labels() map[string]string {
 	var out map[string]string

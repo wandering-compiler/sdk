@@ -433,3 +433,28 @@ func RowScopes(ctx context.Context, scopes []RowScope) map[string]string {
 	}
 	return out
 }
+
+// RestoreMetadata is ctx carrying an event's persisted metadata (its
+// Event.Metadata map) as the originating call's: on the incoming side —
+// what the subscriber's handler reads, the storage scope guard included —
+// and appended to the outgoing side, so the trace, the scopes and the
+// custom values travel on from the handler's own calls. Keys a delivery
+// never restores ([ReservedMetadataKey]: the transaction keys, credentials)
+// are dropped, which also covers envelopes persisted before a key was
+// reserved. Keys in any case are read, as an old envelope may hold them.
+// ctx itself when md is empty. Generated subscriber dispatch calls it.
+func RestoreMetadata(ctx context.Context, md map[string]string) context.Context {
+	if len(md) == 0 {
+		return ctx
+	}
+	carried := callmeta.ParseEnvelope(md, ReservedMetadataKey)
+	if !carried.Empty() {
+		out := callmeta.Outgoing(ctx).Edit()
+		carried.RangeWire(func(k string, vals []string) bool {
+			out.AppendWire(k, vals...)
+			return true
+		})
+		ctx = callmeta.WithOutgoing(ctx, out.Meta())
+	}
+	return callmeta.ReplaceIncoming(ctx, carried)
+}

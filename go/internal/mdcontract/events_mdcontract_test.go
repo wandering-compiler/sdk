@@ -259,3 +259,26 @@ func TestEvents_SubscriberReinjectionMatchesQueuedWrite(t *testing.T) {
 		t.Errorf("readers differ: %+v vs %+v", readAll(a), readAll(b))
 	}
 }
+
+// eventbus.RestoreMetadata — what generated subscriber dispatch calls in
+// place of the inline reinjection — restores exactly what the inline
+// reinjection restored, on both sides, and leaves ctx alone for an empty
+// envelope.
+func TestEvents_RestoreMetadataMatchesTheInlineReinjection(t *testing.T) {
+	md := goldenRowMessage().GetMetadata()
+	base := metadata.AppendToOutgoingContext(context.Background(), "x-pre", "1")
+	a := subscriberReinject(base, md)
+	b := eventbus.RestoreMetadata(base, md)
+	ai, _ := metadata.FromIncomingContext(a)
+	bi, _ := metadata.FromIncomingContext(b)
+	ao, _ := metadata.FromOutgoingContext(a)
+	bo, _ := metadata.FromOutgoingContext(b)
+	assertMD(t, "incoming", ai, bi)
+	assertMD(t, "outgoing", ao, bo)
+	if !reflect.DeepEqual(readAll(a), readAll(b)) {
+		t.Errorf("readers differ: %+v vs %+v", readAll(a), readAll(b))
+	}
+	if eventbus.RestoreMetadata(base, nil) != base {
+		t.Error("an empty envelope changed the context")
+	}
+}
