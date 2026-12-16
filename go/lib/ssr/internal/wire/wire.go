@@ -57,6 +57,12 @@ const (
 	// EnvAllowCgo, "1", lets a worker built with cgo run without the
 	// layers a cgo binary cannot apply to every thread (tests only).
 	EnvAllowCgo = "W17_SSR_WORKER_ALLOW_CGO"
+	// EnvCgoArenas is in the environment of a cgo worker (tests only):
+	// glibc's malloc arenas bounded to one. Each otherwise reserves 64 MiB
+	// of address space (up to eight per core), which RLIMIT_AS does not
+	// leave room for on a host with many cores. A binary without cgo
+	// ignores it.
+	EnvCgoArenas = "MALLOC_ARENA_MAX=1"
 )
 
 // Message types.

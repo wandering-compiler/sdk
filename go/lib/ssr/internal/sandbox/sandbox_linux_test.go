@@ -31,6 +31,13 @@ import (
 
 const probeArg = "__sandbox-probe"
 
+// probeEnv is a probe's whole environment. A cgo build's probe (the race
+// detector's, or `go test` with cgo on) has glibc's malloc arenas bounded
+// to one, as procengine bounds a cgo worker's (wire.EnvCgoArenas): each
+// otherwise reserves 64 MiB of address space, more than RLIMIT_AS leaves on
+// a host with many cores.
+var probeEnv = []string{"GOMAXPROCS=2", "MALLOC_ARENA_MAX=1"}
+
 func TestMain(m *testing.M) {
 	if len(os.Args) > 3 && os.Args[1] == probeArg {
 		os.Exit(probeMain(os.Args[2], os.Args[3], os.Args[4:]))
@@ -240,7 +247,7 @@ func confinedRuntime() {
 func probe(t *testing.T, layers, name string, args ...string) (string, error) {
 	t.Helper()
 	cmd := exec.Command(os.Args[0], append([]string{probeArg, layers, name}, args...)...)
-	cmd.Env = []string{"GOMAXPROCS=2"}
+	cmd.Env = probeEnv
 	out, err := cmd.CombinedOutput()
 	return string(out), err
 }
@@ -360,7 +367,7 @@ func TestSeccompRefusesSigioToTheParent(t *testing.T) {
 	signal.Notify(sig, syscall.SIGUSR1, syscall.SIGIO)
 	defer signal.Stop(sig)
 	cmd := exec.Command(os.Args[0], probeArg, "rlimits,nnp,seccomp", "sigio")
-	cmd.Env = []string{"GOMAXPROCS=2"}
+	cmd.Env = probeEnv
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -438,7 +445,7 @@ func TestSandboxBoundsThreads(t *testing.T) {
 func confined(t *testing.T) (report string, st map[string]string) {
 	t.Helper()
 	cmd := exec.Command(os.Args[0], probeArg, "all", "sleep")
-	cmd.Env = []string{"GOMAXPROCS=2"}
+	cmd.Env = probeEnv
 	out, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)

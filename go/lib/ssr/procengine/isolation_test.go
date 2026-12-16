@@ -56,7 +56,7 @@ func TestWorkerCannotEscape(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, kv := range strings.Split(strings.TrimRight(string(env), "\x00"), "\x00") {
-		if !strings.HasPrefix(kv, "GOMAXPROCS=") && !strings.HasPrefix(kv, "W17_SSR_WORKER_") {
+		if !strings.HasPrefix(kv, "GOMAXPROCS=") && !strings.HasPrefix(kv, "W17_SSR_WORKER_") && (!cgoBuild || kv != "MALLOC_ARENA_MAX=1") {
 			t.Errorf("the worker was started with %q", kv)
 		}
 	}

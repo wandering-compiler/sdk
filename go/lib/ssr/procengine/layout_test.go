@@ -274,9 +274,10 @@ func TestThreadBombKillsTheWorkerNotTheGateway(t *testing.T) {
 	_, err := renderPath(rt, "/threads?n=5000", 20*time.Second, nopHost{})
 	var xe *procengine.ExitError
 	isExit := errors.As(err, &xe)
-	// The runtime's words; a race build's thread sanitizer crashes in its
-	// own way when a thread is refused.
-	atLimit := isExit && (strings.Contains(xe.Stderr, "failed to create new OS thread") || strings.Contains(xe.Stderr, "pthread_create failed") || raceBuild)
+	// The runtime's words; a race build's thread sanitizer, and a cgo
+	// build's abort in pthread_create (its stderr starts with the runtime's
+	// dump), crash in their own way when a thread is refused.
+	atLimit := isExit && (strings.Contains(xe.Stderr, "failed to create new OS thread") || strings.Contains(xe.Stderr, "pthread_create failed") || raceBuild || cgoBuild)
 	if !atLimit {
 		if os.Geteuid() == 0 && !strings.Contains(e.Isolation(), "user 65534") {
 			t.Skipf("root without CAP_SETUID here: no thread bound (%s)", e.Isolation())

@@ -61,7 +61,7 @@ func setRlimits(l Limits, rep *Report) error {
 	if err != nil {
 		return err
 	}
-	as := vsz + HeadroomAS(l.Heap)
+	as := vsz + HeadroomAS(l.Heap) + cgoThreadStacks(l.Threads)
 	limits := []struct {
 		name string
 		res  int
@@ -96,6 +96,32 @@ func setRlimits(l Limits, rep *Report) error {
 	}
 	rep.Applied = append(rep.Applied, fmt.Sprintf("rlimits (as %d MiB, nofile %d, core 0, fsize 0)", as>>20, limitNoFile))
 	return nil
+}
+
+// cgoThreadStacks is the address space a cgo binary's threads add: each one
+// pthread_create starts maps a full stack (RLIMIT_STACK's soft limit, 8 MiB
+// by default), where a Go thread of a binary without cgo maps a small one
+// that HeadroomAS covers. Without it a cgo binary (tests only: the race
+// detector's, or a `go test` with cgo on) on a host with many cores could
+// not start its threads under RLIMIT_AS: pthread_create answers EAGAIN.
+// The other cgo cost, glibc's malloc arenas (64 MiB of address space each,
+// up to eight per core), is bounded by whoever starts the process:
+// MALLOC_ARENA_MAX in its environment (wire.EnvCgoArenas). threads is the bound on
+// the threads the process adds (Limits.Threads); 0 for a binary without
+// cgo.
+func cgoThreadStacks(threads int) uint64 {
+	if threads <= 0 {
+		return 0
+	}
+	if _, _, e := syscall.AllThreadsSyscall(syscall.SYS_GETPID, 0, 0, 0); e != syscall.ENOTSUP {
+		return 0 // AllThreadsSyscall runs: no cgo
+	}
+	stack := uint64(32 << 20) // glibc's size where RLIMIT_STACK is unlimited, rounded up
+	var r unix.Rlimit
+	if err := unix.Getrlimit(unix.RLIMIT_STACK, &r); err == nil && r.Cur != unix.RLIM_INFINITY && r.Cur > 0 {
+		stack = r.Cur
+	}
+	return uint64(threads) * (stack + uint64(os.Getpagesize())) // and a guard page each
 }
 
 // addressSpace is the process's virtual size now, from /proc/self/statm.
