@@ -131,13 +131,18 @@ func AuthMethodFrom(ctx context.Context) string {
 	return s
 }
 
-// addrKeyed puts the request's client address and host in front of a cache
-// key, so an entry is never answered to another address (an auth method may
-// decide by address — a machine account's allowlist) or another host (an
-// audience may take the organization from the host). The header keys are
-// base64 (no '@' or '#'), and each prefix is length-delimited, so a prefixed
-// key never collides with a plain one or with another prefix.
+// addrKeyed puts the request's client address, host and called RPC in front
+// of a cache key, so an entry is never answered to another address (an auth
+// method may decide by address — a machine account's allowlist), another
+// host (an audience may take the organization from the host) or another RPC
+// (the auth method is told the method, principal.MethodKey, and may allow
+// one and refuse the next). The header keys are base64 (no '@', '#' or '!'),
+// and each prefix is length-delimited, so a prefixed key never collides with
+// a plain one or with another prefix.
 func addrKeyed(r *http.Request, key string) string {
+	if m := AuthMethodFrom(r.Context()); m != "" {
+		key = "!" + strconv.Itoa(len(m)) + ":" + m + ":" + key
+	}
 	if addr := ClientAddrFrom(r.Context()); addr != "" {
 		key = "@" + strconv.Itoa(len(addr)) + ":" + addr + ":" + key
 	}
