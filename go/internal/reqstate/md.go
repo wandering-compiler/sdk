@@ -2,6 +2,7 @@ package reqstate
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"google.golang.org/grpc/metadata"
@@ -119,6 +120,13 @@ func (s *State) mdPairs() []string {
 		return s.MDBuf[:0]
 	}
 	return s.MD
+}
+
+// MDReserve is s.MD ready to append n more strings to without growing:
+// backed by MDBuf while they fit, else grown once to hold them. Append to
+// it and store the result in s.MD.
+func (s *State) MDReserve(n int) []string {
+	return slices.Grow(s.mdPairs(), n)
 }
 
 // MDAppendPairs adds kv (key, value, …; keys lower-case) after what the

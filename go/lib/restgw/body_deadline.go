@@ -35,7 +35,7 @@ func BodyReadDeadline(d time.Duration) func(http.Handler) http.Handler {
 				// Best effort: a writer that cannot set a deadline (a
 				// test recorder, an HTTP/2 stream on an old server)
 				// keeps the previous behaviour.
-				_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(d))
+				setReadDeadline(w, time.Now().Add(d))
 			}
 			next.ServeHTTP(w, r)
 		})
@@ -50,8 +50,59 @@ func hasWholeBody(r *http.Request) bool {
 	if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
 		return false
 	}
-	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err == nil && strings.HasPrefix(mt, "multipart/") {
+	return !isMultipart(r.Header.Get("Content-Type"))
+}
+
+// readDeadliner is a writer that sets its connection's read deadline
+// itself: net/http's own (HTTP/1 and HTTP/2) are.
+type readDeadliner interface{ SetReadDeadline(time.Time) error }
+
+// setReadDeadline is http.NewResponseController(w).SetReadDeadline(t),
+// best effort, without the controller's allocation: the writer that sets
+// the deadline is found by the controller's own rule — w itself, or the
+// first writer down its Unwrap chain that can — and a chain ending in a
+// writer that cannot is left alone.
+func setReadDeadline(w http.ResponseWriter, t time.Time) {
+	for {
+		switch rw := w.(type) {
+		case readDeadliner:
+			_ = rw.SetReadDeadline(t)
+			return
+		case interface{ Unwrap() http.ResponseWriter }:
+			w = rw.Unwrap()
+		default:
+			return
+		}
+	}
+}
+
+// isMultipart reports whether mime.ParseMediaType accepts ct and gives a
+// multipart/ media type — the decision it made before, for every value —
+// without building its parameter map for a body that is not multipart.
+//
+// ParseMediaType lower-cases and trims what comes before the first ';' and
+// can only answer multipart/ when that starts with it. For an ASCII media
+// type, lower-casing is ASCII folding, so one that does not start with
+// "multipart/" in any case is answered here. Everything else — a multipart
+// candidate (whose type and parameters ParseMediaType must still accept)
+// and any non-ASCII media type (whose Unicode lower-casing can turn into
+// ASCII) — goes to ParseMediaType itself.
+func isMultipart(ct string) bool {
+	const prefix = "multipart/"
+	base, _, _ := strings.Cut(ct, ";")
+	base = strings.TrimSpace(base)
+	if isASCII(base) && (len(base) < len(prefix) || !strings.EqualFold(base[:len(prefix)], prefix)) {
 		return false
+	}
+	mt, _, err := mime.ParseMediaType(ct)
+	return err == nil && strings.HasPrefix(mt, prefix)
+}
+
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return false
+		}
 	}
 	return true
 }
