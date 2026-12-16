@@ -31,7 +31,7 @@ type onceStore struct {
 	records int
 }
 
-func (s *onceStore) Record(ctx context.Context, key string, rec dpop.JTIRecord, ttl time.Duration) (dpop.JTIRecord, bool, error) {
+func (s *onceStore) Record(ctx context.Context, key dpop.JTIKey, rec dpop.JTIRecord, ttl time.Duration) (dpop.JTIRecord, bool, error) {
 	if ctx.Value(onceProbeKey{}) != nil {
 		return rec, true, nil
 	}

@@ -166,9 +166,9 @@ func TestHTUAndATH_Allocations(t *testing.T) {
 func TestExpiryHeaps_Allocations(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 	s := NewMemoryJTIStore(1 << 20)
-	keys := make([]string, 4000)
+	keys := make([]JTIKey, 4000)
 	for i := range keys {
-		keys[i] = fmt.Sprint("k", i)
+		keys[i] = JTIKey{Thumb: "tp", JTI: fmt.Sprint("k", i)}
 	}
 	i := 0
 	record := func() {
@@ -209,16 +209,17 @@ func TestExpiryHeaps_Allocations(t *testing.T) {
 // allocations counted are the verifier's own.
 type allocFreeStore struct{}
 
-func (allocFreeStore) Record(_ context.Context, _ string, rec JTIRecord, _ time.Duration) (JTIRecord, bool, error) {
+func (allocFreeStore) Record(_ context.Context, _ JTIKey, rec JTIRecord, _ time.Duration) (JTIRecord, bool, error) {
 	return rec, true, nil
 }
 
 // The verify path around the jti record, pinned: the second pass of a
 // request on a verify-once context (the gate after the edge's possession
-// check) takes one allocation, the proof hash's hex for the record. The jti
-// store's key (thumbprint, jti) is built once, by the first pass, and kept
-// on the entry: before, each pass built it again (2). A pass without the
-// slot (Ed25519, signature verdict not cached, no reuse) takes 7.
+// check) takes no allocation. Before the record and its key were typed
+// (JTIRecord.ProofSum, JTIKey) it took one, the proof hash's hex, and the
+// first pass two more, the hex and the joined key; before the entry kept the
+// key, each pass built it again. A pass without the slot (Ed25519, signature
+// verdict not cached, no reuse) takes 5 (7 with the hex and the joined key).
 func TestVerifyRecordPath_Allocations(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 	k, err := GenerateKey(KeyEd25519)
@@ -242,14 +243,14 @@ func TestVerifyRecordPath_Allocations(t *testing.T) {
 		if _, err := v.Verify(ctx, req); err != nil {
 			t.Fatal(err)
 		}
-	}); got != 1 {
-		t.Errorf("second pass on a verify-once context: %v allocations, want 1", got)
+	}); got != 0 {
+		t.Errorf("second pass on a verify-once context: %v allocations, want 0", got)
 	}
 	if got := testing.AllocsPerRun(300, func() {
 		if _, err := v.Verify(context.Background(), req); err != nil {
 			t.Fatal(err)
 		}
-	}); got != 7 {
-		t.Errorf("a pass without the slot: %v allocations, want 7", got)
+	}); got != 5 {
+		t.Errorf("a pass without the slot: %v allocations, want 5", got)
 	}
 }

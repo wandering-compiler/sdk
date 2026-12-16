@@ -459,9 +459,6 @@ func TestSignatureCache_AgreesWithTheHexKeyedCache(t *testing.T) {
 				sum := sumProof(proof)
 				h := sha256.Sum256([]byte(proof))
 				hx := hex.EncodeToString(h[:])
-				if sum.hexString() != hx || !sum.hexIs(hx) {
-					t.Fatalf("hex of %s = %s, want %s", proof, sum.hexString(), hx)
-				}
 				var got, want bool
 				if rng.Intn(2) == 0 {
 					got, want = v.cached(&sum, now), ref.cached(hx, now)
@@ -509,18 +506,23 @@ func TestSignatureCache_WindowAndCap(t *testing.T) {
 type recordingStore struct {
 	*MemoryJTIStore
 	recs []JTIRecord
+	keys []JTIKey
 }
 
-func (s *recordingStore) Record(ctx context.Context, key string, rec JTIRecord, ttl time.Duration) (JTIRecord, bool, error) {
+func (s *recordingStore) Record(ctx context.Context, key JTIKey, rec JTIRecord, ttl time.Duration) (JTIRecord, bool, error) {
 	s.recs = append(s.recs, rec)
+	s.keys = append(s.keys, key)
 	return s.MemoryJTIStore.Record(ctx, key, rec, ttl)
 }
 
-// The record's ProofHash is still the lowercase hex of the proof's SHA-256:
-// records written by an earlier verifier (another replica, a Redis store)
-// compare equal to this one's, so a proof presented again is still the same
-// proof and a different proof with the same jti still a replay.
-func TestVerify_RecordProofHashUnchanged(t *testing.T) {
+// The record's ProofSum is the proof's SHA-256 — the bytes whose lowercase
+// hex the record held before it was typed, which the stores still persist
+// (dpopstore) — and its key is the thumbprint and the jti, whose canonical
+// bytes are the string the key was: records written by an earlier verifier
+// (another replica, a Redis store) are found and compare equal to this
+// one's, so a proof presented again is still the same proof and a different
+// proof with the same jti still a replay.
+func TestVerify_RecordProofSumAndKey(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 	store := &recordingStore{MemoryJTIStore: NewMemoryJTIStore(0)}
 	v, err := NewVerifier(Config{Origin: "https://api.example.com", JTIs: NewMemoryJTIStore(0), MintJTIs: store, Now: func() time.Time { return now }})
@@ -535,8 +537,12 @@ func TestVerify_RecordProofHashUnchanged(t *testing.T) {
 		t.Fatal(err)
 	}
 	sum := sha256.Sum256([]byte(p))
-	if len(store.recs) != 1 || store.recs[0].ProofHash != hex.EncodeToString(sum[:]) {
-		t.Fatalf("records %+v, want the hex sha256 of the proof", store.recs)
+	if len(store.recs) != 1 || store.recs[0].ProofSum != sum {
+		t.Fatalf("records %+v, want the sha256 of the proof", store.recs)
+	}
+	if tp := k.Thumbprint(); store.keys[0] != (JTIKey{Thumb: tp, JTI: "j"}) || string(store.keys[0].AppendBytes(nil)) != tp+"\x00j" ||
+		store.keys[0].Sum() != sha256.Sum256([]byte(tp+"\x00j")) {
+		t.Fatalf("key %+v, want the thumbprint and the jti, joined by NUL as before", store.keys[0])
 	}
 	// Presented again: the stored hex compares equal.
 	if _, err := v.Verify(context.Background(), req); err != nil {

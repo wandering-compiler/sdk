@@ -235,20 +235,20 @@ return {1}
 // redisRecord is the stored form of a [dpop.JTIRecord].
 type redisRecord struct {
 	Thumbprint string `json:"t"`
-	ProofHash  string `json:"h"`
+	ProofHash  string `json:"h"` // the proof's sum, lowercase hex
 	FirstSeen  int64  `json:"f"` // unix nanoseconds
 }
 
 // Record implements [dpop.JTIStore].
-func (s *RedisJTIStore) Record(ctx context.Context, key string, rec dpop.JTIRecord, ttl time.Duration) (dpop.JTIRecord, bool, error) {
+func (s *RedisJTIStore) Record(ctx context.Context, key dpop.JTIKey, rec dpop.JTIRecord, ttl time.Duration) (dpop.JTIRecord, bool, error) {
 	if ttl < time.Millisecond {
 		ttl = time.Millisecond
 	}
-	body, err := json.Marshal(redisRecord{Thumbprint: rec.Thumbprint, ProofHash: rec.ProofHash, FirstSeen: rec.FirstSeen.UnixNano()})
+	body, err := json.Marshal(redisRecord{Thumbprint: rec.Thumbprint, ProofHash: hex.EncodeToString(rec.ProofSum[:]), FirstSeen: rec.FirstSeen.UnixNano()})
 	if err != nil {
 		return dpop.JTIRecord{}, false, err
 	}
-	sum := sha256.Sum256([]byte(key))
+	sum := key.Sum() // the hash of the key's bytes as they were joined before 0.4
 	tag := "{" + hashTag(rec.Thumbprint) + "}"
 	jtiKey := s.prefix + tag + ":" + hex.EncodeToString(sum[:])
 	setKey := s.prefix + tag + ":n"
@@ -320,7 +320,10 @@ func decodeStored(raw string) (dpop.JTIRecord, bool, error) {
 	if err := json.Unmarshal([]byte(raw), &got); err != nil {
 		return dpop.JTIRecord{}, false, fmt.Errorf("dpopstore: redis record: stored value: %w", err)
 	}
-	return dpop.JTIRecord{Thumbprint: got.Thumbprint, ProofHash: got.ProofHash, FirstSeen: time.Unix(0, got.FirstSeen)}, false, nil
+	// A hash that is not the hex of a sum (no verifier wrote one) reads as
+	// the zero sum, which no proof matches: a replay, as before (hexSum).
+	ps, _ := hexSum(got.ProofHash)
+	return dpop.JTIRecord{Thumbprint: got.Thumbprint, ProofSum: ps, FirstSeen: time.Unix(0, got.FirstSeen)}, false, nil
 }
 
 // hashTag is the cluster hash tag of a thumbprint: its SHA-256, hex, so it

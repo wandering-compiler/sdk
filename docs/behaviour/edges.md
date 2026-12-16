@@ -1375,6 +1375,7 @@ the HTTP request or gRPC metadata and answers refusals itself.
 | `NewHMACNonces(key, ...)` | bucket 5 min | Key shorter than 32 bytes → error; the key is copied; `WithNonceBucket(d)` below 1 s → 1 s, `d <= 0` keeps the default |
 | `NewMemoryJTIStore(n, ...)` | 200 000 entries | `n <= 0` keeps the default; expired entries leave in expiry order (a min-heap, never a scan); a full store refuses with `ErrJTIStoreFull` |
 | `WithMaxJTIsPerKey(n)` | 10 000 entries per key thumbprint | `n <= 0` keeps the default; a key at its share is refused with `ErrJTIStoreFull`, other keys are not affected |
+| `JTIStore.Record(ctx, key, rec, ttl)` | — | Since 0.4 typed: `key` is `JTIKey{Thumb, JTI}` (was the string thumbprint + NUL + jti, which `JTIKey.AppendBytes` still yields, so stores that hash it keep their keys) and `JTIRecord.ProofSum` is the proof's `[32]byte` SHA-256 (was `ProofHash`, its lowercase hex; the SQL and the 0.2 Redis store still persist the hex). A custom `JTIStore` changes its `Record` signature |
 | `MaxProofBytes` / `MaxJTIBytes` | 8 KiB / 256 bytes | Longer → `ErrMalformed` |
 | `GenerateKey(kt)` | `KeyP256` | `KeyEd25519`; anything else → `ErrUnsupportedKey` |
 | `Request.AccessToken` / `Request.Binding` / `Request.BindingLookup` | — | Both empty on a mint endpoint; a token with no binding is refused (fail closed). `BindingLookup` answers the binding when `Binding` is empty, called only once the proof's signature, nonce, target and ath checks passed; its error is returned as is. `TokenBindingLookup` is the same lookup handed `AccessToken`, consulted when `BindingLookup` is nil (the gate passes one made once) |
@@ -1632,7 +1633,7 @@ the SQL store `database/sql` with the caller's driver.
 **Deliberate limits.**
 - The compact Redis store (codegen 0.3) keeps one key per accepted proof — `<prefix>{<12 chars
   of the thumbprint's SHA-256>}<22 chars of the key's SHA-256>`, value first seen (8 bytes)
-  and the proof hash (32 bytes for a 64-hex hash) — and counts its caps in `CompactBuckets`
+  and the proof's 32-byte SHA-256 (`JTIRecord.ProofSum`) — and counts its caps in `CompactBuckets`
   (8) buckets of the ttl instead of indexing entries (a hash per thumbprint with a field per
   bucket, a counter key per store bucket): a cap sums the last 9 buckets, so it counts the
   entries of the whole ttl and of at most one bucket more, never fewer. Its per-key share is

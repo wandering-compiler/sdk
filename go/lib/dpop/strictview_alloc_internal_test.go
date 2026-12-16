@@ -66,11 +66,11 @@ func TestStrictView_Allocations(t *testing.T) {
 	}); got != 0 {
 		t.Errorf("the proof's hash and its cache lookup: %v allocations, want 0", got)
 	}
-	stored := seen.hexString()
-	if got := testing.AllocsPerRun(500, func() { _ = seen.hexIs(stored) }); got != 0 {
-		t.Errorf("comparing with a stored ProofHash: %v allocations, want 0", got)
-	}
-	if got := testing.AllocsPerRun(500, func() { _ = seen.hexString() }); got != 1 {
-		t.Errorf("the record's ProofHash: %v allocations, want 1", got)
+	// The record's sum and key are typed: neither the hex of the sum (1
+	// allocation before) nor the joined key (1) is built, and a store hashes
+	// the key from the stack.
+	key := JTIKey{Thumb: "l8tFrhx-34tV3hRICRDY9zCkDlpBhF42UQUfWVAWBFs", JTI: "abcdefghijklmnop"}
+	if got := testing.AllocsPerRun(500, func() { _ = key.Sum() }); got != 0 {
+		t.Errorf("the jti key's hash: %v allocations, want 0", got)
 	}
 }

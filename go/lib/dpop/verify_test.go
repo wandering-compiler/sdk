@@ -776,7 +776,7 @@ type ttlStore struct {
 	ttls []time.Duration
 }
 
-func (s *ttlStore) Record(ctx context.Context, key string, rec dpop.JTIRecord, ttl time.Duration) (dpop.JTIRecord, bool, error) {
+func (s *ttlStore) Record(ctx context.Context, key dpop.JTIKey, rec dpop.JTIRecord, ttl time.Duration) (dpop.JTIRecord, bool, error) {
 	s.ttls = append(s.ttls, ttl)
 	return s.JTIStore.Record(ctx, key, rec, ttl)
 }
@@ -842,18 +842,18 @@ func TestMemoryJTIStore_ExpiresInOrder(t *testing.T) {
 	ctx := context.Background()
 	t0 := time.Unix(1000, 0)
 	rec := func(at time.Duration) dpop.JTIRecord {
-		return dpop.JTIRecord{Thumbprint: "tp", ProofHash: "h", FirstSeen: t0.Add(at)}
+		return dpop.JTIRecord{Thumbprint: "tp", FirstSeen: t0.Add(at)}
 	}
 	mustRecord := func(key string, r dpop.JTIRecord, ttl time.Duration) {
 		t.Helper()
-		if _, created, err := s.Record(ctx, key, r, ttl); err != nil || !created {
+		if _, created, err := s.Record(ctx, dpop.JTIKey{Thumb: "tp", JTI: key}, r, ttl); err != nil || !created {
 			t.Fatalf("Record(%s) = %v, %v", key, created, err)
 		}
 	}
 	mustRecord("long", rec(0), time.Hour)
 	mustRecord("short", rec(0), time.Second)
 	mustRecord("mid", rec(0), time.Minute)
-	if _, _, err := s.Record(ctx, "x", rec(0), time.Second); !errors.Is(err, dpop.ErrJTIStoreFull) {
+	if _, _, err := s.Record(ctx, dpop.JTIKey{Thumb: "tp", JTI: "x"}, rec(0), time.Second); !errors.Is(err, dpop.ErrJTIStoreFull) {
 		t.Fatalf("full store = %v", err)
 	}
 	mustRecord("x", rec(2*time.Second), time.Second) // "short" expired: room
@@ -863,7 +863,7 @@ func TestMemoryJTIStore_ExpiresInOrder(t *testing.T) {
 		t.Fatalf("Len = %d, want 3", s.Len())
 	}
 	// At 61 s "mid" has expired; the re-recorded "x" and "long" have not.
-	if _, created, _ := s.Record(ctx, "x", rec(61*time.Second), time.Hour); created {
+	if _, created, _ := s.Record(ctx, dpop.JTIKey{Thumb: "tp", JTI: "x"}, rec(61*time.Second), time.Hour); created {
 		t.Fatal("the re-recorded key was dropped with its old expiry")
 	}
 	if s.Len() != 2 {

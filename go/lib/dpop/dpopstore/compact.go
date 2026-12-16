@@ -221,7 +221,7 @@ type compactKeys struct {
 	wd              *compactWidth // the bucket's names and formatted arguments
 }
 
-func (s *CompactRedisJTIStore) keys(key string, rec dpop.JTIRecord, ttl time.Duration) compactKeys {
+func (s *CompactRedisJTIStore) keys(key dpop.JTIKey, rec dpop.JTIRecord, ttl time.Duration) compactKeys {
 	ms := ttl.Milliseconds()
 	w := max(ms/CompactBuckets, 1)
 	now := rec.FirstSeen.UnixMilli()
@@ -295,13 +295,16 @@ func (s *CompactRedisJTIStore) tagNames(thumbprint string, wd *compactWidth) com
 	return t
 }
 
-// keyHash is the SHA-256 of a Record key, hashed from a pooled buffer.
-func (s *CompactRedisJTIStore) keyHash(key string) [sha256.Size]byte {
+// keyHash is the SHA-256 of a Record key's canonical bytes (thumbprint, NUL,
+// jti: [dpop.JTIKey.AppendBytes], the string the key was before it was
+// typed, so the entry names already in Redis stay the same), appended into
+// a pooled buffer.
+func (s *CompactRedisJTIStore) keyHash(key dpop.JTIKey) [sha256.Size]byte {
 	bp, _ := s.scratch.Get().(*[]byte)
 	if bp == nil {
 		bp = new([]byte)
 	}
-	*bp = append((*bp)[:0], key...)
+	*bp = key.AppendBytes((*bp)[:0])
 	sum := sha256.Sum256(*bp)
 	s.scratch.Put(bp)
 	return sum
@@ -410,7 +413,7 @@ func (s *CompactRedisJTIStore) rotate(old *compactTotal, wd *compactWidth) *comp
 }
 
 // Record implements [dpop.JTIStore].
-func (s *CompactRedisJTIStore) Record(ctx context.Context, key string, rec dpop.JTIRecord, ttl time.Duration) (dpop.JTIRecord, bool, error) {
+func (s *CompactRedisJTIStore) Record(ctx context.Context, key dpop.JTIKey, rec dpop.JTIRecord, ttl time.Duration) (dpop.JTIRecord, bool, error) {
 	if ttl < time.Millisecond {
 		ttl = time.Millisecond
 	}
@@ -680,37 +683,83 @@ func sumCounters(vals []rueidis.RedisMessage) (int64, error) {
 	return n, nil
 }
 
-// Value kinds of a compact entry: the proof hash as the 32 bytes of its
-// lowercase hex, or as it was given.
+// Value kinds of a compact entry: the proof's SHA-256 as its 32 bytes, or
+// (written only by code before 0.4, for a ProofHash that was not lowercase
+// hex) a hash as the text it was given.
 const (
 	compactHex = 'x'
 	compactRaw = 's'
 )
 
 // encodeCompact is an entry's value: FirstSeen in unix ms (8 bytes, big
-// endian), a kind byte, the proof hash.
+// endian), the kind byte compactHex, the proof's 32-byte sum. It is byte for
+// byte what code before 0.4 wrote for the verifier's records (it decoded the
+// sum's hex back into these bytes).
 func encodeCompact(rec dpop.JTIRecord) string {
-	var head [9]byte
-	binary.BigEndian.PutUint64(head[:8], uint64(rec.FirstSeen.UnixMilli()))
-	var b strings.Builder
-	if lowerHex(rec.ProofHash, 2*sha256.Size) {
-		var raw [sha256.Size]byte
-		_, _ = hex.Decode(raw[:], []byte(rec.ProofHash))
-		head[8] = compactHex
-		b.Grow(len(head) + len(raw))
-		b.Write(head[:])
-		b.Write(raw[:])
-		return b.String()
-	}
-	head[8] = compactRaw
-	b.Grow(len(head) + len(rec.ProofHash))
-	b.Write(head[:])
-	b.WriteString(rec.ProofHash)
-	return b.String()
+	var b [9 + sha256.Size]byte
+	binary.BigEndian.PutUint64(b[:8], uint64(rec.FirstSeen.UnixMilli()))
+	b[8] = compactHex
+	copy(b[9:], rec.ProofSum[:])
+	return string(b[:])
 }
 
-// lowerHex reports whether s is n lowercase hex digits: the hashes that
-// hex.EncodeToString(hex.DecodeString(s)) gives back unchanged.
+// decodeCompact reads a stored value: the repeat answer of Record. The key
+// holds the thumbprint (its tag is in the key name), so the presenter's is
+// the stored one.
+//
+// A compactRaw value is one code before 0.4 stored for a caller whose
+// ProofHash was not 64 lowercase hex digits (the verifier always wrote hex,
+// so it never stored one). It is read as the sum its text spells when it is
+// hex of 32 bytes; otherwise, like a compactHex value of the wrong length,
+// as a record whose ProofSum is zero, which no presented proof's SHA-256
+// equals: the repeat is a different proof, refused as a replay — what the
+// old string comparison answered. Such entries outlive a deploy by one jti
+// ttl at most.
+func decodeCompact(raw string, presented dpop.JTIRecord) (dpop.JTIRecord, bool, error) {
+	if len(raw) < 9 {
+		return dpop.JTIRecord{}, false, fmt.Errorf("dpopstore: redis record: stored value of %d bytes", len(raw))
+	}
+	got := dpop.JTIRecord{
+		Thumbprint: presented.Thumbprint,
+		FirstSeen:  time.UnixMilli(int64(binary.BigEndian.Uint64([]byte(raw[:8])))),
+	}
+	switch v := raw[9:]; raw[8] {
+	case compactHex:
+		if len(v) == sha256.Size {
+			copy(got.ProofSum[:], v)
+		}
+	case compactRaw:
+		got.ProofSum, _ = hexSum(v)
+	default:
+		return dpop.JTIRecord{}, false, fmt.Errorf("dpopstore: redis record: stored value of kind %q", raw[8])
+	}
+	return got, false, nil
+}
+
+// hexSum decodes s, the lowercase hex text of a 32-byte sum — the only
+// form the verifier ever wrote as a ProofHash; ok is false, and the sum
+// zero, for anything else. Text that is not that form never equalled a
+// presented proof's hash under the old string comparison, and the zero sum
+// keeps that verdict.
+func hexSum(s string) (sum [sha256.Size]byte, ok bool) {
+	if !lowerHex(s, hex.EncodedLen(sha256.Size)) {
+		return sum, false
+	}
+	for i := range sum {
+		sum[i] = unhex(s[2*i])<<4 | unhex(s[2*i+1])
+	}
+	return sum, true
+}
+
+// unhex is the value of the lowercase hex digit c.
+func unhex(c byte) byte {
+	if c <= '9' {
+		return c - '0'
+	}
+	return c - 'a' + 10
+}
+
+// lowerHex reports whether s is n lowercase hex digits.
 func lowerHex(s string, n int) bool {
 	if len(s) != n {
 		return false
@@ -721,26 +770,4 @@ func lowerHex(s string, n int) bool {
 		}
 	}
 	return true
-}
-
-// decodeCompact reads a stored value: the repeat answer of Record. The key
-// holds the thumbprint (its tag is in the key name), so the presenter's is
-// the stored one.
-func decodeCompact(raw string, presented dpop.JTIRecord) (dpop.JTIRecord, bool, error) {
-	if len(raw) < 9 {
-		return dpop.JTIRecord{}, false, fmt.Errorf("dpopstore: redis record: stored value of %d bytes", len(raw))
-	}
-	got := dpop.JTIRecord{
-		Thumbprint: presented.Thumbprint,
-		FirstSeen:  time.UnixMilli(int64(binary.BigEndian.Uint64([]byte(raw[:8])))),
-	}
-	switch raw[8] {
-	case compactHex:
-		got.ProofHash = hex.EncodeToString([]byte(raw[9:]))
-	case compactRaw:
-		got.ProofHash = raw[9:]
-	default:
-		return dpop.JTIRecord{}, false, fmt.Errorf("dpopstore: redis record: stored value of kind %q", raw[8])
-	}
-	return got, false, nil
 }

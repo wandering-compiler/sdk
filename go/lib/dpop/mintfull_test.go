@@ -12,7 +12,7 @@ import (
 // failingStore is a JTIStore whose backend is down.
 type failingStore struct{}
 
-func (failingStore) Record(context.Context, string, dpop.JTIRecord, time.Duration) (dpop.JTIRecord, bool, error) {
+func (failingStore) Record(context.Context, dpop.JTIKey, dpop.JTIRecord, time.Duration) (dpop.JTIRecord, bool, error) {
 	return dpop.JTIRecord{}, false, errors.New("backend down")
 }
 

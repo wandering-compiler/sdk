@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -263,8 +262,8 @@ type Verifier struct {
 }
 
 // proofSum is the SHA-256 of a whole compact proof: the key of the reuse
-// cache and, as hex ([proofSum.hexString]), the [JTIRecord.ProofHash] that
-// tells a proof presented again from another proof with the same jti.
+// cache and the [JTIRecord.ProofSum] that tells a proof presented again from
+// another proof with the same jti.
 type proofSum [sha256.Size]byte
 
 // sumProof hashes proof without copying it ([stringBytes]).
@@ -279,20 +278,6 @@ func sumProof(proof string) proofSum {
 // subtle.ConstantTimeCompare.
 func stringBytes(s string) []byte {
 	return unsafe.Slice(unsafe.StringData(s), len(s)) //nolint:gosec // G103: a read-only view of an immutable string
-}
-
-// hexString is the sum as lowercase hex, the form [JTIRecord.ProofHash] holds.
-func (p *proofSum) hexString() string {
-	var b [2 * sha256.Size]byte
-	hex.Encode(b[:], p[:])
-	return string(b[:])
-}
-
-// hexIs reports whether h is the sum as lowercase hex, without allocating.
-func (p *proofSum) hexIs(h string) bool {
-	var b [2 * sha256.Size]byte
-	hex.Encode(b[:], p[:])
-	return h == string(b[:])
 }
 
 // NewVerifier validates cfg and returns a verifier.
@@ -441,7 +426,7 @@ func (v *Verifier) verify(ctx context.Context, req Request) (Result, error) {
 			cc.headerThumb, cc.headerThumbDone = proofHeaderThumbprint(req.Proofs[0]), true
 			c = &cc
 		}
-		thumb, unrecorded, err := v.bindAndRecord(ctx, req, e.thumb, e.hash, e.jtiKey, c, now, true)
+		thumb, unrecorded, err := v.bindAndRecord(ctx, req, e.thumb, e.hash, JTIKey{Thumb: e.thumb, JTI: *c.JTI}, c, now, true)
 		if err != nil {
 			return Result{}, err
 		}
@@ -454,12 +439,11 @@ func (v *Verifier) verify(ctx context.Context, req Request) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	key := jtiKey(thumb, *c.JTI)
-	thumb, unrecorded, err := v.bindAndRecord(ctx, req, thumb, hash, key, c, now, cached)
+	thumb, unrecorded, err := v.bindAndRecord(ctx, req, thumb, hash, JTIKey{Thumb: thumb, JTI: *c.JTI}, c, now, cached)
 	if err != nil {
 		return Result{}, err
 	}
-	onceStore(slot, v, req, thumb, hash, key, c)
+	onceStore(slot, v, req, thumb, hash, c)
 	return Result{Thumbprint: thumb, MintUnrecorded: unrecorded, Nonce: claimNonce(c)}, nil
 }
 
@@ -559,17 +543,11 @@ func (v *Verifier) fresh(c *claimsIn, thumb string, now time.Time) error {
 	return nil
 }
 
-// jtiKey is the replay store's key of a proof: its thumbprint and jti.
-// It is built once per request: a verify-once entry keeps it for the
-// second pass (WithVerifyOnce).
-func jtiKey(thumb, jti string) string {
-	return thumb + "\x00" + jti
-}
-
 // bindAndRecord runs steps 6 and 7: the binding, then the jti, recorded
-// under key ([jtiKey] of thumb and the proof's jti). verified reports that
-// the signature verdict is already in the reuse cache.
-func (v *Verifier) bindAndRecord(ctx context.Context, req Request, thumb string, hash proofSum, key string, c *claimsIn, now time.Time, verified bool) (string, bool, error) {
+// under key (thumb and the proof's jti; typed, so nothing is joined or
+// copied for it). verified reports that the signature verdict is already in
+// the reuse cache.
+func (v *Verifier) bindAndRecord(ctx context.Context, req Request, thumb string, hash proofSum, key JTIKey, c *claimsIn, now time.Time, verified bool) (string, bool, error) {
 	var err error
 	// 6. Binding: given, taken from the proof, or looked up now that the
 	// proof verified.
@@ -605,7 +583,7 @@ func (v *Verifier) bindAndRecord(ctx context.Context, req Request, thumb string,
 	if mint {
 		store = v.mintJTIs // unbound: kept apart, see Config.MintJTIs
 	}
-	rec := JTIRecord{Thumbprint: thumb, ProofHash: hash.hexString(), FirstSeen: now}
+	rec := JTIRecord{Thumbprint: thumb, ProofSum: hash, FirstSeen: now}
 	got, created, err := store.Record(ctx, key, rec, v.jtiTTL)
 	unrecorded := false
 	switch {
@@ -617,7 +595,7 @@ func (v *Verifier) bindAndRecord(ctx context.Context, req Request, thumb string,
 		return "", false, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
 	if !created {
-		if !hash.hexIs(got.ProofHash) || v.reuse <= 0 || now.Sub(got.FirstSeen) >= v.reuse {
+		if got.ProofSum != hash || v.reuse <= 0 || now.Sub(got.FirstSeen) >= v.reuse {
 			return "", false, ErrReplay
 		}
 	}

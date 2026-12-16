@@ -113,16 +113,16 @@ func TestMemoryJTIStore_RecordAndExpiry(t *testing.T) {
 	s := dpop.NewMemoryJTIStore(0)
 	ctx := context.Background()
 	t0 := time.Unix(1000, 0)
-	rec := dpop.JTIRecord{ProofHash: "h1", FirstSeen: t0}
-	if got, created, err := s.Record(ctx, "k", rec, time.Minute); err != nil || !created || got != rec {
+	rec := dpop.JTIRecord{ProofSum: [32]byte{1}, FirstSeen: t0}
+	if got, created, err := s.Record(ctx, dpop.JTIKey{Thumb: "tp", JTI: "k"}, rec, time.Minute); err != nil || !created || got != rec {
 		t.Fatalf("first Record = %v, %v, %v", got, created, err)
 	}
-	later := dpop.JTIRecord{ProofHash: "h2", FirstSeen: t0.Add(59 * time.Second)}
-	if got, created, _ := s.Record(ctx, "k", later, time.Minute); created || got != rec {
+	later := dpop.JTIRecord{ProofSum: [32]byte{2}, FirstSeen: t0.Add(59 * time.Second)}
+	if got, created, _ := s.Record(ctx, dpop.JTIKey{Thumb: "tp", JTI: "k"}, later, time.Minute); created || got != rec {
 		t.Fatalf("Record inside ttl = %v, %v; want the stored record", got, created)
 	}
-	expired := dpop.JTIRecord{ProofHash: "h3", FirstSeen: t0.Add(time.Minute)}
-	if got, created, _ := s.Record(ctx, "k", expired, time.Minute); !created || got != expired {
+	expired := dpop.JTIRecord{ProofSum: [32]byte{3}, FirstSeen: t0.Add(time.Minute)}
+	if got, created, _ := s.Record(ctx, dpop.JTIKey{Thumb: "tp", JTI: "k"}, expired, time.Minute); !created || got != expired {
 		t.Fatalf("Record after ttl = %v, %v; want a new record", got, created)
 	}
 }

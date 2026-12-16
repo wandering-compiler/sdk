@@ -72,9 +72,8 @@ type onceEntry struct {
 	method, path, token string
 	thumb               string
 	hash                proofSum
-	// jtiKey is the replay store's key of the proof ([jtiKey]), built by
-	// the first pass and recorded under by the second.
-	jtiKey string
+	// The replay store's key is thumb and claims.JTI, both held here: the
+	// second pass records under the same JTIKey without building anything.
 	claims *claimsIn
 }
 
@@ -93,11 +92,11 @@ func onceMatch(s *atomic.Value, v *Verifier, req Request) *onceEntry {
 }
 
 // onceStore keeps what a successful verification of req established.
-func onceStore(s *atomic.Value, v *Verifier, req Request, thumb string, hash proofSum, jtiKey string, c *claimsIn) {
+func onceStore(s *atomic.Value, v *Verifier, req Request, thumb string, hash proofSum, c *claimsIn) {
 	if s == nil {
 		return
 	}
-	s.Store(&onceEntry{v: v, proof: req.Proofs[0], method: req.Method, path: req.Path, token: req.AccessToken, thumb: thumb, hash: hash, jtiKey: jtiKey, claims: c})
+	s.Store(&onceEntry{v: v, proof: req.Proofs[0], method: req.Method, path: req.Path, token: req.AccessToken, thumb: thumb, hash: hash, claims: c})
 }
 
 // fullCheckHook, when set (tests only), runs each time the verifier parses

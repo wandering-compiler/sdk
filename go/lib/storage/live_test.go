@@ -17,6 +17,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"log/slog"
@@ -238,11 +239,11 @@ func TestLive_RedisKVAndDPoP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rec := dpop.JTIRecord{Thumbprint: "tp", ProofHash: "h", FirstSeen: time.Now()}
-	if _, stored, err := onAlias.Record(ctx, "jti", rec, time.Minute); err != nil || !stored {
+	rec := dpop.JTIRecord{Thumbprint: "tp", ProofSum: sha256.Sum256([]byte("h")), FirstSeen: time.Now()}
+	if _, stored, err := onAlias.Record(ctx, dpop.JTIKey{Thumb: "tp", JTI: "jti"}, rec, time.Minute); err != nil || !stored {
 		t.Fatalf("Record on the alias = %v %v", stored, err)
 	}
-	if _, stored, err := old.Record(ctx, "jti", rec, time.Minute); err != nil || stored {
+	if _, stored, err := old.Record(ctx, dpop.JTIKey{Thumb: "tp", JTI: "jti"}, rec, time.Minute); err != nil || stored {
 		t.Errorf("the 0.2 store did not see the alias store's jti: stored=%v err=%v", stored, err)
 	}
 	var keys []string
