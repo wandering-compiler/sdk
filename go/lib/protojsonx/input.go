@@ -38,9 +38,11 @@ import (
 // The body is read once, as a stream of tokens against the descriptor: no
 // tree is built, and a body the rules take allocates nothing (keys and
 // strings with escapes are decoded, a map or data object of more than 16
-// keys gets a set). The first refusal in document order is returned. A body
-// that is not JSON passes, whatever it holds, so that the decoder reports
-// it; so does one that is not an object.
+// keys gets a set, collapsed arms nested deep enough that their pre-reads
+// would rescan the body get a table of where objects end). The first
+// refusal in document order is returned. A body that is not JSON passes,
+// whatever it holds, so that the decoder reports it; so does one that is
+// not an object.
 func CheckInput(raw []byte, desc protoreflect.MessageDescriptor, aliasOf AliasFunc) error {
 	return checkInput(raw, desc, aliasOf, false)
 }
@@ -112,6 +114,17 @@ type inputScan struct {
 	// walk.
 	err error
 	bad bool
+	// stepped counts the bytes skipValue has stepped through. Past a few times
+	// the body (a collapsed arm nested in an arm, each pre-read for its
+	// discriminator before it is walked) skipValue records where each
+	// container it steps over ends (ends, by the offset of its opening
+	// byte; opened, the containers it is inside) and steps over a recorded
+	// one at once: the pre-reads stay linear in the body instead of
+	// depth × size. Below that nothing is recorded, so a common body
+	// allocates nothing.
+	stepped int
+	ends    map[int]int
+	opened  []int
 }
 
 func (s *inputScan) done() bool { return s.err != nil || s.bad }
@@ -623,7 +636,13 @@ func (s *inputScan) data() {
 // pre-reads of discriminator and rangeShaped; the walk that follows checks
 // it). Brackets are counted, strings stepped over.
 func (s *inputScan) skipValue() {
+	if s.ends == nil && s.stepped > 4*len(s.buf)+4096 {
+		s.ends = map[int]int{}
+	}
+	start, jumped := s.pos, 0
+	defer func() { s.stepped += s.pos - start - jumped }()
 	depth := 0
+	s.opened = s.opened[:0]
 	for s.pos < len(s.buf) {
 		switch s.buf[s.pos] {
 		case '"':
@@ -634,6 +653,17 @@ func (s *inputScan) skipValue() {
 				return
 			}
 		case '{', '[':
+			if end, ok := s.ends[s.pos]; ok {
+				jumped += end - s.pos
+				s.pos = end
+				if depth == 0 {
+					return
+				}
+				continue
+			}
+			if s.ends != nil {
+				s.opened = append(s.opened, s.pos)
+			}
 			depth++
 			s.pos++
 		case '}', ']':
@@ -642,6 +672,10 @@ func (s *inputScan) skipValue() {
 			}
 			depth--
 			s.pos++
+			if s.ends != nil && len(s.opened) > 0 {
+				s.ends[s.opened[len(s.opened)-1]] = s.pos
+				s.opened = s.opened[:len(s.opened)-1]
+			}
 			if depth == 0 {
 				return
 			}

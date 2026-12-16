@@ -265,6 +265,9 @@ func TestVerify_RefusalCauses(t *testing.T) {
 		{"iat not a number", func() dpop.Request {
 			return reqWith(signRaw(t, k, `{"jti":"x2","htm":"GET","htu":"`+testOrigin+`/r","iat":"now","nonce":"`+nonce+`"}`), nil)
 		}, dpop.ErrMalformed},
+		{"iat null", func() dpop.Request {
+			return reqWith(signRaw(t, k, `{"jti":"x4","htm":"GET","htu":"`+testOrigin+`/r","iat":null,"nonce":"`+nonce+`"}`), nil)
+		}, dpop.ErrMalformed},
 		{"no htu", func() dpop.Request {
 			return reqWith(signRaw(t, k, `{"jti":"x3","htm":"GET","iat":1,"nonce":"`+nonce+`"}`), nil)
 		}, dpop.ErrMalformed},
