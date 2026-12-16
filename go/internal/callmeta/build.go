@@ -296,7 +296,15 @@ func Parse(md metadata.MD) *Meta { return parse(md, true) }
 // parse is Parse; with copy false the Meta shares md's lists (capped) — for
 // a map that is never written again (a hop's delivered map).
 func parse(md metadata.MD, copyLists bool) *Meta {
-	b := &Builder{}
+	m := new(Meta)
+	parseInto(m, md, copyLists)
+	return m
+}
+
+// parseInto parses md into *dst (a zero Meta).
+func parseInto(dst *Meta, md metadata.MD, copyLists bool) {
+	var bv Builder
+	b := &bv
 	for k, vals := range md {
 		if len(vals) == 0 {
 			continue
@@ -329,7 +337,7 @@ func parse(md metadata.MD, copyLists bool) *Meta {
 		b.m.other.set(k, vals)
 	}
 	b.m.principal = principalFromEnvelope(first(b.m.sys[User]))
-	return b.Meta()
+	*dst = b.m
 }
 
 // AppendMD writes every value of m into md under its wire key — what the

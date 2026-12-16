@@ -122,6 +122,9 @@ type node struct {
 	once sync.Once
 	meta *Meta
 	md   metadata.MD
+	// parsed backs meta when the node parses md itself: one allocation
+	// for the node and its Meta.
+	parsed Meta
 }
 
 // get is the node's Meta, parsed from its map on the first read (the map
@@ -129,7 +132,8 @@ type node struct {
 func (n *node) get() *Meta {
 	n.once.Do(func() {
 		if n.meta == nil && n.md != nil {
-			n.meta = parse(n.md, false)
+			parseInto(&n.parsed, n.md, false)
+			n.meta = &n.parsed
 		}
 	})
 	return n.meta
@@ -221,4 +225,40 @@ func Incoming(ctx context.Context) *Meta {
 // (phase C's shape; until then grpc-go's readers see none).
 func WithIncoming(ctx context.Context, m *Meta) context.Context {
 	return &node{Context: ctx, meta: m}
+}
+
+// Bound is ctx's bound Meta — installed or adopted, and still the one
+// grpc-go's incoming map of ctx was parsed from — nil otherwise (no Meta,
+// or raw metadata shadows it). Unlike Incoming it never parses: a reader
+// that has a raw path of its own takes it on nil (phase B).
+func Bound(ctx context.Context) *Meta {
+	n, md := bound(ctx)
+	if n == nil || md == nil {
+		return nil
+	}
+	return n.get()
+}
+
+// BoundMD is the raw map ctx's bound Meta was parsed from, READ-ONLY (it
+// is shared by every reader of the call and never written), nil when there
+// is none — for a reader that keeps the map itself (the system-events
+// recorder) until phase C.
+func BoundMD(ctx context.Context) metadata.MD {
+	_, md := bound(ctx)
+	return md
+}
+
+func bound(ctx context.Context) (*node, metadata.MD) {
+	if grpcIncomingKey == nil || ctx == nil {
+		return nil, nil
+	}
+	n, _ := ctx.Value(incomingKey{}).(*node)
+	if n == nil || n.md == nil {
+		return nil, nil
+	}
+	raw, _ := ctx.Value(grpcIncomingKey).(metadata.MD)
+	if !sameMap(raw, n.md) {
+		return nil, nil
+	}
+	return n, n.md
 }

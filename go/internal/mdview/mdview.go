@@ -9,6 +9,11 @@
 // whole namespace (every `w17-label-*`) has no narrower public read than the
 // full copy and takes it, once per call.
 //
+// A context carrying the call's typed metadata (internal/callmeta, bound
+// to its raw map) is read from it, without any copy; every other context
+// through grpc-go as below (phase B of TODO #1; phase C reads the typed
+// metadata only).
+//
 // The package does not reach into grpc-go: it learns no unexported context
 // key, reads no grpc-go structure through reflect or unsafe, and hands its
 // callers strings only. A context's incoming metadata is therefore exactly
@@ -22,6 +27,8 @@ import (
 	"strings"
 
 	"google.golang.org/grpc/metadata"
+
+	"github.com/wandering-compiler/sdk/go/internal/callmeta"
 )
 
 // hasUpper reports whether s has an ASCII upper-case letter or a non-ASCII
@@ -65,6 +72,13 @@ func Lower(s string) string {
 // hand-built map only) the copy kept one at random; this read prefers the
 // exact key.
 func Get(ctx context.Context, key string) (first string, n int) {
+	if m := callmeta.Bound(ctx); m != nil {
+		v := m.Lookup(key)
+		if len(v) == 0 {
+			return "", 0
+		}
+		return v[0], len(v)
+	}
 	v := metadata.ValueFromIncomingContext(ctx, key)
 	if len(v) == 0 {
 		return "", 0
@@ -75,6 +89,14 @@ func Get(ctx context.Context, key string) (first string, n int) {
 // Each calls fn with every value of key (lower-case ASCII, matched as [Get]
 // matches it) in ctx's incoming metadata, in order, until fn returns false.
 func Each(ctx context.Context, key string, fn func(v string) bool) {
+	if m := callmeta.Bound(ctx); m != nil {
+		for _, v := range m.Lookup(key) {
+			if !fn(v) {
+				return
+			}
+		}
+		return
+	}
 	for _, v := range metadata.ValueFromIncomingContext(ctx, key) {
 		if !fn(v) {
 			return
@@ -89,6 +111,10 @@ func Each(ctx context.Context, key string, fn func(v string) bool) {
 // (metadata.FromIncomingContext): grpc-go offers no narrower public read of
 // a namespace.
 func Range(ctx context.Context, fn func(key, first string) bool) (present bool) {
+	if m := callmeta.Bound(ctx); m != nil {
+		m.RangeWire(func(k string, vals []string) bool { return fn(k, vals[0]) })
+		return true
+	}
 	md, ok := metadata.FromIncomingContext(ctx)
 	if !ok {
 		return false

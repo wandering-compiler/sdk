@@ -296,42 +296,66 @@ func PrincipalFromBytes(b []byte) Principal {
 	if len(b) == 0 {
 		return Principal{}
 	}
-	return Principal{raw: string(b), userID: userIDField(b), ok: true}
+	return principalOf(string(b))
 }
+
+// principalOf is the principal for raw (immutable): the user id is a
+// substring of it, no copy.
+func principalOf(raw string) Principal {
+	p := Principal{raw: raw, ok: true}
+	if i, j := userIDSpan([]byte(raw)); i >= 0 {
+		p.userID = raw[i:j]
+	}
+	return p
+}
+
+// envelopeStack is how many decoded envelope bytes are decoded on the
+// stack before the one string copy.
+const envelopeStack = 1024
 
 func principalFromEnvelope(env string) Principal {
 	if env == "" {
 		return Principal{}
 	}
-	b, err := base64.StdEncoding.DecodeString(env)
-	if err != nil {
+	var stack [envelopeStack]byte
+	var dst []byte
+	if n := base64.StdEncoding.DecodedLen(len(env)); n <= len(stack) {
+		dst = stack[:n]
+	} else {
+		dst = make([]byte, n)
+	}
+	n, err := base64.StdEncoding.Decode(dst, []byte(env))
+	if err != nil || n == 0 {
 		return Principal{}
 	}
-	return PrincipalFromBytes(b)
+	return principalOf(string(dst[:n]))
 }
 
-// userIDField is field 2 of a marshalled auth response.
-func userIDField(b []byte) string {
-	for len(b) > 0 {
-		num, typ, n := protowire.ConsumeTag(b)
+// userIDSpan is the byte span of field 2 in a marshalled auth response,
+// -1 when absent or unparsable.
+func userIDSpan(b []byte) (int, int) {
+	off := 0
+	for off < len(b) {
+		num, typ, n := protowire.ConsumeTag(b[off:])
 		if n < 0 {
-			return ""
+			return -1, -1
 		}
-		b = b[n:]
+		off += n
 		if num == 2 && typ == protowire.BytesType {
-			v, m := protowire.ConsumeBytes(b)
+			v, m := protowire.ConsumeBytes(b[off:])
 			if m < 0 {
-				return ""
+				return -1, -1
 			}
-			return string(v)
+			start := off + (m - len(v))
+			return start, start + len(v)
 		}
-		m := protowire.ConsumeFieldValue(num, typ, b)
+		m := protowire.ConsumeFieldValue(num, typ, b[off:])
 		if m < 0 {
-			return ""
+			return -1, -1
 		}
-		b = b[m:]
+		off += m
 	}
-	return ""
+	return -1, -1
 }
 
 // capped is vals capped at its length, so an append copies.
@@ -475,4 +499,54 @@ func (m *Meta) Empty() bool {
 		}
 	}
 	return m.scopes.n == 0 && m.labels.n == 0 && m.custom.n == 0 && m.other.n == 0
+}
+
+// Lookup is the values m carries under the (lower-case) wire key, nil when
+// none — whatever the key's class (system, scope, label, custom, other).
+func (m *Meta) Lookup(key string) []string {
+	if m == nil {
+		return nil
+	}
+	if k, ok := KeyOf(key); ok {
+		return m.sys[k]
+	}
+	if n, ok := strings.CutPrefix(key, ScopePrefix); ok && n != "" {
+		return m.scopes.get(n)
+	}
+	if n, ok := strings.CutPrefix(key, LabelPrefix); ok && n != "" {
+		return m.labels.get(n)
+	}
+	if v := m.Custom(key); v != nil {
+		return v
+	}
+	return m.other.get(key)
+}
+
+// RangeWire calls fn with every wire key m carries and its values (READ-
+// ONLY), until fn returns false. Scope and label keys are built (their
+// wire key is prefix+name).
+func (m *Meta) RangeWire(fn func(key string, vals []string) bool) {
+	if m == nil {
+		return
+	}
+	for k := Key(0); k < numKeys; k++ {
+		if v := m.sys[k]; len(v) > 0 && !fn(wireName[k], v) {
+			return
+		}
+	}
+	for _, p := range []struct {
+		v      *named
+		prefix string
+	}{{&m.scopes, ScopePrefix}, {&m.labels, LabelPrefix}, {&m.other, ""}} {
+		for i := 0; i < p.v.n; i++ {
+			if e := p.v.at(i); len(e.vals) > 0 && !fn(p.prefix+e.name, e.vals) {
+				return
+			}
+		}
+	}
+	stop := false
+	m.RangeCustom(func(k string, vals []string) bool {
+		stop = !fn(k, vals)
+		return !stop
+	})
 }

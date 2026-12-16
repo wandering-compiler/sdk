@@ -56,6 +56,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta"
 	"github.com/wandering-compiler/sdk/go/internal/mdview"
 )
 
@@ -296,17 +297,31 @@ func ForwardToOutgoing(ctx context.Context) context.Context {
 	// One copy of the incoming side (every key lower-cased): a namespace
 	// has no narrower public read. Its lists are this call's own, so the
 	// relayed ones go onto the outgoing side as they are.
-	in, ok := metadata.FromIncomingContext(ctx)
-	if !ok {
-		return ctx
-	}
 	var relayed metadata.MD
-	for key, vals := range in {
-		if len(vals) > 0 && isRelayedKey(key) {
-			if relayed == nil {
-				relayed = metadata.MD{}
+	if m := callmeta.Bound(ctx); m != nil {
+		// The call's typed metadata, in place: its lists are capped and
+		// never written, so they go onto the outgoing side as they are.
+		m.RangeWire(func(key string, vals []string) bool {
+			if isRelayedKey(key) {
+				if relayed == nil {
+					relayed = metadata.MD{}
+				}
+				relayed[key] = vals
 			}
-			relayed[key] = vals
+			return true
+		})
+	} else {
+		in, ok := metadata.FromIncomingContext(ctx)
+		if !ok {
+			return ctx
+		}
+		for key, vals := range in {
+			if len(vals) > 0 && isRelayedKey(key) {
+				if relayed == nil {
+					relayed = metadata.MD{}
+				}
+				relayed[key] = vals
+			}
 		}
 	}
 	if len(relayed) == 0 {

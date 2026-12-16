@@ -8,6 +8,7 @@ import (
 
 	"google.golang.org/protobuf/encoding/protowire"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta"
 	"github.com/wandering-compiler/sdk/go/internal/mdview"
 )
 
@@ -28,6 +29,10 @@ const authRespUserIDField = 2
 // generic over projects, such as the batched writer naming the caller an
 // accepted row's outcome is published to.
 func CallerUserID(ctx context.Context) string {
+	// The call's typed metadata holds the principal parsed once.
+	if m := callmeta.Bound(ctx); m != nil {
+		return m.Principal().UserID()
+	}
 	env, _ := mdview.Get(ctx, userMetadataKey)
 	if env == "" {
 		return ""

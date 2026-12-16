@@ -13,6 +13,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta"
 	syseventspb "github.com/wandering-compiler/sdk/go/pb/w17/sysevents"
 )
 
@@ -292,7 +293,7 @@ func (r *Recorder) UnaryServerInterceptor() grpc.UnaryServerInterceptor {
 		// returned, so it is taken here (grpc-go's public API has no
 		// narrower read of every key); the trace and the chain are read
 		// from it.
-		md, _ := metadata.FromIncomingContext(ctx)
+		md, _ := incomingMD(ctx)
 		t := callTrace(md)
 		chain := incomingChain(md)
 		resp, err := handler(withTraceChain(ctx, t, under(chain, r.origin)), req)
@@ -331,7 +332,7 @@ func (r *Recorder) StreamServerInterceptor() grpc.StreamServerInterceptor {
 			return err
 		}
 		// The call's one copy, as the unary interceptor's.
-		md, _ := metadata.FromIncomingContext(ctx)
+		md, _ := incomingMD(ctx)
 		t := callTrace(md)
 		chain := incomingChain(md)
 		ws := &countingStream{ServerStream: ss, ctx: withTraceChain(ctx, t, under(chain, r.origin))}
@@ -342,6 +343,17 @@ func (r *Recorder) StreamServerInterceptor() grpc.StreamServerInterceptor {
 		}, slot)
 		return err
 	}
+}
+
+// incomingMD is ctx's incoming metadata as a record keeps it: the raw map
+// the call's typed metadata was parsed from, read in place (never written
+// by anyone; the record only reads it), else the copy
+// metadata.FromIncomingContext makes.
+func incomingMD(ctx context.Context) (metadata.MD, bool) {
+	if md := callmeta.BoundMD(ctx); md != nil {
+		return md, true
+	}
+	return metadata.FromIncomingContext(ctx)
 }
 
 // countingStream counts a stream's messages and hands the handler the

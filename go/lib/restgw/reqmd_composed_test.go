@@ -137,15 +137,20 @@ func TestReqMD_ComposedAllocCeiling(t *testing.T) {
 	}{
 		// One less each when the request's state became its own context
 		// node (internal/reqstate): 43 and 44 before.
-		{"create", false, false, 42},
+		// 43 each once the callee's metadata is the typed Meta (TODO #1
+		// phase B1): create pays the principal's one string copy, parsed
+		// once per call whoever reads it; the readers copy nothing.
+		{"create", false, false, 43},
 		{"list", true, false, 43},
 		// With system events on both tiers, measured when the event's
 		// readers stopped copying (sdk next: SetCaller reads the attached
 		// build in place, the storage recorder's trace and chain cost one
 		// allocation less): create and list 116 → 89; 88 once the
 		// request's state became its own context node.
-		{"create, system events", false, true, 88},
-		{"list, system events", true, true, 88},
+		// 63 once the storage recorder keeps the call's own map instead of
+		// copying it (TODO #1 phase B1).
+		{"create, system events", false, true, 63},
+		{"list, system events", true, true, 63},
 	} {
 		n := composedAllocs(t, c.list, c.events)
 		t.Logf("%s: %v allocs", c.name, n)
