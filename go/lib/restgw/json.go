@@ -28,6 +28,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"strings"
@@ -181,7 +182,7 @@ func DecodeRequestRewrite(r *http.Request, msg proto.Message, rewriteJSON func([
 	defer readBufPool.Put(buf)
 	// Bound the read so an unbounded body can't exhaust memory.
 	// Read one extra byte to detect overflow.
-	n, err := buf.ReadFrom(io.LimitReader(r.Body, MaxRequestBodyBytes+1))
+	n, err := readBounded(buf, r.Body, MaxRequestBodyBytes)
 	if err != nil {
 		return fmt.Errorf("reading request body: %w", err)
 	}
@@ -215,6 +216,50 @@ func DecodeRequestRewrite(r *http.Request, msg proto.Message, rewriteJSON func([
 		body = rewriteJSON(body)
 	}
 	return unmarshalProto(body, msg, form, true)
+}
+
+// readBounded reads body into buf until EOF, but never more than limit+1
+// bytes: one byte past the limit is enough for the caller to refuse the body
+// (n > limit), and nothing beyond it is read into memory. It answers how many
+// bytes it read.
+//
+// It is buf.ReadFrom(io.LimitReader(body, limit+1)) without the
+// *io.LimitedReader: handed to ReadFrom as an io.Reader, that wrapper escaped
+// to the heap on every request with a body. The bound is the same — every
+// Read is given at most the bytes still allowed — and so is the error: a read
+// error ends the read and is returned, io.EOF is the normal end.
+func readBounded(buf *bytes.Buffer, body io.Reader, limit int64) (int64, error) {
+	if limit < 0 {
+		return 0, nil // nothing allowed; the caller refuses (0 > limit)
+	}
+	var n int64
+	for {
+		// Bytes still allowed, the overflow byte included; limit+1 cannot
+		// overflow below because n <= limit+1 is kept and a limit of
+		// math.MaxInt64 is capped first.
+		allowed := min(limit, math.MaxInt64-1) - n + 1
+		if allowed <= 0 {
+			return n, nil
+		}
+		buf.Grow(bytes.MinRead)
+		p := buf.AvailableBuffer()
+		p = p[:cap(p)]
+		if int64(len(p)) > allowed {
+			p = p[:allowed]
+		}
+		m, err := body.Read(p)
+		if m < 0 || m > len(p) {
+			return n, io.ErrNoProgress
+		}
+		buf.Write(p[:m])
+		n += int64(m)
+		if err == io.EOF {
+			return n, nil
+		}
+		if err != nil {
+			return n, err
+		}
+	}
 }
 
 // isFormMedia reports an HTML form's encoding.
