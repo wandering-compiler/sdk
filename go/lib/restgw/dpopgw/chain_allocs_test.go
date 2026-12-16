@@ -38,10 +38,9 @@ func (w *chainWriter) Write(b []byte) (int, error) { return len(b), nil }
 func (w *chainWriter) WriteHeader(int)             {}
 
 // The generated layers as the emitter writes them: principal_kind.go's
-// slot, dpop_edge.go's per-request state, and a route naming its method.
-type chainEdgeState struct {
-	r *http.Request
-}
+// slot, dpop_edge.go's per-request state (dpopgw.BeginEdgeRequest), and a
+// route naming its method.
+type chainEdgeMarker struct{}
 
 func chainPrincipalKind(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -51,9 +50,8 @@ func chainPrincipalKind(next http.Handler) http.Handler {
 
 func chainEdge(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		st := &chainEdgeState{}
-		r = dpopgw.WithEdgeState(r, st)
-		st.r = r
+		st, r := dpopgw.BeginEdgeRequest(r, chainEdgeMarker{})
+		st.Req = r
 		next.ServeHTTP(w, r)
 	})
 }
@@ -63,7 +61,7 @@ func chainHandler(w http.ResponseWriter, r *http.Request) {
 	sysevents.CallFrom(r.Context()).SetMethod("/acme.v1.NoteQuery/ListNotes")
 	_ = restgw.ClientAddrFrom(r.Context())
 	_ = restgw.AuthMethodFrom(r.Context())
-	if st, _ := dpopgw.EdgeState(r.Context()).(*chainEdgeState); st == nil || st.r == nil {
+	if st := dpopgw.EdgeRequestFrom(r.Context()); st == nil || st.Req == nil {
 		panic("edge state lost")
 	}
 	w.WriteHeader(http.StatusOK)
@@ -131,7 +129,8 @@ func TestChainAllocs(t *testing.T) {
 	// moved into it (DeferredMetadataPropagationMiddleware: names
 	// canonicalised once, no growing slice, no context value or request
 	// copy; the system-events edge attaches them with the metadata it
-	// copies anyway).
+	// copies anyway), 21 before the state became its own context node and
+	// the DPoP edge's state a field of it (BeginEdgeRequest).
 	const want = chainAllocsWant
 	t.Logf("chain allocs/request: %v", allocs)
 	if allocs > want {
@@ -139,4 +138,4 @@ func TestChainAllocs(t *testing.T) {
 	}
 }
 
-const chainAllocsWant = 25
+const chainAllocsWant = 19

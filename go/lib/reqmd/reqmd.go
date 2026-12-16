@@ -91,7 +91,9 @@ func Middleware(next http.Handler) http.Handler {
 // request, for a unit of work that is none — an MCP tool call. The state is
 // always new, so two calls never share their pairs.
 func Begin(ctx context.Context) context.Context {
-	return reqstate.With(ctx, &reqstate.State{MDOn: true})
+	st := reqstate.New(ctx)
+	st.MDOn = true
+	return st
 }
 
 // deferred is ctx's state when the request keeps its metadata in the

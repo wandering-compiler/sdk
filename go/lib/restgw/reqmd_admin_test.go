@@ -201,9 +201,10 @@ func TestReqMD_AdminListAllocCeiling(t *testing.T) {
 		settleRecorders(t, serve, rec)
 		n := testing.AllocsPerRun(300, serve)
 		t.Logf("deferred=%v: %v allocs", deferred, n)
-		// Before: 76 (the old shape above).
-		if deferred && n > 45 {
-			t.Errorf("one admin list call: %v allocs, ceiling 45", n)
+		// Before: 76 (the old shape above); the ceiling 45 before the
+		// request's state became its own context node.
+		if deferred && n > 44 {
+			t.Errorf("one admin list call: %v allocs, ceiling 44", n)
 		}
 	}
 }

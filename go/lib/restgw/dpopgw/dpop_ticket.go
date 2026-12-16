@@ -2,13 +2,12 @@ package dpopgw
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/subtle"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
 
+	"github.com/wandering-compiler/sdk/go/internal/reqstate"
 	"github.com/wandering-compiler/sdk/go/lib/dpop"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 )
@@ -56,23 +55,30 @@ type WSAuthConfig struct {
 // WSAuth is the stream auth for a DPoP surface. Use [WSAuth.AuthFunc]
 // where restgw.NewWSAuth's AuthFunc would go and [WSAuth.Thumbprint] to read
 // the device the stream was bound to.
+//
+// What it established for an accepted request — that this wrapper accepted
+// it, and the device — is kept in the request's per-request state, which
+// restgw installs (RecoverPanicMiddleware, or the first of its layers that
+// finds none) and which only the gateway's code can write: never in the
+// request's headers. The mark names the wrapper by identity, so one wrapper
+// never trusts another's. A request without that state is never marked:
+// Thumbprint reports no device, and every call of the AuthFunc
+// authenticates it in full.
 type WSAuth struct {
 	cfg          WSAuthConfig
 	acceptHeader bool
 	acceptTicket bool
 	param        string
-	marker       string
-	// markerVals is the promotedHeader value list, made once: every
-	// accepted request's header map holds this one slice. It is never
-	// written into — its one element is capped, so an Add to the header
-	// copies — and nothing else may write into it.
-	markerVals []string
 }
 
-// thumbprintHeader carries the thumbprint this wrapper established, beside
-// the per-instance marker; both are written only by the wrapper, and a client
-// copy is removed on entry.
-const thumbprintHeader = "X-W17-Dpop-Jkt"
+// thumbprintHeader and promotedHeader are the headers an earlier version
+// marked an accepted request with. Nothing reads them any more; a client
+// copy is still removed on entry, so nothing behind the wrapper (Inner, a
+// handler) ever sees one.
+const (
+	thumbprintHeader = "X-W17-Dpop-Jkt"
+	promotedHeader   = "X-W17-Dpop-Promoted"
+)
 
 // NewWSAuth is [restgw.NewWSAuth] for a DPoP surface. Modes, the ticket store
 // and the parameter are as there; the differences:
@@ -97,8 +103,7 @@ func NewWSAuth(cfg WSAuthConfig) *WSAuth {
 	}
 	// NewWSAuth validates the shared fields and panics the same way.
 	_ = restgw.NewWSAuth(cfg.WSAuthConfig)
-	a := &WSAuth{cfg: cfg, param: cfg.TicketParam, marker: randomMarker()}
-	a.markerVals = []string{a.marker}[:1:1]
+	a := &WSAuth{cfg: cfg, param: cfg.TicketParam}
 	if a.param == "" {
 		a.param = "ticket"
 	}
@@ -121,11 +126,8 @@ func NewWSAuth(cfg WSAuthConfig) *WSAuth {
 // after its AuthFunc accepted r: only a token-bound proof or a bound ticket
 // binds a stream. A value a client sent is never returned.
 func (a *WSAuth) Thumbprint(r *http.Request) (string, bool) {
-	if !a.promoted(r) {
-		return "", false
-	}
-	t := r.Header.Get(thumbprintHeader)
-	return t, t != ""
+	t, ok := a.mark(r)
+	return t, ok && t != ""
 }
 
 // Verified returns what this wrapper established for r's stream, for
@@ -146,13 +148,15 @@ func (a *WSAuth) Verified(r *http.Request) (Verified, bool) {
 // AuthFunc returns the decorated AuthFunc.
 func (a *WSAuth) AuthFunc() restgw.AuthFunc {
 	return func(ctx context.Context, r *http.Request) ([]byte, error) {
-		if a.promoted(r) {
+		if _, ok := a.mark(r); ok {
 			// A request this wrapper already accepted: a stream's re-auth.
 			return a.cfg.Inner(ctx, r)
 		}
-		// Never trust a client's copy of what only this wrapper writes.
-		r.Header.Del(promotedHeader)
-		r.Header.Del(thumbprintHeader)
+		// The marks of an earlier version were these headers: a client's
+		// copy never goes further (canonical constant keys, deleted
+		// directly).
+		delete(r.Header, promotedHeader)
+		delete(r.Header, thumbprintHeader)
 
 		headerCred := r.Header.Get("Authorization") != "" || len(r.Header[dpop.HeaderProofKey]) > 0
 		if a.acceptHeader && headerCred {
@@ -230,42 +234,34 @@ func (a *WSAuth) viaTicket(ctx context.Context, r *http.Request, ticket string) 
 }
 
 // innerThenMark runs Inner and, only when it accepts, marks r as accepted
-// by this wrapper: the thumbprint (none for an unbound ticket) and the
-// per-instance marker that lets [WSAuth.Thumbprint] and a later re-auth
-// trust it. The caller has already put the credential on r (the ticket's
-// Authorization is written onto the caller's request for the reason
-// restgw.NewWSAuth gives). A refused request is left unmarked.
+// by this wrapper in r's per-request state: the wrapper's identity and the
+// thumbprint (none for an unbound ticket), which [WSAuth.Thumbprint] and a
+// later re-auth trust. The caller has already put the credential on r (the
+// ticket's Authorization is written onto the caller's request for the
+// reason restgw.NewWSAuth gives). A refused request is left unmarked, and
+// so is a request without the state.
+//
+// A stream's re-auth probe reads the mark through its own request — a
+// clone of the stream's, whose context descends from the stream's
+// (restgw.WatchStreamAuth) — so it finds this very state.
 func (a *WSAuth) innerThenMark(ctx context.Context, r *http.Request, thumb string) ([]byte, error) {
 	data, err := a.cfg.Inner(ctx, r)
 	if err != nil {
 		return nil, err
 	}
-	// Canonical constant keys, assigned directly: what Set does, without
-	// canonicalising them again. The marker's list is the wrapper's shared
-	// one (markerVals). They stay headers: a stream's re-auth reads them
-	// there (Thumbprint, promoted).
-	if thumb != "" {
-		r.Header[thumbprintHeader] = []string{thumb}
+	if st := reqstate.From(r.Context()); st != nil {
+		st.DPoPMark.Set(a, thumb)
 	}
-	r.Header[promotedHeader] = a.markerVals
 	return data, nil
 }
 
-// promoted reports whether r carries this wrapper's marker, compared in
-// constant time (the marker is a per-instance secret).
-func (a *WSAuth) promoted(r *http.Request) bool {
-	return subtle.ConstantTimeCompare([]byte(r.Header.Get(promotedHeader)), []byte(a.marker)) == 1
-}
-
-// promotedHeader carries this wrapper's per-instance marker, written only by
-// the wrapper (a client copy is removed on entry, and the edge scrub drops the
-// x-w17- namespace before that).
-const promotedHeader = "X-W17-Dpop-Promoted"
-
-// randomMarker mints the per-instance marker: 256 random bits. crypto/rand
-// never returns an error (it aborts the process instead).
-func randomMarker() string {
-	var buf [32]byte
-	_, _ = rand.Read(buf[:])
-	return hex.EncodeToString(buf[:])
+// mark is the thumbprint this wrapper recorded for r and whether it
+// accepted r at all: read from r's per-request state, which nothing a
+// client sends can write.
+func (a *WSAuth) mark(r *http.Request) (string, bool) {
+	st := reqstate.From(r.Context())
+	if st == nil {
+		return "", false
+	}
+	return st.DPoPMark.Get(a)
 }

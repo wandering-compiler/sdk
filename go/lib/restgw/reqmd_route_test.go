@@ -481,7 +481,8 @@ func routeAllocs(t *testing.T, s routeShape) float64 {
 // (every layer copying the context's metadata, the route copying it once
 // more) the same paths cost 112 (unary) and 114 (stream); the stream's call
 // keys moved from the context into its one build (Builder.AttachCopy for
-// the watchdog) took it from 42 to 37.
+// the watchdog) took it from 42 to 37; the request's state as its own
+// context node (internal/reqstate) one more from each.
 func TestReqMD_RouteAllocCeiling(t *testing.T) {
 	if restgw.RaceEnabled {
 		t.Skip("the race detector's instrumentation allocates")
@@ -491,8 +492,8 @@ func TestReqMD_RouteAllocCeiling(t *testing.T) {
 		s       routeShape
 		ceiling float64
 	}{
-		{"unary", routeShape{auth: true, extras: true}, 31},
-		{"stream", routeShape{stream: true, auth: true, extras: true}, 37},
+		{"unary", routeShape{auth: true, extras: true}, 30},
+		{"stream", routeShape{stream: true, auth: true, extras: true}, 36},
 	} {
 		n := routeAllocs(t, c.s)
 		t.Logf("%s: %v allocs", c.name, n)

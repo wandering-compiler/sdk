@@ -11,6 +11,11 @@
 // value on a context by hand, and a chain without the state, behave as
 // before.
 //
+// A state is its own context node: the context it was installed on is its
+// parent, and it answers its key itself (as context.WithValue's node would),
+// so installing it costs the one allocation of the state and the request
+// copy net/http needs to carry a new context.
+//
 // A state is never reused (no sync.Pool): a request's context can outlive
 // its handler — a stream, a goroutine the handler started — and a reused
 // state would hand one request's values to another.
@@ -24,18 +29,29 @@ package reqstate
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/wandering-compiler/sdk/go/core/tracectx"
 )
 
 type key struct{}
 
-// State is one request's state. The zero value is ready to use.
+// State is one request's state, and the context node that carries it
+// ([New], [With]): the context it was installed on is its parent. The zero
+// value is ready to use; as a context, a state with no parent is an empty
+// one (no deadline, never done, no values but itself).
 type State struct {
+	// parent is the context the state was installed on: Deadline, Done, Err
+	// and every Value but the state's own key are its. Set once, by New or
+	// the first With, before the state is reachable from any context.
+	parent context.Context
+
 	// The client: restgw.ClientAddrMiddleware. Client is what
 	// ratelimit.ClientIP resolved behind Trusted, as resolved (not unmapped,
 	// zone kept); PeerOK is false when the request's peer was no address.
@@ -81,8 +97,18 @@ type State struct {
 	Verdict    Verdict
 
 	// Edge is a DPoP edge's own per-request state (the generated
-	// dpop_edge.go's), set through restgw/dpopgw.
+	// dpop_edge.go's), set through restgw/dpopgw.WithEdgeState: an edge
+	// generated before the state moved into the library (DPoPEdge).
 	Edge any
+
+	// DPoPEdgeOn: a DPoP edge took DPoPEdge for the request
+	// (restgw/dpopgw.BeginEdgeRequest).
+	DPoPEdgeOn bool
+	DPoPEdge   DPoPEdge
+
+	// DPoPMark is what a restgw/dpopgw.WSAuth established for the request
+	// once it accepted it: the wrapper's identity and the device thumbprint.
+	DPoPMark DPoPMark
 
 	// Call is the request's system-events call (lib/sysevents).
 	Call any
@@ -200,6 +226,71 @@ func (l *Locked) Get() string {
 	return l.v
 }
 
+// DPoPEdge is a DPoP edge's per-request state (restgw/dpopgw.EdgeRequest,
+// which documents it): what the generated edge established for one HTTP
+// request. Only the edge writes it, under Mu.
+type DPoPEdge struct {
+	Mu sync.Mutex
+	// Edge is the edge the request passed (the generated *dpopEdge).
+	Edge any
+	// URL is the request URL as the edge received it.
+	URL *url.URL
+	// Req is the request as the edge received it.
+	Req *http.Request
+	// JKT is the key whose possession the request proved; MintJKT the key
+	// of a verified unbound proof.
+	JKT, MintJKT string
+	// Token / Device: the auth method confirmed Token is bound to Device;
+	// Data is that confirmation's principal, handed out once.
+	Token, Device string
+	Data          []byte
+	// Hdr is the headers the binding call asked with.
+	Hdr http.Header
+}
+
+// DPoPMark is what one restgw/dpopgw.WSAuth wrapper established for the
+// request: the wrapper itself (its identity, compared by pointer: one
+// wrapper never trusts another's mark) and the device thumbprint, "" for a
+// stream bound to none. Under its own lock: a stream's re-auth probe reads
+// it from the watchdog's goroutine.
+type DPoPMark struct {
+	mu    sync.Mutex
+	owner any
+	thumb string
+}
+
+// Set records that owner accepted the request, bound to thumb ("" for
+// none).
+func (m *DPoPMark) Set(owner any, thumb string) {
+	m.mu.Lock()
+	m.owner, m.thumb = owner, thumb
+	m.mu.Unlock()
+}
+
+// Get is the thumbprint owner recorded and whether owner accepted the
+// request at all; "", false when owner recorded nothing (or nil is asked).
+func (m *DPoPMark) Get(owner any) (string, bool) {
+	if owner == nil {
+		return "", false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.owner != owner {
+		return "", false
+	}
+	return m.thumb, true
+}
+
+// New is a new state installed on parent, which is itself the context that
+// carries it: one allocation where a state and a context.WithValue node
+// were two. parent must not be nil.
+func New(parent context.Context) *State {
+	if parent == nil {
+		panic("reqstate: cannot install a state on a nil context")
+	}
+	return &State{parent: parent}
+}
+
 // From is ctx's state, nil without one.
 func From(ctx context.Context) *State {
 	if ctx == nil {
@@ -209,19 +300,82 @@ func From(ctx context.Context) *State {
 	return st
 }
 
-// With returns ctx carrying st.
+// With returns ctx carrying st: st itself, with ctx as its parent, when st
+// has none yet (a state is installed once), else a context.WithValue node
+// over ctx — a state already in a chain keeps its parent, so no chain is
+// rewired and none can loop.
 func With(ctx context.Context, st *State) context.Context {
+	if ctx == nil {
+		panic("reqstate: cannot install a state on a nil context")
+	}
+	if st.parent == nil {
+		st.parent = ctx
+		return st
+	}
 	return context.WithValue(ctx, key{}, st)
 }
 
-// Of is r's state, installing a new one — one context value and one request
+// Of is r's state, installing a new one — one allocation and one request
 // copy — when r has none.
 func Of(r *http.Request) (*State, *http.Request) {
 	if st := From(r.Context()); st != nil {
 		return st, r
 	}
-	st := &State{}
-	return st, r.WithContext(With(r.Context(), st))
+	st := New(r.Context())
+	return st, r.WithContext(st)
+}
+
+// Deadline is the parent's (context.Context).
+func (s *State) Deadline() (time.Time, bool) {
+	if s.parent == nil {
+		return time.Time{}, false
+	}
+	return s.parent.Deadline()
+}
+
+// Done is the parent's (context.Context): the state never cancels on its
+// own, so a context derived from it registers with the parent's canceller
+// directly.
+func (s *State) Done() <-chan struct{} {
+	if s.parent == nil {
+		return nil
+	}
+	return s.parent.Done()
+}
+
+// Err is the parent's (context.Context).
+func (s *State) Err() error {
+	if s.parent == nil {
+		return nil
+	}
+	return s.parent.Err()
+}
+
+// Value is the state itself for its key, else the parent's answer
+// (context.Context) — what a context.WithValue node holding it answers.
+func (s *State) Value(k any) any {
+	if _, ok := k.(key); ok {
+		return s
+	}
+	if s.parent == nil {
+		return nil
+	}
+	return s.parent.Value(k)
+}
+
+// String names the context as the context package names its nodes.
+func (s *State) String() string {
+	return contextName(s.parent) + ".WithValue(reqstate.State)"
+}
+
+func contextName(c context.Context) string {
+	if c == nil {
+		return "<nil>"
+	}
+	if st, ok := c.(fmt.Stringer); ok {
+		return st.String()
+	}
+	return fmt.Sprintf("%T", c)
 }
 
 // SetClient records the client as restgw.ClientAddrMiddleware resolved it.

@@ -50,7 +50,7 @@ func RecoverPanicMiddleware(next http.Handler) http.Handler {
 		// stay with it.
 		//
 		// It is also where the request's state is installed (package
-		// internal/reqstate): the one context value and request copy the
+		// internal/reqstate): the one context node and request copy the
 		// whole chain shares, where each layer used to add its own — the
 		// client address, the request id, the URL-credential redactor, the
 		// principal kind, the DPoP slots and the system-events call. Its
@@ -58,8 +58,9 @@ func RecoverPanicMiddleware(next http.Handler) http.Handler {
 		ctx := obscore.WithRequestScope(r.Context())
 		st := reqstate.From(ctx)
 		if st == nil {
-			st = &reqstate.State{}
-			ctx = reqstate.With(ctx, st)
+			// The state is itself the context node that carries it.
+			st = reqstate.New(ctx)
+			ctx = st
 		}
 		if !st.RedactOn {
 			st.RedactOn = true
