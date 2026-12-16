@@ -123,8 +123,10 @@ func DeferredMetadataPropagationMiddleware(headers []string, next http.Handler) 
 		switch {
 		case st != nil && st.MDOn && !reqstate.Built(ctx, st):
 			// The request keeps its whole outgoing metadata in the state
-			// (lib/reqmd): the pairs go after what the layers outside wrote.
-			st.MD = p.read(r, st.MD)
+			// (lib/reqmd): the pairs go after what the layers outside wrote,
+			// into room reserved once for every header (the state's array
+			// while they fit) instead of growing from nil.
+			st.MD = p.read(r, st.MDReserve(2*len(p.headers)))
 		case st == nil || len(st.MD) > 0:
 			next.ServeHTTP(w, p.attach(r))
 			return

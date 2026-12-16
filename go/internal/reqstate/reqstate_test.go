@@ -171,3 +171,26 @@ func TestPendingMark(t *testing.T) {
 		t.Fatal("an MDOn state without pairs is not pending")
 	}
 }
+
+// MDReserve hands out the state's own array while the room fits — for a
+// state no layer wrote yet (MD nil) too — grows once when it does not, and
+// keeps the pairs written before it.
+func TestMDReserve(t *testing.T) {
+	var s State
+	buf := s.MDReserve(8)
+	if len(buf) != 0 || cap(buf) != len(s.MDBuf) || &buf[:1][0] != &s.MDBuf[0] {
+		t.Fatalf("nil MD: len %d cap %d, not the state's array", len(buf), cap(buf))
+	}
+	s.MDAppendPairs("a", "1", "b", "2")
+	buf = s.MDReserve(len(s.MDBuf) - 4)
+	if &buf[:1][0] != &s.MDBuf[0] || !reflect.DeepEqual(buf, []string{"a", "1", "b", "2"}) {
+		t.Fatalf("room that fits: %q, not the state's array", buf)
+	}
+	buf = s.MDReserve(len(s.MDBuf))
+	if cap(buf)-len(buf) < len(s.MDBuf) || !reflect.DeepEqual(buf, []string{"a", "1", "b", "2"}) {
+		t.Fatalf("room that does not fit: len %d cap %d, %q", len(buf), cap(buf), buf)
+	}
+	if !reflect.DeepEqual(s.MD, []string{"a", "1", "b", "2"}) {
+		t.Fatalf("MD changed: %q", s.MD)
+	}
+}
