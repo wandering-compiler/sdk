@@ -250,3 +250,40 @@ func TestAllocs(t *testing.T) {
 		}
 	}
 }
+
+func TestDeclarePluginCustom(t *testing.T) {
+	DeclarePluginCustom("cluster", true, "w17-cluster-engine")
+	owner, trusted, ok := Declared("w17-cluster-engine")
+	if !ok || owner != "cluster" || !trusted {
+		t.Fatalf("Declared: %q %v %v", owner, trusted, ok)
+	}
+	var b Builder
+	if err := b.SetCustom("w17-cluster-engine", "e"); err != nil {
+		t.Fatalf("a declared plugin key refused: %v", err)
+	}
+	if err := b.SetCustom("w17-cluster-other", "e"); err == nil {
+		t.Error("an undeclared w17-* key accepted")
+	}
+	m := Parse(metadata.MD{"w17-cluster-engine": {"e"}})
+	if got := m.Custom("w17-cluster-engine"); len(got) != 1 {
+		t.Errorf("parsed plugin key %v", got)
+	}
+	for _, k := range []string{"w17-tx-id", "w17-label-x", "x-w17-cluster", "traceparent", "w17-x-bin"} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("DeclarePluginCustom(%q) accepted", k)
+				}
+			}()
+			DeclarePluginCustom("evil", false, k)
+		}()
+	}
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Error("a key declared by two plugins accepted")
+			}
+		}()
+		DeclarePluginCustom("other", false, "w17-cluster-engine")
+	}()
+}

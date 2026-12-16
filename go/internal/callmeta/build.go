@@ -15,6 +15,11 @@ import (
 type declaredSet struct {
 	index map[string]int
 	names []string
+	// owner is the plugin that owns a declared key ("" for a project's own
+	// declaration); trusted says only trusted tiers set it (the gateway
+	// drops it from client input otherwise).
+	owner   []string
+	trusted []bool
 }
 
 var (
@@ -27,7 +32,27 @@ var (
 // bindings), each getting an indexed slot: no map lookup per call. It
 // panics on a reserved or invalid key — a generated declaration is never
 // one. Declaring a key twice keeps its slot.
-func DeclareCustom(keys ...string) {
+func DeclareCustom(keys ...string) { declare("", false, keys) }
+
+// DeclarePluginCustom registers keys an installed plugin's manifest
+// declares, owned by plugin. Unlike DeclareCustom it may name a key inside
+// the w17-* namespace (the plugin's own wire names, e.g. the cluster's
+// w17-cluster-ticket) — never a system value's key, a scope or label key,
+// x-w17-* or any other reserved key. Such keys are custom values (typed
+// slots), never system values. trusted: only trusted tiers set it, and the
+// gateway drops it from client input (the default, false, means the same
+// at the gateway: a declared plugin key is untrusted client input unless
+// the manifest says trusted tiers alone set it — then it is dropped too;
+// a plugin that accepts it from clients declares it untrusted and reads it
+// as such). It panics on a key it may not take.
+func DeclarePluginCustom(plugin string, trusted bool, keys ...string) {
+	if plugin == "" {
+		panic("callmeta: DeclarePluginCustom needs the plugin's name")
+	}
+	declare(plugin, trusted, keys)
+}
+
+func declare(owner string, trusted bool, keys []string) {
 	declaredMu.Lock()
 	defer declaredMu.Unlock()
 	cur := declared.Load()
@@ -37,19 +62,58 @@ func DeclareCustom(keys ...string) {
 			next.index[k] = i
 		}
 		next.names = append(next.names, cur.names...)
+		next.owner = append(next.owner, cur.owner...)
+		next.trusted = append(next.trusted, cur.trusted...)
 	}
 	for _, k := range keys {
 		k = strings.ToLower(k)
-		if !validCustomKey(k) {
-			panic(fmt.Sprintf("callmeta: DeclareCustom(%q): %v", k, ErrReserved))
+		if !validCustomKey(k) && !(owner != "" && pluginKeyAllowed(k)) {
+			panic(fmt.Sprintf("callmeta: declaring custom key %q: %v", k, ErrReserved))
 		}
-		if _, ok := next.index[k]; ok {
+		if i, ok := next.index[k]; ok {
+			if next.owner[i] != owner {
+				panic(fmt.Sprintf("callmeta: custom key %q declared by %q and %q", k, next.owner[i], owner))
+			}
 			continue
 		}
 		next.index[k] = len(next.names)
 		next.names = append(next.names, k)
+		next.owner = append(next.owner, owner)
+		next.trusted = append(next.trusted, trusted)
 	}
 	declared.Store(next)
+}
+
+// pluginKeyAllowed: a plugin may own a w17-* key that is no system value
+// and no label key; nothing else reserved.
+func pluginKeyAllowed(k string) bool {
+	if !strings.HasPrefix(k, "w17-") || strings.HasPrefix(k, LabelPrefix) || strings.HasSuffix(k, "-bin") {
+		return false
+	}
+	if _, sys := KeyOf(k); sys {
+		return false
+	}
+	for i := 0; i < len(k); i++ {
+		c := k[i]
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' && c != '_' && c != '.' {
+			return false
+		}
+	}
+	return len(k) <= 128
+}
+
+// Declared reports whether key is a declared custom key, its owning plugin
+// ("" for the project's own) and whether only trusted tiers set it.
+func Declared(key string) (owner string, trusted, ok bool) {
+	d := declared.Load()
+	if d == nil {
+		return "", false, false
+	}
+	i, ok := d.index[key]
+	if !ok {
+		return "", false, false
+	}
+	return d.owner[i], d.trusted[i], true
 }
 
 func declaredIndex(key string) (int, bool) {
@@ -150,7 +214,7 @@ func setNamed(v *named, name string, vals []string) {
 // more than the slow path's bound is refused, and nothing is written.
 func (b *Builder) SetCustom(key string, vals ...string) error {
 	key = strings.ToLower(key)
-	if !validCustomKey(key) {
+	if _, declared := declaredIndex(key); !declared && !validCustomKey(key) {
 		if Reserved(key) {
 			return fmt.Errorf("%w: %q", ErrReserved, key)
 		}
@@ -322,4 +386,40 @@ func (m *Meta) keyCount() int {
 		}
 	}
 	return n
+}
+
+// RelayCustom sets a custom value read off another Meta (already validated
+// when it was set or parsed as a custom value), without the slow path's
+// count bound being re-applied beyond what that Meta held.
+func (b *Builder) RelayCustom(key string, vals []string) { b.setCustom(key, vals) }
+
+// ReplacePrincipalIncoming is m with its verified principal replaced: the
+// relayed system values and every scope and label dropped, then p and
+// scopes stamped (lib/reqmeta/authority).
+func (m *Meta) ReplacePrincipalIncoming(p Principal, scopes map[string]string) *Meta {
+	b := m.Edit()
+	for k := Key(0); k < numKeys; k++ {
+		if Relayed(k) {
+			b.m.sys[k] = nil
+		}
+	}
+	b.m.scopes, b.m.labels = named{}, named{}
+	b.SetPrincipal(p)
+	for n, v := range scopes {
+		b.SetScope(n, v)
+	}
+	return b.Meta()
+}
+
+// WithoutPrincipal is m without the relayed system values, scopes and
+// labels (principal.Without's set).
+func (m *Meta) WithoutPrincipal() *Meta {
+	b := m.Edit()
+	for k := Key(0); k < numKeys; k++ {
+		if Relayed(k) {
+			b.m.sys[k] = nil
+		}
+	}
+	b.m.scopes, b.m.labels, b.m.principal = named{}, named{}, Principal{}
+	return b.Meta()
 }

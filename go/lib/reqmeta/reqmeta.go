@@ -121,3 +121,23 @@ func WithCustom(ctx context.Context, key string, vals ...string) (context.Contex
 // Reserved reports whether key belongs to the system (WithCustom refuses
 // it).
 func Reserved(key string) bool { return callmeta.Reserved(key) }
+
+// RelayCustom is dst sending, on its next calls, every custom value src's
+// caller sent (declared and runtime-only, plugin-owned included) — and
+// nothing else: system values (the principal, scopes, the transaction,
+// the trace) are never relayed through it; what crosses a hop of those is
+// the SDK's hop rule's alone. For a proxy that forwards a call it received
+// to another tier (the cluster tunnel).
+func RelayCustom(dst context.Context, src Incoming) context.Context {
+	if src.m == nil {
+		return dst
+	}
+	ctx, _ := callmeta.EditOutgoing(dst, func(b *callmeta.Builder) error {
+		src.m.RangeCustom(func(key string, vals []string) bool {
+			b.RelayCustom(key, vals)
+			return true
+		})
+		return nil
+	})
+	return ctx
+}
