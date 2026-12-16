@@ -181,7 +181,7 @@ func workerEnv(o Options, runtimes, procs int) []string {
 		wire.EnvUID + "=" + strconv.Itoa(o.UID),
 	}
 	if o.AllowCgoWorker {
-		env = append(env, wire.EnvAllowCgo+"=1")
+		env = append(env, wire.EnvAllowCgo+"=1", wire.EnvCgoArenas)
 	}
 	return env
 }
