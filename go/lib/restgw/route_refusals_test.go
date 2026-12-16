@@ -44,3 +44,34 @@ func TestRouteRefusals_AnswerTheEnvelope(t *testing.T) {
 		}
 	}
 }
+
+// The generated gateway's shape: an API router behind middleware, mounted at
+// the root of a public router. The Allow header names the methods the API
+// route serves, not every method the outer mount matches.
+func TestMethodNotAllowedOn_TheMountedRouter(t *testing.T) {
+	api := chi.NewRouter()
+	api.Get("/api/v1/bookings", func(w http.ResponseWriter, _ *http.Request) {})
+	api.Post("/api/v1/bookings", func(w http.ResponseWriter, _ *http.Request) {})
+	api.NotFound(NotFound())
+	api.MethodNotAllowed(MethodNotAllowedOn(api))
+	wrapped := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { api.ServeHTTP(w, r) })
+	public := chi.NewRouter()
+	public.MethodNotAllowed(MethodNotAllowed())
+	public.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) {})
+	public.Mount("/", wrapped)
+
+	w := httptest.NewRecorder()
+	public.ServeHTTP(w, httptest.NewRequest(http.MethodDelete, "/api/v1/bookings", nil))
+	if w.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("DELETE: %d", w.Code)
+	}
+	if got := strings.Join(w.Header().Values("Allow"), ", "); got != "GET, POST" {
+		t.Errorf("Allow = %q, want \"GET, POST\"", got)
+	}
+	// The outer router's own route keeps its answer.
+	w = httptest.NewRecorder()
+	public.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/healthz", nil))
+	if w.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("POST /healthz: %d", w.Code)
+	}
+}
