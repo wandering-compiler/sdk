@@ -227,14 +227,21 @@ func first(vals []string) string {
 // other — keeping every value in order. Keys without values are dropped
 // (the wire never carries one). It is the inverse of [Meta.AppendMD] for
 // every metadata the wire can carry: Parse(m.MD()) answers m's values.
-func Parse(md metadata.MD) *Meta {
+func Parse(md metadata.MD) *Meta { return parse(md, true) }
+
+// parse is Parse; with copy false the Meta shares md's lists (capped) — for
+// a map that is never written again (a hop's delivered map).
+func parse(md metadata.MD, copyLists bool) *Meta {
 	b := &Builder{}
 	for k, vals := range md {
 		if len(vals) == 0 {
 			continue
 		}
 		k = strings.ToLower(k)
-		vals = capped(append([]string(nil), vals...))
+		if copyLists {
+			vals = append([]string(nil), vals...)
+		}
+		vals = capped(vals)
 		if sk, ok := KeyOf(k); ok {
 			b.m.sys[sk] = vals
 			continue

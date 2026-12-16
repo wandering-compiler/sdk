@@ -81,6 +81,7 @@ import (
 	grpcerrgen "github.com/wandering-compiler/sdk/go/core/grpcerr/gen"
 	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
 	"github.com/wandering-compiler/sdk/go/internal/otelhook"
+	"github.com/wandering-compiler/sdk/go/internal/callmeta"
 	"github.com/wandering-compiler/sdk/go/internal/reqstate"
 	"github.com/wandering-compiler/sdk/go/lib/paging"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
@@ -597,7 +598,10 @@ func serve(ctx context.Context) (context.Context, metadata.MD) {
 	// Steps 2 and 3: the caller's outgoing metadata as the incoming side,
 	// and no outgoing side.
 	in := delivered(ctx, attached)
-	return metadata.NewOutgoingContext(metadata.NewIncomingContext(ctx, in), nil), in
+	// The incoming side as the typed Meta the SDK reads (internal/callmeta)
+	// and, for code not yet moved to it, the same map raw — never written
+	// again: the copy made here, or a build nothing writes into.
+	return metadata.NewOutgoingContext(callmeta.InstallMD(ctx, in), nil), in
 }
 
 // delivered is the incoming metadata the callee is handed: what

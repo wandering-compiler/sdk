@@ -11,21 +11,10 @@ type (
 	outgoingKey struct{}
 )
 
-// Incoming is ctx's incoming metadata, nil when none.
-func Incoming(ctx context.Context) *Meta {
-	m, _ := ctx.Value(incomingKey{}).(*Meta)
-	return m
-}
-
 // Outgoing is ctx's outgoing metadata, nil when none.
 func Outgoing(ctx context.Context) *Meta {
 	m, _ := ctx.Value(outgoingKey{}).(*Meta)
 	return m
-}
-
-// WithIncoming is ctx whose incoming metadata is m (nil: none).
-func WithIncoming(ctx context.Context, m *Meta) context.Context {
-	return context.WithValue(ctx, incomingKey{}, m)
 }
 
 // WithOutgoing is ctx whose outgoing metadata is m (nil: none).
