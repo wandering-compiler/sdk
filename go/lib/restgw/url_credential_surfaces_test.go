@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/go-chi/chi/v5"
 	"go.opentelemetry.io/otel"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
@@ -24,7 +23,7 @@ const (
 // names the token, the handler injects it (and the query one) into the
 // reserved slot before anything else reads the request.
 func capabilityRoutes(next http.HandlerFunc) http.Handler {
-	r := chi.NewRouter()
+	r := newTestRouter()
 	r.Get("/public/invoices/{token}", func(w http.ResponseWriter, r *http.Request) {
 		r = restgw.WithURLCredential(r, restgw.URLCredentialFromPath(r, "token"))
 		r = restgw.WithURLCredential(r, restgw.URLCredentialFromQuery(r, "t"))

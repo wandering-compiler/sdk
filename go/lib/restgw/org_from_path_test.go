@@ -5,15 +5,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
-
-	"github.com/go-chi/chi/v5"
 )
 
 func orgRoute(t *testing.T, header string) (*http.Request, error) {
 	t.Helper()
 	var got *http.Request
 	var gotErr error
-	r := chi.NewRouter()
+	r := newTestRouter()
 	r.Get("/orgs/{org}/members", func(w http.ResponseWriter, req *http.Request) {
 		got, gotErr = WithOrgFromPath(req, "org")
 	})
@@ -47,16 +45,20 @@ func TestWithOrgFromPath_RefusesAConflictingHeader(t *testing.T) {
 	}
 }
 
-// An empty {org} segment names no organization; it is refused rather than
-// passed on as an empty W17-Org header.
+// An empty {org} segment names no organization. The router never hands one
+// to a handler (/orgs//members is not a clean path: it is redirected, and
+// no handler runs), and WithOrgFromPath refuses an empty value itself
+// rather than passing it on as an empty W17-Org header.
 func TestWithOrgFromPath_EmptySegmentIsRefused(t *testing.T) {
-	var got *http.Request
-	var gotErr error
-	r := chi.NewRouter()
-	r.Get("/orgs/{org}/members", func(w http.ResponseWriter, req *http.Request) {
-		got, gotErr = WithOrgFromPath(req, "org")
-	})
-	r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/orgs//members", nil))
+	ran := false
+	r := newTestRouter()
+	r.Get("/orgs/{org}/members", func(w http.ResponseWriter, req *http.Request) { ran = true })
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/orgs//members", nil))
+	if ran || w.Code/100 != 3 {
+		t.Fatalf("/orgs//members: %d, handler ran = %v; want a redirect and no handler", w.Code, ran)
+	}
+	got, gotErr := WithOrgFromPath(httptest.NewRequest(http.MethodGet, "/orgs//members", nil), "org")
 	if gotErr == nil || got != nil {
 		t.Fatalf("WithOrgFromPath(empty) = %v, %v; want an error and no request", got, gotErr)
 	}

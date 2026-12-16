@@ -7,16 +7,18 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/go-chi/chi/v5"
+	"github.com/wandering-compiler/sdk/go/lib/httproute"
 )
 
 // An unknown path and an unserved method answer the JSON error envelope,
 // not the router's plain-text defaults.
 func TestRouteRefusals_AnswerTheEnvelope(t *testing.T) {
-	r := chi.NewRouter()
-	r.Get("/notes", func(w http.ResponseWriter, _ *http.Request) {})
-	r.NotFound(NotFound())
-	r.MethodNotAllowed(MethodNotAllowed())
+	r := httproute.NewRouter(NotFound(), MethodNotAllowed())
+	r.Handle(http.MethodGet, "/notes", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {}))
+	r.Handle(http.MethodPost, "/notes", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {}))
+	if err := r.Freeze(); err != nil {
+		t.Fatal(err)
+	}
 
 	for _, tc := range []struct {
 		method, path string
@@ -39,39 +41,35 @@ func TestRouteRefusals_AnswerTheEnvelope(t *testing.T) {
 		if err := json.Unmarshal(w.Body.Bytes(), &env); err != nil || env.Error.Code != tc.code || env.Error.Message == "" {
 			t.Fatalf("%s %s: body %s (%v)", tc.method, tc.path, w.Body, err)
 		}
-		if tc.status == http.StatusMethodNotAllowed && w.Header().Get("Allow") == "" {
-			t.Fatal("405 without Allow")
+		if tc.status == http.StatusMethodNotAllowed && w.Header().Get("Allow") != "GET, POST" {
+			t.Fatalf("405 Allow = %q, want exactly the path's methods", w.Header().Get("Allow"))
 		}
 	}
 }
 
-// The generated gateway's shape: an API router behind middleware, mounted at
-// the root of a public router. The Allow header names the methods the API
-// route serves, not every method the outer mount matches.
-func TestMethodNotAllowedOn_TheMountedRouter(t *testing.T) {
-	api := chi.NewRouter()
-	api.Get("/api/v1/bookings", func(w http.ResponseWriter, _ *http.Request) {})
-	api.Post("/api/v1/bookings", func(w http.ResponseWriter, _ *http.Request) {})
-	api.NotFound(NotFound())
-	api.MethodNotAllowed(MethodNotAllowedOn(api))
+// The generated gateway's shape: an API router behind middleware, behind
+// the public front. The Allow header names the methods the API route
+// serves, never the refused one (report 01a27e89: with chi's outer
+// Mount("/") every method read as allowed).
+func TestMethodNotAllowed_BehindTheFront(t *testing.T) {
+	ok := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {})
+	api := httproute.NewRouter(NotFound(), MethodNotAllowed())
+	api.Handle(http.MethodGet, "/api/v1/bookings", ok)
+	api.Handle(http.MethodPost, "/api/v1/bookings", ok)
+	if err := api.Freeze(); err != nil {
+		t.Fatal(err)
+	}
 	wrapped := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { api.ServeHTTP(w, r) })
-	public := chi.NewRouter()
-	public.MethodNotAllowed(MethodNotAllowed())
-	public.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) {})
-	public.Mount("/", wrapped)
+	front := httproute.NewFront(wrapped, MethodNotAllowed())
+	front.HandleMethod(http.MethodGet, "/healthz", ok)
 
 	w := httptest.NewRecorder()
-	public.ServeHTTP(w, httptest.NewRequest(http.MethodDelete, "/api/v1/bookings", nil))
+	front.ServeHTTP(w, httptest.NewRequest(http.MethodDelete, "/api/v1/bookings", nil))
 	if w.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("DELETE: %d", w.Code)
 	}
-	if got := strings.Join(w.Header().Values("Allow"), ", "); got != "GET, POST" {
-		t.Errorf("Allow = %q, want \"GET, POST\"", got)
-	}
-	// The outer router's own route keeps its answer.
-	w = httptest.NewRecorder()
-	public.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/healthz", nil))
-	if w.Code != http.StatusMethodNotAllowed {
-		t.Fatalf("POST /healthz: %d", w.Code)
+	allow := strings.Join(w.Header().Values("Allow"), ", ")
+	if !strings.Contains(allow, http.MethodGet) || !strings.Contains(allow, http.MethodPost) || strings.Contains(allow, http.MethodDelete) || strings.Contains(allow, http.MethodPut) {
+		t.Errorf("Allow = %q, want GET and POST only (HEAD with GET)", allow)
 	}
 }

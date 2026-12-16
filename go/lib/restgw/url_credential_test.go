@@ -5,7 +5,6 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/go-chi/chi/v5"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 )
 
@@ -139,13 +138,13 @@ func TestHasURLCredential_EmptyValueIsNotACredential(t *testing.T) {
 	}
 }
 
-// TestURLCredentialFromPath reads through a real chi route so the test
+// TestURLCredentialFromPath reads through a real router route so the test
 // exercises the same URL-param plumbing the generated handler runs under,
-// rather than a hand-stuffed RouteContext that could pass while the real
+// rather than a hand-stuffed path value that could pass while the real
 // mount point does not.
 func TestURLCredentialFromPath(t *testing.T) {
 	var got string
-	r := chi.NewRouter()
+	r := newTestRouter()
 	r.Get("/public/invoices/{token}", func(_ http.ResponseWriter, req *http.Request) {
 		got = restgw.URLCredentialFromPath(req, "token")
 	})
@@ -158,7 +157,7 @@ func TestURLCredentialFromPath(t *testing.T) {
 	// A name the template does not carry yields "" — the parser rejects
 	// this at compile time, so the runtime contract is just "empty, never
 	// a wrong value from a neighbouring segment".
-	r2 := chi.NewRouter()
+	r2 := newTestRouter()
 	var mismatched = "unset"
 	r2.Get("/public/invoices/{token}", func(_ http.ResponseWriter, req *http.Request) {
 		mismatched = restgw.URLCredentialFromPath(req, "secret")

@@ -191,7 +191,8 @@ type Config struct {
 	AuthorizePerMinute int
 }
 
-// Router is what Mount registers on (chi.Router and http.ServeMux both are).
+// Router is what Mount registers on (http.ServeMux is one; the generated
+// gateway adapts its front router, lib/httproute.Front).
 type Router interface {
 	Handle(pattern string, h http.Handler)
 }

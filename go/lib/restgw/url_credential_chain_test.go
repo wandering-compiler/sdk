@@ -6,8 +6,6 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/go-chi/chi/v5"
-
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 )
 
@@ -26,7 +24,7 @@ func TestURLCredential_ForgedSlotNeverReachesTheURLTokenMethod(t *testing.T) {
 		}
 		return []byte("u"), nil
 	})
-	router := chi.NewRouter()
+	router := newTestRouter()
 	// A capability route: the handler injects the path value.
 	router.Get("/public/invoices/{token}", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = auth(r.Context(), restgw.WithURLCredential(r, restgw.URLCredentialFromPath(r, "token")))

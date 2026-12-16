@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/go-chi/chi/v5"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -301,52 +300,10 @@ func NotFound() http.HandlerFunc {
 }
 
 // MethodNotAllowed answers a route that does not serve the request's method
-// with the error envelope: 405 and UNIMPLEMENTED, with the Allow header
-// naming the methods the route does serve (a chi router hands a custom
-// handler none, so it is read back from the routes). It reads the routes of
-// the request's routing context, which is the OUTERMOST router: right for a
-// router that serves the request itself. A router mounted inside another
-// behind middleware (the generated gateway's API router under its public
-// router's Mount("/")) uses [MethodNotAllowedOn] with itself, or every
-// method reads as allowed: the outer mount takes them all.
+// with the error envelope: 405 and UNIMPLEMENTED. The router (lib/httproute)
+// has already set the Allow header to the methods the path does serve.
 func MethodNotAllowed() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		var routes chi.Routes
-		if rctx := chi.RouteContext(r.Context()); rctx != nil {
-			routes = rctx.Routes
-		}
-		methodNotAllowed(w, r, routes)
+		writeRefusalStatus(r.Context(), w, http.StatusMethodNotAllowed, codes.Unimplemented, "")
 	}
-}
-
-// MethodNotAllowedOn is [MethodNotAllowed] with the Allow header read from
-// routes: the router the handler is set on, mounted at the root of the
-// request's path (the generated gateway's API router). RFC 9110 §15.5.6:
-// Allow lists the methods the target resource supports, and a client that
-// trusts it must not be sent back to a method refused again.
-func MethodNotAllowedOn(routes chi.Routes) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		methodNotAllowed(w, r, routes)
-	}
-}
-
-func methodNotAllowed(w http.ResponseWriter, r *http.Request, routes chi.Routes) {
-	if routes != nil {
-		path := r.URL.RawPath
-		if path == "" {
-			path = r.URL.Path
-		}
-		for _, m := range allowCandidates {
-			if routes.Match(chi.NewRouteContext(), m, path) {
-				w.Header().Add("Allow", m)
-			}
-		}
-	}
-	writeRefusalStatus(r.Context(), w, http.StatusMethodNotAllowed, codes.Unimplemented, "")
-}
-
-// allowCandidates are the methods MethodNotAllowed probes the routes with.
-var allowCandidates = []string{
-	http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut,
-	http.MethodPatch, http.MethodDelete, http.MethodOptions,
 }

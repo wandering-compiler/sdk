@@ -14,13 +14,13 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/go-chi/chi/v5"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	"github.com/wandering-compiler/sdk/go/lib/eventbus"
+	"github.com/wandering-compiler/sdk/go/lib/httproute"
 	"github.com/wandering-compiler/sdk/go/lib/kvfs"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 )
@@ -320,14 +320,17 @@ func TestWriteResponse_MarshalErrorIs500(t *testing.T) {
 
 // ---- ticket.go --------------------------------------------------
 
-// MountTicketIssuer wires a POST issuer on a chi router + returns a
+// MountTicketIssuer wires a POST issuer on the router + returns a
 // usable store; a POST mints a redeemable ticket.
 func TestMountTicketIssuer_MintsRedeemable(t *testing.T) {
-	r := chi.NewRouter()
+	r := httproute.NewRouter(nil, nil)
 	store := restgw.MountTicketIssuer(r, "/ws/ticket", func(*http.Request) (map[string]string, error) {
 		return map[string]string{"authorization": "Bearer z"}, nil
 	})
 	defer store.Close()
+	if err := r.Freeze(); err != nil {
+		t.Fatal(err)
+	}
 
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/ws/ticket", nil))
