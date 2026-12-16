@@ -15,10 +15,17 @@
 //     its Allow header, and both 404 and 405 are answered by the handlers the
 //     caller supplies (the REST gateway's error envelope), not ServeMux's
 //     plain text.
-//   - A registration conflict (two patterns that match the same request with
-//     neither more specific) is an error Freeze returns, not a panic at an
-//     arbitrary point of start-up. The compiler registers the same table at
-//     codegen time, so a conflicting declaration is refused there first.
+//   - Overlapping routes that ServeMux cannot order — each more specific than
+//     the other somewhere, /a/{x}/b beside /a/c/{y} — are served the way the
+//     declarations have always been served (go-chi/chi's rule): the route
+//     with a literal segment where the other has a wildcard, at the first
+//     segment they differ, wins. Such routes go to separate ServeMuxes
+//     ("layers") and a request is given to the preferred match among them.
+//     A table without such overlaps (nearly all) is one ServeMux.
+//   - A registration that cannot be served — a malformed pattern, or the
+//     same method and path twice — is an error Freeze returns, not a panic
+//     at an arbitrary point of start-up. The compiler registers the same
+//     table at codegen time, so such a declaration is refused there first.
 //   - Freeze refuses to start under GODEBUG=httpmuxgo121=1, the setting that
 //     turns ServeMux back into its pre-1.22 matcher, where "GET /x/{id}" is a
 //     literal path and every route would silently miss.
@@ -40,7 +47,9 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 )
@@ -56,20 +65,41 @@ type Router struct {
 	mw     []func(http.Handler) http.Handler
 }
 
-type table struct {
-	// mux serves: every route plus a method-less "/" that answers what no
-	// route matches (miss). probe holds the same routes without that
-	// catch-all; it is only asked, never served, to tell a 405 from a 404
-	// and to compute a path's Allow set.
-	mux   http.ServeMux
-	probe http.ServeMux
+// entry is one registration: pattern is what ServeMux is given
+// ("GET /a/{id}", or a bare path for every method).
+type entry struct {
+	method, path, pattern string
+	h                     http.Handler
+	key                   []int // precedence: segment kinds, see precedence
+	seq                   int
+}
 
+type table struct {
 	notFound         http.Handler
 	methodNotAllowed http.Handler
 
-	methods []string // every method registered explicitly, sorted
-	err     error    // the first registration failure
+	entries []entry
+	err     error // the first registration failure
 	frozen  bool
+
+	// layers serve; probes hold the same patterns and are only asked, never
+	// served, to tell a 405 from a 404 and to compute Allow sets. With one
+	// layer, layers[0] also carries a method-less "/" that answers what no
+	// route matches (miss), so a request costs one ServeMux dispatch.
+	layers []*http.ServeMux
+	probes []*http.ServeMux
+	// byPattern finds a matched pattern's entry: is the pattern one of ours
+	// (not a redirect ServeMux made up), and how preferred is it.
+	byPattern []map[string]*entry
+
+	methods []string // every method registered explicitly, sorted
+
+	// shapes answers a miss in one lookup (single layer only): one
+	// method-less pattern per registered path, whose handler is the Allow
+	// set that path's requests get, plus a "/" that answers none (404). nil
+	// when the paths conflict as method-less patterns; allow then asks the
+	// probes per method.
+	shapes *http.ServeMux
 }
 
 // NewRouter returns an empty router. notFound answers a path no route
@@ -85,9 +115,7 @@ func NewRouter(notFound, methodNotAllowed http.Handler) *Router {
 			w.WriteHeader(http.StatusMethodNotAllowed)
 		})
 	}
-	t := &table{notFound: notFound, methodNotAllowed: methodNotAllowed}
-	t.mux.Handle("/", http.HandlerFunc(t.miss))
-	return &Router{t: t}
+	return &Router{t: &table{notFound: notFound, methodNotAllowed: methodNotAllowed}}
 }
 
 // Group returns a view of r whose registrations are prefixed with prefix
@@ -135,7 +163,7 @@ func (r *Router) HandleSubtree(prefix string, h http.Handler, methods ...string)
 	}
 }
 
-func (r *Router) register(method, path string, h http.Handler) {
+func (r *Router) register(method, p string, h http.Handler) {
 	t := r.t
 	if t.frozen {
 		panic("httproute: Handle after Freeze")
@@ -148,7 +176,7 @@ func (r *Router) register(method, path string, h http.Handler) {
 		return
 	}
 	if h == nil {
-		t.fail(fmt.Errorf("httproute: nil handler for %s %s", method, path))
+		t.fail(fmt.Errorf("httproute: nil handler for %s %s", method, p))
 		return
 	}
 	for i := len(r.mw) - 1; i >= 0; i-- {
@@ -157,21 +185,40 @@ func (r *Router) register(method, path string, h http.Handler) {
 	if method == http.MethodGet {
 		h = t.headGuard(h)
 	}
-	pattern := path
+	pattern := p
 	if method != "" {
-		pattern = method + " " + path
+		pattern = method + " " + p
 	}
-	if err := handle(&t.mux, pattern, h); err != nil {
+	// A pattern ServeMux cannot parse fails alone, whatever else is there.
+	if err := handle(http.NewServeMux(), pattern, noop); err != nil {
 		t.fail(err)
 		return
 	}
-	// The probe holds the same pattern, so it cannot fail where mux did not.
-	// It is never served: its handlers do nothing.
-	_ = handle(&t.probe, pattern, noop)
+	t.entries = append(t.entries, entry{method: method, path: p, pattern: pattern, h: h, key: precedence(p), seq: len(t.entries)})
 	if method != "" && !slices.Contains(t.methods, method) {
 		t.methods = append(t.methods, method)
 		slices.Sort(t.methods)
 	}
+}
+
+// precedence ranks a path segment by segment: a literal (0) before a
+// wildcard (1), a subtree's open remainder (2) last. Of two overlapping
+// routes, the one whose ranks compare lower is the one go-chi/chi served,
+// the rule the declarations were written against.
+func precedence(p string) []int {
+	segs := strings.Split(strings.TrimPrefix(p, "/"), "/")
+	key := make([]int, 0, len(segs))
+	for _, s := range segs {
+		switch {
+		case s == "":
+			key = append(key, 2) // a subtree's remainder
+		case strings.HasPrefix(s, "{") && s != "{$}":
+			key = append(key, 1)
+		default:
+			key = append(key, 0)
+		}
+	}
+	return key
 }
 
 // handle registers on m, turning ServeMux's panic (a malformed pattern, a
@@ -192,8 +239,28 @@ func (t *table) fail(err error) {
 	}
 }
 
-// Freeze ends registration. It returns the first registration failure, or
-// an error when ServeMux does not match method + wildcard patterns
+// normalized is a pattern with its wildcard names dropped: two entries with
+// the same normalized pattern are the same route declared twice.
+func normalized(pattern string) string {
+	var b strings.Builder
+	in := false
+	for _, c := range pattern {
+		switch {
+		case c == '{':
+			in = true
+			b.WriteString("{}")
+		case c == '}':
+			in = false
+		case !in:
+			b.WriteRune(c)
+		}
+	}
+	return b.String()
+}
+
+// Freeze ends registration and builds the router. It returns the first
+// registration failure (a malformed pattern, the same route twice), or an
+// error when ServeMux does not match method + wildcard patterns
 // (GODEBUG=httpmuxgo121=1). A router whose Freeze failed serves nothing.
 func (r *Router) Freeze() error {
 	t := r.t
@@ -204,17 +271,122 @@ func (r *Router) Freeze() error {
 		t.err = err
 		return err
 	}
+	seen := map[string]string{}
+	for _, e := range t.entries {
+		n := normalized(e.pattern)
+		if prev, dup := seen[n]; dup {
+			t.err = fmt.Errorf("httproute: route %q is registered twice (as %q and %q)", n, prev, e.pattern)
+			return t.err
+		}
+		seen[n] = e.pattern
+	}
+	// Preferred routes first, so each one lands in the earliest layer it
+	// fits and an overlap always has the preferred route in an earlier
+	// layer than the route it shadows.
+	order := make([]*entry, len(t.entries))
+	for i := range t.entries {
+		order[i] = &t.entries[i]
+	}
+	sort.SliceStable(order, func(i, j int) bool { return slices.Compare(order[i].key, order[j].key) < 0 })
+	for _, e := range order {
+		placed := false
+		for i, l := range t.layers {
+			if handle(l, e.pattern, e.h) == nil {
+				_ = handle(t.probes[i], e.pattern, noop)
+				t.byPattern[i][e.pattern] = e
+				placed = true
+				break
+			}
+		}
+		if !placed {
+			l, p := http.NewServeMux(), http.NewServeMux()
+			if err := handle(l, e.pattern, e.h); err != nil {
+				t.err = err // cannot happen: it registered alone above
+				return err
+			}
+			_ = handle(p, e.pattern, noop)
+			t.layers = append(t.layers, l)
+			t.probes = append(t.probes, p)
+			t.byPattern = append(t.byPattern, map[string]*entry{e.pattern: e})
+		}
+	}
+	if len(t.layers) == 0 {
+		t.layers = []*http.ServeMux{http.NewServeMux()}
+		t.probes = []*http.ServeMux{http.NewServeMux()}
+		t.byPattern = []map[string]*entry{{}}
+	}
+	if len(t.layers) == 1 {
+		if err := handle(t.layers[0], "/", http.HandlerFunc(t.miss)); err != nil {
+			t.err = err
+			return err
+		}
+		t.shapes = t.buildShapes()
+	}
 	t.frozen = true
 	return nil
 }
 
 // ServeHTTP routes req. Before a successful Freeze it answers 500.
 func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
-	if !r.t.frozen {
+	t := r.t
+	if !t.frozen {
 		http.Error(w, "router not ready", http.StatusInternalServerError)
 		return
 	}
-	r.t.mux.ServeHTTP(w, req)
+	if len(t.layers) == 1 {
+		t.layers[0].ServeHTTP(w, req)
+		return
+	}
+	t.serveLayered(w, req)
+}
+
+// serveLayered gives req to the preferred route matching it among the
+// layers, or to miss. An unclean path is redirected first, exactly as
+// ServeMux does it, so no layer ever sees one.
+func (t *table) serveLayered(w http.ResponseWriter, req *http.Request) {
+	if req.Method != http.MethodConnect {
+		if clean := cleanPath(req.URL.Path); clean != req.URL.Path {
+			u := &url.URL{Path: clean, RawQuery: req.URL.RawQuery}
+			http.Redirect(w, req, u.String(), http.StatusMovedPermanently)
+			return
+		}
+	}
+	best := -1
+	var bestEntry *entry
+	for i, l := range t.layers {
+		_, p := l.Handler(req)
+		e := t.byPattern[i][p]
+		if e == nil {
+			continue // no match, or a redirect ServeMux made up
+		}
+		if bestEntry == nil || slices.Compare(e.key, bestEntry.key) < 0 {
+			best, bestEntry = i, e
+		}
+	}
+	if best < 0 {
+		t.miss(w, req)
+		return
+	}
+	t.layers[best].ServeHTTP(w, req)
+}
+
+// cleanPath is ServeMux's: path.Clean, rooted, keeping a trailing slash.
+func cleanPath(p string) string {
+	if p == "" {
+		return "/"
+	}
+	if p[0] != '/' {
+		p = "/" + p
+	}
+	np := path.Clean(p)
+	if p[len(p)-1] == '/' && np != "/" {
+		if len(p) == len(np)+1 && strings.HasPrefix(p, np) {
+			np = p
+		} else {
+			np += "/"
+		}
+	}
+	return np
 }
 
 // PathValue is the value of the {name} wildcard of the route req matched,
@@ -239,7 +411,14 @@ func (t *table) headGuard(h http.Handler) http.Handler {
 // miss answers a request no route serves for its method: 405 with the
 // path's Allow set when some route serves the path, otherwise 404.
 func (t *table) miss(w http.ResponseWriter, req *http.Request) {
-	allow := t.allow(req)
+	var allow string
+	if t.shapes != nil {
+		h, _ := t.shapes.Handler(req)
+		a, _ := h.(allowSet)
+		allow = string(a)
+	} else {
+		allow = t.allow(req)
+	}
 	if allow == "" {
 		t.notFound.ServeHTTP(w, req)
 		return
@@ -249,7 +428,7 @@ func (t *table) miss(w http.ResponseWriter, req *http.Request) {
 }
 
 // probeMethod is a method no route is registered for (it is not a valid
-// registration method: it has a hyphen), so asking the probe with it finds
+// registration method: it has a hyphen), so asking a probe with it finds
 // out whether ANY method-bound route serves the path.
 const probeMethod = "W17-PROBE"
 
@@ -258,24 +437,80 @@ const probeMethod = "W17-PROBE"
 func (t *table) allow(req *http.Request) string {
 	c := *req
 	c.Method = probeMethod
-	h, pattern := t.probe.Handler(&c)
-	if pattern == "" {
+	any405 := false
+	for i, p := range t.probes {
+		h, pattern := p.Handler(&c)
+		if t.byPattern[i][pattern] != nil {
+			any405 = true // a method-less route matches: ask per method
+			break
+		}
 		// ServeMux hands back its 404 or its 405 handler: run it on a
 		// recorder to learn which (the common 404 stops here).
 		rec := statusRecorder{h: http.Header{}}
 		h.ServeHTTP(&rec, &c)
-		if rec.code != http.StatusMethodNotAllowed {
-			return ""
+		if rec.code == http.StatusMethodNotAllowed {
+			any405 = true
+			break
 		}
+	}
+	if !any405 {
+		return ""
 	}
 	var out []string
 	for _, m := range t.methods {
 		c.Method = m
-		if _, p := t.probe.Handler(&c); strings.HasPrefix(p, m+" ") {
-			out = append(out, m)
+		for i, p := range t.probes {
+			if _, pat := p.Handler(&c); strings.HasPrefix(pat, m+" ") && t.byPattern[i][pat] != nil {
+				out = append(out, m)
+				break
+			}
 		}
 	}
 	return strings.Join(out, ", ")
+}
+
+// allowSet is a shape's handler: the Allow header value of the requests the
+// shape is the most specific match for ("" = none: 404).
+type allowSet string
+
+func (allowSet) ServeHTTP(http.ResponseWriter, *http.Request) {}
+
+// buildShapes computes each registered path's Allow set once, on a
+// representative request (every wildcard filled with a value no literal
+// segment uses), and files it under the path as a method-less pattern.
+// A request then gets the set of the most specific path matching it, which
+// is the set the probe would compute: any route matching the request either
+// matches that representative too or has a shape more specific than the one
+// chosen. When two paths conflict as method-less patterns (a method-bound
+// subtree beside a route under it with another method), there are no
+// shapes and a miss asks the probe instead.
+func (t *table) buildShapes() *http.ServeMux {
+	m := http.NewServeMux()
+	done := map[string]bool{}
+	for _, e := range t.entries {
+		if e.method == "" || done[e.path] {
+			continue
+		}
+		done[e.path] = true
+		rep := strings.TrimSuffix(e.path, "{$}")
+		if strings.HasSuffix(rep, "/") && !strings.HasSuffix(e.path, "{$}") {
+			rep += "~w17~"
+		}
+		segs := strings.Split(rep, "/")
+		for i, sg := range segs {
+			if strings.HasPrefix(sg, "{") {
+				segs[i] = "~w17~"
+			}
+		}
+		req := &http.Request{Method: probeMethod, URL: &url.URL{Path: strings.Join(segs, "/")}, Header: http.Header{}}
+		if handle(m, e.path, allowSet(t.allow(req))) != nil {
+			return nil
+		}
+	}
+	if handle(m, "/", allowSet("")) != nil {
+		return nil
+	}
+	return m
 }
 
 var noop = http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})

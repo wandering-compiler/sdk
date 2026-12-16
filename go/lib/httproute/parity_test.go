@@ -104,26 +104,6 @@ func TestEveryGeneratedTableRegisters(t *testing.T) {
 	}
 }
 
-// TestMethodlessDownloadsWouldConflict pins why downloads are GET + HEAD:
-// a method-less "<prefix>/files/" conflicts with "POST <prefix>/{id}/x"
-// (both match POST <prefix>/files/x, neither is more specific), and Freeze
-// says so instead of panicking.
-func TestMethodlessDownloadsWouldConflict(t *testing.T) {
-	routes := tables(t)["examples/stores-proof:gallery-gateway"]
-	r := httproute.NewRouter(nil, nil)
-	for _, rt := range routes {
-		if rt.method == "DL" {
-			r.HandleSubtree(strings.TrimSuffix(rt.path, "*"), tagged(nil))
-			continue
-		}
-		r.Handle(rt.method, rt.path, tagged(params(rt.path)))
-	}
-	err := r.Freeze()
-	if err == nil || !strings.Contains(err.Error(), "conflicts with") {
-		t.Fatalf("Freeze = %v, want a conflict", err)
-	}
-}
-
 func outcome(h http.Handler, method, target string) string {
 	req := httptest.NewRequest(method, target, nil)
 	w := httptest.NewRecorder()

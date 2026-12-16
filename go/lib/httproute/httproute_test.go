@@ -171,10 +171,6 @@ func TestGroupPrefixAndMiddleware(t *testing.T) {
 
 func TestFreezeReportsRegistrationFailures(t *testing.T) {
 	for name, reg := range map[string]func(*httproute.Router){
-		"conflict": func(r *httproute.Router) {
-			r.Handle("GET", "/a/{x}/b", named("1"))
-			r.Handle("GET", "/a/c/{y}", named("2"))
-		},
 		"duplicate": func(r *httproute.Router) {
 			r.Handle("POST", "/a/{x}", named("1"))
 			r.Handle("POST", "/a/{y}", named("2"))
@@ -267,5 +263,52 @@ func TestFront(t *testing.T) {
 			}()
 			bad()
 		}()
+	}
+}
+
+// Overlaps ServeMux cannot order on its own (each route more specific than
+// the other somewhere) are served by the rule the declarations were written
+// against: the literal segment wins at the first segment the routes differ.
+// These are the shapes the examples declare.
+func TestOverlapsServeTheLiteralFirst(t *testing.T) {
+	r := httproute.NewRouter(envelope(404, "nf"), envelope(405, "mna"))
+	r.Handle("GET", "/tasks/{id}/with-category", named("withcat"))
+	r.Handle("GET", "/tasks/milestones/{id}", named("milestone"))
+	r.Handle("GET", "/tasks/{id}", named("task"))
+	r.Handle("DELETE", "/tasks/{id}", named("deltask"))
+	r.Handle("GET", "/notes/quotes/{id}", named("quote"))
+	r.Handle("GET", "/notes/{id}/text", named("text"))
+	r.Handle("GET", "/notes/{id}/marks/{mark}", named("marks"))
+	r.HandleSubtree("/notes/files/", named("dl"), "GET", "HEAD")
+	frozen(t, r)
+	for _, c := range []struct{ method, target, want string }{
+		{"GET", "/tasks/milestones/with-category", "milestone"},
+		{"GET", "/tasks/7/with-category", "withcat"},
+		{"GET", "/tasks/milestones/9", "milestone"},
+		{"GET", "/tasks/7", "task"},
+		{"GET", "/notes/quotes/text", "quote"},
+		{"GET", "/notes/5/text", "text"},
+		{"GET", "/notes/files/marks/x", "dl"},
+		{"HEAD", "/notes/files/a.png", "dl"},
+		{"GET", "/notes/5/marks/x", "marks"},
+	} {
+		if w := serve(r, c.method, c.target); w.Header().Get("X-H") != c.want {
+			t.Errorf("%s %s: served %q (%d), want %q", c.method, c.target, w.Header().Get("X-H"), w.Code, c.want)
+		}
+	}
+	if w := serve(r, "GET", "/tasks/7/with-category"); w.Header().Get("X-Id") != "7" {
+		t.Errorf("path value across layers: %q", w.Header().Get("X-Id"))
+	}
+	if w := serve(r, "POST", "/tasks/7"); w.Code != 405 || w.Header().Get("Allow") != "DELETE, GET" {
+		t.Errorf("405 across layers: %d %q", w.Code, w.Header().Get("Allow"))
+	}
+	if w := serve(r, "HEAD", "/tasks/7/with-category"); w.Code != 405 || w.Header().Get("Allow") != "GET" {
+		t.Errorf("HEAD across layers: %d %q", w.Code, w.Header().Get("Allow"))
+	}
+	if w := serve(r, "GET", "/nope"); w.Code != 404 || w.Header().Get("X-Refusal") != "nf" {
+		t.Errorf("404 across layers: %d", w.Code)
+	}
+	if w := serve(r, "GET", "/tasks/x/../7"); w.Code != 301 || w.Header().Get("Location") != "/tasks/7" {
+		t.Errorf("unclean path across layers: %d %q", w.Code, w.Header().Get("Location"))
 	}
 }
