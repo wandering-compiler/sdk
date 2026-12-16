@@ -39,9 +39,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/go-chi/chi/v5"
 	"google.golang.org/grpc/codes"
 
+	"github.com/wandering-compiler/sdk/go/lib/httproute"
 	"github.com/wandering-compiler/sdk/go/lib/ratelimit"
 	"github.com/wandering-compiler/sdk/go/lib/secheaders"
 )
@@ -459,12 +459,12 @@ func NewTicketIssuer(cfg TicketIssuerConfig) http.Handler {
 
 // MountTicketIssuer creates an in-memory TicketStore + mounts
 // the POST issuer at path on r. Returns the store so main.go
-// can hand it to NewWSAuth + Close it on shutdown. Takes
-// chi.Router so it composes with the rest of the gateway's
+// can hand it to NewWSAuth + Close it on shutdown. Takes the
+// gateway's API router so it composes with the rest of its
 // route tree.
-func MountTicketIssuer(r chi.Router, path string, principal func(*http.Request) (map[string]string, error)) *MemoryTicketStore {
+func MountTicketIssuer(r *httproute.Router, path string, principal func(*http.Request) (map[string]string, error)) *MemoryTicketStore {
 	store := NewMemoryTicketStore()
-	r.Method(http.MethodPost, path, NewTicketIssuer(TicketIssuerConfig{
+	r.Handle(http.MethodPost, path, NewTicketIssuer(TicketIssuerConfig{
 		Principal: principal,
 		Store:     store,
 	}))

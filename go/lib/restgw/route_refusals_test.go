@@ -7,16 +7,18 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/go-chi/chi/v5"
+	"github.com/wandering-compiler/sdk/go/lib/httproute"
 )
 
 // An unknown path and an unserved method answer the JSON error envelope,
 // not the router's plain-text defaults.
 func TestRouteRefusals_AnswerTheEnvelope(t *testing.T) {
-	r := chi.NewRouter()
-	r.Get("/notes", func(w http.ResponseWriter, _ *http.Request) {})
-	r.NotFound(NotFound())
-	r.MethodNotAllowed(MethodNotAllowed())
+	r := httproute.NewRouter(NotFound(), MethodNotAllowed())
+	r.Handle(http.MethodGet, "/notes", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {}))
+	r.Handle(http.MethodPost, "/notes", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {}))
+	if err := r.Freeze(); err != nil {
+		t.Fatal(err)
+	}
 
 	for _, tc := range []struct {
 		method, path string
@@ -39,8 +41,8 @@ func TestRouteRefusals_AnswerTheEnvelope(t *testing.T) {
 		if err := json.Unmarshal(w.Body.Bytes(), &env); err != nil || env.Error.Code != tc.code || env.Error.Message == "" {
 			t.Fatalf("%s %s: body %s (%v)", tc.method, tc.path, w.Body, err)
 		}
-		if tc.status == http.StatusMethodNotAllowed && w.Header().Get("Allow") == "" {
-			t.Fatal("405 without Allow")
+		if tc.status == http.StatusMethodNotAllowed && w.Header().Get("Allow") != "GET, POST" {
+			t.Fatalf("405 Allow = %q, want exactly the path's methods", w.Header().Get("Allow"))
 		}
 	}
 }

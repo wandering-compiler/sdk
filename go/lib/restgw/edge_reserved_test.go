@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/go-chi/chi/v5"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/health"
@@ -218,7 +217,7 @@ func edgeRouter(t *testing.T, b *recordingBackend, handlerHeaders chan<- http.He
 	}
 	dl := restgw.NewDownloadConfig("/download", []restgw.DownloadField{{BucketPath: "files", Driver: downloads}}, "", false, false, false)
 
-	r := chi.NewRouter()
+	r := newTestRouter()
 	r.Get("/public", func(w http.ResponseWriter, r *http.Request) {
 		defer seenBy(r)()
 		if err := b.unary(r.Context()); err != nil {
@@ -281,14 +280,14 @@ func edgeRouter(t *testing.T, b *recordingBackend, handlerHeaders chan<- http.He
 			fail(w, err)
 		}
 	})
-	r.Get("/download/*", func(w http.ResponseWriter, r *http.Request) {
+	r.HandleSubtree("/download/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer seenBy(r)()
 		if err := b.unary(r.Context()); err != nil {
 			fail(w, err)
 			return
 		}
 		restgw.ServeDownload(w, r, dl)
-	})
+	}), http.MethodGet, http.MethodHead)
 	return r
 }
 

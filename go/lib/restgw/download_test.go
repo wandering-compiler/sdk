@@ -90,7 +90,7 @@ func TestServeDownload_ServesObject(t *testing.T) {
 }
 
 // TestServeDownload_PathTraversal404 is the SEC-02 regression guard at
-// the HTTP boundary. chi does not clean `..` segments, so a remainder
+// the HTTP boundary. The handler does not rely on its router to clean `..` segments, so a remainder
 // like `avatars/../../../etc/passwd` must be rejected before it reaches
 // the driver. 404 (not 403) preserves the no-leak posture.
 func TestServeDownload_PathTraversal404(t *testing.T) {

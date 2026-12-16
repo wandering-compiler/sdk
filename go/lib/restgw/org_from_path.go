@@ -5,8 +5,7 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/go-chi/chi/v5"
-
+	"github.com/wandering-compiler/sdk/go/lib/httproute"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 )
 
@@ -30,7 +29,7 @@ var ErrOrgPathConflict = errors.New("the path and the W17-Org header name differ
 // A request that also carries W17-Org naming a DIFFERENT org is refused
 // (ErrOrgPathConflict); the same org twice is fine.
 func WithOrgFromPath(r *http.Request, param string) (*http.Request, error) {
-	v := chi.URLParam(r, param)
+	v := httproute.PathValue(r, param)
 	if v == "" {
 		return nil, fmt.Errorf("path param %q is empty — it names the organization", param)
 	}

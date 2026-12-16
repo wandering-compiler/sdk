@@ -194,8 +194,9 @@ func serveDownload(w http.ResponseWriter, r *http.Request, cfg DownloadConfig, g
 		notFound()
 		return
 	}
-	// Reject path traversal before it reaches the driver. chi does not
-	// clean `..` segments by default, and the storage drivers resolve
+	// Reject path traversal before it reaches the driver. The router
+	// (lib/httproute) redirects an unclean path before any handler runs,
+	// but this handler does not rely on its caller for that, and the storage drivers resolve
 	// keys via filepath.Join (which collapses `..`), so an un-sanitized
 	// remainder like `avatars/../../../etc/passwd` would otherwise escape
 	// the bucket root. 404 (not 403) keeps the existing no-leak posture.

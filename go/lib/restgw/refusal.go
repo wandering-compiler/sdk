@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/go-chi/chi/v5"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -301,28 +300,10 @@ func NotFound() http.HandlerFunc {
 }
 
 // MethodNotAllowed answers a route that does not serve the request's method
-// with the error envelope: 405 and UNIMPLEMENTED, with the Allow header
-// naming the methods the route does serve (a chi router hands a custom
-// handler none, so it is read back from the routes).
+// with the error envelope: 405 and UNIMPLEMENTED. The router (lib/httproute)
+// has already set the Allow header to the methods the path does serve.
 func MethodNotAllowed() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if rctx := chi.RouteContext(r.Context()); rctx != nil && rctx.Routes != nil {
-			path := r.URL.RawPath
-			if path == "" {
-				path = r.URL.Path
-			}
-			for _, m := range allowCandidates {
-				if rctx.Routes.Match(chi.NewRouteContext(), m, path) {
-					w.Header().Add("Allow", m)
-				}
-			}
-		}
 		writeRefusalStatus(r.Context(), w, http.StatusMethodNotAllowed, codes.Unimplemented, "")
 	}
-}
-
-// allowCandidates are the methods MethodNotAllowed probes the routes with.
-var allowCandidates = []string{
-	http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut,
-	http.MethodPatch, http.MethodDelete, http.MethodOptions,
 }

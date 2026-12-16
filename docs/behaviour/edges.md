@@ -36,7 +36,7 @@ http.Server
                      └─ CORSMiddleware                preflight answered here (204)
                          └─ ObservabilityMiddleware   otelhttp span + request id
                              └─ MetadataPropagation → MetadataRename → MetadataDefaultStamp
-                                 └─ chi router
+                                 └─ API router (lib/httproute)
                                      ├─ per-RPC handler: [AdmitPublic (Methods.For)] → [WithURLCredential / WithOrgFromPath]
                                      │      → [dpopgw.Gate.Middleware] → AuthFunc (optionally CachedAuthFunc,
                                      │        or dpopgw.CachedAuthFunc behind the gate) → SetUserMetadata

@@ -45,12 +45,12 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/go-chi/chi/v5"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
 	"github.com/wandering-compiler/sdk/go/internal/otelhook"
 	"github.com/wandering-compiler/sdk/go/internal/reqstate"
+	"github.com/wandering-compiler/sdk/go/lib/httproute"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 )
 
@@ -148,7 +148,7 @@ func URLCredentialFromPath(r *http.Request, name string) string {
 	if r == nil {
 		return ""
 	}
-	return chi.URLParam(r, name)
+	return httproute.PathValue(r, name)
 }
 
 // URLCredentialFromQuery reads the credential out of a query
