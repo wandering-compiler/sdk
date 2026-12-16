@@ -172,6 +172,39 @@ func TestAuthCaches_KeyByHost(t *testing.T) {
 	}
 }
 
+// An auth result may depend on the called RPC (the auth method is told it,
+// principal.MethodKey): one made for one RPC is never answered to another,
+// for the same caller, address and host.
+func TestAuthCaches_KeyByMethod(t *testing.T) {
+	var calls atomic.Int32
+	inner := func(_ context.Context, r *http.Request) ([]byte, error) {
+		calls.Add(1)
+		return []byte(restgw.AuthMethodFrom(r.Context())), nil
+	}
+	calling := func(method string) *http.Request {
+		r := fromHost(t, "acme.example.com")
+		return r.WithContext(restgw.WithAuthMethod(r.Context(), method))
+	}
+	for name, auth := range map[string]restgw.AuthFunc{
+		"key headers": restgw.CachedAuthFuncWithKeyHeaders(inner, time.Minute, nil),
+		"decision": restgw.CachedAuthFuncWithDecision(inner, time.Minute, nil, func(context.Context, *http.Request) restgw.AuthCacheDecision {
+			return restgw.AuthCacheDecision{Namespace: "dpop:jkt"}
+		}),
+	} {
+		calls.Store(0)
+		a, b := calling("/acme.v1.Things/List"), calling("/acme.v1.Things/Delete")
+		for _, r := range []*http.Request{a, a, b} {
+			got, err := auth(r.Context(), r)
+			if err != nil || string(got) != restgw.AuthMethodFrom(r.Context()) {
+				t.Fatalf("%s: answered %q to %s", name, got, restgw.AuthMethodFrom(r.Context()))
+			}
+		}
+		if calls.Load() != 2 {
+			t.Errorf("%s: %d inner calls, want 2 (one per RPC)", name, calls.Load())
+		}
+	}
+}
+
 // An audience gateway's context reaches the backend on every call — the
 // constants and, inside ClientAddrMiddleware, the host — under the
 // principal keys, whatever the client sent.

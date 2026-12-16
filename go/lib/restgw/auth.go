@@ -542,6 +542,8 @@ const authCacheTargetEntries = authCacheMaxEntries / 2
 // for the string key. Nothing outside this process's memory ever holds one.
 type authCacheKey struct {
 	host string
+	// method is the called RPC ([AuthMethodFrom]), "" when none was recorded.
+	method string
 	// addr is the client's address, unmapped and without a zone (the address
 	// the string key wrote out); addrText holds the recorded text instead in
 	// the one case it is no address (see [addrKeyed]).

@@ -242,10 +242,12 @@ func RecordedPrincipalKind(ctx context.Context) string {
 	return ""
 }
 
-// addrKeyed is key answered only for the request's client address and host,
-// so an entry is never answered to another address (an auth method may
-// decide by address — a machine account's allowlist) or another host (an
-// audience may take the organization from the host). Both are read where
+// addrKeyed is key answered only for the request's client address, host and
+// called RPC, so an entry is never answered to another address (an auth
+// method may decide by address — a machine account's allowlist), another
+// host (an audience may take the organization from the host) or another RPC
+// (the auth method is told the method, principal.MethodKey, and may allow
+// one and refuse the next). The address and host are read where
 // [ClientAddrFrom] and [RequestHostFrom] read them, and neither is formatted:
 // the address the per-request state holds is keyed as the address, unmapped
 // and without a zone — the text ClientAddrFrom answers, which the string key
@@ -254,6 +256,7 @@ func addrKeyed(r *http.Request, key authCacheKey) authCacheKey {
 	ctx := r.Context()
 	key.addr, key.addrText = clientAddrKey(ctx)
 	key.host = RequestHostFrom(ctx)
+	key.method = AuthMethodFrom(ctx)
 	return key
 }
 

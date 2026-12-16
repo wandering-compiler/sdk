@@ -79,6 +79,16 @@ func inputDesc(t testing.TB, msg string) protoreflect.MessageDescriptor {
 				f("node_name", 1, str, ""), list(f("sub_nodes", 2, msgT, ".inputtest.Node")),
 			}},
 			{
+				// A recursive collapsed oneof (a filter tree).
+				Name: proto.String("Expr"),
+				Field: []*descriptorpb.FieldDescriptorProto{
+					f("label", 1, str, ""),
+					arm(f("not", 2, msgT, ".inputtest.Expr"), 0),
+					arm(f("leaf", 3, msgT, ".inputtest.Leaf"), 0),
+				},
+				OneofDecl: []*descriptorpb.OneofDescriptorProto{{Name: proto.String("kind")}},
+			},
+			{
 				Name: proto.String("Root"),
 				Field: []*descriptorpb.FieldDescriptorProto{
 					f("user_name", 1, str, ""),
@@ -612,6 +622,41 @@ func TestCheckInput_NoAllocs(t *testing.T) {
 		}
 	}); n != 0 {
 		t.Errorf("CheckInput allocates %v times per body, want 0", n)
+	}
+}
+
+// A collapsed arm nested in an arm, its discriminator last: each level is
+// pre-read for the discriminator before it is walked. The pre-reads step
+// over each byte a bounded number of times, not once per enclosing level.
+func TestCheckInput_NestedArmsLinear(t *testing.T) {
+	desc := inputDesc(t, "Expr")
+	nested := func(depth int, pad string) []byte {
+		var b strings.Builder
+		b.WriteString(`{"kind":`)
+		for i := 0; i < depth; i++ {
+			b.WriteString(`{"label":"` + pad + `","kind":`)
+		}
+		b.WriteString(`{"leaf_note":"x","w17_discriminator":"leaf"}`)
+		for i := 0; i < depth; i++ {
+			b.WriteString(`,"w17_discriminator":"not"}`)
+		}
+		b.WriteString(`}`)
+		return []byte(b.String())
+	}
+	for _, depth := range []int{1, 50, 2000} {
+		body := nested(depth, strings.Repeat("p", 200))
+		if !json.Valid(body) {
+			t.Fatalf("depth %d: test body is not JSON", depth)
+		}
+		s := inputScan{buf: body}
+		s.ws()
+		s.message(desc, false)
+		if s.err != nil || s.bad {
+			t.Fatalf("depth %d: %v (bad %v)", depth, s.err, s.bad)
+		}
+		if limit := 8*len(body) + 8192; s.stepped > limit {
+			t.Errorf("depth %d: skipValue stepped over %d bytes of a %d-byte body, want at most %d", depth, s.stepped, len(body), limit)
+		}
 	}
 }
 

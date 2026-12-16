@@ -727,8 +727,9 @@ func parseClaims(payload []byte) (*claimsIn, error) {
 		}
 	}
 	if raw, ok := m.get("iat"); ok {
+		// json.Unmarshal leaves null as 0; RFC 9449 requires a number.
 		iat, err := int64Member(raw)
-		if err != nil {
+		if err != nil || raw == "null" {
 			return nil, fmt.Errorf("%w: claims: iat is not an integer", ErrMalformed)
 		}
 		c.iat = iat
