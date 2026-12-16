@@ -244,8 +244,13 @@ type DPoPEdge struct {
 	// Data is that confirmation's principal, handed out once.
 	Token, Device string
 	Data          []byte
-	// Hdr is the headers the binding call asked with.
-	Hdr http.Header
+	// HeadersSum is the fingerprint of the headers the binding call asked
+	// with (restgw/dpopgw.HeaderFingerprint); HeadersSet says it was taken.
+	HeadersSum [32]byte
+	HeadersSet bool
+	// Probing is set while the edge's possession pass runs: the edge's
+	// replay stores record nothing then.
+	Probing bool
 }
 
 // DPoPMark is what one restgw/dpopgw.WSAuth wrapper established for the

@@ -2,7 +2,10 @@ package dpopgw
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
 	"net/http"
+	"slices"
 
 	"github.com/wandering-compiler/sdk/go/internal/reqstate"
 )
@@ -22,9 +25,11 @@ import (
 //   - Token / Device: the auth method confirmed Token is bound to Device
 //     (== JKT). Data is that confirmation's principal, handed once to the
 //     request's own auth call.
-//   - Hdr: the headers the binding call asked with, a map of its own over
-//     the request's value lists, with the token as its Authorization; the
-//     hand-out compares a route's headers with it, Authorization aside.
+//   - HeadersSum / HeadersSet: the [HeaderFingerprint] of the headers the
+//     binding call asked with; the hand-out compares a route's headers with
+//     it.
+//   - Probing: the edge's possession pass is running; the edge's replay
+//     stores record nothing while it is set.
 //
 // In a request with the gateway's per-request state (restgw installs it) it
 // is a field of that state: no allocation, no context value and no request
@@ -60,4 +65,76 @@ func EdgeRequestFrom(ctx context.Context) *EdgeRequest {
 		return &rs.DPoPEdge
 	}
 	return nil
+}
+
+// fingerprintNames is how many header names [HeaderFingerprint] sorts on
+// the stack; a request with more sorts them on the heap.
+const fingerprintNames = 64
+
+// HeaderFingerprint is a SHA-256 over every header of h but Authorization
+// (the exact canonical key, as the edge's hand-out has always set it
+// aside): the number of names, then the names in ascending byte order, each
+// followed by the number of its values and the values in their order, every
+// name and value length-prefixed. Two header maps have the same fingerprint
+// exactly when they hold the same names with the same values in the same
+// order (Authorization aside) — up to a SHA-256 collision, which nobody can
+// produce: the encoding is unambiguous (no two different maps encode to the
+// same bytes), so a collision in the fingerprint is a collision in SHA-256
+// itself. That makes comparing two fingerprints as strict as comparing the
+// maps, value by value, without keeping a copy of either: a changed name,
+// value, value count or order changes it. (An order-independent sum of
+// per-header hashes would not do: XOR or addition of hashes chosen by a
+// client can be steered to a target by a generalized birthday search.)
+//
+// It allocates nothing for a request with at most 64 header names.
+func HeaderFingerprint(h http.Header) [sha256.Size]byte {
+	var stack [fingerprintNames]string
+	names := stack[:0]
+	for k := range h {
+		if k != "Authorization" {
+			names = append(names, k)
+		}
+	}
+	slices.Sort(names)
+	d := sha256.New()
+	// The encoding goes through one stack buffer, written to the hash when
+	// full: a string converted to []byte for each Write would be copied to
+	// the heap once it is longer than the compiler's small buffer.
+	var buf [512]byte
+	n := 0
+	flush := func() {
+		d.Write(buf[:n])
+		n = 0
+	}
+	putLen := func(v int) {
+		if n+8 > len(buf) {
+			flush()
+		}
+		binary.BigEndian.PutUint64(buf[n:], uint64(v))
+		n += 8
+	}
+	putStr := func(v string) {
+		putLen(len(v))
+		for len(v) > 0 {
+			if n == len(buf) {
+				flush()
+			}
+			c := copy(buf[n:], v)
+			n += c
+			v = v[c:]
+		}
+	}
+	putLen(len(names))
+	for _, k := range names {
+		putStr(k)
+		vals := h[k]
+		putLen(len(vals))
+		for _, v := range vals {
+			putStr(v)
+		}
+	}
+	flush()
+	var sum [sha256.Size]byte
+	d.Sum(sum[:0])
+	return sum
 }
