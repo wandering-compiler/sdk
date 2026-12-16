@@ -46,3 +46,30 @@ func TestRouteRefusals_AnswerTheEnvelope(t *testing.T) {
 		}
 	}
 }
+
+// The generated gateway's shape: an API router behind middleware, behind
+// the public front. The Allow header names the methods the API route
+// serves, never the refused one (report 01a27e89: with chi's outer
+// Mount("/") every method read as allowed).
+func TestMethodNotAllowed_BehindTheFront(t *testing.T) {
+	ok := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {})
+	api := httproute.NewRouter(NotFound(), MethodNotAllowed())
+	api.Handle(http.MethodGet, "/api/v1/bookings", ok)
+	api.Handle(http.MethodPost, "/api/v1/bookings", ok)
+	if err := api.Freeze(); err != nil {
+		t.Fatal(err)
+	}
+	wrapped := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { api.ServeHTTP(w, r) })
+	front := httproute.NewFront(wrapped, MethodNotAllowed())
+	front.HandleMethod(http.MethodGet, "/healthz", ok)
+
+	w := httptest.NewRecorder()
+	front.ServeHTTP(w, httptest.NewRequest(http.MethodDelete, "/api/v1/bookings", nil))
+	if w.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("DELETE: %d", w.Code)
+	}
+	allow := strings.Join(w.Header().Values("Allow"), ", ")
+	if !strings.Contains(allow, http.MethodGet) || !strings.Contains(allow, http.MethodPost) || strings.Contains(allow, http.MethodDelete) || strings.Contains(allow, http.MethodPut) {
+		t.Errorf("Allow = %q, want GET and POST only (HEAD with GET)", allow)
+	}
+}
