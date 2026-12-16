@@ -167,6 +167,28 @@ func Install(ctx context.Context, m *Meta, md metadata.MD) context.Context {
 	return &node{Context: ctx, meta: m, md: md}
 }
 
+// nodeWith is a node with a value of the caller's beside it, in the same
+// allocation (the in-process hop's per-call transport stream).
+type nodeWith[T any] struct {
+	node
+	aux T
+}
+
+// InstallMDWith is InstallMD that also hands out a fresh zero T living in
+// the very allocation of the context node: for a per-call value the caller
+// would otherwise allocate on its own. Without a verified grpc-go key it is
+// InstallMD and a separately allocated T.
+func InstallMDWith[T any](ctx context.Context, md metadata.MD) (context.Context, *T) {
+	if grpcIncomingKey == nil {
+		return InstallMD(ctx, md), new(T)
+	}
+	if md == nil {
+		md = metadata.MD{}
+	}
+	n := &nodeWith[T]{node: node{Context: ctx, md: md}}
+	return &n.node, &n.aux
+}
+
 // InstallMD is Install(ctx, Parse(md), md), parsed on the first typed read.
 func InstallMD(ctx context.Context, md metadata.MD) context.Context {
 	return Install(ctx, nil, md)

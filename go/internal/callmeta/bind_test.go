@@ -3,6 +3,7 @@ package callmeta
 import (
 	"context"
 	"reflect"
+	"strings"
 	"testing"
 
 	"google.golang.org/grpc/metadata"
@@ -81,5 +82,37 @@ func TestBindAllocs(t *testing.T) {
 	ctx := InstallMD(context.Background(), metadata.MD{"x-w17-user": {"ZW52"}})
 	if n := testing.AllocsPerRun(100, func() { _ = Incoming(ctx) }); n != 0 {
 		t.Errorf("Incoming on a bound context: %v allocs", n)
+	}
+}
+
+// InstallMDWith's value lives beside the node, is fresh per call, and the
+// node reads as InstallMD's.
+func TestInstallMDWith(t *testing.T) {
+	type aux struct{ n int }
+	md := metadata.MD{"w17-language": {"cs"}}
+	a, pa := InstallMDWith[aux](context.Background(), md)
+	b, pb := InstallMDWith[aux](context.Background(), md)
+	if pa == pb || pa.n != 0 {
+		t.Error("the value is shared or not zero")
+	}
+	if Incoming(a).Last(Language) != "cs" || Incoming(b).Last(Language) != "cs" || Bound(a) == nil {
+		t.Error("the node does not read as InstallMD's")
+	}
+}
+
+// A declared key's value is bounded by the transport, a runtime one by
+// MaxValueLen.
+func TestDeclaredValueBound(t *testing.T) {
+	DeclarePluginCustom("boundtest", true, "w17-boundtest-list")
+	long := strings.Repeat("v", MaxValueLen+1)
+	var b Builder
+	if err := b.SetCustom("w17-boundtest-list", long); err != nil {
+		t.Errorf("declared: %v", err)
+	}
+	if err := b.SetCustom("x-runtime", long); err == nil {
+		t.Error("a runtime key took a value over MaxValueLen")
+	}
+	if err := b.SetCustom("w17-boundtest-list", "a\nb"); err == nil {
+		t.Error("a control byte passed")
 	}
 }

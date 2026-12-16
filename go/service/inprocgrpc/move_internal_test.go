@@ -377,6 +377,11 @@ func TestInvoke_AllocCeilings(t *testing.T) {
 		}
 	})
 	t.Logf("allocations per call: get %.0f, list100 %.0f", nGet, nList)
+	// 8 → 7 when the call's transport stream moved into the context node
+	// that carries the callee's metadata (TODO #1).
+	if nGet > 7 {
+		t.Errorf("a call costs %.0f allocations, ceiling 7", nGet)
+	}
 	if nList > nGet {
 		t.Errorf("list100 costs %.0f allocations, get %.0f: the response is copied per row", nList, nGet)
 	}

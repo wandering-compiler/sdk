@@ -167,6 +167,9 @@ const (
 	MaxRuntimeCustom = 32
 	MaxValues        = 16
 	MaxValueLen      = 8 << 10
+	// MaxDeclaredValueLen bounds a declared key's value written through
+	// SetCustom: what grpc-go's default header list limit lets through.
+	MaxDeclaredValueLen = 1 << 20
 )
 
 // ErrReserved / ErrInvalid / ErrLimit refuse a custom value.

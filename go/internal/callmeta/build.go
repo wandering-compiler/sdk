@@ -231,7 +231,8 @@ func setNamed(v *named, prefix, name string, vals []string) {
 // more than the slow path's bound is refused, and nothing is written.
 func (b *Builder) SetCustom(key string, vals ...string) error {
 	key = strings.ToLower(key)
-	if _, declared := declaredIndex(key); !declared && !validCustomKey(key) {
+	_, declared := declaredIndex(key)
+	if !declared && !validCustomKey(key) {
 		if Reserved(key) {
 			return fmt.Errorf("%w: %q", ErrReserved, key)
 		}
@@ -240,8 +241,15 @@ func (b *Builder) SetCustom(key string, vals ...string) error {
 	if len(vals) > MaxValues {
 		return fmt.Errorf("%w: %d values for %q", ErrLimit, len(vals), key)
 	}
+	// A declared key's value is bounded by the transport alone (a
+	// plugin's own list, such as a relay's ban set, may be long); a
+	// runtime-only key's by MaxValueLen.
+	maxLen := MaxValueLen
+	if declared {
+		maxLen = MaxDeclaredValueLen
+	}
 	for _, v := range vals {
-		if !validValue(v) {
+		if len(v) > maxLen || !printable(v) {
 			return fmt.Errorf("%w: value of %q", ErrInvalid, key)
 		}
 	}
@@ -280,10 +288,10 @@ func (b *Builder) setCustom(key string, vals []string) {
 
 // validValue: a printable-ASCII metadata value gRPC carries as is (RFC 7230
 // field content without control bytes), bounded.
-func validValue(v string) bool {
-	if len(v) > MaxValueLen {
-		return false
-	}
+func validValue(v string) bool { return len(v) <= MaxValueLen && printable(v) }
+
+// printable reports whether v has no control byte.
+func printable(v string) bool {
 	for i := 0; i < len(v); i++ {
 		if c := v[i]; c < 0x20 || c == 0x7f {
 			return false

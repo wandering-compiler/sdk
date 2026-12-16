@@ -363,7 +363,7 @@ func (c *Conn) invoke(ctx context.Context, method string, args, reply any, opts 
 	// caller passed it (serverContext hands over a gateway build only when
 	// it is handed the very context the build returned); the span goes
 	// on top, as NewStream's does.
-	ctx = serverContext(ctx)
+	ctx, sts := serveUnary(ctx, method)
 
 	ctx, span := startSpan(ctx, method)
 	defer span.End()
@@ -380,8 +380,8 @@ func (c *Conn) invoke(ctx context.Context, method string, args, reply any, opts 
 	// context — without one they FAIL (they don't silently no-op), so this
 	// is what makes those calls work in-process at all. Delivery is
 	// deferred so a handler that set headers before erroring still reports
-	// them, matching the wire.
-	sts := &inprocServerTransportStream{method: method}
+	// them, matching the wire. The stream is this call's own (fresh with
+	// the context node serveUnary made, never pooled).
 	ctx = grpc.NewContextWithServerTransportStream(ctx, sts)
 	defer sts.deliver(opts)
 
@@ -576,6 +576,23 @@ func serverContext(ctx context.Context) context.Context {
 // serve is [serverContext], also answering the map the callee is handed as
 // its incoming metadata (for the tests: grpc-go answers only copies of it).
 func serve(ctx context.Context) (context.Context, metadata.MD) {
+	ctx, in := deliver(ctx)
+	return metadata.NewOutgoingContext(callmeta.InstallMD(ctx, in), nil), in
+}
+
+// serveUnary is [serverContext] for a unary call, also answering the call's
+// fresh transport stream, which lives in the allocation of the context node
+// carrying the callee's metadata (one allocation per call, not two).
+func serveUnary(ctx context.Context, method string) (context.Context, *inprocServerTransportStream) {
+	ctx, in := deliver(ctx)
+	ctx, sts := callmeta.InstallMDWith[inprocServerTransportStream](ctx, in)
+	sts.method = method
+	return metadata.NewOutgoingContext(ctx, nil), sts
+}
+
+// deliver is ctx prepared for its callee (steps 1 and the marks) and the
+// incoming metadata the callee is handed (step 2), not yet installed.
+func deliver(ctx context.Context) (context.Context, metadata.MD) {
 	// Read before anything wraps ctx: the gateway build's map, when ctx is
 	// the very context the build returned (see [delivered]).
 	attached := reqstate.AttachedMDAsCopied(ctx)
@@ -597,11 +614,10 @@ func serve(ctx context.Context) (context.Context, metadata.MD) {
 	ctx = paging.WithoutForward(ctx)
 	// Steps 2 and 3: the caller's outgoing metadata as the incoming side,
 	// and no outgoing side.
-	in := delivered(ctx, attached)
 	// The incoming side as the typed Meta the SDK reads (internal/callmeta)
 	// and, for code not yet moved to it, the same map raw — never written
 	// again: the copy made here, or a build nothing writes into.
-	return metadata.NewOutgoingContext(callmeta.InstallMD(ctx, in), nil), in
+	return ctx, delivered(ctx, attached)
 }
 
 // delivered is the incoming metadata the callee is handed: what
