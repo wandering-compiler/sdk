@@ -76,23 +76,29 @@ func oracleKeyFitsAlg(key any, alg jose.SignatureAlgorithm) bool {
 	return false
 }
 
-// ownCheck is the same two steps as checkProof now runs them.
+// ownCheck is the same two steps as checkProof now runs them, the device
+// key cache included: a key built by a proof whose signature verified is
+// cached for its jwk's text, so the later proofs of a corpus that present
+// the same text read the cached key — and are compared with go-jose too.
 func ownCheck(proof string) (thumb string, payload []byte, err error) {
 	var hb, jb [strictObjectMembers]jsonMember
-	h, jwk, alg, _, err := readHeader(proof, false, &hb, &jb)
+	h, jwk, rawJWK, key, alg, _, err := readHeader(proof, false, &hb, &jb)
 	if err != nil {
 		return "", nil, err
 	}
 	// Into a buffer of the call's own, as checkProof decodes into the
 	// request's entry; a payload that does not fit goes to the heap.
 	var buf [claimsPayloadBytes]byte
-	p, payload, err := parseCompact(proof, h, jwk, alg, &buf)
+	p, payload, err := parseCompact(proof, h, jwk, key, alg, &buf)
 	if err != nil {
 		return "", nil, err
 	}
 	thumb = p.thumbprint()
 	if err := p.verify(); err != nil {
 		return "", nil, fmt.Errorf("%w: %w", ErrBadSignature, err)
+	}
+	if p.built {
+		deviceKeys.put(rawJWK, p.key)
 	}
 	return thumb, payload, nil
 }
@@ -538,7 +544,31 @@ func algConfusion(k *testKeys) []string {
 	return out
 }
 
+// withKeyCache runs f with an empty device key cache of n entries (0: a
+// cache that keeps nothing, so every jwk is checked in full), restoring the
+// process's cache after.
+func withKeyCache(n int, f func()) {
+	saved := deviceKeys
+	deviceKeys = newKeyCache(n)
+	defer func() { deviceKeys = saved }()
+	f()
+}
+
+// The corpus, with every jwk checked in full and with the device key cache
+// on: a proof whose jwk text a verified proof put in the cache gets the
+// verdict go-jose gives it, as with the cache off.
 func TestCompactJWS_DifferentialCorpus(t *testing.T) {
+	for _, n := range []int{0, deviceKeyCacheEntries} {
+		withKeyCache(n, func() {
+			differentialCorpus(t)
+			if n > 0 && deviceKeys.len() == 0 {
+				t.Error("no key was cached: the corpus did not reach the cache")
+			}
+		})
+	}
+}
+
+func differentialCorpus(t *testing.T) {
 	k := newTestKeys(t)
 	var st diffStats
 	for _, v := range k.headerVariants() {

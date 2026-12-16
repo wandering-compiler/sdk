@@ -491,7 +491,7 @@ func (v *Verifier) checkProof(req Request, now time.Time) (e *onceEntry, verifie
 		return nil, false, fmt.Errorf("%w: proof longer than %d bytes", ErrMalformed, MaxProofBytes)
 	}
 	var hb, jb [strictObjectMembers]jsonMember
-	h, jwk, alg, headerThumb, err := readHeader(proof, req.BindingFromProof && req.Binding == "", &hb, &jb)
+	h, jwk, rawJWK, key, alg, headerThumb, err := readHeader(proof, req.BindingFromProof && req.Binding == "", &hb, &jb)
 	if err != nil {
 		return nil, false, err
 	}
@@ -499,7 +499,7 @@ func (v *Verifier) checkProof(req Request, now time.Time) (e *onceEntry, verifie
 	// reused. Its payload buffer is written by parseCompact's decode only.
 	e = new(onceEntry)
 	c := &e.claims
-	jp, payload, err := parseCompact(proof, h, jwk, alg, &c.payload)
+	jp, payload, err := parseCompact(proof, h, jwk, key, alg, &c.payload)
 	if err != nil {
 		return nil, false, err
 	}
@@ -512,6 +512,12 @@ func (v *Verifier) checkProof(req Request, now time.Time) (e *onceEntry, verifie
 		if err := jp.verify(); err != nil {
 			return nil, false, fmt.Errorf("%w: %w", ErrBadSignature, err)
 		}
+	}
+	if jp.built {
+		// A key built by this proof's parse passed every check of its jwk,
+		// and the proof's signature verified with it: cache it for the
+		// jwk's exact text. Only the key is cached, never a verdict.
+		deviceKeys.put(rawJWK, jp.key)
 	}
 	if err := parseClaims(payload, c); err != nil {
 		return nil, false, err
@@ -641,16 +647,30 @@ func checkHeader(proof string) (jose.SignatureAlgorithm, error) {
 // the header's own thumbprint of its jwk ([headerThumbprint]).
 func checkHeaderThumb(proof string, thumb bool) (jose.SignatureAlgorithm, string, error) {
 	var hb, jb [strictObjectMembers]jsonMember
-	_, _, alg, tp, err := readHeader(proof, thumb, &hb, &jb)
+	_, _, _, _, alg, tp, err := readHeader(proof, thumb, &hb, &jb)
 	return alg, tp, err
 }
 
-// readHeader is checkHeaderThumb answering the decoded header and its jwk
-// too, their members held in hb and jb.
-func readHeader(proof string, thumb bool, hb, jb *[strictObjectMembers]jsonMember) (h, jwk jsonObject, alg jose.SignatureAlgorithm, tp string, err error) {
+// readHeader is checkHeaderThumb answering the decoded header h too, its
+// members held in hb, and the header's jwk: its exact text rawJWK (the
+// device key cache's key) and either the cached key built from that text,
+// or — key nil — the jwk decoded (its members in jb) and free of private
+// members. tp is the header's own thumbprint of its jwk
+// ([headerThumbprint]) when thumb is true.
+//
+// The results are separate values, not a struct: escape analysis follows a
+// struct as a whole, so a key or a string leaving through one would move hb
+// and jb to the heap.
+//
+// A jwk whose exact text is in the device key cache is not decoded or
+// checked again: the cached key was built from that same text, which
+// passed every check below and [jwkKey]'s, and they read nothing but the
+// text. Every other jwk is decoded and checked here, its key built by
+// parseCompact.
+func readHeader(proof string, thumb bool, hb, jb *[strictObjectMembers]jsonMember) (h, jwk jsonObject, rawJWK []byte, key *deviceKey, alg jose.SignatureAlgorithm, tp string, err error) {
 	seg, _, ok := strings.Cut(proof, ".")
 	if !ok {
-		return nil, nil, "", "", fmt.Errorf("%w: not a compact JWS", ErrMalformed)
+		return nil, nil, nil, nil, "", "", fmt.Errorf("%w: not a compact JWS", ErrMalformed)
 	}
 	// raw is this function's own decode output, written by nobody after
 	// it: strictObject may alias it (its ownership rule), and so may the
@@ -660,46 +680,59 @@ func readHeader(proof string, thumb bool, hb, jb *[strictObjectMembers]jsonMembe
 	// that afterwards.
 	raw, err := base64.RawURLEncoding.DecodeString(seg)
 	if err != nil {
-		return nil, nil, "", "", fmt.Errorf("%w: header: %w", ErrMalformed, err)
+		return nil, nil, nil, nil, "", "", fmt.Errorf("%w: header: %w", ErrMalformed, err)
 	}
 	h, err = strictObject(raw, hb)
 	if err != nil {
-		return nil, nil, "", "", fmt.Errorf("%w: header: %w", ErrMalformed, err)
+		return nil, nil, nil, nil, "", "", fmt.Errorf("%w: header: %w", ErrMalformed, err)
 	}
 	algName, err := optString(h, "alg")
 	if err != nil {
-		return nil, nil, "", "", fmt.Errorf("%w: header: %w", ErrMalformed, err)
+		return nil, nil, nil, nil, "", "", fmt.Errorf("%w: header: %w", ErrMalformed, err)
 	}
 	alg = jose.SignatureAlgorithm(algName)
 	if alg != jose.ES256 && alg != jose.EdDSA {
-		return nil, nil, "", "", fmt.Errorf("%w: %q", ErrBadAlg, algName)
+		return nil, nil, nil, nil, "", "", fmt.Errorf("%w: %q", ErrBadAlg, algName)
 	}
 	typ, err := optString(h, "typ")
 	if err != nil {
-		return nil, nil, "", "", fmt.Errorf("%w: header: %w", ErrMalformed, err)
+		return nil, nil, nil, nil, "", "", fmt.Errorf("%w: header: %w", ErrMalformed, err)
 	}
 	if !strings.EqualFold(typ, ProofType) {
-		return nil, nil, "", "", fmt.Errorf("%w: %q", ErrBadType, typ)
+		return nil, nil, nil, nil, "", "", fmt.Errorf("%w: %q", ErrBadType, typ)
 	}
-	rawJWK, ok := h.memberBytes(raw, "jwk")
+	rawJWK, ok = h.memberBytes(raw, "jwk")
 	if !ok {
-		return nil, nil, "", "", fmt.Errorf("%w: no jwk", ErrBadKey)
+		return nil, nil, nil, nil, "", "", fmt.Errorf("%w: no jwk", ErrBadKey)
+	}
+	if key = deviceKeys.get(rawJWK); key != nil {
+		if thumb {
+			// headerThumbprint of a jwk a device key was built from is the
+			// key's thumbprint, unless the header also has a member named
+			// jwk in another letter case, which only the legacy computation
+			// reproduces.
+			tp = key.thumb
+			if legacyJWKMember(h) {
+				tp = legacyHeaderThumbprint(raw)
+			}
+		}
+		return h, nil, rawJWK, key, alg, tp, nil
 	}
 	jwk, err = strictObject(rawJWK, jb)
 	if err != nil {
-		return nil, nil, "", "", fmt.Errorf("%w: jwk: %w", ErrBadKey, err)
+		return nil, nil, nil, nil, "", "", fmt.Errorf("%w: jwk: %w", ErrBadKey, err)
 	}
 	for _, member := range jwk {
 		for _, m := range privateJWKMembers {
 			if strings.EqualFold(member.name, m) {
-				return nil, nil, "", "", fmt.Errorf("%w: jwk carries private member %q", ErrBadKey, member.name)
+				return nil, nil, nil, nil, "", "", fmt.Errorf("%w: jwk carries private member %q", ErrBadKey, member.name)
 			}
 		}
 	}
 	if thumb {
 		tp = headerThumbprint(h, jwk, raw)
 	}
-	return h, jwk, alg, tp, nil
+	return h, jwk, rawJWK, nil, alg, tp, nil
 }
 
 // parseClaims reads the claims from payload into c, the zero claims of a

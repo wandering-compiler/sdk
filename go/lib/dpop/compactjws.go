@@ -54,35 +54,35 @@ type compactProof struct {
 	// sigLen is the signature's decoded length; anything but 64 fails the
 	// signature check (both algorithms sign 64 bytes).
 	sigLen int
-	ec     *ecdsa.PublicKey  // alg ES256
-	ed     ed25519.PublicKey // alg EdDSA
-	// ecPoint is ec's uncompressed point, as the jwk's x and y decoded.
-	ecPoint []byte
+	// key is the key the proof is signed with: from the device key cache,
+	// or built from the jwk by this parse (built).
+	key   *deviceKey
+	built bool
 	// crit and b64 are the raw header members the signature check reads, as
 	// go-jose's Verify did ("" when absent).
 	crit, b64 string
 }
 
-// thumbprint is [Thumbprint] of the key the proof is signed with, from the
-// bytes the jwk decoded to: parseCompact admitted only a P-256 point on the
-// curve or an Ed25519 key that is not low-order, both of which Thumbprint
-// hashes the same way.
+// thumbprint is [Thumbprint] of the key the proof is signed with, computed
+// once per key from the bytes the jwk decoded to ([newDeviceKey]):
+// parseCompact admitted only a P-256 point on the curve or an Ed25519 key
+// that is not low-order, both of which Thumbprint hashes the same way.
 func (p *compactProof) thumbprint() string {
-	if p.ec != nil {
-		return p256Thumbprint(p.ecPoint)
-	}
-	return ed25519Thumbprint(p.ed)
+	return p.key.thumb
 }
 
 // parseCompact is step 1 past the header check: the proof's three segments,
-// decoded, and its jwk turned into a key that fits alg. h and jwk are the
-// header and its jwk as [readHeader] decoded them.
+// decoded, and its jwk turned into a key that fits alg. h, jwk, key and alg
+// are the header as [readHeader] read it: key is the device key cache's key
+// for the jwk's text, or nil, and then the key is built here from the
+// decoded jwk by the whole validation ([jwkKey]) and returned as built —
+// not cached: the caller caches it once the proof's signature verified.
 //
 // payload is this function's own decode output ([decodePayload] into buf,
 // the request's own claims buffer, or onto the heap), written by nobody
 // after it: [parseClaims] may alias it (strictObject's ownership rule). buf
 // may be nil.
-func parseCompact(proof string, h, jwk jsonObject, alg jose.SignatureAlgorithm, buf *[claimsPayloadBytes]byte) (p compactProof, payload []byte, err error) {
+func parseCompact(proof string, h, jwk jsonObject, key *deviceKey, alg jose.SignatureAlgorithm, buf *[claimsPayloadBytes]byte) (p compactProof, payload []byte, err error) {
 	header, rest, _ := strings.Cut(proof, ".") // readHeader found the first dot
 	payloadSeg, sigSeg, ok := strings.Cut(rest, ".")
 	if !ok || strings.IndexByte(sigSeg, '.') >= 0 {
@@ -127,17 +127,25 @@ func parseCompact(proof string, h, jwk jsonObject, alg jose.SignatureAlgorithm, 
 			}
 		}
 	}
-	k, err := jwkKey(jwk)
-	if err != nil {
-		return compactProof{}, nil, err
+	// The key: the cached one passed every check below when it was built
+	// from this very jwk text, and they depend on nothing else; alg, which
+	// does, is checked against it on every proof.
+	kind := keyOther
+	if p.key = key; p.key != nil {
+		kind = p.key.kind
+	} else {
+		k, err := jwkKey(jwk)
+		if err != nil {
+			return compactProof{}, nil, err
+		}
+		kind = k.kind
+		p.key, p.built = newDeviceKey(k), true
 	}
 	switch {
-	case alg == jose.ES256 && k.kind == keyP256:
-		p.ec, p.ecPoint = k.ec, k.ecPoint
-	case alg == jose.EdDSA && k.kind == keyEd25519:
-		p.ed = k.ed
+	case alg == jose.ES256 && kind == keyP256:
+	case alg == jose.EdDSA && kind == keyEd25519:
 	default:
-		return compactProof{}, nil, fmt.Errorf("%w: %s key does not fit %s", ErrBadKey, k.kind, alg)
+		return compactProof{}, nil, fmt.Errorf("%w: %s key does not fit %s", ErrBadKey, kind, alg)
 	}
 	return p, payload, nil
 }
@@ -186,11 +194,11 @@ func (p *compactProof) verify() error {
 			return errors.New("ecdsa signature with a zero scalar")
 		}
 		sum := sha256.Sum256(stringBytes(p.input))
-		if !ecdsa.VerifyASN1(p.ec, sum[:], der[:n]) {
+		if !ecdsa.VerifyASN1(p.key.ec, sum[:], der[:n]) {
 			return errors.New("ecdsa signature failed to verify")
 		}
 	case jose.EdDSA:
-		if !ed25519.Verify(p.ed, stringBytes(p.input), p.sig[:]) {
+		if !ed25519.Verify(p.key.ed, stringBytes(p.input), p.sig[:]) {
 			return errors.New("ed25519 signature failed to verify")
 		}
 	default:

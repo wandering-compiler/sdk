@@ -345,10 +345,8 @@ func int64Member(raw string) (int64, error) {
 // computed exactly that way ([legacyHeaderThumbprint]), since encoding/json
 // matched the name case-insensitively.
 func headerThumbprint(h, jwk jsonObject, header []byte) string {
-	for _, m := range h {
-		if m.name != "jwk" && strings.EqualFold(m.name, "jwk") {
-			return legacyHeaderThumbprint(header)
-		}
+	if legacyJWKMember(h) {
+		return legacyHeaderThumbprint(header)
 	}
 	var members []string
 	kty, _ := jwk.get("kty")
@@ -401,6 +399,18 @@ func headerThumbprint(h, jwk jsonObject, header []byte) string {
 	var enc [thumbprintLen]byte
 	base64.RawURLEncoding.Encode(enc[:], sum[:])
 	return string(enc[:])
+}
+
+// legacyJWKMember reports whether the header h has a member named jwk in
+// another letter case, which encoding/json matched case-insensitively: its
+// thumbprint is [legacyHeaderThumbprint]'s.
+func legacyJWKMember(h jsonObject) bool {
+	for _, m := range h {
+		if m.name != "jwk" && strings.EqualFold(m.name, "jwk") {
+			return true
+		}
+	}
+	return false
 }
 
 // thumbprintLen is the length of an RFC 7638 SHA-256 thumbprint, base64url
