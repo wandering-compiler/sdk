@@ -83,7 +83,10 @@ func ownCheck(proof string) (thumb string, payload []byte, err error) {
 	if err != nil {
 		return "", nil, err
 	}
-	p, payload, err := parseCompact(proof, h, jwk, alg)
+	// Into a buffer of the call's own, as checkProof decodes into the
+	// request's entry; a payload that does not fit goes to the heap.
+	var buf [claimsPayloadBytes]byte
+	p, payload, err := parseCompact(proof, h, jwk, alg, &buf)
 	if err != nil {
 		return "", nil, err
 	}

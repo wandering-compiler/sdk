@@ -373,17 +373,34 @@ func (v *Verifier) Nonce(thumbprint string) (string, error) {
 // claimsIn mirrors Claims with pointers, to tell absent from empty. It is
 // filled member by member from a strictly decoded object (exact key case, no
 // duplicates), never by encoding/json's case-insensitive field matching.
+//
+// It lives inside the request's [onceEntry], by value, and is filled in
+// place there ([parseClaims]): the entry, the claims and — while it fits —
+// the decoded payload the claim strings point into are one allocation. The
+// pointers point into the struct itself, so it is filled once where it lives
+// and then only read; a copy would still read the original's (unchanging)
+// values.
 type claimsIn struct {
 	JTI, HTM, HTU, ATH, Nonce *string
 	IAT                       *int64
-	// The values the pointers point at: one allocation for the claims.
+	// The values the pointers point at.
 	strs [5]string
 	iat  int64
 	// headerThumb is the proof header's own thumbprint of its jwk
 	// (Request.BindingFromProof), once headerThumbDone.
 	headerThumb     string
 	headerThumbDone bool
+	// payload holds the JWS payload [parseCompact] decoded, when it fits
+	// (a larger one is decoded onto the heap, never cut). It is written by
+	// that decode only, then only read: the claim strings alias it, under
+	// strictObject's ownership rule. It is never pooled or reused — each
+	// request allocates its own entry.
+	payload [claimsPayloadBytes]byte
 }
+
+// claimsPayloadBytes is the payload a [claimsIn] holds itself: a proof's
+// claims (jti, htm, htu, iat, ath, nonce) take a few hundred bytes.
+const claimsPayloadBytes = 512
 
 // privateJWKMembers are the JWK members that only a private or symmetric key
 // has (RFC 7518 §6.2.2, §6.3.2, §6.4.1; RFC 8037 §2).
@@ -415,36 +432,36 @@ func (v *Verifier) verify(ctx context.Context, req Request) (Result, error) {
 	// is, and steps 6 and 7 always are.
 	slot := onceSlotFrom(ctx)
 	if e := onceMatch(slot, v, req); e != nil {
-		if err := v.fresh(e.claims, e.thumb, now); err != nil {
+		// The entry is shared and read-only: nothing below writes to it.
+		c := &e.claims
+		if err := v.fresh(c, e.thumb, now); err != nil {
 			return Result{}, err
 		}
-		c := e.claims
+		headerThumb := c.headerThumb
 		if req.BindingFromProof && req.Binding == "" && !c.headerThumbDone {
-			// The entry was made without it: read it from the header (the
-			// entry's claims are shared, so a copy carries it).
-			cc := *c
-			cc.headerThumb, cc.headerThumbDone = proofHeaderThumbprint(req.Proofs[0]), true
-			c = &cc
+			// The entry was made without it: read it from the header.
+			headerThumb = proofHeaderThumbprint(req.Proofs[0])
 		}
-		thumb, unrecorded, err := v.bindAndRecord(ctx, req, e.thumb, e.hash, JTIKey{Thumb: e.thumb, JTI: *c.JTI}, c, now, true)
+		unrecorded, err := v.bindAndRecord(ctx, req, e.thumb, e.hash, JTIKey{Thumb: e.thumb, JTI: *c.JTI}, headerThumb, now, true)
 		if err != nil {
 			return Result{}, err
 		}
-		return Result{Thumbprint: thumb, MintUnrecorded: unrecorded, Nonce: claimNonce(c)}, nil
+		return Result{Thumbprint: e.thumb, MintUnrecorded: unrecorded, Nonce: claimNonce(c)}, nil
 	}
 	if fullCheckHook != nil {
 		fullCheckHook()
 	}
-	thumb, hash, c, cached, err := v.checkProof(req, now)
+	e, cached, err := v.checkProof(req, now)
 	if err != nil {
 		return Result{}, err
 	}
-	thumb, unrecorded, err := v.bindAndRecord(ctx, req, thumb, hash, JTIKey{Thumb: thumb, JTI: *c.JTI}, c, now, cached)
+	c := &e.claims
+	unrecorded, err := v.bindAndRecord(ctx, req, e.thumb, e.hash, JTIKey{Thumb: e.thumb, JTI: *c.JTI}, c.headerThumb, now, cached)
 	if err != nil {
 		return Result{}, err
 	}
-	onceStore(slot, v, req, thumb, hash, c)
-	return Result{Thumbprint: thumb, MintUnrecorded: unrecorded, Nonce: claimNonce(c)}, nil
+	onceStore(slot, v, req, e)
+	return Result{Thumbprint: e.thumb, MintUnrecorded: unrecorded, Nonce: claimNonce(c)}, nil
 }
 
 // claimNonce is the proof's nonce claim, "" when it carried none.
@@ -456,72 +473,78 @@ func claimNonce(c *claimsIn) string {
 }
 
 // checkProof runs steps 1-5: header, signature, nonce or iat, htm and htu,
-// ath. verified reports that the signature verdict came from the reuse
-// cache.
-func (v *Verifier) checkProof(req Request, now time.Time) (thumb string, hash proofSum, c *claimsIn, verified bool, err error) {
+// ath. It answers what they established in a new [onceEntry] — the
+// thumbprint, the proof's hash and the claims, decoded into the entry
+// itself — which the caller stores in the request's verify-once slot after
+// steps 6 and 7 passed, or drops. verified reports that the signature
+// verdict came from the reuse cache.
+func (v *Verifier) checkProof(req Request, now time.Time) (e *onceEntry, verified bool, err error) {
 	// 1. Header.
 	switch {
 	case len(req.Proofs) == 0 || (len(req.Proofs) == 1 && req.Proofs[0] == ""):
-		return "", proofSum{}, nil, false, ErrMissingProof
+		return nil, false, ErrMissingProof
 	case len(req.Proofs) > 1:
-		return "", proofSum{}, nil, false, fmt.Errorf("%w: %d DPoP headers", ErrMalformed, len(req.Proofs))
+		return nil, false, fmt.Errorf("%w: %d DPoP headers", ErrMalformed, len(req.Proofs))
 	}
 	proof := req.Proofs[0]
 	if len(proof) > MaxProofBytes {
-		return "", proofSum{}, nil, false, fmt.Errorf("%w: proof longer than %d bytes", ErrMalformed, MaxProofBytes)
+		return nil, false, fmt.Errorf("%w: proof longer than %d bytes", ErrMalformed, MaxProofBytes)
 	}
 	var hb, jb [strictObjectMembers]jsonMember
 	h, jwk, alg, headerThumb, err := readHeader(proof, req.BindingFromProof && req.Binding == "", &hb, &jb)
 	if err != nil {
-		return "", proofSum{}, nil, false, err
+		return nil, false, err
 	}
-	jp, payload, err := parseCompact(proof, h, jwk, alg)
+	// The request's own entry: fresh, never shared before onceStore, never
+	// reused. Its payload buffer is written by parseCompact's decode only.
+	e = new(onceEntry)
+	c := &e.claims
+	jp, payload, err := parseCompact(proof, h, jwk, alg, &c.payload)
 	if err != nil {
-		return "", proofSum{}, nil, false, err
+		return nil, false, err
 	}
-	thumb = jp.thumbprint()
-	hash = sumProof(proof)
+	e.thumb = jp.thumbprint()
+	e.hash = sumProof(proof)
 
 	// 2. Signature: a cached verdict for these exact bytes, or the check.
-	verified = v.cached(&hash, now)
+	verified = v.cached(&e.hash, now)
 	if !verified {
 		if err := jp.verify(); err != nil {
-			return "", proofSum{}, nil, false, fmt.Errorf("%w: %w", ErrBadSignature, err)
+			return nil, false, fmt.Errorf("%w: %w", ErrBadSignature, err)
 		}
 	}
-	c, err = parseClaims(payload)
-	if err != nil {
-		return "", proofSum{}, nil, false, err
+	if err := parseClaims(payload, c); err != nil {
+		return nil, false, err
 	}
 	if req.BindingFromProof && req.Binding == "" {
 		c.headerThumb, c.headerThumbDone = headerThumb, true
 	}
 
 	// 3. Nonce, or iat when nonces are off.
-	if err := v.fresh(c, thumb, now); err != nil {
-		return "", proofSum{}, nil, false, err
+	if err := v.fresh(c, e.thumb, now); err != nil {
+		return nil, false, err
 	}
 
 	// 4. htm and htu.
 	if !strings.HasPrefix(req.Path, "/") {
-		return "", proofSum{}, nil, false, fmt.Errorf("%w: request path %q does not start with /", ErrHTUMismatch, req.Path)
+		return nil, false, fmt.Errorf("%w: request path %q does not start with /", ErrHTUMismatch, req.Path)
 	}
 	if *c.HTM != req.Method {
-		return "", proofSum{}, nil, false, fmt.Errorf("%w: htm %q, request %q", ErrHTMMismatch, *c.HTM, req.Method)
+		return nil, false, fmt.Errorf("%w: htm %q, request %q", ErrHTMMismatch, *c.HTM, req.Method)
 	}
 	if err := v.checkHTU(*c.HTU, req.Path); err != nil {
-		return "", proofSum{}, nil, false, err
+		return nil, false, err
 	}
 
 	// 5. ath.
 	if req.AccessToken != "" {
 		if c.ATH == nil || !athMatches(*c.ATH, req.AccessToken) {
-			return "", proofSum{}, nil, false, ErrATHMismatch
+			return nil, false, ErrATHMismatch
 		}
 	} else if c.ATH != nil {
-		return "", proofSum{}, nil, false, fmt.Errorf("%w: ath present without an access token", ErrATHMismatch)
+		return nil, false, fmt.Errorf("%w: ath present without an access token", ErrATHMismatch)
 	}
-	return thumb, hash, c, verified, nil
+	return e, verified, nil
 }
 
 // fresh is step 3: the nonce, or the iat window when nonces are off.
@@ -545,15 +568,16 @@ func (v *Verifier) fresh(c *claimsIn, thumb string, now time.Time) error {
 
 // bindAndRecord runs steps 6 and 7: the binding, then the jti, recorded
 // under key (thumb and the proof's jti; typed, so nothing is joined or
-// copied for it). verified reports that the signature verdict is already in
-// the reuse cache.
-func (v *Verifier) bindAndRecord(ctx context.Context, req Request, thumb string, hash proofSum, key JTIKey, c *claimsIn, now time.Time, verified bool) (string, bool, error) {
-	var err error
+// copied for it). headerThumb is the header's own thumbprint of its jwk,
+// the binding of Request.BindingFromProof. verified reports that the
+// signature verdict is already in the reuse cache. unrecorded is
+// [Result.MintUnrecorded].
+func (v *Verifier) bindAndRecord(ctx context.Context, req Request, thumb string, hash proofSum, key JTIKey, headerThumb string, now time.Time, verified bool) (unrecorded bool, err error) {
 	// 6. Binding: given, taken from the proof, or looked up now that the
 	// proof verified.
 	binding := req.Binding
 	if binding == "" && req.BindingFromProof {
-		binding = c.headerThumb
+		binding = headerThumb
 	}
 	if binding == "" && req.AccessToken != "" {
 		switch {
@@ -563,16 +587,16 @@ func (v *Verifier) bindAndRecord(ctx context.Context, req Request, thumb string,
 			binding, err = req.TokenBindingLookup(ctx, req.AccessToken)
 		}
 		if err != nil {
-			return "", false, err
+			return false, err
 		}
 	}
 	switch {
 	case binding != "":
 		if subtle.ConstantTimeCompare([]byte(binding), []byte(thumb)) != 1 {
-			return "", false, ErrBindingMismatch
+			return false, ErrBindingMismatch
 		}
 	case req.AccessToken != "":
-		return "", false, fmt.Errorf("%w: access token presented with no binding to check", ErrBindingMismatch)
+		return false, fmt.Errorf("%w: access token presented with no binding to check", ErrBindingMismatch)
 	}
 
 	// 7. jti, last: only a proof that passed every other check is recorded,
@@ -585,25 +609,24 @@ func (v *Verifier) bindAndRecord(ctx context.Context, req Request, thumb string,
 	}
 	rec := JTIRecord{Thumbprint: thumb, ProofSum: hash, FirstSeen: now}
 	got, created, err := store.Record(ctx, key, rec, v.jtiTTL)
-	unrecorded := false
 	switch {
 	case err != nil && mint && v.mintFull == MintFullAcceptUnrecorded && errors.Is(err, ErrJTIStoreFull):
 		// Best-effort replay protection for minting (Config.MintFull):
 		// accepted, not recorded, and reported to the caller.
 		unrecorded, created = true, true
 	case err != nil:
-		return "", false, fmt.Errorf("%w: %w", ErrUnavailable, err)
+		return false, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
 	if !created {
 		if got.ProofSum != hash || v.reuse <= 0 || now.Sub(got.FirstSeen) >= v.reuse {
-			return "", false, ErrReplay
+			return false, ErrReplay
 		}
 	}
 
 	if !verified {
 		v.remember(&hash, now)
 	}
-	return thumb, unrecorded, nil
+	return unrecorded, nil
 }
 
 // checkHeader reads the protected header first, to tell the header
@@ -679,25 +702,26 @@ func readHeader(proof string, thumb bool, hb, jb *[strictObjectMembers]jsonMembe
 	return h, jwk, alg, tp, nil
 }
 
-// parseClaims reads the claims from payload, the JWS payload [parseCompact]
-// decoded from the proof into a buffer of its own, which nothing writes
-// after the decode. strictObject may therefore alias it (its ownership
-// rule), and the claim strings do: they keep the payload alive, never
-// change.
-func parseClaims(payload []byte) (*claimsIn, error) {
+// parseClaims reads the claims from payload into c, the zero claims of a
+// new entry. payload is the JWS payload [parseCompact] decoded from the proof
+// into a buffer of its own — c's payload array, or a heap buffer when it
+// does not fit — which nothing writes after the decode. strictObject may
+// therefore alias it (its ownership rule), and the claim strings do: they
+// keep the payload alive, never change. On an error c is partly filled and
+// dropped with its entry.
+func parseClaims(payload []byte, c *claimsIn) error {
 	var mb [strictObjectMembers]jsonMember
 	m, err := strictObject(payload, &mb)
 	if err != nil {
-		return nil, fmt.Errorf("%w: claims: %w", ErrMalformed, err)
+		return fmt.Errorf("%w: claims: %w", ErrMalformed, err)
 	}
-	c := &claimsIn{}
 	for i, f := range [...]struct {
 		key string
 		dst **string
 	}{{"jti", &c.JTI}, {"htm", &c.HTM}, {"htu", &c.HTU}, {"ath", &c.ATH}, {"nonce", &c.Nonce}} {
 		v, ok, err := optStringOK(m, f.key)
 		if err != nil {
-			return nil, fmt.Errorf("%w: claims: %w", ErrMalformed, err)
+			return fmt.Errorf("%w: claims: %w", ErrMalformed, err)
 		}
 		if ok {
 			c.strs[i] = v
@@ -708,24 +732,24 @@ func parseClaims(payload []byte) (*claimsIn, error) {
 		// json.Unmarshal leaves null as 0; RFC 9449 requires a number.
 		iat, err := int64Member(raw)
 		if err != nil || raw == "null" {
-			return nil, fmt.Errorf("%w: claims: iat is not an integer", ErrMalformed)
+			return fmt.Errorf("%w: claims: iat is not an integer", ErrMalformed)
 		}
 		c.iat = iat
 		c.IAT = &c.iat
 	}
 	switch {
 	case c.JTI == nil || *c.JTI == "":
-		return nil, fmt.Errorf("%w: no jti", ErrMalformed)
+		return fmt.Errorf("%w: no jti", ErrMalformed)
 	case len(*c.JTI) > MaxJTIBytes:
-		return nil, fmt.Errorf("%w: jti longer than %d bytes", ErrMalformed, MaxJTIBytes)
+		return fmt.Errorf("%w: jti longer than %d bytes", ErrMalformed, MaxJTIBytes)
 	case c.HTM == nil || *c.HTM == "":
-		return nil, fmt.Errorf("%w: no htm", ErrMalformed)
+		return fmt.Errorf("%w: no htm", ErrMalformed)
 	case c.HTU == nil || *c.HTU == "":
-		return nil, fmt.Errorf("%w: no htu", ErrMalformed)
+		return fmt.Errorf("%w: no htu", ErrMalformed)
 	case c.IAT == nil:
-		return nil, fmt.Errorf("%w: no iat", ErrMalformed)
+		return fmt.Errorf("%w: no iat", ErrMalformed)
 	}
-	return c, nil
+	return nil
 }
 
 // cached reports whether a proof with this hash verified inside its reuse

@@ -23,18 +23,22 @@ import (
 // JSONWebKey.Thumbprint, 19 allocations for P-256 and 10 for Ed25519):
 // checkProof 40 for ES256 and 15 for EdDSA, 30 and 15 cached.
 //
-// What is left is mostly outside this package's code: of ES256's 22,
+// Before the claims and the payload moved into the verify-once entry (one
+// allocation for the entry, the claims and a payload of up to 512 bytes):
+// checkProof 22 for ES256 and 5 for EdDSA, 12 and 5 cached.
+//
+// What is left is mostly outside this package's code: of ES256's 21,
 // crypto/ecdsa's key parse and VerifyASN1 are 7 and 10. The package's own
-// are the header's and the payload's decode, the P-256 point the key keeps,
-// the Ed25519 key, the claims, and the thumbprint string.
+// are the header's decode, the P-256 point the key keeps, the Ed25519 key,
+// the entry (claims and payload inside), and the thumbprint string.
 func TestVerifyPath_Allocations(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 	for _, tc := range []struct {
 		kt                  KeyType
 		full, cached, check float64
 	}{
-		{KeyP256, 22, 12, 10},
-		{KeyEd25519, 5, 5, 0},
+		{KeyP256, 21, 11, 10},
+		{KeyEd25519, 4, 4, 0},
 	} {
 		k, err := GenerateKey(tc.kt)
 		if err != nil {
@@ -50,7 +54,7 @@ func TestVerifyPath_Allocations(t *testing.T) {
 			t.Fatal(err)
 		}
 		if got := testing.AllocsPerRun(200, func() {
-			if _, _, _, _, err := v.checkProof(req, now); err != nil {
+			if _, _, err := v.checkProof(req, now); err != nil {
 				t.Fatal(err)
 			}
 		}); got != tc.full {
@@ -64,7 +68,7 @@ func TestVerifyPath_Allocations(t *testing.T) {
 		sum := sumProof(proof)
 		vc.remember(&sum, now)
 		if got := testing.AllocsPerRun(200, func() {
-			if _, _, _, cached, err := vc.checkProof(req, now); err != nil || !cached {
+			if _, cached, err := vc.checkProof(req, now); err != nil || !cached {
 				t.Fatal(err)
 			}
 		}); got != tc.cached {
@@ -76,7 +80,7 @@ func TestVerifyPath_Allocations(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		p, _, err := parseCompact(proof, h, jwk, alg)
+		p, _, err := parseCompact(proof, h, jwk, alg, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -219,7 +223,11 @@ func (allocFreeStore) Record(_ context.Context, _ JTIKey, rec JTIRecord, _ time.
 // (JTIRecord.ProofSum, JTIKey) it took one, the proof hash's hex, and the
 // first pass two more, the hex and the joined key; before the entry kept the
 // key, each pass built it again. A pass without the slot (Ed25519, signature
-// verdict not cached, no reuse) takes 5 (7 with the hex and the joined key).
+// verdict not cached, no reuse) takes 4: 7 with the hex and the joined key,
+// 5 with the payload and the claims allocated apart from the entry. The
+// first pass on a new verify-once context takes 6, of which the context and
+// its slot are 2 (10 before the typed record, 8 before the one entry: the
+// payload, the claims and the entry were three).
 func TestVerifyRecordPath_Allocations(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 	k, err := GenerateKey(KeyEd25519)
@@ -250,7 +258,14 @@ func TestVerifyRecordPath_Allocations(t *testing.T) {
 		if _, err := v.Verify(context.Background(), req); err != nil {
 			t.Fatal(err)
 		}
-	}); got != 5 {
-		t.Errorf("a pass without the slot: %v allocations, want 5", got)
+	}); got != 4 {
+		t.Errorf("a pass without the slot: %v allocations, want 4", got)
+	}
+	if got := testing.AllocsPerRun(300, func() {
+		if _, err := v.Verify(WithVerifyOnce(context.Background()), req); err != nil {
+			t.Fatal(err)
+		}
+	}); got != 6 {
+		t.Errorf("a first pass on a new verify-once context: %v allocations, want 6", got)
 	}
 }

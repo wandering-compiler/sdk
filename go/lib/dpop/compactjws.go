@@ -78,9 +78,11 @@ func (p *compactProof) thumbprint() string {
 // decoded, and its jwk turned into a key that fits alg. h and jwk are the
 // header and its jwk as [readHeader] decoded them.
 //
-// payload is this function's own decode output, written by nobody after it:
-// [parseClaims] may alias it (strictObject's ownership rule).
-func parseCompact(proof string, h, jwk jsonObject, alg jose.SignatureAlgorithm) (p compactProof, payload []byte, err error) {
+// payload is this function's own decode output ([decodePayload] into buf,
+// the request's own claims buffer, or onto the heap), written by nobody
+// after it: [parseClaims] may alias it (strictObject's ownership rule). buf
+// may be nil.
+func parseCompact(proof string, h, jwk jsonObject, alg jose.SignatureAlgorithm, buf *[claimsPayloadBytes]byte) (p compactProof, payload []byte, err error) {
 	header, rest, _ := strings.Cut(proof, ".") // readHeader found the first dot
 	payloadSeg, sigSeg, ok := strings.Cut(rest, ".")
 	if !ok || strings.IndexByte(sigSeg, '.') >= 0 {
@@ -93,7 +95,7 @@ func parseCompact(proof string, h, jwk jsonObject, alg jose.SignatureAlgorithm) 
 	}
 	p.alg = alg
 	p.input = proof[:len(header)+1+len(payloadSeg)]
-	payload, _ = base64.RawURLEncoding.DecodeString(payloadSeg) // canonical: cannot fail
+	payload = decodePayload(payloadSeg, buf)
 	if p.sigLen = base64.RawURLEncoding.DecodedLen(len(sigSeg)); p.sigLen == len(p.sig) {
 		_, _ = base64.RawURLEncoding.Decode(p.sig[:], stringBytes(sigSeg)) // canonical: cannot fail
 	}
@@ -138,6 +140,20 @@ func parseCompact(proof string, h, jwk jsonObject, alg jose.SignatureAlgorithm) 
 		return compactProof{}, nil, fmt.Errorf("%w: %s key does not fit %s", ErrBadKey, k.kind, alg)
 	}
 	return p, payload, nil
+}
+
+// decodePayload decodes seg, canonical base64url (parseCompact checked it,
+// so the decode cannot fail), into buf when it fits — the request's own
+// array, which nothing else writes — and onto the heap otherwise: a large
+// payload is decoded whole, never cut. The result is capped at its length,
+// so an append to it can never write into the rest of buf.
+func decodePayload(seg string, buf *[claimsPayloadBytes]byte) []byte {
+	if n := base64.RawURLEncoding.DecodedLen(len(seg)); buf != nil && n <= len(buf) {
+		n, _ = base64.RawURLEncoding.Decode(buf[:n], stringBytes(seg))
+		return buf[:n:n]
+	}
+	out, _ := base64.RawURLEncoding.DecodeString(seg)
+	return out
 }
 
 // verify is step 2: the signature over input, with what go-jose's Verify

@@ -240,8 +240,9 @@ func TestMemberBytes_SubSliceCapped(t *testing.T) {
 // by readHeader, proofHeaderThumbprint and parseClaims, each with a buffer
 // the function decoded itself (base64 DecodeString), a sub-slice of it
 // (memberBytes), or — parseClaims — the payload parseCompact decoded for
-// checkProof. No exported API passes a caller's []byte into the view. And
-// stringBytes's view of a string is only ever handed to a function that
+// checkProof (decodePayload: into the request's new entry's own array, or
+// onto the heap). No exported API passes a caller's []byte into the view.
+// And stringBytes's view of a string is only ever handed to a function that
 // reads it and keeps none of it.
 func TestStrictObject_CallSitesOwnTheirBuffers(t *testing.T) {
 	fset := token.NewFileSet()
@@ -324,8 +325,17 @@ func TestStrictObject_CallSitesOwnTheirBuffers(t *testing.T) {
 	if o := origins["checkProof"]["payload"]; o != "parseCompact" {
 		t.Errorf("checkProof's payload comes from %q", o)
 	}
-	if o := origins["parseCompact"]["payload"]; o != "base64.RawURLEncoding.DecodeString" {
+	if o := origins["parseCompact"]["payload"]; o != "decodePayload" {
 		t.Errorf("parseCompact's payload comes from %q, not its own decode", o)
+	}
+	if o := origins["decodePayload"]["out"]; o != "base64.RawURLEncoding.DecodeString" {
+		t.Errorf("decodePayload's heap payload comes from %q, not its own decode", o)
+	}
+	// The buffer checkProof decodes into is the payload array of the entry
+	// it has just allocated (e = new(onceEntry); c := &e.claims), never one
+	// it was handed.
+	if o := origins["checkProof"]["e"]; o != "new" {
+		t.Errorf("checkProof's entry comes from %q, not new", o)
 	}
 	// stringBytes's views go only to readers that keep nothing.
 	if len(views) == 0 {
