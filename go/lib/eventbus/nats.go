@@ -214,6 +214,9 @@ type NatsBus struct {
 	// added to the call must copy the header first.
 	// TestNatsBus_SharedDomainHeader_Embedded holds it, under -race.
 	domainHeader natsgo.Header
+
+	// pubWaits holds the asynchronous publishes a DispatchBatch waits for.
+	pubWaits *pubWaits
 }
 
 // natsInFlightKey identifies one delivery within the consumer identity that
@@ -335,16 +338,31 @@ func NewNatsBus(opts NatsBusOptions) (*NatsBus, error) {
 		// whole token), and this error goes to the log.
 		return nil, fmt.Errorf("nats connect %s: %w", dsnredact.String(opts.DSN), dsnredact.Err(err))
 	}
-	js, err := jetstream.New(nc)
+	// An asynchronous publish (DispatchBatch) waits at most PublishTimeout
+	// for its acknowledgement, as a synchronous one does: without a bound,
+	// one whose acknowledgement never came would stay pending in the client
+	// for good — holding its message and a slot of the client's pending
+	// limit — after DispatchBatch stopped waiting for it.
+	//
+	// The client settles every asynchronous publish through the two
+	// handlers — acknowledged, refused, timed out, lost with the connection
+	// — and the DispatchBatch waiting for it hears so from them (pubWaits).
+	waits := &pubWaits{}
+	js, err := jetstream.New(nc,
+		jetstream.WithPublishAsyncTimeout(opts.PublishTimeout),
+		jetstream.WithPublishAsyncAckHandler(func(_ jetstream.JetStream, m *natsgo.Msg, _ *jetstream.PubAck) { waits.settle(m, nil) }),
+		jetstream.WithPublishAsyncErrHandler(func(_ jetstream.JetStream, m *natsgo.Msg, err error) { waits.settle(m, err) }),
+	)
 	if err != nil {
 		nc.Close()
 		return nil, fmt.Errorf("jetstream context: %w", err)
 	}
 	b := &NatsBus{
-		opts:    opts,
-		conn:    nc,
-		js:      js,
-		streams: map[string]bool{},
+		opts:     opts,
+		conn:     nc,
+		js:       js,
+		streams:  map[string]bool{},
+		pubWaits: waits,
 	}
 	if opts.Domain != "" {
 		b.domainHeader = natsgo.Header{DomainHeader: []string{opts.Domain}}
@@ -481,6 +499,218 @@ func (b *NatsBus) dispatch(ctx context.Context, channel, topic string, envelope 
 	}
 	b.opts.Observer.OnEmitSuccess(channel, topic)
 	return nil
+}
+
+// DispatchBatch publishes len(errs) envelopes on channel, in order
+// ([BatchDispatcher]): each through the checks Dispatch makes, encoded and
+// sent asynchronously the moment next yields it, and then the batch waits
+// once — under ctx — for all of them to be settled. errs[i] is the i-th
+// event's error and the observer hears about each event as from Dispatch.
+//
+// Order: the events go out one after another on the bus's one connection,
+// so the broker stores them in the order next yielded them. Events lost to
+// a missing stream are published once more, in their order, after the
+// stream was re-created — the retry Dispatch makes.
+//
+// An event's bytes stay with the client until it settles the publish (it
+// re-sends them itself when no stream answered), so they are encoded into
+// one buffer per batch that nothing writes to again: never into a pooled
+// buffer another event could get while the client still holds them. Each
+// publish is settled within PublishTimeout (the client's async timeout,
+// set in NewNatsBus), so nothing stays pending in the client after ctx.
+func (b *NatsBus) DispatchBatch(ctx context.Context, channel string, errs []error, next func(i int) (topic string, envelope proto.Message)) {
+	n := len(errs)
+	if n == 0 {
+		return
+	}
+	// Every event is drawn from next, even one that cannot be sent: its
+	// topic is what the observer reports.
+	var batchErr error
+	if b.conn.IsClosed() {
+		// As in dispatch: no publish can succeed, so do not wait to find out.
+		batchErr = fmt.Errorf("eventbus nats: connection is closed: %w", natsgo.ErrConnectionClosed)
+	} else if ValidateChannel(channel) == nil {
+		batchErr = b.ensureStream(ctx, channel)
+	}
+	topics := make([]string, n)
+	msgs := make([]natsgo.Msg, n)
+	wait := b.pubWaits.begin(errs)
+	var buf []byte
+	reserved := false
+	for i := range n {
+		topic, envelope := next(i)
+		topics[i] = topic
+		errs[i] = nil
+		if err := validateEmit(channel, topic); err != nil {
+			errs[i] = err
+			continue
+		}
+		if batchErr != nil {
+			errs[i] = batchErr
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			errs[i] = err
+			continue
+		}
+		start := len(buf)
+		var err error
+		buf, err = proto.MarshalOptions{}.MarshalAppend(buf, envelope)
+		if err != nil {
+			buf = buf[:start]
+			errs[i] = err
+			continue
+		}
+		// The event's bytes, capped: a later append never writes into them.
+		data := buf[start:len(buf):len(buf)]
+		if !reserved {
+			// Room for the rest at the first event's size. The bytes
+			// already encoded stay where they are: their message holds them.
+			reserved = true
+			if need := len(data) * (n - 1 - i); cap(buf)-len(buf) < need {
+				buf = make([]byte, 0, need+need/4)
+			}
+		}
+		msgs[i] = natsgo.Msg{Subject: b.subjects.subject(channel, topic), Data: data, Header: b.domainHeader}
+		b.publishAsync(wait, &msgs[i], i)
+	}
+	b.pubWaits.await(ctx, wait, msgs)
+
+	// The stream cache said the stream exists, but no stream answered (see
+	// dispatch): forget it, re-create it and publish what it lost once more,
+	// in order.
+	lost := false
+	for i := range msgs {
+		if msgs[i].Data != nil && natsStreamMissing(errs[i]) {
+			lost = true
+			break
+		}
+	}
+	if lost {
+		b.forgetStream(channel)
+		ensureErr := b.ensureStream(ctx, channel)
+		wait = b.pubWaits.begin(errs)
+		for i := range msgs {
+			if msgs[i].Data == nil || !natsStreamMissing(errs[i]) {
+				continue
+			}
+			switch {
+			case ensureErr != nil:
+				errs[i] = ensureErr
+			case ctx.Err() != nil:
+				errs[i] = ctx.Err()
+			default:
+				b.publishAsync(wait, &msgs[i], i)
+			}
+		}
+		b.pubWaits.await(ctx, wait, msgs)
+	}
+
+	for i, err := range errs {
+		if err != nil {
+			b.opts.Observer.OnEmitFailure(channel, topics[i], err)
+		} else {
+			b.opts.Observer.OnEmitSuccess(channel, topics[i])
+		}
+	}
+}
+
+// publishAsync sends m, the i-th event of the batch w waits for. Its
+// answer comes through the client's handlers (pubWaits.settle), or now
+// when the client refuses to send it.
+func (b *NatsBus) publishAsync(w *pubBatch, m *natsgo.Msg, i int) {
+	// Registered before it is sent: the answer can come before
+	// PublishMsgAsync returns.
+	b.pubWaits.add(w, m, i)
+	if _, err := b.js.PublishMsgAsync(m); err != nil {
+		// Refused before it was sent: the handlers will not hear of it.
+		b.pubWaits.settle(m, err)
+	}
+}
+
+// pubWaits pairs each asynchronous publish with the batch waiting for it:
+// the client's ack and error handlers (NewNatsBus) settle a publish by its
+// message — the one DispatchBatch handed PublishMsgAsync, which the client
+// hands back — and the batch is done when all of its publishes are.
+//
+// Every entry is removed exactly once, under mu: by the handler that
+// settles it, or by await for a batch whose context ended. A late answer
+// for a removed entry finds nothing and changes nothing, so no batch's
+// errs is written after its DispatchBatch returned. The handlers can run
+// with the client's own lock held, so nothing of the client is called
+// while mu is held.
+type pubWaits struct {
+	mu sync.Mutex
+	m  map[*natsgo.Msg]pubWait
+}
+
+type pubWait struct {
+	batch *pubBatch
+	i     int
+}
+
+// pubBatch is one round of a DispatchBatch's publishes.
+type pubBatch struct {
+	errs []error       // the batch's; an entry's slot is written under mu
+	left int           // entries not settled, plus 1 until await; under mu
+	done chan struct{} // closed when left reaches 0
+}
+
+// begin starts a round of publishes answered into errs.
+func (w *pubWaits) begin(errs []error) *pubBatch {
+	return &pubBatch{errs: errs, left: 1, done: make(chan struct{})}
+}
+
+func (w *pubWaits) add(b *pubBatch, m *natsgo.Msg, i int) {
+	w.mu.Lock()
+	if w.m == nil {
+		w.m = make(map[*natsgo.Msg]pubWait)
+	}
+	w.m[m] = pubWait{batch: b, i: i}
+	b.left++
+	w.mu.Unlock()
+}
+
+// settle records the answer to m, when a batch still waits for it.
+func (w *pubWaits) settle(m *natsgo.Msg, err error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	pw, ok := w.m[m]
+	if !ok {
+		return
+	}
+	delete(w.m, m)
+	pw.batch.errs[pw.i] = err
+	w.release(pw.batch)
+}
+
+// release drops one of b's waits; mu held.
+func (w *pubWaits) release(b *pubBatch) {
+	if b.left--; b.left == 0 {
+		close(b.done)
+	}
+}
+
+// await waits until every publish of b is settled, or ctx ends — then
+// every one still unsettled answers ctx's error and is forgotten: an answer
+// that comes later changes nothing. msgs are the batch's messages.
+func (w *pubWaits) await(ctx context.Context, b *pubBatch, msgs []natsgo.Msg) {
+	w.mu.Lock()
+	w.release(b) // every publish of the round is registered
+	w.mu.Unlock()
+	select {
+	case <-b.done:
+		return
+	case <-ctx.Done():
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for i := range msgs {
+		if pw, ok := w.m[&msgs[i]]; ok && pw.batch == b {
+			delete(w.m, &msgs[i])
+			b.errs[i] = ctx.Err()
+		}
+	}
 }
 
 // natsStreamMissing reports whether a publish failed because no stream
