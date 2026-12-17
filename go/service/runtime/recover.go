@@ -102,4 +102,3 @@ type scopedStream struct {
 }
 
 func (s scopedStream) Context() context.Context { return s.ctx }
-
