@@ -54,7 +54,7 @@ func TestEventbusEventSource_WriteOutcomeReachesItsCallerOnly(t *testing.T) {
 		bob, _ := source.Subscribe(ctx, topics, authRespOf("bob"))
 		anon, _ := source.Subscribe(ctx, topics, nil)
 
-		publish := eventbus.PublishWriteOutcome(bus, "hub")
+		publish := eventbus.PublishWriteOutcome(bus, "hub").PublishOutcome
 		if err := publish(ctx, true, &w17pb.WriteOutcome{Method: "S.M", Id: "r1", User: "alice", Labels: map[string]string{"org_id": "o1"}}); err != nil {
 			t.Fatal(err)
 		}
