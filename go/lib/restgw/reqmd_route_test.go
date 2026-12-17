@@ -31,6 +31,7 @@ import (
 	"github.com/wandering-compiler/sdk/go/core/tracectx"
 	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
+	"github.com/wandering-compiler/sdk/go/lib/reqmeta"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 	"github.com/wandering-compiler/sdk/go/lib/sysevents"
 	syseventspb "github.com/wandering-compiler/sdk/go/pb/w17/sysevents"
@@ -83,7 +84,7 @@ func stampIdentity(st *restgw.MDStamp) {
 	st.Set("x-w17-device", "dev")
 	st.Delete("x-w17-dpop-jkt")
 	st.Set("x-w17-principal-kind", "bearer")
-	st.User([]byte("abc"))
+	st.User(reqmeta.PrincipalFromBytes([]byte("abc")))
 }
 
 // appendOnContext appends the caller's scopes and labels, and the extras,
@@ -288,7 +289,7 @@ func serveMD(t *testing.T, deferred, sysEvents, lang bool, s routeShape) capture
 		if s.oldMode {
 			gctx := restgw.WithPropagatedMetadata(r.Context())
 			gctx = callmetatest.AppendToOutgoingContext(gctx, principal.DataScopeMetadataKey, "owner")
-			gctx = restgw.SetUserMetadata(gctx, []byte("abc"))
+			gctx = restgw.SetUserMetadata(gctx, reqmeta.PrincipalFromBytes([]byte("abc")))
 			for n, v := range routeScopes {
 				gctx = callmetatest.AppendToOutgoingContext(gctx, restgw.ScopeKey(n), v)
 			}
@@ -296,7 +297,7 @@ func serveMD(t *testing.T, deferred, sysEvents, lang bool, s routeShape) capture
 		} else {
 			st := restgw.NewOutgoingStamp(r.Context(), 2+len(routeScopes))
 			st.Append(principal.DataScopeMetadataKey, "owner")
-			st.User([]byte("abc"))
+			st.User(reqmeta.PrincipalFromBytes([]byte("abc")))
 			st.Scopes(routeScopes)
 			c.gate, _ = callmetatest.Sent(st.Attach(r.Context()))
 		}

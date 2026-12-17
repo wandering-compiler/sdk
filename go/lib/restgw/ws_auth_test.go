@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/wandering-compiler/sdk/go/lib/reqmeta"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 )
 
@@ -16,20 +17,20 @@ import (
 // ticket lookup attempted.
 func TestWSAuth_HeaderOnly_Passthrough(t *testing.T) {
 	called := false
-	inner := restgw.AuthFunc(func(_ context.Context, r *http.Request) ([]byte, error) {
+	inner := restgw.AuthFunc(func(_ context.Context, r *http.Request) (reqmeta.Principal, error) {
 		called = true
 		if r.Header.Get("Authorization") != "Bearer abc" {
-			return nil, errors.New("missing header")
+			return reqmeta.Principal{}, errors.New("missing header")
 		}
-		return []byte("ok"), nil
+		return reqmeta.PrincipalFromBytes([]byte("ok")), nil
 	})
 	wrapped := restgw.NewWSAuth(restgw.WSAuthConfig{Inner: inner})
 
 	r := httptest.NewRequest(http.MethodGet, "/", nil)
 	r.Header.Set("Authorization", "Bearer abc")
 	data, err := wrapped(context.Background(), r)
-	if err != nil || string(data) != "ok" || !called {
-		t.Errorf("got (%q, %v); inner-called=%v", data, err, called)
+	if err != nil || data.Raw() != "ok" || !called {
+		t.Errorf("got (%q, %v); inner-called=%v", data.Raw(), err, called)
 	}
 }
 
@@ -51,9 +52,9 @@ func TestWSAuth_TicketMode_Replays(t *testing.T) {
 		map[string]string{"authorization": "Bearer xyz"}, time.Minute)
 
 	var seenAuth string
-	inner := restgw.AuthFunc(func(_ context.Context, r *http.Request) ([]byte, error) {
+	inner := restgw.AuthFunc(func(_ context.Context, r *http.Request) (reqmeta.Principal, error) {
 		seenAuth = r.Header.Get("Authorization")
-		return []byte("ok"), nil
+		return reqmeta.PrincipalFromBytes([]byte("ok")), nil
 	})
 	wrapped := restgw.NewWSAuth(restgw.WSAuthConfig{
 		Inner:       inner,
@@ -83,9 +84,9 @@ func TestWSAuth_TicketOnly_NoTicket_FailsFast(t *testing.T) {
 	store := restgw.NewMemoryTicketStore()
 	defer store.Close()
 	called := false
-	inner := restgw.AuthFunc(func(context.Context, *http.Request) ([]byte, error) {
+	inner := restgw.AuthFunc(func(context.Context, *http.Request) (reqmeta.Principal, error) {
 		called = true
-		return nil, nil
+		return reqmeta.Principal{}, nil
 	})
 	wrapped := restgw.NewWSAuth(restgw.WSAuthConfig{
 		Inner:       inner,
@@ -114,9 +115,9 @@ func TestWSAuth_HeaderAndTicket_HeaderWins(t *testing.T) {
 		map[string]string{"authorization": "Bearer ticket-replay"}, time.Minute)
 
 	var seenAuth string
-	inner := restgw.AuthFunc(func(_ context.Context, r *http.Request) ([]byte, error) {
+	inner := restgw.AuthFunc(func(_ context.Context, r *http.Request) (reqmeta.Principal, error) {
 		seenAuth = r.Header.Get("Authorization")
-		return []byte("ok"), nil
+		return reqmeta.PrincipalFromBytes([]byte("ok")), nil
 	})
 	wrapped := restgw.NewWSAuth(restgw.WSAuthConfig{
 		Inner:       inner,
@@ -147,9 +148,9 @@ func TestWSAuth_HeaderAndTicket_NeitherForwards(t *testing.T) {
 	defer store.Close()
 	innerErr := errors.New("missing creds")
 	called := false
-	inner := restgw.AuthFunc(func(context.Context, *http.Request) ([]byte, error) {
+	inner := restgw.AuthFunc(func(context.Context, *http.Request) (reqmeta.Principal, error) {
 		called = true
-		return nil, innerErr
+		return reqmeta.Principal{}, innerErr
 	})
 	wrapped := restgw.NewWSAuth(restgw.WSAuthConfig{
 		Inner:       inner,
@@ -171,8 +172,8 @@ func TestWSAuth_HeaderAndTicket_NeitherForwards(t *testing.T) {
 func TestWSAuth_TicketMode_InvalidTicket(t *testing.T) {
 	store := restgw.NewMemoryTicketStore()
 	defer store.Close()
-	inner := restgw.AuthFunc(func(context.Context, *http.Request) ([]byte, error) {
-		return nil, nil
+	inner := restgw.AuthFunc(func(context.Context, *http.Request) (reqmeta.Principal, error) {
+		return reqmeta.Principal{}, nil
 	})
 	wrapped := restgw.NewWSAuth(restgw.WSAuthConfig{
 		Inner:       inner,
@@ -225,7 +226,7 @@ func TestNewWSAuth_TicketWithoutStorePanics(t *testing.T) {
 			t.Error("expected panic for ticket mode without store")
 		}
 	}()
-	inner := restgw.AuthFunc(func(context.Context, *http.Request) ([]byte, error) { return nil, nil })
+	inner := restgw.AuthFunc(func(context.Context, *http.Request) (reqmeta.Principal, error) { return reqmeta.Principal{}, nil })
 	_ = restgw.NewWSAuth(restgw.WSAuthConfig{
 		Inner: inner,
 		Modes: []string{restgw.WSAuthModeTicket},
@@ -239,7 +240,7 @@ func TestNewWSAuth_UnknownModePanics(t *testing.T) {
 			t.Error("expected panic for unknown Modes value")
 		}
 	}()
-	inner := restgw.AuthFunc(func(context.Context, *http.Request) ([]byte, error) { return nil, nil })
+	inner := restgw.AuthFunc(func(context.Context, *http.Request) (reqmeta.Principal, error) { return reqmeta.Principal{}, nil })
 	_ = restgw.NewWSAuth(restgw.WSAuthConfig{
 		Inner: inner,
 		Modes: []string{"bearer-but-typo"},
@@ -254,7 +255,9 @@ func TestWSAuth_TicketLabelsMissingAuthorization(t *testing.T) {
 	defer store.Close()
 	ticket, _ := store.Issue(context.Background(), map[string]string{"other": "x"}, time.Minute)
 
-	inner := restgw.AuthFunc(func(context.Context, *http.Request) ([]byte, error) { return []byte("ok"), nil })
+	inner := restgw.AuthFunc(func(context.Context, *http.Request) (reqmeta.Principal, error) {
+		return reqmeta.PrincipalFromBytes([]byte("ok")), nil
+	})
 	wrapped := restgw.NewWSAuth(restgw.WSAuthConfig{
 		Inner:       inner,
 		TicketStore: store,
@@ -271,9 +274,9 @@ func TestWSAuth_TicketLabelsMissingAuthorization(t *testing.T) {
 // final fall-through return.
 func TestWSAuth_HeaderOnly_NoAuth_ForwardsToInner(t *testing.T) {
 	called := false
-	inner := restgw.AuthFunc(func(context.Context, *http.Request) ([]byte, error) {
+	inner := restgw.AuthFunc(func(context.Context, *http.Request) (reqmeta.Principal, error) {
 		called = true
-		return nil, errors.New("missing credentials")
+		return reqmeta.Principal{}, errors.New("missing credentials")
 	})
 	wrapped := restgw.NewWSAuth(restgw.WSAuthConfig{Inner: inner})
 	r := httptest.NewRequest(http.MethodGet, "/", nil) // no Authorization

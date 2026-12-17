@@ -11,6 +11,7 @@ import (
 	"google.golang.org/grpc/metadata"
 
 	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
+	"github.com/wandering-compiler/sdk/go/lib/reqmeta"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 )
 
@@ -19,7 +20,7 @@ import (
 // verified one.
 func TestSetUserMetadata_ReplacesAPreexistingValue(t *testing.T) {
 	seed := callmetatest.NewOutgoingContext(context.Background(), metadata.Pairs("x-w17-user", "forged", "x-trace", "abc"))
-	ctx := restgw.SetUserMetadata(seed, []byte("verified"))
+	ctx := restgw.SetUserMetadata(seed, reqmeta.PrincipalFromBytes([]byte("verified")))
 	md, _ := callmetatest.FromOutgoingContext(ctx)
 	got := md.Get("x-w17-user")
 	if len(got) != 1 || got[0] != base64.StdEncoding.EncodeToString([]byte("verified")) {

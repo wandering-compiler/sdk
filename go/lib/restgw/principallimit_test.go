@@ -8,6 +8,7 @@ import (
 	"google.golang.org/protobuf/encoding/protowire"
 
 	"github.com/wandering-compiler/sdk/go/lib/ratelimit"
+	"github.com/wandering-compiler/sdk/go/lib/reqmeta"
 )
 
 // authResp marshals the fields an auth response leads with: permission ids
@@ -40,24 +41,24 @@ func TestAdmitPrincipal_RefusesOverBudgetWithItsWait(t *testing.T) {
 	l := ratelimit.NewPrincipal("RG1", "REST", 60, 2)
 	r := httptest.NewRequest(http.MethodGet, "/x", nil)
 	for i := 0; i < 2; i++ {
-		if !AdmitPrincipal(l, httptest.NewRecorder(), r, authResp("u-1"), 1) {
+		if !AdmitPrincipal(l, httptest.NewRecorder(), r, reqmeta.PrincipalFromBytes(authResp("u-1")), 1) {
 			t.Fatalf("call %d refused within the burst", i)
 		}
 	}
 	w := httptest.NewRecorder()
-	if AdmitPrincipal(l, w, r, authResp("u-1"), 1) {
+	if AdmitPrincipal(l, w, r, reqmeta.PrincipalFromBytes(authResp("u-1")), 1) {
 		t.Fatal("over budget admitted")
 	}
 	if w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") != "1" {
 		t.Fatalf("refusal = %d Retry-After %q, want 429 and 1", w.Code, w.Header().Get("Retry-After"))
 	}
-	if !AdmitPrincipal(l, httptest.NewRecorder(), r, authResp("u-2"), 2) {
+	if !AdmitPrincipal(l, httptest.NewRecorder(), r, reqmeta.PrincipalFromBytes(authResp("u-2")), 2) {
 		t.Fatal("another principal refused")
 	}
-	if !AdmitPrincipal(l, httptest.NewRecorder(), r, authResp("u-1"), 0) {
+	if !AdmitPrincipal(l, httptest.NewRecorder(), r, reqmeta.PrincipalFromBytes(authResp("u-1")), 0) {
 		t.Fatal("an exempt method refused")
 	}
-	if !AdmitPrincipal(nil, httptest.NewRecorder(), r, authResp("u-1"), 5) {
+	if !AdmitPrincipal(nil, httptest.NewRecorder(), r, reqmeta.PrincipalFromBytes(authResp("u-1")), 5) {
 		t.Fatal("limit off refused")
 	}
 }

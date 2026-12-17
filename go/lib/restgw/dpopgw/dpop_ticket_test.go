@@ -15,6 +15,7 @@ import (
 
 	"github.com/wandering-compiler/sdk/go/internal/reqstate"
 	"github.com/wandering-compiler/sdk/go/lib/dpop"
+	"github.com/wandering-compiler/sdk/go/lib/reqmeta"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 	"github.com/wandering-compiler/sdk/go/lib/restgw/dpopgw"
 )
@@ -43,10 +44,10 @@ type innerSeen struct {
 	auth  atomic.Value
 }
 
-func (s *innerSeen) fn(_ context.Context, r *http.Request) ([]byte, error) {
+func (s *innerSeen) fn(_ context.Context, r *http.Request) (reqmeta.Principal, error) {
 	s.calls.Add(1)
 	s.auth.Store(r.Header.Get("Authorization"))
-	return []byte("principal"), nil
+	return reqmeta.PrincipalFromBytes([]byte("principal")), nil
 }
 
 func upgrade(ticket string) *http.Request {
@@ -390,8 +391,8 @@ func TestDPoPWSAuth_RefusedByInnerIsNotMarked(t *testing.T) {
 	b := &bindings{}
 	b.set("tok-1", key.Thumbprint())
 	g := dpGate(t, dpVerifier(t, nil), b)
-	refuse := func(context.Context, *http.Request) ([]byte, error) {
-		return nil, status.Error(codes.Unauthenticated, "session revoked")
+	refuse := func(context.Context, *http.Request) (reqmeta.Principal, error) {
+		return reqmeta.Principal{}, status.Error(codes.Unauthenticated, "session revoked")
 	}
 	a := dpopgw.NewWSAuth(dpopgw.WSAuthConfig{WSAuthConfig: restgw.WSAuthConfig{Inner: refuse}, Gate: g})
 	r := staged(dpReq(t, key, http.MethodGet, "/v1/notes/live", "tok-1", ""))

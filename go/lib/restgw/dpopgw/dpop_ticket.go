@@ -9,6 +9,7 @@ import (
 
 	"github.com/wandering-compiler/sdk/go/internal/reqstate"
 	"github.com/wandering-compiler/sdk/go/lib/dpop"
+	"github.com/wandering-compiler/sdk/go/lib/reqmeta"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 )
 
@@ -147,7 +148,7 @@ func (a *WSAuth) Verified(r *http.Request) (Verified, bool) {
 
 // AuthFunc returns the decorated AuthFunc.
 func (a *WSAuth) AuthFunc() restgw.AuthFunc {
-	return func(ctx context.Context, r *http.Request) ([]byte, error) {
+	return func(ctx context.Context, r *http.Request) (reqmeta.Principal, error) {
 		if _, ok := a.mark(r); ok {
 			// A request this wrapper already accepted: a stream's re-auth.
 			return a.cfg.Inner(ctx, r)
@@ -168,7 +169,7 @@ func (a *WSAuth) AuthFunc() restgw.AuthFunc {
 		ticket := r.URL.Query().Get(a.param)
 		if ticket == "" {
 			if !a.acceptHeader {
-				return nil, restgw.ErrWSAuthNoTicket
+				return reqmeta.Principal{}, restgw.ErrWSAuthNoTicket
 			}
 			// Neither present: the gate (required or not) and then Inner
 			// produce the refusal.
@@ -180,12 +181,12 @@ func (a *WSAuth) AuthFunc() restgw.AuthFunc {
 
 // viaHeader authenticates an upgrade by its own headers: the gate's verdict
 // (from the middleware, or verified here), then Inner.
-func (a *WSAuth) viaHeader(ctx context.Context, r *http.Request) ([]byte, error) {
+func (a *WSAuth) viaHeader(ctx context.Context, r *http.Request) (reqmeta.Principal, error) {
 	v, ok := FromContext(r.Context())
 	if !ok {
 		var err error
 		if v, err = a.cfg.Gate.Verify(r); err != nil {
-			return nil, &Error{Err: err}
+			return reqmeta.Principal{}, &Error{Err: err}
 		}
 	}
 	if !v.Bound() {
@@ -197,37 +198,37 @@ func (a *WSAuth) viaHeader(ctx context.Context, r *http.Request) ([]byte, error)
 }
 
 // viaTicket redeems a ticket and checks its binding before Inner runs.
-func (a *WSAuth) viaTicket(ctx context.Context, r *http.Request, ticket string) ([]byte, error) {
+func (a *WSAuth) viaTicket(ctx context.Context, r *http.Request, ticket string) (reqmeta.Principal, error) {
 	labels, err := a.cfg.TicketStore.Redeem(ctx, ticket)
 	if err != nil {
-		return nil, err
+		return reqmeta.Principal{}, err
 	}
 	auth := labels[restgw.WSAuthTicketHeaderLabel]
 	if auth == "" {
-		return nil, errors.New("dpopgw: ticket labels missing authorization")
+		return reqmeta.Principal{}, errors.New("dpopgw: ticket labels missing authorization")
 	}
 	thumb := labels[TicketThumbprintLabel]
 	if thumb == "" {
 		// A DPoP token in a ticket without a thumbprint did not come from the
 		// bound issuer; replaying it unbound would skip its binding.
 		if a.cfg.Gate.required || isDPoPScheme(auth) {
-			return nil, restgw.ErrTicketInvalid
+			return reqmeta.Principal{}, restgw.ErrTicketInvalid
 		}
 		r.Header.Set("Authorization", auth)
 		return a.innerThenMark(ctx, r, "")
 	}
 	token, ok := dpop.AccessToken(auth)
 	if !ok {
-		return nil, restgw.ErrTicketInvalid
+		return reqmeta.Principal{}, restgw.ErrTicketInvalid
 	}
 	bound, err := a.cfg.Gate.lookupBinding(ctx, token)
 	switch {
 	case errors.Is(err, dpop.ErrUnavailable):
-		return nil, &Error{Err: err}
+		return reqmeta.Principal{}, &Error{Err: err}
 	case err != nil:
-		return nil, fmt.Errorf("%w: %w", restgw.ErrTicketInvalid, err)
+		return reqmeta.Principal{}, fmt.Errorf("%w: %w", restgw.ErrTicketInvalid, err)
 	case subtle.ConstantTimeCompare([]byte(bound), []byte(thumb)) != 1:
-		return nil, restgw.ErrTicketInvalid
+		return reqmeta.Principal{}, restgw.ErrTicketInvalid
 	}
 	r.Header.Set("Authorization", auth)
 	return a.innerThenMark(ctx, r, thumb)
@@ -244,10 +245,10 @@ func (a *WSAuth) viaTicket(ctx context.Context, r *http.Request, ticket string) 
 // A stream's re-auth probe reads the mark through its own request — a
 // clone of the stream's, whose context descends from the stream's
 // (restgw.WatchStreamAuth) — so it finds this very state.
-func (a *WSAuth) innerThenMark(ctx context.Context, r *http.Request, thumb string) ([]byte, error) {
+func (a *WSAuth) innerThenMark(ctx context.Context, r *http.Request, thumb string) (reqmeta.Principal, error) {
 	data, err := a.cfg.Inner(ctx, r)
 	if err != nil {
-		return nil, err
+		return reqmeta.Principal{}, err
 	}
 	if st := reqstate.From(r.Context()); st != nil {
 		st.DPoPMark.Set(a, thumb)

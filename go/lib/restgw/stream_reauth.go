@@ -36,7 +36,6 @@
 package restgw
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -50,6 +49,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
+	"github.com/wandering-compiler/sdk/go/lib/reqmeta"
 )
 
 // DefaultStreamReauthInterval bounds how long a revoked credential can keep
@@ -142,8 +142,8 @@ func WatchStreamAuth(ctx context.Context, authFn AuthFunc, r *http.Request, inte
 	}
 	watched, cancel := context.WithCancel(ctx)
 	principal := &streamPrincipal{
-		userData: AuthUserDataFromContext(r.Context()),
-		changed:  make(chan struct{}, 1),
+		current: AuthPrincipalFromContext(r.Context()),
+		changed: make(chan struct{}, 1),
 	}
 	watched = context.WithValue(watched, streamPrincipalKey{}, principal)
 	// The request carries the credential (a header, or the reserved slot the
@@ -170,12 +170,12 @@ func WatchStreamAuth(ctx context.Context, authFn AuthFunc, r *http.Request, inte
 				// Bound each probe so a hung auth backend cannot pin this
 				// goroutine for the lifetime of the process.
 				probeCtx, probeCancel := context.WithTimeout(probe.Context(), streamReauthProbeTimeout)
-				userData, err := authFn(probeCtx, probe.WithContext(probeCtx))
+				verdict, err := authFn(probeCtx, probe.WithContext(probeCtx))
 				probeCancel()
 				switch {
 				case err == nil:
 					unanswered = 0
-					principal.publish(userData)
+					principal.publish(verdict)
 					timer.Reset(interval)
 				case isAuthRefusal(err):
 					cancel()
@@ -275,8 +275,8 @@ const streamReauthProbeTimeout = 10 * time.Second
 // watchdog, published on the watched context so a consumer that derived
 // something from the principal at connect time can notice it changed.
 type streamPrincipal struct {
-	mu       sync.Mutex
-	userData []byte
+	mu      sync.Mutex
+	current reqmeta.Principal
 	// changed carries one pending notification (capacity 1): a consumer
 	// only needs to know "look again", not how many times.
 	changed chan struct{}
@@ -286,13 +286,13 @@ type streamPrincipalKey struct{}
 
 // publish records a verdict and notifies a consumer when it differs from
 // the previous one.
-func (p *streamPrincipal) publish(userData []byte) {
+func (p *streamPrincipal) publish(v reqmeta.Principal) {
 	p.mu.Lock()
-	if bytes.Equal(p.userData, userData) {
+	if p.current.Raw() == v.Raw() {
 		p.mu.Unlock()
 		return
 	}
-	p.userData = userData
+	p.current = v
 	p.mu.Unlock()
 	select {
 	case p.changed <- struct{}{}:
@@ -300,11 +300,11 @@ func (p *streamPrincipal) publish(userData []byte) {
 	}
 }
 
-// latest returns the most recent verdict's AuthResp bytes.
-func (p *streamPrincipal) latest() []byte {
+// latest returns the most recent verdict.
+func (p *streamPrincipal) latest() reqmeta.Principal {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.userData
+	return p.current
 }
 
 // streamPrincipalFrom returns the watchdog's principal record carried by

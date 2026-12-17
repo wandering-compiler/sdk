@@ -38,6 +38,7 @@ import (
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	"github.com/wandering-compiler/sdk/go/lib/eventbus"
+	"github.com/wandering-compiler/sdk/go/lib/reqmeta"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 )
 
@@ -161,7 +162,7 @@ func TestEventbusEventSource_FailedOpenDoesNotWedgeTheHub(t *testing.T) {
 
 	failed := make(chan error, 1)
 	go func() {
-		_, err := src.Subscribe(context.Background(), []string{"task.created"}, nil)
+		_, err := src.Subscribe(context.Background(), []string{"task.created"}, reqmeta.Principal{})
 		failed <- err
 	}()
 	select {
@@ -178,7 +179,7 @@ func TestEventbusEventSource_FailedOpenDoesNotWedgeTheHub(t *testing.T) {
 	// The surface still serves: the next client opens it and gets frames.
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	ch, err := src.Subscribe(ctx, []string{"task.created"}, nil)
+	ch, err := src.Subscribe(ctx, []string{"task.created"}, reqmeta.Principal{})
 	if err != nil {
 		t.Fatalf("second client could not open the hub after a failed attempt: %v", err)
 	}
@@ -212,7 +213,7 @@ func TestEventbusEventSource_ConcurrentFirstClientsOpenOnce(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			if _, err := src.Subscribe(ctx, []string{"task.created"}, nil); err != nil {
+			if _, err := src.Subscribe(ctx, []string{"task.created"}, reqmeta.Principal{}); err != nil {
 				errs <- err
 			}
 		}()
@@ -275,7 +276,7 @@ func subscribeWithin(t *testing.T, src *restgw.EventbusEventSource, budget time.
 	}
 	done := make(chan result, 1)
 	go func() {
-		ch, err := src.Subscribe(context.Background(), []string{"task.created"}, nil)
+		ch, err := src.Subscribe(context.Background(), []string{"task.created"}, reqmeta.Principal{})
 		done <- result{ch, err}
 	}()
 	select {
@@ -382,7 +383,7 @@ func TestEventbusEventSource_RealNatsFailedOpenDoesNotWedgeTheHub(t *testing.T) 
 	// The surface still opens and delivers.
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	ch, err := src.Subscribe(ctx, []string{"task.created"}, nil)
+	ch, err := src.Subscribe(ctx, []string{"task.created"}, reqmeta.Principal{})
 	if err != nil {
 		t.Fatalf("second client could not open the hub after a failed attempt: %v", err)
 	}

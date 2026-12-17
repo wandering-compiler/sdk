@@ -28,7 +28,6 @@
 package restgw
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -50,16 +49,21 @@ import (
 	"github.com/wandering-compiler/sdk/go/internal/mdview"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 	"github.com/wandering-compiler/sdk/go/lib/reqmd"
+	"github.com/wandering-compiler/sdk/go/lib/reqmeta"
 )
 
-// AuthFunc authenticates an HTTP request and returns the
-// serialized AuthResp body to thread into outgoing gRPC
-// metadata. Generated handlers call this before each
-// non-`http_exclude_auth` RPC.
+// AuthFunc authenticates an HTTP request and returns the verified
+// principal — the auth method's marshalled AuthResp, parsed once — to
+// thread into outgoing gRPC metadata. Generated handlers call this before
+// each non-`http_exclude_auth` RPC.
 //
-// Returning a nil error + nil userData is the no-auth path
-// (see [NoAuth]).
-type AuthFunc func(ctx context.Context, r *http.Request) ([]byte, error)
+// The principal is an immutable value ([reqmeta.Principal]): a wrapper (the
+// auth cache, a memo) can hand the same one to every request without a copy,
+// and no holder can change what another reads.
+//
+// Returning a nil error + the zero principal is the no-auth path (see
+// [NoAuth]).
+type AuthFunc func(ctx context.Context, r *http.Request) (reqmeta.Principal, error)
 
 // AuthCaller is the per-API contract the generator emits a
 // concrete impl of — it knows the AuthReq / AuthResp proto
@@ -74,9 +78,9 @@ type AuthCaller interface {
 // Generated main.go produces an AuthCaller that knows the
 // concrete request / response types and threads the gRPC
 // client; this helper handles the header → caller →
-// proto-marshal → bytes pipeline.
+// proto-marshal → principal pipeline.
 func MakeAuthFunc(caller AuthCaller) AuthFunc {
-	return func(ctx context.Context, r *http.Request) ([]byte, error) {
+	return func(ctx context.Context, r *http.Request) (reqmeta.Principal, error) {
 		// Take first value per header — http.Header values
 		// are []string, but the auth method's map<string,string>
 		// shape only carries one. Multi-valued headers
@@ -102,14 +106,14 @@ func MakeAuthFunc(caller AuthCaller) AuthFunc {
 		// in the request's state, as it carried them on the context.
 		resp, err := caller.CallAuth(WithPropagatedMetadata(ctx), headers)
 		if err != nil {
-			return nil, err
+			return reqmeta.Principal{}, err
 		}
-		return proto.Marshal(resp)
+		return reqmeta.MarshalPrincipal(resp)
 	}
 }
 
-// NoAuth returns an AuthFunc that always succeeds with nil
-// userData. Used when the proto file declares no
+// NoAuth returns an AuthFunc that always succeeds with the zero
+// principal. Used when the proto file declares no
 // `(w17.http_auth_method)` — the generated main.go wires
 // this so the auth-aware handler shape stays uniform.
 //
@@ -119,8 +123,8 @@ func NoAuth() AuthFunc {
 	return noAuth
 }
 
-func noAuth(_ context.Context, _ *http.Request) ([]byte, error) {
-	return nil, nil
+func noAuth(_ context.Context, _ *http.Request) (reqmeta.Principal, error) {
+	return reqmeta.Principal{}, nil
 }
 
 // IsNoAuth reports whether fn is [NoAuth] itself (not a wrapper around it).
@@ -251,23 +255,24 @@ func WriteUnauthorized(w http.ResponseWriter, scheme ...string) {
 // the base64-encoded AuthResp.
 const userMetadataKey = "x-w17-user"
 
-// SetUserMetadata threads the marshaled AuthResp into the
-// outgoing gRPC metadata. Downstream handlers recover via
-// [GetUserMetadata]. nil / empty userData is a no-op so the
-// NoAuth path doesn't pollute metadata.
+// SetUserMetadata threads the verified principal (the marshaled AuthResp)
+// into the outgoing gRPC metadata. Downstream handlers recover via
+// [GetUserMetadata]. The zero principal is a no-op so the NoAuth path
+// doesn't pollute metadata.
 //
 // A gateway request that keeps its metadata in its state (lib/reqmd: the
 // admin's sign-in check) gets it there, for every backend call it builds
 // after; any other context — a backend handler's — gets it on its own
 // outgoing metadata, as always.
-func SetUserMetadata(ctx context.Context, userData []byte) context.Context {
-	if len(userData) == 0 {
+func SetUserMetadata(ctx context.Context, p reqmeta.Principal) context.Context {
+	if !p.OK() {
 		return ctx
 	}
-	if reqmd.Set(ctx, userMetadataKey, userMetadataValue(userData)) {
+	env := userMetadataValue(p)
+	if reqmd.Set(ctx, userMetadataKey, env) {
 		return ctx
 	}
-	return callmeta.WithOutgoing(ctx, callmeta.Outgoing(ctx).Edit().Set(callmeta.User, userMetadataValue(userData)).Meta())
+	return callmeta.WithOutgoing(ctx, callmeta.Outgoing(ctx).Edit().SetPrincipalEnvelopeOwned([]string{env}, p).Meta())
 }
 
 // GetUserMetadata recovers the AuthResp bytes from incoming
@@ -291,39 +296,42 @@ func GetUserMetadata(ctx context.Context) ([]byte, bool) {
 	return decoded, true
 }
 
-// authUserDataCtxKey carries the authenticated principal's raw
-// AuthResp bytes on the request context so streaming handlers
-// (the w17-events SSE channel) can recover the principal's labels
-// for per-principal broadcast filtering without a second auth
-// call. RequireAuth stashes it on success.
-type authUserDataCtxKey struct{}
+// authPrincipalCtxKey carries the authenticated principal on the request
+// context so streaming handlers (the w17-events SSE channel) can recover
+// the principal's labels for per-principal broadcast filtering without a
+// second auth call. RequireAuth stashes it on success.
+type authPrincipalCtxKey struct{}
 
-// withAuthUserData stashes the marshaled AuthResp on ctx. No-op
-// for empty userData (the NoAuth path) so unauthed bundles don't
-// carry a phantom principal.
-func withAuthUserData(ctx context.Context, userData []byte) context.Context {
-	if len(userData) == 0 {
+// withAuthPrincipal stashes the verified principal on ctx. No-op for the
+// zero principal (the NoAuth path) so unauthed bundles don't carry a
+// phantom principal.
+func withAuthPrincipal(ctx context.Context, p reqmeta.Principal) context.Context {
+	if !p.OK() {
 		return ctx
 	}
-	return context.WithValue(ctx, authUserDataCtxKey{}, userData)
+	return context.WithValue(ctx, authPrincipalCtxKey{}, p)
 }
 
-// AuthUserDataFromContext recovers the AuthResp bytes RequireAuth
-// stashed (the marshaled per-domain AuthResp). Returns nil when
-// the request didn't pass through RequireAuth, or the auth method
-// is NoAuth. Callers proto.Unmarshal into their concrete AuthResp
-// type to read claims / labels.
+// AuthPrincipalFromContext recovers the principal RequireAuth stashed. The
+// zero principal when the request didn't pass through RequireAuth, or the
+// auth method is NoAuth.
 //
-// The slice belongs to this request: with the auth cache enabled
-// ([CachedAuthFunc]) each hit is handed its own copy, so writing
-// through it can no longer corrupt another request's principal. That
-// used to be a doc-only contract over a SHARED backing array — two
-// browser tabs, REST and SSE, all read the same bytes — and nothing
-// enforced it. Retaining it past the request is
-// still pointless rather than dangerous: unmarshal what you need.
-func AuthUserDataFromContext(ctx context.Context) []byte {
-	v, _ := ctx.Value(authUserDataCtxKey{}).([]byte)
+// The value is immutable ([reqmeta.Principal]), so it is safe to share: the
+// auth cache hands the same one to every concurrent request of a
+// credential (two browser tabs, REST and SSE), and nothing any of them does
+// can change what the others read.
+func AuthPrincipalFromContext(ctx context.Context) reqmeta.Principal {
+	v, _ := ctx.Value(authPrincipalCtxKey{}).(reqmeta.Principal)
 	return v
+}
+
+// AuthUserDataFromContext is [AuthPrincipalFromContext]'s marshalled
+// AuthResp: a fresh copy, the caller's own (nil when there is none).
+// Callers proto.Unmarshal into their concrete AuthResp type to read
+// claims / labels; [DecodeAuthResp] on the principal itself copies
+// nothing.
+func AuthUserDataFromContext(ctx context.Context) []byte {
+	return AuthPrincipalFromContext(ctx).Bytes()
 }
 
 // WriteAuthError translates an auth-stage error to the HTTP
@@ -366,17 +374,17 @@ func WriteAuthError(w http.ResponseWriter, err error) {
 // discarded here — gating, not metadata forwarding, is the job.
 func RequireAuth(authFn AuthFunc, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		userData, err := authFn(r.Context(), r)
+		p, err := authFn(r.Context(), r)
 		if err != nil {
 			// WriteAuthError maps a missing / invalid ticket to 401;
 			// genuine store / transport failures keep their 500 / 503.
 			WriteAuthError(w, err)
 			return
 		}
-		// Stash the principal bytes so streaming handlers (w17-events)
-		// can recover the principal's labels for broadcast filtering.
-		if len(userData) > 0 {
-			r = r.WithContext(withAuthUserData(r.Context(), userData))
+		// Stash the principal so streaming handlers (w17-events) can
+		// recover the principal's labels for broadcast filtering.
+		if p.OK() {
+			r = r.WithContext(withAuthPrincipal(r.Context(), p))
 		}
 		next(w, r)
 	}
@@ -386,7 +394,8 @@ func RequireAuth(authFn AuthFunc, next http.HandlerFunc) http.HandlerFunc {
 // cache, keyed on the request's
 // credential-bearing headers (default: Authorization / Cookie /
 // X-Api-Key — see [defaultAuthCacheKeyHeaders]). Hit returns the
-// cached userData without calling the inner func.
+// cached principal without calling the inner func — the same immutable
+// value every hit, no copy.
 //
 // Equivalent to [CachedAuthFuncWithKeyHeaders] with no extra
 // credential headers. Use that form when the surface's auth
@@ -457,7 +466,7 @@ func CachedAuthFuncWithKeyHeaders(inner AuthFunc, ttl time.Duration, extraCredHe
 	// to keep cheap.
 	sortedKeyNames := sortedSetKeys(keyHeaders)
 	c := &authCache{ttl: ttl}
-	return func(ctx context.Context, r *http.Request) ([]byte, error) {
+	return func(ctx context.Context, r *http.Request) (reqmeta.Principal, error) {
 		sum, cacheable := hashHeaders(r.Header, keyHeaders, sortedKeyNames)
 		if !cacheable {
 			// Either no recognized credential header is present, or the
@@ -468,16 +477,16 @@ func CachedAuthFuncWithKeyHeaders(inner AuthFunc, ttl time.Duration, extraCredHe
 		}
 		key := addrKeyed(r, authCacheKey{sum: sum})
 		if !freshAuth(ctx) {
-			if data, ok := c.get(key); ok {
-				return data, nil
+			if p, ok := c.get(key); ok {
+				return p, nil
 			}
 		}
-		data, err := inner(ctx, r)
+		p, err := inner(ctx, r)
 		if err != nil {
-			return nil, err
+			return reqmeta.Principal{}, err
 		}
-		c.put(key, data)
-		return data, nil
+		c.put(key, p)
+		return p, nil
 	}
 }
 
@@ -566,36 +575,37 @@ type authCache struct {
 	evicting atomic.Bool
 }
 
-// authEntry's data belongs to the CACHE and is never handed out: `get`
-// returns a copy and `put` stores one. It used to hand the same backing
-// array to every hit — and to keep the inner AuthFunc's own slice — under a
-// read-only contract that a doc comment stated and nothing enforced, so a
-// single consumer writing through the slice it was given rewrote the
-// principal every other concurrent request for that credential was about to
-// read. One clone per hit is far cheaper than the inner auth RPC the hit
-// avoids, which is the trade the cache exists to make in the first place.
+// authEntry's principal is handed to every hit AS IT IS — the same value,
+// no copy. That is safe because the TYPE forbids writing to it:
+// [reqmeta.Principal] holds its bytes in unexported strings and hands out
+// only the string itself (read-only by the language) or a fresh copy
+// (Bytes). The cache used to keep a []byte and hand the same backing array
+// to every hit under a read-only contract only a doc comment stated, and a
+// consumer writing through the slice it was given rewrote the principal
+// every other concurrent request for that credential was about to read; a
+// clone per hit closed that, and the type closes it now with no clone.
 type authEntry struct {
-	data   []byte
-	expiry time.Time
+	principal reqmeta.Principal
+	expiry    time.Time
 }
 
-func (c *authCache) get(key authCacheKey) ([]byte, bool) {
+func (c *authCache) get(key authCacheKey) (reqmeta.Principal, bool) {
 	v, ok := c.m.Load(key)
 	if !ok {
-		return nil, false
+		return reqmeta.Principal{}, false
 	}
 	e := v.(authEntry)
 	if time.Now().After(e.expiry) {
 		c.drop(key)
-		return nil, false
+		return reqmeta.Principal{}, false
 	}
-	return bytes.Clone(e.data), true
+	return e.principal, true
 }
 
-func (c *authCache) put(key authCacheKey, data []byte) {
+func (c *authCache) put(key authCacheKey, p reqmeta.Principal) {
 	if _, replaced := c.m.Swap(key, authEntry{
-		data:   bytes.Clone(data),
-		expiry: time.Now().Add(c.ttl),
+		principal: p,
+		expiry:    time.Now().Add(c.ttl),
 	}); !replaced {
 		c.n.Add(1)
 	}

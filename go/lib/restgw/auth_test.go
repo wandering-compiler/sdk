@@ -20,6 +20,7 @@ import (
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
+	"github.com/wandering-compiler/sdk/go/lib/reqmeta"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 )
 
@@ -142,15 +143,15 @@ func TestWriteUnauthorized(t *testing.T) {
 	})
 }
 
-// NoAuth returns nil userData + nil err. Generators
+// NoAuth returns the zero principal + nil err. Generators
 // wire this when no (w17.http_auth_method) is declared so the
 // handler shape stays uniform.
 func TestAuth_NoAuth_NilDataNilErr(t *testing.T) {
 	fn := restgw.NoAuth()
 	r := httptest.NewRequest(http.MethodGet, "/", nil)
 	data, err := fn(context.Background(), r)
-	if err != nil || data != nil {
-		t.Errorf("NoAuth returned (%v, %v); want (nil, nil)", data, err)
+	if err != nil || data.OK() || data.Raw() != "" {
+		t.Errorf("NoAuth returned (%q, %v); want (no principal, nil)", data.Raw(), err)
 	}
 }
 
@@ -179,12 +180,12 @@ func TestAuth_MakeAuthFunc_HeadersForwarded(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AuthFunc: %v", err)
 	}
-	if len(data) == 0 {
+	if len(data.Raw()) == 0 {
 		t.Fatal("expected non-empty marshaled AuthResp")
 	}
 	// Round-trip: bytes unmarshal back into the wrapper.
 	var got wrapperspb.StringValue
-	if err := proto.Unmarshal(data, &got); err != nil {
+	if err := proto.Unmarshal(data.Bytes(), &got); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
 	if got.Value != "user-42" {
@@ -266,7 +267,7 @@ func TestAuth_SetGetUserMetadata_RoundTrip(t *testing.T) {
 	original := []byte{0x01, 0x02, 0x03, 0xff, 0x00, 0x42}
 
 	// Outgoing side (gateway → backend).
-	ctx := restgw.SetUserMetadata(context.Background(), original)
+	ctx := restgw.SetUserMetadata(context.Background(), reqmeta.PrincipalFromBytes(original))
 	md, ok := callmetatest.FromOutgoingContext(ctx)
 	if !ok {
 		t.Fatal("outgoing metadata missing after SetUserMetadata")
@@ -296,7 +297,7 @@ func TestAuth_SetGetUserMetadata_RoundTrip(t *testing.T) {
 // Nil / empty userData is a no-op — NoAuth path
 // flows through SetUserMetadata without polluting metadata.
 func TestAuth_SetUserMetadata_NilNoOp(t *testing.T) {
-	ctx := restgw.SetUserMetadata(context.Background(), nil)
+	ctx := restgw.SetUserMetadata(context.Background(), reqmeta.Principal{})
 	if md, ok := callmetatest.FromOutgoingContext(ctx); ok {
 		if vals := md.Get("x-w17-user"); len(vals) != 0 {
 			t.Errorf("nil userData populated metadata: %v", vals)
@@ -321,9 +322,9 @@ func TestAuth_GetUserMetadata_AbsentOrBad(t *testing.T) {
 // circuits the upstream RPC.
 func TestAuth_CachedAuthFunc_Hit(t *testing.T) {
 	var calls int32
-	inner := restgw.AuthFunc(func(_ context.Context, _ *http.Request) ([]byte, error) {
+	inner := restgw.AuthFunc(func(_ context.Context, _ *http.Request) (reqmeta.Principal, error) {
 		atomic.AddInt32(&calls, 1)
-		return []byte("ok"), nil
+		return reqmeta.PrincipalFromBytes([]byte("ok")), nil
 	})
 	cached := restgw.CachedAuthFunc(inner, 1*time.Minute)
 	r := httptest.NewRequest(http.MethodGet, "/", nil)
@@ -331,8 +332,8 @@ func TestAuth_CachedAuthFunc_Hit(t *testing.T) {
 
 	for i := 0; i < 5; i++ {
 		data, err := cached(context.Background(), r)
-		if err != nil || string(data) != "ok" {
-			t.Fatalf("call %d: (%q, %v)", i, data, err)
+		if err != nil || data.Raw() != "ok" {
+			t.Fatalf("call %d: (%q, %v)", i, data.Raw(), err)
 		}
 	}
 	if got := atomic.LoadInt32(&calls); got != 1 {
@@ -344,9 +345,9 @@ func TestAuth_CachedAuthFunc_Hit(t *testing.T) {
 // slot — the hash is keyed on every header → value pair.
 func TestAuth_CachedAuthFunc_DistinctHeadersDistinctSlots(t *testing.T) {
 	var calls int32
-	inner := restgw.AuthFunc(func(_ context.Context, r *http.Request) ([]byte, error) {
+	inner := restgw.AuthFunc(func(_ context.Context, r *http.Request) (reqmeta.Principal, error) {
 		atomic.AddInt32(&calls, 1)
-		return []byte(r.Header.Get("Authorization")), nil
+		return reqmeta.PrincipalFromBytes([]byte(r.Header.Get("Authorization"))), nil
 	})
 	cached := restgw.CachedAuthFunc(inner, 1*time.Minute)
 
@@ -357,8 +358,8 @@ func TestAuth_CachedAuthFunc_DistinctHeadersDistinctSlots(t *testing.T) {
 
 	d1, _ := cached(context.Background(), r1)
 	d2, _ := cached(context.Background(), r2)
-	if string(d1) != "Bearer aaa" || string(d2) != "Bearer bbb" {
-		t.Errorf("distinct creds returned same data: %q / %q", d1, d2)
+	if d1.Raw() != "Bearer aaa" || d2.Raw() != "Bearer bbb" {
+		t.Errorf("distinct creds returned same data: %q / %q", d1.Raw(), d2.Raw())
 	}
 	if got := atomic.LoadInt32(&calls); got != 2 {
 		t.Errorf("inner calls = %d, want 2 (distinct slots)", got)
@@ -373,9 +374,9 @@ func TestAuth_CachedAuthFunc_DistinctHeadersDistinctSlots(t *testing.T) {
 // called every time) when no recognized credential header is present.
 func TestAuth_CachedAuthFunc_CustomCredentialHeader_NoCrossPrincipal(t *testing.T) {
 	var calls int32
-	inner := restgw.AuthFunc(func(_ context.Context, r *http.Request) ([]byte, error) {
+	inner := restgw.AuthFunc(func(_ context.Context, r *http.Request) (reqmeta.Principal, error) {
 		atomic.AddInt32(&calls, 1)
-		return []byte(r.Header.Get("X-Session-Token")), nil
+		return reqmeta.PrincipalFromBytes([]byte(r.Header.Get("X-Session-Token"))), nil
 	})
 	cached := restgw.CachedAuthFunc(inner, 1*time.Minute)
 
@@ -386,14 +387,14 @@ func TestAuth_CachedAuthFunc_CustomCredentialHeader_NoCrossPrincipal(t *testing.
 
 	d1, _ := cached(context.Background(), r1)
 	d2, _ := cached(context.Background(), r2)
-	if string(d1) != "principal-A" || string(d2) != "principal-B" {
-		t.Errorf("cross-principal cache confusion: A got %q, B got %q", d1, d2)
+	if d1.Raw() != "principal-A" || d2.Raw() != "principal-B" {
+		t.Errorf("cross-principal cache confusion: A got %q, B got %q", d1.Raw(), d2.Raw())
 	}
 	// Re-issue A: must still resolve A (not a stale shared slot) — bypass
 	// means inner is called every time for custom-header credentials.
 	d1again, _ := cached(context.Background(), r1)
-	if string(d1again) != "principal-A" {
-		t.Errorf("re-issued A got %q, want principal-A", d1again)
+	if d1again.Raw() != "principal-A" {
+		t.Errorf("re-issued A got %q, want principal-A", d1again.Raw())
 	}
 	if got := atomic.LoadInt32(&calls); got != 3 {
 		t.Errorf("inner calls = %d, want 3 (cache bypassed for custom-header creds)", got)
@@ -404,9 +405,9 @@ func TestAuth_CachedAuthFunc_CustomCredentialHeader_NoCrossPrincipal(t *testing.
 // AuthFunc unchanged (no caching layer at all).
 func TestAuth_CachedAuthFunc_ZeroTTL_Passthrough(t *testing.T) {
 	var calls int32
-	inner := restgw.AuthFunc(func(_ context.Context, _ *http.Request) ([]byte, error) {
+	inner := restgw.AuthFunc(func(_ context.Context, _ *http.Request) (reqmeta.Principal, error) {
 		atomic.AddInt32(&calls, 1)
-		return []byte("ok"), nil
+		return reqmeta.PrincipalFromBytes([]byte("ok")), nil
 	})
 	cached := restgw.CachedAuthFunc(inner, 0)
 	r := httptest.NewRequest(http.MethodGet, "/", nil)
@@ -424,12 +425,12 @@ func TestAuth_CachedAuthFunc_ZeroTTL_Passthrough(t *testing.T) {
 // 5 hit cache (counter stays at 3).
 func TestAuth_CachedAuthFunc_ErrorsNotCached(t *testing.T) {
 	var calls int32
-	inner := restgw.AuthFunc(func(_ context.Context, _ *http.Request) ([]byte, error) {
+	inner := restgw.AuthFunc(func(_ context.Context, _ *http.Request) (reqmeta.Principal, error) {
 		n := atomic.AddInt32(&calls, 1)
 		if n < 3 {
-			return nil, errors.New("transient")
+			return reqmeta.Principal{}, errors.New("transient")
 		}
-		return []byte("ok"), nil
+		return reqmeta.PrincipalFromBytes([]byte("ok")), nil
 	})
 	cached := restgw.CachedAuthFunc(inner, 1*time.Minute)
 	r := httptest.NewRequest(http.MethodGet, "/", nil)
@@ -445,8 +446,8 @@ func TestAuth_CachedAuthFunc_ErrorsNotCached(t *testing.T) {
 	if e1 == nil || e2 == nil {
 		t.Errorf("expected first two calls to error: e1=%v e2=%v", e1, e2)
 	}
-	if e3 != nil || string(d3) != "ok" {
-		t.Errorf("expected third call to succeed; got (%q, %v)", d3, e3)
+	if e3 != nil || d3.Raw() != "ok" {
+		t.Errorf("expected third call to succeed; got (%q, %v)", d3.Raw(), e3)
 	}
 	if got := atomic.LoadInt32(&calls); got != 3 {
 		t.Errorf("inner calls after first success = %d, want 3", got)
@@ -462,9 +463,9 @@ func TestAuth_CachedAuthFunc_ErrorsNotCached(t *testing.T) {
 // TTL expiry evicts the entry.
 func TestAuth_CachedAuthFunc_TTLExpiry(t *testing.T) {
 	var calls int32
-	inner := restgw.AuthFunc(func(_ context.Context, _ *http.Request) ([]byte, error) {
+	inner := restgw.AuthFunc(func(_ context.Context, _ *http.Request) (reqmeta.Principal, error) {
 		atomic.AddInt32(&calls, 1)
-		return []byte("ok"), nil
+		return reqmeta.PrincipalFromBytes([]byte("ok")), nil
 	})
 	cached := restgw.CachedAuthFunc(inner, 50*time.Millisecond)
 	r := httptest.NewRequest(http.MethodGet, "/", nil)
@@ -513,9 +514,9 @@ func TestAuth_AuthCacheTTLFromEnv(t *testing.T) {
 // unaccounted header forces a per-request inner call — no leak.
 func TestAuth_CachedAuthFunc_UnknownHeaderBypassesCache(t *testing.T) {
 	var calls int32
-	inner := restgw.AuthFunc(func(_ context.Context, r *http.Request) ([]byte, error) {
+	inner := restgw.AuthFunc(func(_ context.Context, r *http.Request) (reqmeta.Principal, error) {
 		atomic.AddInt32(&calls, 1)
-		return []byte(r.Header.Get("X-Org-Token")), nil
+		return reqmeta.PrincipalFromBytes([]byte(r.Header.Get("X-Org-Token"))), nil
 	})
 	cached := restgw.CachedAuthFunc(inner, time.Minute)
 
@@ -528,12 +529,12 @@ func TestAuth_CachedAuthFunc_UnknownHeaderBypassesCache(t *testing.T) {
 
 	d1, _ := cached(context.Background(), r1)
 	d2, _ := cached(context.Background(), r2)
-	if string(d1) != "org-A" || string(d2) != "org-B" {
-		t.Errorf("cross-principal leak: A=%q B=%q", d1, d2)
+	if d1.Raw() != "org-A" || d2.Raw() != "org-B" {
+		t.Errorf("cross-principal leak: A=%q B=%q", d1.Raw(), d2.Raw())
 	}
 	d1again, _ := cached(context.Background(), r1)
-	if string(d1again) != "org-A" {
-		t.Errorf("re-issued A got %q, want org-A", d1again)
+	if d1again.Raw() != "org-A" {
+		t.Errorf("re-issued A got %q, want org-A", d1again.Raw())
 	}
 	if got := atomic.LoadInt32(&calls); got != 3 {
 		t.Errorf("inner calls = %d, want 3 (unknown header bypasses cache)", got)
@@ -546,9 +547,9 @@ func TestAuth_CachedAuthFunc_UnknownHeaderBypassesCache(t *testing.T) {
 // different safe/volatile headers still hit one cache slot.
 func TestAuth_CachedAuthFunc_KnownSafeHeadersStillCache(t *testing.T) {
 	var calls int32
-	inner := restgw.AuthFunc(func(_ context.Context, _ *http.Request) ([]byte, error) {
+	inner := restgw.AuthFunc(func(_ context.Context, _ *http.Request) (reqmeta.Principal, error) {
 		atomic.AddInt32(&calls, 1)
-		return []byte("ok"), nil
+		return reqmeta.PrincipalFromBytes([]byte("ok")), nil
 	})
 	cached := restgw.CachedAuthFunc(inner, time.Minute)
 
@@ -574,9 +575,9 @@ func TestAuth_CachedAuthFunc_KnownSafeHeadersStillCache(t *testing.T) {
 // hits for that surface (re-issuing the same principal hits the cache).
 func TestAuth_CachedAuthFuncWithKeyHeaders_CustomCredHeader(t *testing.T) {
 	var calls int32
-	inner := restgw.AuthFunc(func(_ context.Context, r *http.Request) ([]byte, error) {
+	inner := restgw.AuthFunc(func(_ context.Context, r *http.Request) (reqmeta.Principal, error) {
 		atomic.AddInt32(&calls, 1)
-		return []byte(r.Header.Get("X-Org-Token")), nil
+		return reqmeta.PrincipalFromBytes([]byte(r.Header.Get("X-Org-Token"))), nil
 	})
 	cached := restgw.CachedAuthFuncWithKeyHeaders(inner, time.Minute, []string{"X-Org-Token"})
 
@@ -589,13 +590,13 @@ func TestAuth_CachedAuthFuncWithKeyHeaders_CustomCredHeader(t *testing.T) {
 
 	d1, _ := cached(context.Background(), r1)
 	d2, _ := cached(context.Background(), r2)
-	if string(d1) != "org-A" || string(d2) != "org-B" {
-		t.Errorf("custom-cred collision: A=%q B=%q", d1, d2)
+	if d1.Raw() != "org-A" || d2.Raw() != "org-B" {
+		t.Errorf("custom-cred collision: A=%q B=%q", d1.Raw(), d2.Raw())
 	}
 	// Re-issue A: served from cache now (the header is in the key).
 	d1again, _ := cached(context.Background(), r1)
-	if string(d1again) != "org-A" {
-		t.Errorf("re-issued A got %q, want org-A", d1again)
+	if d1again.Raw() != "org-A" {
+		t.Errorf("re-issued A got %q, want org-A", d1again.Raw())
 	}
 	if got := atomic.LoadInt32(&calls); got != 2 {
 		t.Errorf("inner calls = %d, want 2 (distinct slots, each principal cached)", got)
@@ -625,20 +626,22 @@ func TestAuth_AuthCacheCredHeadersFromEnv(t *testing.T) {
 	}
 }
 
-// TestAuth_CachedAuthFunc_HitsDoNotShareABackingArray — INVARIANT: every
-// caller gets identity bytes it owns. The cache used to hand
-// the SAME backing array to every hit on a key AND to store the inner
+// TestAuth_CachedAuthFunc_HitsDoNotShareABackingArray — INVARIANT: no
+// caller can change the identity another caller reads. The cache used to
+// hand the SAME backing array to every hit on a key AND to store the inner
 // AuthFunc's own slice, under a read-only contract stated in a doc comment and
 // enforced by nothing — so one consumer writing through the slice it was given
 // (a decoder reusing the buffer, an in-place redaction) rewrote the principal
 // every other concurrent request for that credential was about to read.
 //
-// Written as an invariant, not a race: `make ci` has no -race lane, so a
-// detector-dependent guard would never run. Mutating a returned slice and
-// asking again is deterministic.
+// Now the cache hands out an immutable reqmeta.Principal: the only bytes a
+// caller can get from it are a fresh copy (Bytes), so writing through them
+// reaches nobody. (`first[0] = 'X'` on the principal itself does not
+// compile.) Written as an invariant, not a race: mutating what a caller was
+// given and asking again is deterministic.
 func TestAuth_CachedAuthFunc_HitsDoNotShareABackingArray(t *testing.T) {
-	inner := restgw.AuthFunc(func(_ context.Context, _ *http.Request) ([]byte, error) {
-		return []byte("principal-a"), nil
+	inner := restgw.AuthFunc(func(_ context.Context, _ *http.Request) (reqmeta.Principal, error) {
+		return reqmeta.PrincipalFromBytes([]byte("principal-a")), nil
 	})
 	cached := restgw.CachedAuthFunc(inner, time.Minute)
 	r := httptest.NewRequest(http.MethodGet, "/", nil)
@@ -650,9 +653,10 @@ func TestAuth_CachedAuthFunc_HitsDoNotShareABackingArray(t *testing.T) {
 	if err != nil {
 		t.Fatalf("first call: %v", err)
 	}
-	first[0] = 'X'
-	if got, err := cached(context.Background(), r); err != nil || string(got) != "principal-a" {
-		t.Fatalf("the first caller's slice was stored in the cache: got %q (%v)", got, err)
+	firstBytes := first.Bytes()
+	firstBytes[0] = 'X'
+	if got, err := cached(context.Background(), r); err != nil || got.Raw() != "principal-a" {
+		t.Fatalf("the first caller's bytes reached the cache: got %q (%v)", got.Raw(), err)
 	}
 
 	// The HIT path: two hits must not alias each other.
@@ -660,13 +664,14 @@ func TestAuth_CachedAuthFunc_HitsDoNotShareABackingArray(t *testing.T) {
 	if err != nil {
 		t.Fatalf("hit 1: %v", err)
 	}
-	hit1[0] = 'X'
+	hit1Bytes := hit1.Bytes()
+	hit1Bytes[0] = 'X'
 	hit2, err := cached(context.Background(), r)
 	if err != nil {
 		t.Fatalf("hit 2: %v", err)
 	}
-	if string(hit2) != "principal-a" {
-		t.Fatalf("one consumer's write reached another request's identity: got %q", hit2)
+	if hit2.Raw() != "principal-a" || hit1.Raw() != "principal-a" {
+		t.Fatalf("one consumer's write reached another request's identity: got %q / %q", hit2.Raw(), hit1.Raw())
 	}
 }
 

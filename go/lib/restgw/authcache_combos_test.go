@@ -8,15 +8,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/wandering-compiler/sdk/go/lib/reqmeta"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 )
 
 // countingAuth answers with the credential it was given, so a cache that
 // handed one caller another's slot would show it.
 func countingAuth(calls *atomic.Int32) restgw.AuthFunc {
-	return func(_ context.Context, r *http.Request) ([]byte, error) {
+	return func(_ context.Context, r *http.Request) (reqmeta.Principal, error) {
 		calls.Add(1)
-		return []byte(r.Header.Get(restgw.CredentialHeader) + r.Header.Get("Authorization")), nil
+		return reqmeta.PrincipalFromBytes([]byte(r.Header.Get(restgw.CredentialHeader) + r.Header.Get("Authorization"))), nil
 	}
 }
 
@@ -31,11 +32,11 @@ func TestCachedAuth_DistinctCapabilityTokensNeverShareASlot(t *testing.T) {
 	}
 	a, _ := auth(context.Background(), req("cap-A"))
 	b, _ := auth(context.Background(), req("cap-B"))
-	if string(a) != "cap-A" || string(b) != "cap-B" {
-		t.Fatalf("principals = %q, %q; a token was answered with another's slot", a, b)
+	if a.Raw() != "cap-A" || b.Raw() != "cap-B" {
+		t.Fatalf("principals = %q, %q; a token was answered with another's slot", a.Raw(), b.Raw())
 	}
-	if again, _ := auth(context.Background(), req("cap-A")); string(again) != "cap-A" || calls.Load() != 2 {
-		t.Errorf("repeat of cap-A = %q after %d calls, want a cache hit (2 calls)", again, calls.Load())
+	if again, _ := auth(context.Background(), req("cap-A")); again.Raw() != "cap-A" || calls.Load() != 2 {
+		t.Errorf("repeat of cap-A = %q after %d calls, want a cache hit (2 calls)", again.Raw(), calls.Load())
 	}
 }
 

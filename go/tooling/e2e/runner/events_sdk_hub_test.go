@@ -15,6 +15,7 @@ import (
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	"github.com/wandering-compiler/sdk/go/lib/eventbus"
+	"github.com/wandering-compiler/sdk/go/lib/reqmeta"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 )
 
@@ -39,15 +40,16 @@ func sdkHubServer(t *testing.T) *httptest.Server {
 		}
 		return []byte(v.GetValue()), map[string]string{"org": body.Org}, false, nil
 	}
-	principal := func(userData []byte) map[string]string {
+	principal := func(p reqmeta.Principal) map[string]string {
+		userData := []byte(p.Raw())
 		if len(userData) == 0 {
 			return nil
 		}
 		return map[string]string{"org": string(userData)}
 	}
 	source := restgw.NewEventbusEventSource(bus, []string{"tasks"}, transcode, principal)
-	authFn := restgw.AuthFunc(func(_ context.Context, r *http.Request) ([]byte, error) {
-		return []byte(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")), nil
+	authFn := restgw.AuthFunc(func(_ context.Context, r *http.Request) (reqmeta.Principal, error) {
+		return reqmeta.PrincipalFromBytes([]byte(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))), nil
 	})
 	var n atomic.Int32
 	mux := http.NewServeMux()

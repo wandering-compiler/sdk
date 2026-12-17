@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/wandering-compiler/sdk/go/lib/eventbus"
+	"github.com/wandering-compiler/sdk/go/lib/reqmeta"
 )
 
 // On a row-scoped hub a client is filtered by the data scopes it had at
@@ -16,8 +17,11 @@ import (
 // change of either ends the client, so it reconnects on the fresh principal;
 // an unchanged verdict keeps it.
 func TestHub_ScopesChangedUnderTheWatchdogEndTheClient(t *testing.T) {
-	labelsOf := func([]byte) map[string]string { return map[string]string{"org": "x"} }
-	scopesOf := func(b []byte) map[string]string { return map[string]string{"org_id": "x", "user_id": string(b)} }
+	labelsOf := func(reqmeta.Principal) map[string]string { return map[string]string{"org": "x"} }
+	scopesOf := func(p reqmeta.Principal) map[string]string {
+		b := []byte(p.Raw())
+		return map[string]string{"org_id": "x", "user_id": string(b)}
+	}
 	transcode := func(string, []byte) ([]byte, map[string]string, bool, error) {
 		return []byte("{}"), map[string]string{"org": "x"}, false, nil
 	}
@@ -27,20 +31,20 @@ func TestHub_ScopesChangedUnderTheWatchdogEndTheClient(t *testing.T) {
 		ended bool
 	}{{"same scopes, other bytes", "alice ", false}, {"a scope moved", "bob", true}} {
 		e := NewEventbusEventSource(eventbus.NewMemoryBus(), []string{"c"}, transcode, labelsOf).
-			WithRowScopes([]string{"org_id"}, []string{"user_id"}, func(b []byte) map[string]string {
+			WithRowScopes([]string{"org_id"}, []string{"user_id"}, func(p reqmeta.Principal) map[string]string {
 				// "alice " is alice: the bytes differ, the scopes do not.
-				if string(b) == "alice " {
-					b = []byte("alice")
+				if p.Raw() == "alice " {
+					p = reqmeta.PrincipalFromBytes([]byte("alice"))
 				}
-				return scopesOf(b)
+				return scopesOf(p)
 			})
-		watch := &streamPrincipal{userData: []byte("alice"), changed: make(chan struct{}, 1)}
+		watch := &streamPrincipal{current: reqmeta.PrincipalFromBytes([]byte("alice")), changed: make(chan struct{}, 1)}
 		ctx, cancel := context.WithCancel(context.WithValue(context.Background(), streamPrincipalKey{}, watch))
-		out, err := e.Subscribe(ctx, []string{"t"}, []byte("alice"))
+		out, err := e.Subscribe(ctx, []string{"t"}, reqmeta.PrincipalFromBytes([]byte("alice")))
 		if err != nil {
 			t.Fatal(err)
 		}
-		watch.publish([]byte(c.next))
+		watch.publish(reqmeta.PrincipalFromBytes([]byte(c.next)))
 		select {
 		case _, ok := <-out:
 			if ok {

@@ -21,6 +21,7 @@ import (
 	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/i18n"
 	"github.com/wandering-compiler/sdk/go/lib/reqmd"
+	"github.com/wandering-compiler/sdk/go/lib/reqmeta"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 	"github.com/wandering-compiler/sdk/go/service/inprocgrpc"
 )
@@ -121,7 +122,7 @@ func runPropagation(t *testing.T, topology string, deferred, withState bool) pro
 		// The generated handler's one build (rest_handler.ftmpl).
 		rpcCtx := r.Context()
 		st := restgw.NewOutgoingStamp(rpcCtx, 1)
-		st.User([]byte("user"))
+		st.User(reqmeta.PrincipalFromBytes([]byte("user")))
 		rpcCtx = st.Attach(rpcCtx)
 		rpcCtx = callmetatest.AppendToOutgoingContext(rpcCtx, restgw.ScopeKey("org_id"), "o1")
 		if again := restgw.WithPropagatedMetadata(rpcCtx); again != rpcCtx {

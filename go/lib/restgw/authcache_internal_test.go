@@ -3,6 +3,8 @@ package restgw
 import (
 	"testing"
 	"time"
+
+	"github.com/wandering-compiler/sdk/go/lib/reqmeta"
 )
 
 // TestAuthCacheGet pins the auth-cache read arms: a missing key misses, a
@@ -13,11 +15,11 @@ func TestAuthCacheGet(t *testing.T) {
 	if _, ok := c.get(testCacheKey("absent")); ok {
 		t.Error("missing key must miss")
 	}
-	c.m.Store(testCacheKey("live"), authEntry{data: []byte("ok"), expiry: time.Now().Add(time.Hour)})
-	if v, ok := c.get(testCacheKey("live")); !ok || string(v) != "ok" {
-		t.Errorf("live entry = (%q,%v), want (ok,true)", v, ok)
+	c.m.Store(testCacheKey("live"), authEntry{principal: reqmeta.PrincipalFromBytes([]byte("ok")), expiry: time.Now().Add(time.Hour)})
+	if v, ok := c.get(testCacheKey("live")); !ok || v.Raw() != "ok" {
+		t.Errorf("live entry = (%q,%v), want (ok,true)", v.Raw(), ok)
 	}
-	c.m.Store(testCacheKey("stale"), authEntry{data: []byte("old"), expiry: time.Now().Add(-time.Hour)})
+	c.m.Store(testCacheKey("stale"), authEntry{principal: reqmeta.PrincipalFromBytes([]byte("old")), expiry: time.Now().Add(-time.Hour)})
 	if _, ok := c.get(testCacheKey("stale")); ok {
 		t.Error("stale entry must miss (and be evicted)")
 	}

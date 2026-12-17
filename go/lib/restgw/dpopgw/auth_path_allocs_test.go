@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/wandering-compiler/sdk/go/lib/dpop"
+	"github.com/wandering-compiler/sdk/go/lib/reqmeta"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 	"github.com/wandering-compiler/sdk/go/lib/restgw/dpopgw"
 )
@@ -28,8 +29,9 @@ func addressed(t testing.TB, r *http.Request) *http.Request {
 // A cache hit on a DPoP-bound request — the edge's binding call on every
 // request once the cache holds the token: the key is built from the
 // request's credential headers, the proved key, the client's address and
-// the host with no allocation; the one left is the hit's own copy of the
-// answer (restgw's cache never hands out the bytes it holds).
+// the host with no allocation, and the hit hands out the cached principal
+// itself — an immutable value, so no copy: none at all (one, the answer's
+// copy, while the cache held a []byte).
 //
 // Before the key was a struct: 9 — the namespace concatenated with the
 // thumbprint, the canonical name of the ignored DPoP header, the SHA-256
@@ -40,7 +42,8 @@ func TestCachedAuthFuncWithPossession_HitAllocs(t *testing.T) {
 		t.Skip("the race detector's instrumentation allocates")
 	}
 	const thumb = "0ZcOCORZNYy-DWpqq30jZyJGHTN0d2HglBV3uiguA4I"
-	inner := func(context.Context, *http.Request) ([]byte, error) { return []byte("principal"), nil }
+	answer := reqmeta.PrincipalFromBytes([]byte("principal"))
+	inner := func(context.Context, *http.Request) (reqmeta.Principal, error) { return answer, nil }
 	fn := dpopgw.CachedAuthFuncWithPossession(inner, time.Hour, nil, func(context.Context) string { return thumb })
 	r := httptest.NewRequest(http.MethodGet, "http://gw.example/api/v1/notes", nil)
 	r.RemoteAddr = "203.0.113.7:41000"
@@ -59,8 +62,8 @@ func TestCachedAuthFuncWithPossession_HitAllocs(t *testing.T) {
 		}
 	})
 	t.Logf("cached auth hit allocs: %v", allocs)
-	if allocs != 1 {
-		t.Errorf("a cache hit costs %v allocations, want 1 (the answer's copy)", allocs)
+	if allocs != 0 {
+		t.Errorf("a cache hit costs %v allocations, want 0", allocs)
 	}
 }
 

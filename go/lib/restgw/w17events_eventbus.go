@@ -12,6 +12,7 @@ import (
 
 	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
 	"github.com/wandering-compiler/sdk/go/lib/eventbus"
+	"github.com/wandering-compiler/sdk/go/lib/reqmeta"
 	w17pb "github.com/wandering-compiler/sdk/go/pb/w17"
 )
 
@@ -165,12 +166,11 @@ const hubClientBuffer = 64
 type TranscodeFunc func(envelopeTopic string, envelope []byte) (payloadJSON []byte, labels map[string]string, skip bool, err error)
 
 // PrincipalLabelsFunc derives a connected client's principal
-// labels from its marshaled AuthResp bytes (userData from
-// RequireAuth). The generated gateway supplies the domain
-// specific implementation (proto.Unmarshal the AuthResp →
-// AuthResp.Labels); a nil func or nil/empty userData yields a
+// labels from its principal (from RequireAuth). The generated gateway
+// supplies the domain specific implementation ([DecodeAuthResp] →
+// AuthResp.Labels); a nil func or the zero principal yields a
 // label-less principal — it then receives only unlabelled events.
-type PrincipalLabelsFunc func(userData []byte) map[string]string
+type PrincipalLabelsFunc func(p reqmeta.Principal) map[string]string
 
 // NewEventbusEventSource wires the adapter against a
 // SubscriberFactory + the set of channels that carry the domain's
@@ -278,7 +278,7 @@ func (e *EventbusEventSource) WithOwnerLifted(entities ...string) *EventbusEvent
 // on the first client), returns the client's receive channel,
 // and spawns a cleanup goroutine that deregisters + closes the
 // channel when the request context cancels.
-func (e *EventbusEventSource) Subscribe(ctx context.Context, topics []string, userData []byte) (<-chan Event, error) {
+func (e *EventbusEventSource) Subscribe(ctx context.Context, topics []string, p reqmeta.Principal) (<-chan Event, error) {
 	if e.factory == nil {
 		return nil, fmt.Errorf("eventbus source: nil factory")
 	}
@@ -295,11 +295,11 @@ func (e *EventbusEventSource) Subscribe(ctx context.Context, topics []string, us
 	}
 	var labels map[string]string
 	if e.principal != nil {
-		labels = e.principal(userData)
+		labels = e.principal(p)
 	}
-	c := &hubClient{wanted: wanted, labels: labels, user: PrincipalOf(userData), out: make(chan Event, hubClientBuffer), ended: make(chan struct{})}
+	c := &hubClient{wanted: wanted, labels: labels, user: p.UserID(), out: make(chan Event, hubClientBuffer), ended: make(chan struct{})}
 	if e.rowScoped() {
-		c.scopes = e.principalScopes(userData)
+		c.scopes = e.principalScopes(p)
 	}
 
 	e.mu.Lock()

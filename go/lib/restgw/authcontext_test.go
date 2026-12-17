@@ -13,6 +13,7 @@ import (
 
 	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
+	"github.com/wandering-compiler/sdk/go/lib/reqmeta"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 	w17pb "github.com/wandering-compiler/sdk/go/pb/w17"
 )
@@ -47,9 +48,9 @@ func TestClientAddrMiddleware_ResolvesTheCaller(t *testing.T) {
 // the plain cache, the decision cache and the admin lookup cache alike.
 func TestAuthCaches_KeyByClientAddress(t *testing.T) {
 	var calls atomic.Int32
-	inner := func(_ context.Context, r *http.Request) ([]byte, error) {
+	inner := func(_ context.Context, r *http.Request) (reqmeta.Principal, error) {
 		calls.Add(1)
-		return []byte(restgw.ClientAddrFrom(r.Context())), nil
+		return reqmeta.PrincipalFromBytes([]byte(restgw.ClientAddrFrom(r.Context()))), nil
 	}
 	for name, auth := range map[string]restgw.AuthFunc{
 		"key headers": restgw.CachedAuthFuncWithKeyHeaders(inner, time.Minute, nil),
@@ -61,8 +62,8 @@ func TestAuthCaches_KeyByClientAddress(t *testing.T) {
 		a, b := fromAddr(t, "203.0.113.7"), fromAddr(t, "198.51.100.9")
 		for _, r := range []*http.Request{a, a, b} {
 			got, err := auth(r.Context(), r)
-			if err != nil || string(got) != restgw.ClientAddrFrom(r.Context()) {
-				t.Fatalf("%s: answered %q to %s", name, got, restgw.ClientAddrFrom(r.Context()))
+			if err != nil || got.Raw() != restgw.ClientAddrFrom(r.Context()) {
+				t.Fatalf("%s: answered %q to %s", name, got.Raw(), restgw.ClientAddrFrom(r.Context()))
 			}
 		}
 		if calls.Load() != 2 {
@@ -140,9 +141,9 @@ func fromHost(t *testing.T, host string) *http.Request {
 // caller at the same address — in every cache.
 func TestAuthCaches_KeyByHost(t *testing.T) {
 	var calls atomic.Int32
-	inner := func(_ context.Context, r *http.Request) ([]byte, error) {
+	inner := func(_ context.Context, r *http.Request) (reqmeta.Principal, error) {
 		calls.Add(1)
-		return []byte(restgw.RequestHostFrom(r.Context())), nil
+		return reqmeta.PrincipalFromBytes([]byte(restgw.RequestHostFrom(r.Context()))), nil
 	}
 	for name, auth := range map[string]restgw.AuthFunc{
 		"key headers": restgw.CachedAuthFuncWithKeyHeaders(inner, time.Minute, nil),
@@ -154,8 +155,8 @@ func TestAuthCaches_KeyByHost(t *testing.T) {
 		a, b := fromHost(t, "acme.example.com"), fromHost(t, "globex.example.com")
 		for _, r := range []*http.Request{a, a, b} {
 			got, err := auth(r.Context(), r)
-			if err != nil || string(got) != restgw.RequestHostFrom(r.Context()) {
-				t.Fatalf("%s: answered %q to %s", name, got, restgw.RequestHostFrom(r.Context()))
+			if err != nil || got.Raw() != restgw.RequestHostFrom(r.Context()) {
+				t.Fatalf("%s: answered %q to %s", name, got.Raw(), restgw.RequestHostFrom(r.Context()))
 			}
 		}
 		if calls.Load() != 2 {
@@ -178,9 +179,9 @@ func TestAuthCaches_KeyByHost(t *testing.T) {
 // for the same caller, address and host.
 func TestAuthCaches_KeyByMethod(t *testing.T) {
 	var calls atomic.Int32
-	inner := func(_ context.Context, r *http.Request) ([]byte, error) {
+	inner := func(_ context.Context, r *http.Request) (reqmeta.Principal, error) {
 		calls.Add(1)
-		return []byte(restgw.AuthMethodFrom(r.Context())), nil
+		return reqmeta.PrincipalFromBytes([]byte(restgw.AuthMethodFrom(r.Context()))), nil
 	}
 	calling := func(method string) *http.Request {
 		r := fromHost(t, "acme.example.com")
@@ -196,8 +197,8 @@ func TestAuthCaches_KeyByMethod(t *testing.T) {
 		a, b := calling("/acme.v1.Things/List"), calling("/acme.v1.Things/Delete")
 		for _, r := range []*http.Request{a, a, b} {
 			got, err := auth(r.Context(), r)
-			if err != nil || string(got) != restgw.AuthMethodFrom(r.Context()) {
-				t.Fatalf("%s: answered %q to %s", name, got, restgw.AuthMethodFrom(r.Context()))
+			if err != nil || got.Raw() != restgw.AuthMethodFrom(r.Context()) {
+				t.Fatalf("%s: answered %q to %s", name, got.Raw(), restgw.AuthMethodFrom(r.Context()))
 			}
 		}
 		if calls.Load() != 2 {

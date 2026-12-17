@@ -19,6 +19,7 @@ import (
 	"github.com/wandering-compiler/sdk/go/lib/dpop"
 	"github.com/wandering-compiler/sdk/go/lib/dpop/dpopclient"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
+	"github.com/wandering-compiler/sdk/go/lib/reqmeta"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 	"github.com/wandering-compiler/sdk/go/lib/restgw/dpopgw"
 )
@@ -528,10 +529,10 @@ func TestDPoPError_Status(t *testing.T) {
 // thumbprint (or "none") and counts its calls.
 type dpCountingAuth struct{ calls atomic.Int32 }
 
-func (c *dpCountingAuth) fn(_ context.Context, r *http.Request) ([]byte, error) {
+func (c *dpCountingAuth) fn(_ context.Context, r *http.Request) (reqmeta.Principal, error) {
 	c.calls.Add(1)
 	v, _ := dpopgw.FromContext(r.Context())
-	return []byte("principal-for:" + v.Thumbprint), nil
+	return reqmeta.PrincipalFromBytes([]byte("principal-for:" + v.Thumbprint)), nil
 }
 
 // authThrough runs the cached AuthFunc behind the gate, the way a generated
@@ -544,7 +545,7 @@ func authThrough(t *testing.T, g *dpopgw.Gate, authFn restgw.AuthFunc, r *http.R
 		if err != nil {
 			t.Fatalf("auth: %v", err)
 		}
-		got = string(data)
+		got = data.Raw()
 	}))
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, r)
@@ -616,7 +617,7 @@ func TestCachedDPoPAuthFunc_NeverAnswersAnUnverifiedRequest(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if string(data) == "principal-for:"+key.Thumbprint() {
+			if data.Raw() == "principal-for:"+key.Thumbprint() {
 				t.Errorf("%s: answered with the cached principal of the real device", name)
 			}
 			if inner.calls.Load() != before+1 {

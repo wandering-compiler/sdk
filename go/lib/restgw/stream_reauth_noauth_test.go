@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/wandering-compiler/sdk/go/lib/reqmeta"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 )
 
@@ -22,7 +23,7 @@ func TestWatchStreamAuth_NoAuthStartsNoWatchdog(t *testing.T) {
 	if !restgw.IsNoAuth(restgw.NoAuth()) {
 		t.Fatal("IsNoAuth(NoAuth()) = false")
 	}
-	other := restgw.AuthFunc(func(context.Context, *http.Request) ([]byte, error) { return nil, nil })
+	other := restgw.AuthFunc(func(context.Context, *http.Request) (reqmeta.Principal, error) { return reqmeta.Principal{}, nil })
 	if restgw.IsNoAuth(other) || restgw.IsNoAuth(nil) {
 		t.Fatal("IsNoAuth is true for an AuthFunc that is not NoAuth")
 	}

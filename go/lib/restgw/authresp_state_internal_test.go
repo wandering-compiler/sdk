@@ -16,6 +16,7 @@ import (
 	"github.com/wandering-compiler/sdk/go/internal/reqstate"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 	"github.com/wandering-compiler/sdk/go/lib/reqmd"
+	"github.com/wandering-compiler/sdk/go/lib/reqmeta"
 )
 
 func newStruct() *structpb.Struct { return &structpb.Struct{} }
@@ -23,7 +24,7 @@ func newStruct() *structpb.Struct { return &structpb.Struct{} }
 // authAnswer is a marshaled stand-in for an AuthResp: a device, a user and
 // pad bytes of filler (a large pad keeps it out of the per-encoding memo,
 // so every read of it would be a decode of its own).
-func authAnswer(t testing.TB, user, device string, pad int) []byte {
+func authAnswer(t testing.TB, user, device string, pad int) reqmeta.Principal {
 	t.Helper()
 	b, err := proto.Marshal(&structpb.Struct{Fields: map[string]*structpb.Value{
 		"user":   structpb.NewStringValue(user),
@@ -33,12 +34,12 @@ func authAnswer(t testing.TB, user, device string, pad int) []byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return b
+	return reqmeta.PrincipalFromBytes(b)
 }
 
 // readers are what a request reads off its auth response: the edge's
 // device, the handler's ACL gate and stamping, all through AuthRespOf.
-func readAll(t testing.TB, ctx context.Context, data []byte) (device, user string) {
+func readAll(t testing.TB, ctx context.Context, data reqmeta.Principal) (device, user string) {
 	t.Helper()
 	for i := 0; i < 4; i++ {
 		m, err := AuthRespOf(ctx, data, newStruct)
@@ -57,7 +58,7 @@ func TestAuthRespOf_DecodesOncePerRequest(t *testing.T) {
 	for _, pad := range []int{8, memoMaxBytes + 1} {
 		for req := 0; req < 3; req++ {
 			data := authAnswer(t, "u"+strconv.Itoa(req)+"-"+strconv.Itoa(pad), "jkt", pad)
-			auth := DecodedAuth(func(context.Context, *http.Request) ([]byte, error) { return data, nil }, newStruct)
+			auth := DecodedAuth(func(context.Context, *http.Request) (reqmeta.Principal, error) { return data, nil }, newStruct)
 			ctx := reqstate.With(context.Background(), &reqstate.State{})
 			before := authRespDecodes.Load()
 			got, err := auth(ctx, httptest.NewRequest(http.MethodGet, "/", nil))
@@ -91,15 +92,15 @@ func TestAuthRespOf_SameAnswersAsADecode(t *testing.T) {
 		t.Fatal(err)
 	}
 	own := &structpb.Struct{}
-	if err := proto.Unmarshal(data, own); err != nil {
+	if err := proto.Unmarshal(data.Bytes(), own); err != nil {
 		t.Fatal(err)
 	}
 	if !proto.Equal(shared, own) {
 		t.Fatalf("shared %v, own %v", shared, own)
 	}
-	bad := []byte{0xff}
-	auth := DecodedAuth(func(context.Context, *http.Request) ([]byte, error) { return bad, nil }, newStruct)
-	if got, err := auth(ctx, httptest.NewRequest(http.MethodGet, "/", nil)); err != nil || string(got) != string(bad) {
+	bad := reqmeta.PrincipalFromBytes([]byte{0xff})
+	auth := DecodedAuth(func(context.Context, *http.Request) (reqmeta.Principal, error) { return bad, nil }, newStruct)
+	if got, err := auth(ctx, httptest.NewRequest(http.MethodGet, "/", nil)); err != nil || got.Raw() != bad.Raw() {
 		t.Fatalf("the step changed an undecodable answer: %v %v", got, err)
 	}
 	if _, err := AuthRespOf(ctx, bad, newStruct); err == nil {
@@ -117,7 +118,7 @@ func TestAuthRespOf_NewAnswerIsDecodedAfresh(t *testing.T) {
 	first := authAnswer(t, "before", "k1", memoMaxBytes+1)
 	second := authAnswer(t, "after", "k2", memoMaxBytes+1)
 	answer := first
-	auth := DecodedAuth(func(context.Context, *http.Request) ([]byte, error) { return answer, nil }, newStruct)
+	auth := DecodedAuth(func(context.Context, *http.Request) (reqmeta.Principal, error) { return answer, nil }, newStruct)
 	ctx := reqstate.With(context.Background(), &reqstate.State{})
 	r := httptest.NewRequest(http.MethodGet, "/", nil)
 	d1, _ := auth(ctx, r)
@@ -155,7 +156,7 @@ func TestAuthRespOf_ReadersDoNotMutate(t *testing.T) {
 func TestMDStamp_SameMetadataAsSetAndAppend(t *testing.T) {
 	scopes := map[string]string{"org_id": "o1", "user_id": "", "Mixed": "m"}
 	labels := map[string]string{"org": "o1", "none": ""}
-	user := []byte{1, 2, 3}
+	user := reqmeta.PrincipalFromBytes([]byte{1, 2, 3})
 	base := func() metadata.MD {
 		return metadata.MD{"x-w17-scope-org_id": {"prop"}, "keep": {"k1", "k2"}, "x-w17-device": {"stale"}}
 	}
@@ -244,7 +245,7 @@ func TestAuthRespOf_AllocsPerRequest(t *testing.T) {
 		t.Skip("the race detector's instrumentation allocates")
 	}
 	data := authAnswer(t, "alloc", "jkt", 8)
-	auth := DecodedAuth(func(context.Context, *http.Request) ([]byte, error) { return data, nil }, newStruct)
+	auth := DecodedAuth(func(context.Context, *http.Request) (reqmeta.Principal, error) { return data, nil }, newStruct)
 	r := httptest.NewRequest(http.MethodGet, "/", nil)
 	st := &reqstate.State{}
 	ctx := reqstate.With(context.Background(), st)
@@ -252,7 +253,7 @@ func TestAuthRespOf_AllocsPerRequest(t *testing.T) {
 	_, _ = auth(ctx, r) // the encoding's first decode, memoized
 	_ = ScopeKey("org_id")
 	pinAllocs(t, "decode once + 4 readers", 0, func() {
-		st.Auth.Put(nil, nil)
+		st.Auth.Put("", nil)
 		d, _ := auth(ctx, r)
 		for i := 0; i < 4; i++ {
 			_, _ = AuthRespOf(ctx, d, newStruct)

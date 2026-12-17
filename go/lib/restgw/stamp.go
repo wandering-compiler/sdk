@@ -9,6 +9,7 @@ import (
 	"github.com/wandering-compiler/sdk/go/internal/callmeta"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 	"github.com/wandering-compiler/sdk/go/lib/reqmd"
+	"github.com/wandering-compiler/sdk/go/lib/reqmeta"
 )
 
 // appendOutgoing is ctx with pairs (key, value, …) appended to its
@@ -59,13 +60,14 @@ func NewOutgoingStamp(ctx context.Context, n int) MDStamp {
 	return MDStamp{reqmd.NewBuilder(ctx, n)}
 }
 
-// User sets x-w17-user to userData's encoding, as [StampUserMetadata] does;
-// nil / empty userData leaves the metadata as it is.
-func (s *MDStamp) User(userData []byte) {
-	if len(userData) == 0 {
+// User sets x-w17-user to p's encoding, as [StampUserMetadata] does, and
+// the call's principal to p itself (already parsed: nothing is decoded or
+// copied); the zero principal leaves the metadata as it is.
+func (s *MDStamp) User(p reqmeta.Principal) {
+	if !p.OK() {
 		return
 	}
-	s.SetPrincipal(userMetadataValue(userData), userPrincipal(userData))
+	s.SetPrincipal(userMetadataValue(p), p)
 }
 
 // Device sets x-w17-device to id, or removes it for "", as

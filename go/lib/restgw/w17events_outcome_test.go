@@ -9,6 +9,7 @@ import (
 	"google.golang.org/protobuf/encoding/protowire"
 
 	"github.com/wandering-compiler/sdk/go/lib/eventbus"
+	"github.com/wandering-compiler/sdk/go/lib/reqmeta"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 	w17pb "github.com/wandering-compiler/sdk/go/pb/w17"
 )
@@ -41,18 +42,18 @@ func TestEventbusEventSource_WriteOutcomeReachesItsCallerOnly(t *testing.T) {
 		var labels restgw.PrincipalLabelsFunc
 		if isolation {
 			// Everyone in one organization: labels would admit them all.
-			labels = func([]byte) map[string]string { return map[string]string{"org_id": "o1"} }
+			labels = func(reqmeta.Principal) map[string]string { return map[string]string{"org_id": "o1"} }
 		}
 		source := restgw.NewEventbusEventSource(bus, []string{"hub"}, rawTranscode, labels)
 		ctx, cancel := context.WithCancel(context.Background())
 		topics := []string{eventbus.W17WrittenTopic, eventbus.W17FailedTopic}
-		alice, err := source.Subscribe(ctx, topics, authRespOf("alice"))
+		alice, err := source.Subscribe(ctx, topics, reqmeta.PrincipalFromBytes(authRespOf("alice")))
 		if err != nil {
 			t.Fatal(err)
 		}
-		alice2, _ := source.Subscribe(ctx, topics, authRespOf("alice")) // a second tab
-		bob, _ := source.Subscribe(ctx, topics, authRespOf("bob"))
-		anon, _ := source.Subscribe(ctx, topics, nil)
+		alice2, _ := source.Subscribe(ctx, topics, reqmeta.PrincipalFromBytes(authRespOf("alice"))) // a second tab
+		bob, _ := source.Subscribe(ctx, topics, reqmeta.PrincipalFromBytes(authRespOf("bob")))
+		anon, _ := source.Subscribe(ctx, topics, reqmeta.Principal{})
 
 		publish := eventbus.PublishWriteOutcome(bus, "hub").PublishOutcome
 		if err := publish(ctx, true, &w17pb.WriteOutcome{Method: "S.M", Id: "r1", User: "alice", Labels: map[string]string{"org_id": "o1"}}); err != nil {

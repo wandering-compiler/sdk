@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/wandering-compiler/sdk/go/internal/reqstate"
+	"github.com/wandering-compiler/sdk/go/lib/reqmeta"
 )
 
 type probeKey struct{}
@@ -21,8 +22,8 @@ type probeKey struct{}
 // header map's growth).
 func TestWSAuth_MarksInTheRequestState(t *testing.T) {
 	a := &WSAuth{cfg: WSAuthConfig{}}
-	answer := []byte("ok")
-	a.cfg.Inner = func(context.Context, *http.Request) ([]byte, error) { return answer, nil }
+	answer := reqmeta.PrincipalFromBytes([]byte("ok"))
+	a.cfg.Inner = func(context.Context, *http.Request) (reqmeta.Principal, error) { return answer, nil }
 	_, r := reqstate.Of(httptest.NewRequest(http.MethodGet, "/ws", nil))
 	ctx := r.Context()
 	nHeaders := len(r.Header)

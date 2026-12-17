@@ -48,6 +48,7 @@ import (
 	"github.com/wandering-compiler/sdk/go/lib/i18n"
 	"github.com/wandering-compiler/sdk/go/lib/paging"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
+	"github.com/wandering-compiler/sdk/go/lib/reqmeta"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 	"github.com/wandering-compiler/sdk/go/lib/sysevents"
 	w17pb "github.com/wandering-compiler/sdk/go/pb/w17"
@@ -419,7 +420,7 @@ func (g *gateway) route(cc grpc.ClientConnInterface, callErr *error) http.Handle
 		} else {
 			stamp.Delete(principal.KindKey)
 		}
-		stamp.User(g.userData)
+		stamp.User(reqmeta.PrincipalFromBytes(g.userData))
 		stamp.Scopes(g.scopes)
 		stamp.Labels(g.labels)
 		if g.dataScope != "" {

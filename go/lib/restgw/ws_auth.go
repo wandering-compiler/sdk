@@ -24,6 +24,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+
+	"github.com/wandering-compiler/sdk/go/lib/reqmeta"
 )
 
 // WSAuthMode enumerates accepted credential sources. Strings
@@ -179,7 +181,7 @@ func NewWSAuth(cfg WSAuthConfig) AuthFunc {
 	// leaves this process, so a client cannot present it.
 	promotedMarker := randomMarker()
 
-	return func(ctx context.Context, r *http.Request) ([]byte, error) {
+	return func(ctx context.Context, r *http.Request) (reqmeta.Principal, error) {
 		// A credential THIS wrapper promoted, on a re-auth of a stream it
 		// already authenticated. Honoured in every mode.
 		if markerMatches(r.Header.Get(promotedHeader), promotedMarker) && r.Header.Get("Authorization") != "" {
@@ -192,7 +194,7 @@ func NewWSAuth(cfg WSAuthConfig) AuthFunc {
 			ticket := r.URL.Query().Get(param)
 			if ticket == "" {
 				if !acceptHeader {
-					return nil, ErrWSAuthNoTicket
+					return reqmeta.Principal{}, ErrWSAuthNoTicket
 				}
 				// Header+ticket allowed, neither present →
 				// let Inner produce its standard
@@ -201,11 +203,11 @@ func NewWSAuth(cfg WSAuthConfig) AuthFunc {
 			}
 			labels, err := cfg.TicketStore.Redeem(ctx, ticket)
 			if err != nil {
-				return nil, err
+				return reqmeta.Principal{}, err
 			}
 			auth := labels[WSAuthTicketHeaderLabel]
 			if auth == "" {
-				return nil, errors.New("restgw: ticket labels missing authorization")
+				return reqmeta.Principal{}, errors.New("restgw: ticket labels missing authorization")
 			}
 			// The redeemed credential is written onto the
 			// CALLER'S request, not onto a private clone.

@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/http"
 	"time"
+
+	"github.com/wandering-compiler/sdk/go/lib/reqmeta"
 )
 
 // AuthCacheDecision is what the decide function of
@@ -49,7 +51,7 @@ func CachedAuthFuncWithDecision(inner AuthFunc, ttl time.Duration, extraCredHead
 	keyHeaders := canonicalHeaderSet(defaultAuthCacheKeyHeaders, extraCredHeaders)
 	sortedKeyNames := sortedSetKeys(keyHeaders)
 	c := &authCache{ttl: ttl}
-	return func(ctx context.Context, r *http.Request) ([]byte, error) {
+	return func(ctx context.Context, r *http.Request) (reqmeta.Principal, error) {
 		d := decide(ctx, r)
 		if d.Bypass {
 			return inner(ctx, r)
@@ -71,7 +73,7 @@ func CachedAuthFuncWithDecision(inner AuthFunc, ttl time.Duration, extraCredHead
 		}
 		data, err := inner(ctx, r)
 		if err != nil {
-			return nil, err
+			return reqmeta.Principal{}, err
 		}
 		c.put(key, data)
 		return data, nil

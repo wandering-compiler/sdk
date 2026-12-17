@@ -12,6 +12,7 @@ import (
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	"github.com/wandering-compiler/sdk/go/lib/eventbus"
+	"github.com/wandering-compiler/sdk/go/lib/reqmeta"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 )
 
@@ -49,8 +50,8 @@ func newIsolationHub(t *testing.T, eventLabels map[string]string, principal rest
 		return envelope, eventLabels, false, nil
 	}
 	source := restgw.NewEventbusEventSource(bus, []string{"default"}, transcode, principal)
-	authFn := restgw.AuthFunc(func(_ context.Context, r *http.Request) ([]byte, error) {
-		return []byte(r.Header.Get("X-Test-Principal")), nil
+	authFn := restgw.AuthFunc(func(_ context.Context, r *http.Request) (reqmeta.Principal, error) {
+		return reqmeta.PrincipalFromBytes([]byte(r.Header.Get("X-Test-Principal"))), nil
 	})
 	srv := httptest.NewServer(restgw.RequireAuth(authFn, func(w http.ResponseWriter, r *http.Request) {
 		restgw.HandleW17Events(w, r, source, time.Hour)

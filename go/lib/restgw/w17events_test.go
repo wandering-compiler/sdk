@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/wandering-compiler/sdk/go/lib/reqmeta"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 )
 
@@ -254,7 +255,7 @@ func TestParseTopics_Whitespace(t *testing.T) {
 // semantics would exit the handler too early.
 type blockingSource struct{}
 
-func (b *blockingSource) Subscribe(ctx context.Context, _ []string, _ []byte) (<-chan restgw.Event, error) {
+func (b *blockingSource) Subscribe(ctx context.Context, _ []string, _ reqmeta.Principal) (<-chan restgw.Event, error) {
 	out := make(chan restgw.Event)
 	go func() {
 		<-ctx.Done()
@@ -272,7 +273,7 @@ type signalingSource struct {
 	subscribed chan struct{}
 }
 
-func (s *signalingSource) Subscribe(ctx context.Context, _ []string, _ []byte) (<-chan restgw.Event, error) {
+func (s *signalingSource) Subscribe(ctx context.Context, _ []string, _ reqmeta.Principal) (<-chan restgw.Event, error) {
 	close(s.subscribed)
 	out := make(chan restgw.Event)
 	go func() {
@@ -286,7 +287,7 @@ type failingSource struct {
 	err string
 }
 
-func (f *failingSource) Subscribe(_ context.Context, _ []string, _ []byte) (<-chan restgw.Event, error) {
+func (f *failingSource) Subscribe(_ context.Context, _ []string, _ reqmeta.Principal) (<-chan restgw.Event, error) {
 	return nil, &stringError{msg: f.err}
 }
 

@@ -13,6 +13,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/wandering-compiler/sdk/go/lib/reqmeta"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 )
 
@@ -36,11 +37,11 @@ func waitCancelled(ctx context.Context, within time.Duration) bool {
 // the stream down instead of feeding it until the socket happens to drop.
 func TestWatchStreamAuth_CancelsWhenAuthStartsFailing(t *testing.T) {
 	var calls atomic.Int32
-	authFn := restgw.AuthFunc(func(context.Context, *http.Request) ([]byte, error) {
+	authFn := restgw.AuthFunc(func(context.Context, *http.Request) (reqmeta.Principal, error) {
 		if calls.Add(1) >= 2 {
-			return nil, status.Error(codes.Unauthenticated, "token revoked")
+			return reqmeta.Principal{}, status.Error(codes.Unauthenticated, "token revoked")
 		}
-		return nil, nil
+		return reqmeta.Principal{}, nil
 	})
 
 	ctx, stop := restgw.WatchStreamAuth(context.Background(), authFn, reauthReq(), 5*time.Millisecond)
@@ -63,8 +64,8 @@ func TestWatchStreamAuth_DefiniteRefusalsCancel(t *testing.T) {
 	}
 	for name, refusal := range cases {
 		t.Run(name, func(t *testing.T) {
-			authFn := restgw.AuthFunc(func(context.Context, *http.Request) ([]byte, error) {
-				return nil, refusal
+			authFn := restgw.AuthFunc(func(context.Context, *http.Request) (reqmeta.Principal, error) {
+				return reqmeta.Principal{}, refusal
 			})
 			ctx, stop := restgw.WatchStreamAuth(context.Background(), authFn, reauthReq(), 5*time.Millisecond)
 			defer stop()
@@ -91,9 +92,9 @@ func TestWatchStreamAuth_FastBackendFailureIsNotARevocation(t *testing.T) {
 	for name, outage := range cases {
 		t.Run(name, func(t *testing.T) {
 			var calls atomic.Int32
-			authFn := restgw.AuthFunc(func(context.Context, *http.Request) ([]byte, error) {
+			authFn := restgw.AuthFunc(func(context.Context, *http.Request) (reqmeta.Principal, error) {
 				calls.Add(1)
-				return nil, outage
+				return reqmeta.Principal{}, outage
 			})
 			ctx, stop := restgw.WatchStreamAuth(context.Background(), authFn, reauthReq(), 5*time.Millisecond)
 			defer stop()
@@ -112,11 +113,11 @@ func TestWatchStreamAuth_FastBackendFailureIsNotARevocation(t *testing.T) {
 func TestWatchStreamAuth_RevocationLandsAfterTheOutage(t *testing.T) {
 	defer restgw.SetStreamReauthRetryMinForTest(time.Millisecond)()
 	var calls atomic.Int32
-	authFn := restgw.AuthFunc(func(context.Context, *http.Request) ([]byte, error) {
+	authFn := restgw.AuthFunc(func(context.Context, *http.Request) (reqmeta.Principal, error) {
 		if calls.Add(1) <= 5 {
-			return nil, status.Error(codes.Unavailable, "down")
+			return reqmeta.Principal{}, status.Error(codes.Unavailable, "down")
 		}
-		return nil, status.Error(codes.Unauthenticated, "revoked")
+		return reqmeta.Principal{}, status.Error(codes.Unauthenticated, "revoked")
 	})
 	ctx, stop := restgw.WatchStreamAuth(context.Background(), authFn, reauthReq(), 5*time.Millisecond)
 	defer stop()
@@ -131,9 +132,9 @@ func TestWatchStreamAuth_EndsWithTheStream(t *testing.T) {
 	for _, how := range []string{"stop", "parent cancel"} {
 		t.Run(how, func(t *testing.T) {
 			var calls atomic.Int32
-			authFn := restgw.AuthFunc(func(context.Context, *http.Request) ([]byte, error) {
+			authFn := restgw.AuthFunc(func(context.Context, *http.Request) (reqmeta.Principal, error) {
 				calls.Add(1)
-				return nil, nil
+				return reqmeta.Principal{}, nil
 			})
 			parent, cancelParent := context.WithCancel(context.Background())
 			defer cancelParent()
@@ -168,9 +169,9 @@ func TestWatchStreamAuth_EndsWithTheStream(t *testing.T) {
 // watchdog that closes every stream on schedule.
 func TestWatchStreamAuth_LeavesAHealthyStreamAlone(t *testing.T) {
 	var calls atomic.Int32
-	authFn := restgw.AuthFunc(func(context.Context, *http.Request) ([]byte, error) {
+	authFn := restgw.AuthFunc(func(context.Context, *http.Request) (reqmeta.Principal, error) {
 		calls.Add(1)
-		return nil, nil
+		return reqmeta.Principal{}, nil
 	})
 
 	ctx, stop := restgw.WatchStreamAuth(context.Background(), authFn, reauthReq(), 5*time.Millisecond)
@@ -188,9 +189,9 @@ func TestWatchStreamAuth_LeavesAHealthyStreamAlone(t *testing.T) {
 // Otherwise a backend outage disconnects every live stream on the surface
 // at once, turning a partial failure into a total one.
 func TestWatchStreamAuth_ProbeTimeoutIsNotARevocation(t *testing.T) {
-	authFn := restgw.AuthFunc(func(ctx context.Context, _ *http.Request) ([]byte, error) {
+	authFn := restgw.AuthFunc(func(ctx context.Context, _ *http.Request) (reqmeta.Principal, error) {
 		<-ctx.Done() // never answers; the probe's own timeout ends it
-		return nil, ctx.Err()
+		return reqmeta.Principal{}, ctx.Err()
 	})
 
 	ctx, stop := restgw.WatchStreamAuth(context.Background(), authFn, reauthReq(), 5*time.Millisecond)
@@ -207,9 +208,9 @@ func TestWatchStreamAuth_ProbeTimeoutIsNotARevocation(t *testing.T) {
 // "context canceled" and read as a genuine auth failure.
 func TestWatchStreamAuth_ProbeDoesNotInheritStreamCancellation(t *testing.T) {
 	probeErr := make(chan error, 4)
-	authFn := restgw.AuthFunc(func(ctx context.Context, _ *http.Request) ([]byte, error) {
+	authFn := restgw.AuthFunc(func(ctx context.Context, _ *http.Request) (reqmeta.Principal, error) {
 		probeErr <- ctx.Err()
-		return nil, nil
+		return reqmeta.Principal{}, nil
 	})
 
 	parent, cancelParent := context.WithCancel(context.Background())
@@ -236,9 +237,9 @@ func TestWatchStreamAuth_ProbeDoesNotInheritStreamCancellation(t *testing.T) {
 // context untouched, so a handler never has to branch.
 func TestWatchStreamAuth_DisabledIsAPassThrough(t *testing.T) {
 	var calls atomic.Int32
-	authFn := restgw.AuthFunc(func(context.Context, *http.Request) ([]byte, error) {
+	authFn := restgw.AuthFunc(func(context.Context, *http.Request) (reqmeta.Principal, error) {
 		calls.Add(1)
-		return nil, errors.New("would revoke")
+		return reqmeta.Principal{}, errors.New("would revoke")
 	})
 
 	parent := context.Background()
@@ -323,12 +324,12 @@ func TestWatchStreamAuth_TicketStreamSurvivesTheTick(t *testing.T) {
 	// Inner is the real credential check: it answers for the bearer the
 	// ticket stood for, and never for a request with no Authorization.
 	var innerCalls atomic.Int32
-	inner := restgw.AuthFunc(func(_ context.Context, r *http.Request) ([]byte, error) {
+	inner := restgw.AuthFunc(func(_ context.Context, r *http.Request) (reqmeta.Principal, error) {
 		innerCalls.Add(1)
 		if r.Header.Get("Authorization") != "Bearer still-valid" {
-			return nil, errors.New("no credential")
+			return reqmeta.Principal{}, errors.New("no credential")
 		}
-		return nil, nil
+		return reqmeta.Principal{}, nil
 	})
 	authFn := restgw.NewWSAuth(restgw.WSAuthConfig{
 		Inner:       inner,
@@ -378,12 +379,12 @@ func TestWatchStreamAuth_TicketOnlyModeSurvivesTheTick(t *testing.T) {
 	}
 
 	var innerCalls atomic.Int32
-	inner := restgw.AuthFunc(func(_ context.Context, r *http.Request) ([]byte, error) {
+	inner := restgw.AuthFunc(func(_ context.Context, r *http.Request) (reqmeta.Principal, error) {
 		innerCalls.Add(1)
 		if r.Header.Get("Authorization") != "Bearer still-valid" {
-			return nil, errors.New("no credential")
+			return reqmeta.Principal{}, errors.New("no credential")
 		}
-		return nil, nil
+		return reqmeta.Principal{}, nil
 	})
 	// TICKET ONLY — no header mode.
 	authFn := restgw.NewWSAuth(restgw.WSAuthConfig{
@@ -416,7 +417,7 @@ func TestWSAuth_TicketOnlyStillRefusesAClientSuppliedBearer(t *testing.T) {
 	store := restgw.NewMemoryTicketStore()
 	defer store.Close()
 
-	inner := restgw.AuthFunc(func(context.Context, *http.Request) ([]byte, error) { return nil, nil })
+	inner := restgw.AuthFunc(func(context.Context, *http.Request) (reqmeta.Principal, error) { return reqmeta.Principal{}, nil })
 	authFn := restgw.NewWSAuth(restgw.WSAuthConfig{
 		Inner:       inner,
 		Modes:       []string{restgw.WSAuthModeTicket},

@@ -27,6 +27,7 @@ import (
 	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	mcpserver "github.com/wandering-compiler/sdk/go/lib/mcp"
 	"github.com/wandering-compiler/sdk/go/lib/reqmd"
+	"github.com/wandering-compiler/sdk/go/lib/reqmeta"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 	"github.com/wandering-compiler/sdk/go/lib/sysevents"
 	"github.com/wandering-compiler/sdk/go/service/inprocgrpc"
@@ -133,7 +134,7 @@ func TestReqMD_EveryCallIsItsOwnSpan(t *testing.T) {
 			var edge, outbound tracectx.Trace
 			call := func(ctx context.Context, svc string) {
 				st := restgw.NewOutgoingStamp(ctx, 1)
-				st.User([]byte("abc"))
+				st.User(reqmeta.PrincipalFromBytes([]byte("abc")))
 				if _, err := client.Check(st.Attach(ctx), &grpc_health_v1.HealthCheckRequest{Service: svc}); err != nil {
 					t.Errorf("%s: %v", svc, err)
 				}

@@ -11,6 +11,7 @@ import (
 	"google.golang.org/grpc/codes"
 
 	"github.com/wandering-compiler/sdk/go/core/lifecycle"
+	"github.com/wandering-compiler/sdk/go/lib/reqmeta"
 )
 
 // HandleW17Events is the SSE handler the gateway main mounts
@@ -68,8 +69,8 @@ func HandleW17Events(w http.ResponseWriter, r *http.Request, source EventSource,
 	topics := parseTopicsParam(r.URL.Query().Get("topics"))
 	ctx := r.Context()
 
-	// The principal's AuthResp bytes (stashed by RequireAuth) carry
-	// the labels used for per-principal broadcast filtering. nil on
+	// The principal (stashed by RequireAuth) carries the labels used
+	// for per-principal broadcast filtering. The zero principal on
 	// the NoAuth path / direct (non-RequireAuth) calls — the source
 	// then treats the principal as label-less. What that means depends
 	// on the surface, and the difference is the whole isolation
@@ -78,9 +79,9 @@ func HandleW17Events(w http.ResponseWriter, r *http.Request, source EventSource,
 	// event; on a surface that DOES partition (its auth response
 	// declares `labels`), a label-less principal is entitled to
 	// nothing — see the `entitled` rule in w17events_eventbus.go.
-	userData := AuthUserDataFromContext(ctx)
+	p := AuthPrincipalFromContext(ctx)
 
-	ch, err := source.Subscribe(ctx, topics, userData)
+	ch, err := source.Subscribe(ctx, topics, p)
 	if err != nil {
 		// The subscribe error names broker channels and carries the
 		// broker's own text: the operator's to read, not the browser's.
@@ -183,13 +184,12 @@ func w17EventsWriteTimeout() time.Duration {
 // (NewStaticEventSource). C3.2 wires the real eventbus
 // adapter.
 //
-// userData is the authenticated principal's marshaled AuthResp
-// (from RequireAuth via [AuthUserDataFromContext]) — the source
-// derives the principal's labels from it for per-principal
-// broadcast filtering. nil = label-less principal (sees only
-// unlabelled events).
+// p is the authenticated principal (from RequireAuth via
+// [AuthPrincipalFromContext]) — the source derives the principal's labels
+// from it for per-principal broadcast filtering. The zero principal =
+// label-less principal (sees only unlabelled events).
 type EventSource interface {
-	Subscribe(ctx context.Context, topics []string, userData []byte) (<-chan Event, error)
+	Subscribe(ctx context.Context, topics []string, p reqmeta.Principal) (<-chan Event, error)
 }
 
 // Event is one inbound bus payload destined for an SSE frame.
@@ -219,8 +219,8 @@ func NewStaticEventSource(events ...Event) *StaticEventSource {
 // Subscribe writes every event whose Topic matches a
 // subscribed topic onto a buffered channel, then closes it.
 // Honours ctx cancellation between sends. The test stub ignores
-// userData (no label filtering) — it's a topic-only feed.
-func (s *StaticEventSource) Subscribe(ctx context.Context, topics []string, _ []byte) (<-chan Event, error) {
+// the principal (no label filtering) — it's a topic-only feed.
+func (s *StaticEventSource) Subscribe(ctx context.Context, topics []string, _ reqmeta.Principal) (<-chan Event, error) {
 	wanted := map[string]struct{}{}
 	for _, t := range topics {
 		wanted[t] = struct{}{}

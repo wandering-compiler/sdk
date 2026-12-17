@@ -22,6 +22,7 @@ import (
 	"github.com/wandering-compiler/sdk/go/core/tracectx"
 	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/reqmd"
+	"github.com/wandering-compiler/sdk/go/lib/reqmeta"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 	"github.com/wandering-compiler/sdk/go/lib/sysevents"
 )
@@ -50,7 +51,7 @@ func adminChain(rec *sysevents.Recorder, deferred bool, c *adminCalls, handler f
 			for n, v := range adminScopes {
 				reqmd.Append(ctx, restgw.ScopeKey(n), v)
 			}
-			ctx = restgw.SetUserMetadata(ctx, []byte("abc"))
+			ctx = restgw.SetUserMetadata(ctx, reqmeta.PrincipalFromBytes([]byte("abc")))
 			// dpopEdgeDefer: the device the edge verified, no key to relay.
 			reqmd.Set(ctx, "x-w17-device", "dev")
 			reqmd.Delete(ctx, "x-w17-dpop-jkt")
@@ -62,7 +63,7 @@ func adminChain(rec *sysevents.Recorder, deferred bool, c *adminCalls, handler f
 			for n, v := range adminScopes {
 				ctx = callmetatest.AppendToOutgoingContext(ctx, "x-w17-scope-"+n, v)
 			}
-			ctx = restgw.SetUserMetadata(ctx, []byte("abc"))
+			ctx = restgw.SetUserMetadata(ctx, reqmeta.PrincipalFromBytes([]byte("abc")))
 			// dpopEdgeOutgoing.
 			st := restgw.NewOutgoingStamp(ctx, 2)
 			st.Device("dev")

@@ -26,6 +26,7 @@ import (
 
 	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/kvfs/memory"
+	"github.com/wandering-compiler/sdk/go/lib/reqmeta"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 )
 
@@ -208,7 +209,9 @@ func edgeRouter(t *testing.T, b *recordingBackend, handlerHeaders chan<- http.He
 		h := r.Header.Clone()
 		return func() { handlerHeaders <- h }
 	}
-	authed := func(_ context.Context, _ *http.Request) ([]byte, error) { return gatewayPrincipal, nil }
+	authed := func(_ context.Context, _ *http.Request) (reqmeta.Principal, error) {
+		return reqmeta.PrincipalFromBytes(gatewayPrincipal), nil
+	}
 
 	uploads := memory.New()
 	downloads := memory.New()

@@ -11,6 +11,7 @@ import (
 	"google.golang.org/protobuf/types/known/structpb"
 
 	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
+	"github.com/wandering-compiler/sdk/go/lib/reqmeta"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 )
 
@@ -31,7 +32,7 @@ func TestDecodeAuthResp_PerEncoding(t *testing.T) {
 			data []byte
 			want string
 		}{{a, "a"}, {b, "b"}} {
-			got, err := restgw.DecodeAuthResp(tc.data, newS)
+			got, err := restgw.DecodeAuthResp(reqmeta.PrincipalFromBytes(tc.data), newS)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -40,7 +41,7 @@ func TestDecodeAuthResp_PerEncoding(t *testing.T) {
 			}
 		}
 	}
-	if _, err := restgw.DecodeAuthResp([]byte{0xff}, newS); err == nil {
+	if _, err := restgw.DecodeAuthResp(reqmeta.PrincipalFromBytes([]byte{0xff}), newS); err == nil {
 		t.Fatal("a broken encoding decoded")
 	}
 	var wg sync.WaitGroup
@@ -49,7 +50,7 @@ func TestDecodeAuthResp_PerEncoding(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for i := 0; i < 200; i++ {
-				if v, _ := restgw.DecodeAuthResp(a, newS); v.GetFields()["user"].GetStringValue() != "a" {
+				if v, _ := restgw.DecodeAuthResp(reqmeta.PrincipalFromBytes(a), newS); v.GetFields()["user"].GetStringValue() != "a" {
 					t.Error("wrong message")
 					return
 				}
@@ -64,7 +65,7 @@ func TestDecodeAuthResp_PerEncoding(t *testing.T) {
 func TestUserMetadata_StampAndSet(t *testing.T) {
 	data := []byte{1, 2, 3, 250}
 	base := callmetatest.NewOutgoingContext(context.Background(), metadata.Pairs("k", "v"))
-	ctx := restgw.SetUserMetadata(base, data)
+	ctx := restgw.SetUserMetadata(base, reqmeta.PrincipalFromBytes(data))
 	md, _ := callmetatest.FromOutgoingContext(ctx)
 	want := base64.StdEncoding.EncodeToString(data)
 	if got := md.Get("x-w17-user"); len(got) != 1 || got[0] != want {
@@ -74,11 +75,11 @@ func TestUserMetadata_StampAndSet(t *testing.T) {
 		t.Fatal("the caller's metadata changed")
 	}
 	stamped := metadata.MD{}
-	restgw.StampUserMetadata(stamped, data)
+	restgw.StampUserMetadata(stamped, reqmeta.PrincipalFromBytes(data))
 	if got := stamped.Get("x-w17-user"); len(got) != 1 || got[0] != want {
 		t.Fatalf("stamped %q, want %q", got, want)
 	}
-	restgw.StampUserMetadata(stamped, nil)
+	restgw.StampUserMetadata(stamped, reqmeta.Principal{})
 	if len(stamped) != 1 {
 		t.Fatal("empty user data stamped something")
 	}

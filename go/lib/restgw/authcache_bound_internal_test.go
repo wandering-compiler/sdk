@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"testing"
 	"time"
+
+	"github.com/wandering-compiler/sdk/go/lib/reqmeta"
 )
 
 // The guards for the auth cache's SIZE.
@@ -32,7 +34,7 @@ func TestAuthCache_BoundedUnderDistinctValidCredentials(t *testing.T) {
 	c := &authCache{ttl: time.Hour}
 	fed := authCacheMaxEntries * 3
 	for i := 0; i < fed; i++ {
-		c.put(testCacheKey(fmt.Sprintf("credential-%d", i)), []byte("identity"))
+		c.put(testCacheKey(fmt.Sprintf("credential-%d", i)), reqmeta.PrincipalFromBytes([]byte("identity")))
 	}
 	if live := liveEntries(c); live > authCacheMaxEntries {
 		t.Fatalf("cache holds %d entries after %d distinct credentials — bound is %d; it grows for the life of the process",
@@ -51,11 +53,11 @@ func TestAuthCache_BoundedUnderDistinctValidCredentials(t *testing.T) {
 // in the map forever — the common case for a rotated token.
 func TestAuthCache_ReapsExpiredWithoutASameKeyGet(t *testing.T) {
 	c := &authCache{ttl: time.Hour}
-	c.m.Store(testCacheKey("rotated-away"), authEntry{data: []byte("old"), expiry: time.Now().Add(-time.Hour)})
+	c.m.Store(testCacheKey("rotated-away"), authEntry{principal: reqmeta.PrincipalFromBytes([]byte("old")), expiry: time.Now().Add(-time.Hour)})
 
 	// Ordinary traffic on OTHER keys — the expired one is never asked for.
 	for i := 0; i <= authCacheMaxEntries; i++ {
-		c.put(testCacheKey(fmt.Sprintf("credential-%d", i)), []byte("identity"))
+		c.put(testCacheKey(fmt.Sprintf("credential-%d", i)), reqmeta.PrincipalFromBytes([]byte("identity")))
 	}
 
 	if _, present := c.m.Load(testCacheKey("rotated-away")); present {
