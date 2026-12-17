@@ -15,6 +15,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/service/inprocgrpc"
 )
 
@@ -55,12 +56,12 @@ func TestConn_ErrorsMatchTheWire(t *testing.T) {
 	conn := inprocgrpc.New()
 	conn.RegisterService(failDesc(), struct{}{})
 
-	srv := grpc.NewServer()
+	srv := callmetatest.NewServer()
 	srv.RegisterService(failDesc(), struct{}{})
 	lis := bufconn.Listen(1 << 20)
 	go func() { _ = srv.Serve(lis) }()
 	defer srv.Stop()
-	wire, err := grpc.NewClient("passthrough://bufconn",
+	wire, err := callmetatest.NewClient("passthrough://bufconn",
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
 		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return lis.DialContext(ctx) }))
 	if err != nil {

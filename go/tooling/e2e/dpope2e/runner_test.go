@@ -682,8 +682,9 @@ func TestPublicJWK_HasNoPrivateMember(t *testing.T) {
 			t.Errorf("JWK carries private member %q: %s", priv, j)
 		}
 	}
-	if m["kty"] != "EC" || m["crv"] != "P-256" {
-		t.Errorf("JWK %s, want a P-256 key", j)
+	// A new device key is Ed25519 (EdDSA), the first-party default.
+	if m["kty"] != "OKP" || m["crv"] != "Ed25519" || m["x"] == nil || m["y"] != nil {
+		t.Errorf("JWK %s, want an Ed25519 key", j)
 	}
 	if again, _ := s.PublicJWK(&dv); again != j {
 		t.Error("one device answered two keys")

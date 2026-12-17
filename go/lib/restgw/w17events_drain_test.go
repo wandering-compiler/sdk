@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/wandering-compiler/sdk/go/core/lifecycle"
+	"github.com/wandering-compiler/sdk/go/lib/reqmeta"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 )
 
@@ -17,7 +18,7 @@ import (
 // browser parked on /w17-events with nothing to read yet.
 type openSource struct{}
 
-func (openSource) Subscribe(ctx context.Context, _ []string, _ []byte) (<-chan restgw.Event, error) {
+func (openSource) Subscribe(ctx context.Context, _ []string, _ reqmeta.Principal) (<-chan restgw.Event, error) {
 	ch := make(chan restgw.Event)
 	go func() {
 		<-ctx.Done()

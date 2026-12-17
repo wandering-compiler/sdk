@@ -48,8 +48,10 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta"
 	"github.com/wandering-compiler/sdk/go/internal/reqstate"
 	"github.com/wandering-compiler/sdk/go/lib/dpop"
+	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 )
@@ -193,7 +195,7 @@ func (g *Gate) Verify(r *http.Request) (Verified, error) {
 func (g *Gate) verify(r *http.Request) (Verified, string, error) {
 	ctx := r.Context()
 	proofs := r.Header[dpop.HeaderProofKey]
-	authz := r.Header.Values("Authorization")
+	authz := r.Header[httpheader.Authorization]
 	token, isDPoP := "", false
 	for _, a := range authz {
 		if t, ok := dpop.AccessToken(a); ok {
@@ -282,7 +284,7 @@ func (g *Gate) Middleware(next http.Handler) http.Handler {
 		// Within a bucket Nonce hands out the nonce it issued before,
 		// without computing or allocating it again.
 		if n, err := g.v.Nonce(v.Thumbprint); err == nil && n != used {
-			w.Header().Set(dpop.HeaderNonce, n)
+			w.Header()[httpheader.DPoPNonce] = []string{n}
 		}
 		serveVerified(next, w, r, v)
 	})
@@ -296,7 +298,7 @@ func writeRefusal(ctx context.Context, w http.ResponseWriter, err error) {
 	case codes.Unauthenticated, codes.Unavailable:
 		restgw.WriteRefusal(ctx, w, c, "dpop: "+err.Error())
 	default:
-		w.Header().Del(dpop.HeaderWWWAuthenticate)
+		delete(w.Header(), httpheader.WWWAuthenticate)
 		restgw.WriteInternal(ctx, w, "dpop: "+err.Error())
 	}
 }
@@ -325,14 +327,13 @@ func (e *Error) GRPCStatus() *status.Status {
 // a key a client just generated never becomes a device. Pass what the gate
 // verified for this request ([FromContext], [WSAuth.Verified]).
 func SetDeviceMetadata(ctx context.Context, v Verified) context.Context {
-	// FromOutgoingContext answers a copy of its own: setting on it leaves
-	// the caller's metadata as it was.
-	md, ok := metadata.FromOutgoingContext(ctx)
-	if !ok {
-		md = metadata.MD{}
+	b := callmeta.Outgoing(ctx).Edit()
+	if id := v.DeviceID(); id != "" {
+		b.Set(callmeta.Device, id)
+	} else {
+		b.Set(callmeta.Device)
 	}
-	StampDeviceMetadata(md, v)
-	return metadata.NewOutgoingContext(ctx, md)
+	return callmeta.WithOutgoing(ctx, b.Meta())
 }
 
 // StampDeviceMetadata is [SetDeviceMetadata] on an outgoing metadata the

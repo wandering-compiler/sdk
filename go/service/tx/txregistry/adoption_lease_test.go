@@ -10,6 +10,7 @@ import (
 
 	"google.golang.org/grpc/metadata"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/service/tx/txregistry"
 )
 
@@ -20,7 +21,7 @@ import (
 // race detector, and none on a scheduler hint.
 
 func leaseCtx(txID string) context.Context {
-	return metadata.NewIncomingContext(context.Background(),
+	return callmetatest.NewIncomingContext(context.Background(),
 		metadata.Pairs(txregistry.HeaderName, txID))
 }
 

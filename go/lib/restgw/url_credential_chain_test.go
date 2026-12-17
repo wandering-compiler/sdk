@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/wandering-compiler/sdk/go/lib/reqmeta"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 )
 
@@ -18,11 +19,11 @@ import (
 // forged one.
 func TestURLCredential_ForgedSlotNeverReachesTheURLTokenMethod(t *testing.T) {
 	var sawURLToken []string
-	auth := restgw.AuthFunc(func(_ context.Context, r *http.Request) ([]byte, error) {
+	auth := restgw.AuthFunc(func(_ context.Context, r *http.Request) (reqmeta.Principal, error) {
 		if restgw.HasURLCredential(r) {
 			sawURLToken = append(sawURLToken, r.Header.Get(restgw.CredentialHeader))
 		}
-		return []byte("u"), nil
+		return reqmeta.PrincipalFromBytes([]byte("u")), nil
 	})
 	router := newTestRouter()
 	// A capability route: the handler injects the path value.

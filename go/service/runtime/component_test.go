@@ -19,6 +19,7 @@ import (
 	"google.golang.org/protobuf/types/known/emptypb"
 
 	"github.com/wandering-compiler/sdk/go/core/lifecycle"
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/grpcclient"
 	"github.com/wandering-compiler/sdk/go/service/bootstrap"
 	"github.com/wandering-compiler/sdk/go/tooling/certgen"
@@ -59,7 +60,7 @@ func checkHealth(conn *grpc.ClientConn) (*grpc_health_v1.HealthCheckResponse, er
 
 func plainConn(t *testing.T, addr string) *grpc.ClientConn {
 	t.Helper()
-	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	conn, err := callmetatest.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -24,10 +24,12 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 )
 
 // Header is the request header a call carries its captcha token in.
-const Header = "W17-Captcha-Token"
+const Header = httpheader.W17CaptchaToken
 
 // ProviderTurnstile is Cloudflare Turnstile, the default provider.
 const ProviderTurnstile = "turnstile"
@@ -235,7 +237,7 @@ func (v *Verifier) ask(ctx context.Context, body []byte) (siteverify, error) {
 	if err != nil {
 		return siteverify{}, err
 	}
-	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(httpheader.ContentType, "application/json")
 	resp, err := v.client.Do(req)
 	if err != nil {
 		return siteverify{}, err

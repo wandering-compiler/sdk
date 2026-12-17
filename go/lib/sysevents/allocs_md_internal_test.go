@@ -6,8 +6,7 @@ import (
 	"context"
 	"testing"
 
-	"google.golang.org/grpc/metadata"
-
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/reqmd"
 )
 
@@ -47,7 +46,7 @@ func TestAllocs_SetCallerAttached(t *testing.T) {
 
 func TestAllocs_StartEdgeCaller(t *testing.T) {
 	r, q := allocRecorder()
-	in := metadata.NewIncomingContext(context.Background(), allocMD())
+	in := callmetatest.NewIncomingContext(context.Background(), allocMD())
 	out := attachedBuild()
 	s := EdgeStart{Origin: OriginRPC, UserAgent: "allocs/1", RequestID: "rid-1"}
 	var enc eventEncoder

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 )
 
 // RawResponse is how an endpoint declared `raw_response` answers: the
@@ -53,23 +55,23 @@ func WriteRawResponse(w http.ResponseWriter, r *http.Request, resp RawResponse) 
 	}
 	// Set before ServeContent, which sniffs the body only when no type
 	// is set; nosniff keeps the browser to the type it is given.
-	h.Set("Content-Type", ct)
-	h.Set("X-Content-Type-Options", "nosniff")
+	h[httpheader.ContentType] = []string{ct}
+	h[httpheader.XContentTypeOptions] = []string{"nosniff"}
 	if scriptableMediaType(ct) {
-		h.Set("Content-Security-Policy", "sandbox; default-src 'none'")
+		h[httpheader.ContentSecurityPolicy] = []string{"sandbox; default-src 'none'"}
 	}
 	sum := sha256.Sum256(resp.Body)
-	h.Set("ETag", `"`+hex.EncodeToString(sum[:])+`"`)
+	h[httpheader.ETag] = []string{`"` + hex.EncodeToString(sum[:]) + `"`}
 	cc := resp.CacheControl
 	if cc == "" {
 		cc = "private, no-cache"
 	}
-	h.Set("Cache-Control", cc)
+	h[httpheader.CacheControl] = []string{cc}
 	if d := contentDisposition(resp.Filename, resp.Inline); d != "" {
-		h.Set("Content-Disposition", d)
+		h[httpheader.ContentDisposition] = []string{d}
 	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		h.Set("Content-Length", strconv.Itoa(len(resp.Body)))
+		h[httpheader.ContentLength] = []string{strconv.Itoa(len(resp.Body))}
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(resp.Body)
 		return

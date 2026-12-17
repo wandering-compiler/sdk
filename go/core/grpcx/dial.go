@@ -1,7 +1,6 @@
 package grpcx
 
 import (
-	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"log"
@@ -13,10 +12,10 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/keepalive"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta"
 	"github.com/wandering-compiler/sdk/go/internal/otelhook"
 	"github.com/wandering-compiler/sdk/go/lib/grpcclient"
 	"github.com/wandering-compiler/sdk/go/lib/paging"
-	"github.com/wandering-compiler/sdk/go/lib/principal"
 )
 
 // defaultServiceConfig is the channel-level retry service config applied
@@ -87,8 +86,11 @@ func DialOpts(enabled bool) []grpc.DialOption {
 		opts = append(opts, grpc.WithStatsHandler(h()))
 	}
 	opts = append(opts,
-		grpc.WithChainUnaryInterceptor(forwardPrincipalUnaryInterceptor, paging.RelayPositionUnaryInterceptor),
-		grpc.WithChainStreamInterceptor(forwardPrincipalStreamInterceptor),
+		// The serializer innermost: what crosses is the hop's typed metadata
+		// (callmeta.ForHop: the caller's outgoing side with the verified
+		// principal relayed) and nothing else — see the principal relay below.
+		grpc.WithChainUnaryInterceptor(paging.RelayPositionUnaryInterceptor, callmeta.UnaryClientInterceptor),
+		grpc.WithChainStreamInterceptor(callmeta.StreamClientInterceptor),
 		grpc.WithDefaultServiceConfig(defaultServiceConfig),
 		grpc.WithKeepaliveParams(defaultClientKeepalive),
 	)
@@ -98,10 +100,12 @@ func DialOpts(enabled bool) []grpc.DialOption {
 	return append(opts, grpc.WithTransportCredentials(credentials.NewTLS(clientTLSConfig(os.Getenv))))
 }
 
-// forwardPrincipalUnaryInterceptor relays the gateway-trusted principal
+// The principal relay: every dial [DialOpts] produces relays the gateway-trusted principal
 // (`x-w17-user` + `x-w17-scope-*`) from the calling handler's INCOMING
-// metadata onto this OUTGOING inter-tier call. It is installed on every
-// dial [DialOpts] produces, so a hand-written business-tier handler that
+// metadata onto each OUTGOING inter-tier call (the SDK's one client-side
+// serializer, internal/callmeta: it writes the hop's typed metadata as the
+// call's whole metadata, replacing any raw metadata a context carries), so
+// a hand-written business-tier handler that
 // dials the storage tier passes the caller's identity down automatically
 // — the handler writes no plumbing.
 //
@@ -113,8 +117,8 @@ func DialOpts(enabled bool) []grpc.DialOption {
 // authz-and-scope contract that identity "flows into every layer".
 //
 // A composed binary reaches storage in-process and never dials, so this
-// interceptor does not run there — service/inprocgrpc applies the same
-// relay itself at its boundary (see its serverContext). It used to need no
+// serializer does not run there — service/inprocgrpc applies the same
+// rule (callmeta.ForHop) at its boundary (see its serverContext). It used to need no
 // relay because the in-process handler simply inherited the caller's
 // context, but inheriting the WHOLE context also carried tx routing into
 // nested calls, which the wire deliberately does not; the relay is now
@@ -122,19 +126,10 @@ func DialOpts(enabled bool) []grpc.DialOption {
 //
 // The relay is scoped to the gateway's own stamps — the principal envelope,
 // the data scopes and the broadcast labels (see
-// [principal.ForwardToOutgoing]): paging / tracing / tx-routing metadata are
+// [principal.ForwardToOutgoing]): paging / tx-routing metadata are
 // deliberately untouched, and the verified incoming principal replaces any
-// copy of those keys already on the outgoing side.
-func forwardPrincipalUnaryInterceptor(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn, invoker grpc.UnaryInvoker, opts ...grpc.CallOption) error {
-	return invoker(principal.ForwardToOutgoing(ctx), method, req, reply, cc, opts...)
-}
-
-// forwardPrincipalStreamInterceptor is the streaming twin of
-// [forwardPrincipalUnaryInterceptor] — same principal relay, applied when a
-// tier opens a streaming RPC on a downstream tier.
-func forwardPrincipalStreamInterceptor(ctx context.Context, desc *grpc.StreamDesc, cc *grpc.ClientConn, method string, streamer grpc.Streamer, opts ...grpc.CallOption) (grpc.ClientStream, error) {
-	return streamer(principal.ForwardToOutgoing(ctx), desc, cc, method, opts...)
-}
+// copy of those keys already on the outgoing side. The trace context and
+// the call chain are written from the context the call is made with.
 
 // InternalTLSEnabled reports whether the stack-wide internal-mesh TLS
 // switch (W17_INTERNAL_TLS) is on. Generated business / mcp / grpc-client

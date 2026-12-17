@@ -6,6 +6,7 @@ import (
 
 	"google.golang.org/grpc/metadata"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 )
 
@@ -33,7 +34,7 @@ func TestKindFrom(t *testing.T) {
 		for _, v := range vals {
 			md.Append(principal.KindKey, v)
 		}
-		return metadata.NewIncomingContext(context.Background(), md)
+		return callmetatest.NewIncomingContext(context.Background(), md)
 	}
 	for _, c := range []struct {
 		name string
@@ -60,10 +61,10 @@ func TestKindKey_GatewayOwnedAndRelayed(t *testing.T) {
 	if !principal.IsGatewayOwnedKey(principal.KindKey) || !principal.IsEdgeReservedKey("X-W17-Principal-Kind") {
 		t.Fatalf("%s must be gateway-owned and edge-reserved", principal.KindKey)
 	}
-	ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs("x-w17-user", "env", principal.KindKey, "web"))
+	ctx := callmetatest.NewIncomingContext(context.Background(), metadata.Pairs("x-w17-user", "env", principal.KindKey, "web"))
 	// A stale outgoing kind from a reused context is replaced, never kept.
-	ctx = metadata.NewOutgoingContext(ctx, metadata.Pairs(principal.KindKey, "bearer"))
-	out, _ := metadata.FromOutgoingContext(principal.ForwardToOutgoing(ctx))
+	ctx = callmetatest.NewOutgoingContext(ctx, metadata.Pairs(principal.KindKey, "bearer"))
+	out, _ := callmetatest.FromOutgoingContext(principal.ForwardToOutgoing(ctx))
 	if got := out.Get(principal.KindKey); len(got) != 1 || got[0] != "web" {
 		t.Errorf("outgoing %s = %v, want [web]", principal.KindKey, got)
 	}

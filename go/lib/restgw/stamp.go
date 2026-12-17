@@ -6,9 +6,35 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 	"github.com/wandering-compiler/sdk/go/lib/reqmd"
+	"github.com/wandering-compiler/sdk/go/lib/reqmeta"
 )
+
+// appendOutgoing is ctx with pairs (key, value, …) appended to its
+// outgoing metadata, as metadata.AppendToOutgoingContext appended them:
+// the gateway's own writers (a declared propagation, a rename, a default),
+// for a request that does not keep its metadata in its state (lib/reqmd).
+// The keys are the gateway's declarations, checked against the reserved
+// namespaces when the gateway was built; values are the request's.
+func appendOutgoing(ctx context.Context, pairs ...string) context.Context {
+	// One backing array for the values of keys the outgoing side does not
+	// hold yet, each list capped at its one value; the builder on the stack.
+	b := callmeta.Outgoing(ctx).EditValue()
+	vals := make([]string, len(pairs)/2)
+	for i := 0; i+1 < len(pairs); i += 2 {
+		k := strings.ToLower(pairs[i])
+		if cur := b.Lookup(k); len(cur) > 0 {
+			b.AppendWire(k, pairs[i+1])
+			continue
+		}
+		j := i / 2
+		vals[j] = pairs[i+1]
+		b.SetWireOwned(k, vals[j:j+1:j+1])
+	}
+	return callmeta.WithOutgoing(ctx, b.Meta())
+}
 
 // MDStamp sets the gateway's own keys on the outgoing metadata of one
 // backend call, carving every single-value slice out of one backing array
@@ -34,13 +60,14 @@ func NewOutgoingStamp(ctx context.Context, n int) MDStamp {
 	return MDStamp{reqmd.NewBuilder(ctx, n)}
 }
 
-// User sets x-w17-user to userData's encoding, as [StampUserMetadata] does;
-// nil / empty userData leaves the metadata as it is.
-func (s *MDStamp) User(userData []byte) {
-	if len(userData) == 0 {
+// User sets x-w17-user to p's encoding, as [StampUserMetadata] does, and
+// the call's principal to p itself (already parsed: nothing is decoded or
+// copied); the zero principal leaves the metadata as it is.
+func (s *MDStamp) User(p reqmeta.Principal) {
+	if !p.OK() {
 		return
 	}
-	s.Set(userMetadataKey, userMetadataValue(userData))
+	s.SetPrincipal(userMetadataValue(p), p)
 }
 
 // Device sets x-w17-device to id, or removes it for "", as

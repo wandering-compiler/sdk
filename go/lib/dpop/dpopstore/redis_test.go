@@ -60,7 +60,7 @@ func TestRedisJTIStore_KeysCarryTheTTL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := s.Record(context.Background(), "tp\x00j", dpop.JTIRecord{Thumbprint: "tp", ProofHash: "h", FirstSeen: time.Now()}, time.Minute); err != nil {
+	if _, _, err := s.Record(context.Background(), jk("tp\x00j"), dpop.JTIRecord{Thumbprint: "tp", ProofSum: ph("h"), FirstSeen: time.Now()}, time.Minute); err != nil {
 		t.Fatal(err)
 	}
 	keys := mr.Keys()
@@ -93,7 +93,7 @@ func TestRedisJTIStore_PerKeyShareFollowsTheTTL(t *testing.T) {
 	ctx := context.Background()
 	t0 := time.Unix(1_800_000_000, 0)
 	rec := func(i int, at time.Time) error {
-		_, _, err := s.Record(ctx, fmt.Sprint("tp\x00", i), dpop.JTIRecord{Thumbprint: "tp", ProofHash: fmt.Sprint(i), FirstSeen: at}, ttl)
+		_, _, err := s.Record(ctx, jk(fmt.Sprint("tp\x00", i)), dpop.JTIRecord{Thumbprint: "tp", ProofSum: ph(fmt.Sprint(i)), FirstSeen: at}, ttl)
 		return err
 	}
 	for i := range 2 {
@@ -130,7 +130,7 @@ func TestRedisJTIStore_FloodStaysWithinTheCap(t *testing.T) {
 	full := 0
 	for i := range 10 * mintCap {
 		tp := fmt.Sprint("throwaway-", i)
-		_, _, err := mint.Record(ctx, tp+"\x00j", dpop.JTIRecord{Thumbprint: tp, ProofHash: "h", FirstSeen: now}, time.Minute)
+		_, _, err := mint.Record(ctx, jk(tp+"\x00j"), dpop.JTIRecord{Thumbprint: tp, ProofSum: ph("h"), FirstSeen: now}, time.Minute)
 		switch {
 		case errors.Is(err, dpop.ErrJTIStoreFull):
 			full++
@@ -152,7 +152,7 @@ func TestRedisJTIStore_FloodStaysWithinTheCap(t *testing.T) {
 		t.Fatalf("the flood left %d mint keys, want at most %d", mintKeys, 2*mintCap+1)
 	}
 	for i := range 3 {
-		if _, created, err := bound.Record(ctx, fmt.Sprint("dev\x00", i), dpop.JTIRecord{Thumbprint: "dev", ProofHash: fmt.Sprint(i), FirstSeen: now}, time.Minute); err != nil || !created {
+		if _, created, err := bound.Record(ctx, jk(fmt.Sprint("dev\x00", i)), dpop.JTIRecord{Thumbprint: "dev", ProofSum: ph(fmt.Sprint(i)), FirstSeen: now}, time.Minute); err != nil || !created {
 			t.Fatalf("bound record %d after the flood: %v %v", i, created, err)
 		}
 	}
@@ -172,8 +172,8 @@ func TestRedisJTIStore_FullStoreStillAnswersForARecordedJTI(t *testing.T) {
 	}
 	ctx := context.Background()
 	now := time.Now()
-	a := dpop.JTIRecord{Thumbprint: "a", ProofHash: "ha", FirstSeen: now}
-	if _, created, err := s.Record(ctx, "a\x00j", a, time.Minute); err != nil || !created {
+	a := dpop.JTIRecord{Thumbprint: "a", ProofSum: ph("ha"), FirstSeen: now}
+	if _, created, err := s.Record(ctx, jk("a\x00j"), a, time.Minute); err != nil || !created {
 		t.Fatal(created, err)
 	}
 	// Lose a's member, then fill the store with b.
@@ -183,14 +183,14 @@ func TestRedisJTIStore_FullStoreStillAnswersForARecordedJTI(t *testing.T) {
 	if _, err := mr.ZRem("w17:t:{all}:n", mustMember(t, mr)); err != nil {
 		t.Fatal(err)
 	}
-	if _, created, err := s.Record(ctx, "b\x00j", dpop.JTIRecord{Thumbprint: "b", ProofHash: "hb", FirstSeen: now}, time.Minute); err != nil || !created {
+	if _, created, err := s.Record(ctx, jk("b\x00j"), dpop.JTIRecord{Thumbprint: "b", ProofSum: ph("hb"), FirstSeen: now}, time.Minute); err != nil || !created {
 		t.Fatal(created, err)
 	}
-	got, created, err := s.Record(ctx, "a\x00j", dpop.JTIRecord{Thumbprint: "a", ProofHash: "other", FirstSeen: now}, time.Minute)
-	if err != nil || created || got.ProofHash != "ha" {
+	got, created, err := s.Record(ctx, jk("a\x00j"), dpop.JTIRecord{Thumbprint: "a", ProofSum: ph("other"), FirstSeen: now}, time.Minute)
+	if err != nil || created || got.ProofSum != ph("ha") {
 		t.Fatalf("repeat of a recorded jti on a full store = (%+v, %v, %v), want the stored record", got, created, err)
 	}
-	if _, _, err := s.Record(ctx, "c\x00j", dpop.JTIRecord{Thumbprint: "c", ProofHash: "hc", FirstSeen: now}, time.Minute); !errors.Is(err, dpop.ErrJTIStoreFull) {
+	if _, _, err := s.Record(ctx, jk("c\x00j"), dpop.JTIRecord{Thumbprint: "c", ProofSum: ph("hc"), FirstSeen: now}, time.Minute); !errors.Is(err, dpop.ErrJTIStoreFull) {
 		t.Fatalf("a new jti on a full store = %v, want ErrJTIStoreFull", err)
 	}
 
@@ -244,8 +244,8 @@ func TestRedisJTIStore_RepeatReleasesItsReservation(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	rec := dpop.JTIRecord{Thumbprint: "a", ProofHash: "ha", FirstSeen: time.Now()}
-	if _, created, err := s.Record(ctx, "a\x00j", rec, time.Minute); err != nil || !created {
+	rec := dpop.JTIRecord{Thumbprint: "a", ProofSum: ph("ha"), FirstSeen: time.Now()}
+	if _, created, err := s.Record(ctx, jk("a\x00j"), rec, time.Minute); err != nil || !created {
 		t.Fatal(created, err)
 	}
 	if _, err := mr.ZRem("w17:t:{all}:n", mustMember(t, mr)); err != nil {
@@ -253,7 +253,7 @@ func TestRedisJTIStore_RepeatReleasesItsReservation(t *testing.T) {
 	}
 	// The member is gone, so the reservation succeeds; the record script
 	// then finds the jti stored.
-	if _, created, err := s.Record(ctx, "a\x00j", rec, time.Minute); err != nil || created {
+	if _, created, err := s.Record(ctx, jk("a\x00j"), rec, time.Minute); err != nil || created {
 		t.Fatalf("repeat = (%v, %v), want the stored record", created, err)
 	}
 	if n, err := client.Do(ctx, client.B().Zcard().Key("w17:t:{all}:n").Build()).AsInt64(); err != nil || n != 0 {
@@ -281,7 +281,7 @@ func TestRedisJTIStore_FailingBackendFailsClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 	mr.Close()
-	_, created, err := s.Record(context.Background(), "tp\x00j", dpop.JTIRecord{Thumbprint: "tp", ProofHash: "h", FirstSeen: time.Now()}, time.Minute)
+	_, created, err := s.Record(context.Background(), jk("tp\x00j"), dpop.JTIRecord{Thumbprint: "tp", ProofSum: ph("h"), FirstSeen: time.Now()}, time.Minute)
 	if err == nil || created {
 		t.Fatalf("Record against a dead Redis = (%v, %v), want an error", created, err)
 	}

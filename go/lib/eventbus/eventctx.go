@@ -6,7 +6,7 @@ import (
 
 	"google.golang.org/grpc/metadata"
 
-	"github.com/wandering-compiler/sdk/go/internal/reqstate"
+	"github.com/wandering-compiler/sdk/go/internal/callmeta"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 )
 
@@ -22,7 +22,7 @@ import (
 // about what is reserved.
 const LabelKeyPrefix = principal.LabelKeyPrefix
 
-// contextMD picks THE ONE metadata side an event's context data is read
+// rangeContext ranges over THE ONE metadata side an event's context data is read
 // from, for every emit tier and for the reserved invalidate topic alike.
 //
 // Incoming first, outgoing second, and never a merge of the two:
@@ -49,19 +49,24 @@ const LabelKeyPrefix = principal.LabelKeyPrefix
 // this reason — see principal.WithGatewayMD). Merging would let whichever
 // side is not that copy contribute keys.
 //
-// Callers only read the answer. On the outgoing side, a context that is the
-// very one a gateway build attached (lib/reqmd) is answered with the build's
-// map in place when it is exactly what the copy would be
-// (reqstate.AttachedMDAsCopied); any other context is copied.
-func contextMD(ctx context.Context) (metadata.MD, bool) {
-	if md, ok := metadata.FromIncomingContext(ctx); ok && len(md) > 0 {
-		return md, true
+// fn only reads what it is handed: the side's typed Meta, in place. The
+// outgoing side is read as a call made with ctx carries it
+// (callmeta.ForHop: with the trace context and chain of that call).
+func rangeContext(ctx context.Context, fn func(key string, vals []string) bool) bool {
+	m := contextMeta(ctx)
+	if m.Empty() {
+		return false
 	}
-	if md := reqstate.AttachedMDAsCopied(ctx); len(md) > 0 {
-		return md, true
+	m.RangeWire(fn)
+	return true
+}
+
+// contextMeta is the side [rangeContext] reads, as a Meta (nil when none).
+func contextMeta(ctx context.Context) *callmeta.Meta {
+	if m := callmeta.Incoming(ctx); !m.Empty() {
+		return m
 	}
-	md, ok := metadata.FromOutgoingContext(ctx)
-	return md, ok && len(md) > 0
+	return callmeta.ForHop(ctx)
 }
 
 // MetadataFromContext snapshots the originating RPC's gRPC metadata into a
@@ -103,11 +108,20 @@ func contextMD(ctx context.Context) (metadata.MD, bool) {
 // keeping the body here rather than rendering it into each bundle is what
 // keeps the two tiers from drifting apart again.
 func MetadataFromContext(ctx context.Context) map[string]string {
-	md, ok := contextMD(ctx)
-	if !ok {
-		return nil
+	var flat map[string]string
+	ok := rangeContext(ctx, func(k string, vs []string) bool {
+		if v, ok := MetadataEntry(k, vs); ok {
+			if flat == nil {
+				flat = make(map[string]string, 8)
+			}
+			flat[k] = v
+		}
+		return true
+	})
+	if ok && flat == nil {
+		flat = map[string]string{}
 	}
-	return flattenMD(md)
+	return flat
 }
 
 // MetadataFromMD is [MetadataFromContext] for metadata already in hand —
@@ -124,9 +138,26 @@ func MetadataFromMD(md metadata.MD) map[string]string {
 		return nil
 	}
 	if !MetadataIsLower(md) {
-		return MetadataFromContext(metadata.NewIncomingContext(context.Background(), md))
+		return MetadataFromContext(callmeta.WithIncoming(context.Background(), callmeta.Parse(md)))
 	}
 	return flattenMD(md)
+}
+
+// MetadataFromMeta is [MetadataFromContext] for a call's typed metadata
+// already in hand (the SDK's records keep it): the same filter and the same
+// choice of value per key. nil when m is empty.
+func MetadataFromMeta(m *callmeta.Meta) map[string]string {
+	if m.Empty() {
+		return nil
+	}
+	flat := make(map[string]string, 8)
+	m.RangeWire(func(k string, vs []string) bool {
+		if v, ok := MetadataEntry(k, vs); ok {
+			flat[k] = v
+		}
+		return true
+	})
+	return flat
 }
 
 // MetadataIsLower reports whether every key of md is lower case: md is
@@ -151,13 +182,16 @@ func MetadataIsLower(md metadata.MD) bool {
 // serializer that writes the entries straight from md (the system events'
 // encoder) calls it per key so the two cannot choose differently.
 func MetadataEntry(k string, vs []string) (string, bool) {
-	if len(vs) == 0 || ReservedMetadataKey(k) {
+	if len(vs) == 0 {
 		return "", false
 	}
-	if principal.IsGatewayOwnedKey(k) {
+	switch metadataVerdict(k) {
+	case verdictFirst:
 		return vs[0], true
+	case verdictLast:
+		return lastNonEmpty(vs), true
 	}
-	return lastNonEmpty(vs), true
+	return "", false
 }
 
 func hasUpper(s string) bool {
@@ -336,21 +370,18 @@ func ReservedMetadataKey(k string) bool {
 // an event that cannot be scoped to an organization has no principal it can be
 // shown to safely.
 func LabelsFromContext(ctx context.Context) map[string]string {
-	md, ok := contextMD(ctx)
-	if !ok {
-		return nil
-	}
 	var labels map[string]string
-	for k, vs := range md {
+	rangeContext(ctx, func(k string, vs []string) bool {
 		// An empty value is no label, as principal.Label reads it.
 		if len(vs) == 0 || vs[0] == "" || len(k) <= len(LabelKeyPrefix) || k[:len(LabelKeyPrefix)] != LabelKeyPrefix {
-			continue
+			return true
 		}
 		if labels == nil {
 			labels = map[string]string{}
 		}
 		labels[k[len(LabelKeyPrefix):]] = vs[0]
-	}
+		return true
+	})
 	return labels
 }
 
@@ -384,9 +415,9 @@ type RowScope struct {
 // Left out means "not known", never "matches": a hub delivers such an
 // event by the scopes it does carry.
 func RowScopes(ctx context.Context, scopes []RowScope) map[string]string {
-	md, _ := contextMD(ctx)
+	md := contextMeta(ctx)
 	lifted := false
-	if v := md.Get(principal.DataScopeMetadataKey); len(v) == 1 && (v[0] == principal.DataScopeOrg || v[0] == principal.DataScopeAll) {
+	if v := md.Values(callmeta.DataScope); len(v) == 1 && (v[0] == principal.DataScopeOrg || v[0] == principal.DataScopeAll) {
 		lifted = true
 	}
 	var out map[string]string
@@ -403,10 +434,35 @@ func RowScopes(ctx context.Context, scopes []RowScope) map[string]string {
 			set(s.Name, s.Row)
 		case s.Bypassed || (s.Owner && lifted):
 		default:
-			if v := md.Get(principal.ScopeKey(s.Name)); len(v) == 1 && v[0] != "" {
+			if v := md.Lookup(strings.ToLower(principal.ScopeKey(s.Name))); len(v) == 1 && v[0] != "" {
 				set(s.Name, v[0])
 			}
 		}
 	}
 	return out
+}
+
+// RestoreMetadata is ctx carrying an event's persisted metadata (its
+// Event.Metadata map) as the originating call's: on the incoming side —
+// what the subscriber's handler reads, the storage scope guard included —
+// and appended to the outgoing side, so the trace, the scopes and the
+// custom values travel on from the handler's own calls. Keys a delivery
+// never restores ([ReservedMetadataKey]: the transaction keys, credentials)
+// are dropped, which also covers envelopes persisted before a key was
+// reserved. Keys in any case are read, as an old envelope may hold them.
+// ctx itself when md is empty. Generated subscriber dispatch calls it.
+func RestoreMetadata(ctx context.Context, md map[string]string) context.Context {
+	if len(md) == 0 {
+		return ctx
+	}
+	carried := callmeta.ParseEnvelope(md, ReservedMetadataKey)
+	if !carried.Empty() {
+		out := callmeta.Outgoing(ctx).Edit()
+		carried.RangeWire(func(k string, vals []string) bool {
+			out.AppendWire(k, vals...)
+			return true
+		})
+		return callmeta.WithSides(ctx, carried, out.Meta())
+	}
+	return callmeta.ReplaceIncoming(ctx, carried)
 }

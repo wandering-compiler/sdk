@@ -7,6 +7,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/wandering-compiler/sdk/go/internal/reqstate"
+	"github.com/wandering-compiler/sdk/go/lib/reqmeta"
 )
 
 // One request reads its auth response in several places: the DPoP edge
@@ -31,26 +32,26 @@ import (
 // step-up answer), gets another answer, which replaces the decode; a reader
 // still holding the earlier bytes does not match it and decodes those.
 
-// AuthRespOf is the auth response data encodes, decoded at most once per
-// request: the decode the request's state holds for exactly these bytes,
-// else DecodeAuthResp's (one decode per distinct encoding), recorded in the
+// AuthRespOf is p's auth response, decoded at most once per request: the
+// decode the request's state holds for exactly these bytes, else
+// DecodeAuthResp's (one decode per distinct encoding), recorded in the
 // state for the request's later readers. Without a state (a custom server,
 // a gRPC surface, a test) it is DecodeAuthResp. The message is read-only.
-func AuthRespOf[T proto.Message](ctx context.Context, data []byte, newT func() T) (T, error) {
+func AuthRespOf[T proto.Message](ctx context.Context, p reqmeta.Principal, newT func() T) (T, error) {
 	st := reqstate.From(ctx)
 	if st != nil {
-		if m, ok := st.Auth.Get(data); ok {
+		if m, ok := st.Auth.Get(p.Raw()); ok {
 			if v, ok := m.(T); ok {
 				return v, nil
 			}
 		}
 	}
-	v, err := DecodeAuthResp(data, newT)
+	v, err := DecodeAuthResp(p, newT)
 	if err != nil {
 		return v, err
 	}
 	if st != nil {
-		st.Auth.Put(data, v)
+		st.Auth.Put(p.Raw(), v)
 	}
 	return v, nil
 }
@@ -64,11 +65,11 @@ func DecodedAuth[T proto.Message](next AuthFunc, newT func() T) AuthFunc {
 	if next == nil {
 		return nil
 	}
-	return func(ctx context.Context, r *http.Request) ([]byte, error) {
-		data, err := next(ctx, r)
-		if err == nil && len(data) > 0 {
-			_, _ = AuthRespOf(ctx, data, newT)
+	return func(ctx context.Context, r *http.Request) (reqmeta.Principal, error) {
+		p, err := next(ctx, r)
+		if err == nil && p.OK() {
+			_, _ = AuthRespOf(ctx, p, newT)
 		}
-		return data, err
+		return p, err
 	}
 }

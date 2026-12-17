@@ -18,6 +18,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	syseventspb "github.com/wandering-compiler/sdk/go/pb/w17/sysevents"
 )
 
@@ -48,7 +49,7 @@ func TestHTTP_DescribeCallerResult(t *testing.T) {
 		c := CallFrom(r.Context())
 		c.Describe(m)
 		c.SetRequest(wrapperspb.String("in"))
-		ctx := metadata.NewOutgoingContext(r.Context(), metadata.Pairs("x-w17-user", stampedUser(true), "authorization", "Bearer secret"))
+		ctx := callmetatest.NewOutgoingContext(r.Context(), metadata.Pairs("x-w17-user", stampedUser(true), "authorization", "Bearer secret"))
 		c.SetCaller(ctx, 7)
 		c.SetResult(wrapperspb.String("out"), nil)
 		w.WriteHeader(http.StatusCreated)
@@ -120,7 +121,7 @@ func TestStartEdge(t *testing.T) {
 	sink := newCollect()
 	r := New(Config{Service: "gw", Sink: sink})
 	parent := "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
-	ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs(TraceparentKey, parent))
+	ctx := callmetatest.NewIncomingContext(context.Background(), metadata.Pairs(TraceparentKey, parent))
 
 	cctx, end, err := r.StartEdge(ctx, EdgeStart{Origin: OriginMCP, ClientIP: "198.51.100.7", UserAgent: "agent/1", Purposes: []Purpose{PurposeAudit}})
 	if err != nil {
@@ -196,7 +197,7 @@ func TestEdgeConn(t *testing.T) {
 	cc := EdgeConn(base, map[string]*Method{method: {FullMethod: method, Purposes: []Purpose{PurposeAudit}, Response: true}})
 	req := httptest.NewRequest(http.MethodPost, "/admin/api/notes", nil)
 	ev, _ := serveOne(t, Config{Service: "admin"}, HTTPOptions{Origin: OriginAdmin}, req, func(w http.ResponseWriter, r *http.Request) {
-		ctx := metadata.NewOutgoingContext(r.Context(), metadata.Pairs("x-w17-user", stampedUser(false)))
+		ctx := callmetatest.NewOutgoingContext(r.Context(), metadata.Pairs("x-w17-user", stampedUser(false)))
 		var out wrapperspb.StringValue
 		_ = cc.Invoke(ctx, lookup, wrapperspb.String("who"), &out)
 		_ = cc.Invoke(ctx, method, wrapperspb.String("first"), &out)
@@ -234,7 +235,7 @@ func TestCountStreamAndGRPCClient(t *testing.T) {
 	sink := newCollect()
 	r := New(Config{Service: "gw", Sink: sink})
 	ctx := peer.NewContext(context.Background(), &peer.Peer{Addr: &net.TCPAddr{IP: net.ParseIP("203.0.113.4"), Port: 9}})
-	ctx = metadata.NewIncomingContext(ctx, metadata.Pairs("user-agent", "w17-cli/notes grpc-go/1.70.0"))
+	ctx = callmetatest.NewIncomingContext(ctx, metadata.Pairs("user-agent", "w17-cli/notes grpc-go/1.70.0"))
 	ip, ua := GRPCClient(ctx, nil)
 	if ip != "203.0.113.4" || !IsCLI(ua) {
 		t.Fatalf("client %q %q", ip, ua)

@@ -14,6 +14,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
+	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 	"github.com/wandering-compiler/sdk/go/lib/i18n"
 	"github.com/wandering-compiler/sdk/go/lib/ratelimit"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
@@ -124,9 +125,9 @@ func (s *Server) mountResourceServer(mux *http.ServeMux) {
 		"resource_name":            s.resource.ResourceName,
 	})
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header()[httpheader.AccessControlAllowOrigin] = []string{"*"}
 		if r.Method == http.MethodOptions {
-			w.Header().Set("Access-Control-Allow-Methods", "GET")
+			w.Header()[httpheader.AccessControlAllowMethods] = []string{"GET"}
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
@@ -134,8 +135,8 @@ func (s *Server) mountResourceServer(mux *http.ServeMux) {
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			return
 		}
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("Cache-Control", "max-age=300")
+		w.Header()[httpheader.ContentType] = []string{"application/json"}
+		w.Header()[httpheader.CacheControl] = []string{"max-age=300"}
 		_, _ = w.Write(doc)
 	})
 	paths := map[string]bool{
@@ -161,7 +162,7 @@ func (s *Server) mountResourceServer(mux *http.ServeMux) {
 // surface without OAuth.
 func (s *Server) requireToken(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if _, ok := bearerToken(r.Header.Get("Authorization")); !ok {
+		if _, ok := bearerToken(httpheader.First(r.Header, httpheader.Authorization)); !ok {
 			s.challenge(w, http.StatusUnauthorized, "", "")
 			return
 		}
@@ -183,7 +184,7 @@ func (s *Server) requireToken(next http.Handler) http.Handler {
 			// client to sign in again, insufficient_scope to step up for
 			// scopes it already holds — a re-consent loop. The envelope says
 			// what is wrong (ORG_NOT_MEMBER).
-			w.Header().Set("Cache-Control", "no-store")
+			w.Header()[httpheader.CacheControl] = []string{"no-store"}
 			restgw.WriteGRPCErrorCtx(r.Context(), w, err)
 		case isUnauthenticated(err):
 			s.challenge(w, http.StatusUnauthorized, "invalid_token", "the token is not valid for this resource")
@@ -211,8 +212,8 @@ func (s *Server) challenge(w http.ResponseWriter, code int, errCode, desc string
 	if errCode != "" {
 		v += fmt.Sprintf(`, error=%q, error_description=%q`, errCode, desc)
 	}
-	w.Header().Set("WWW-Authenticate", v)
-	w.Header().Set("Cache-Control", "no-store")
+	w.Header()[httpheader.WWWAuthenticate] = []string{v}
+	w.Header()[httpheader.CacheControl] = []string{"no-store"}
 	w.WriteHeader(code)
 }
 

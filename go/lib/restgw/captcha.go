@@ -9,6 +9,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/wandering-compiler/sdk/go/lib/captcha"
+	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 	"github.com/wandering-compiler/sdk/go/lib/i18n"
 )
 
@@ -50,7 +51,7 @@ func RequireCaptcha(v *captcha.Verifier, w http.ResponseWriter, r *http.Request)
 		return true
 	}
 	ctx := r.Context()
-	err := v.Verify(ctx, r.Header.Get(captcha.Header), ClientAddrFrom(ctx))
+	err := v.Verify(ctx, httpheader.First(r.Header, captcha.Header), ClientAddrFrom(ctx))
 	var (
 		code   codes.Code
 		detail string

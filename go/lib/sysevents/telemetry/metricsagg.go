@@ -12,6 +12,7 @@ import (
 	metricspb "go.opentelemetry.io/proto/otlp/metrics/v1"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 	"github.com/wandering-compiler/sdk/go/lib/metrics"
 	"github.com/wandering-compiler/sdk/go/lib/sysevents/subscriber"
 	syseventspb "github.com/wandering-compiler/sdk/go/pb/w17/sysevents"
@@ -277,7 +278,7 @@ func numberPoint(s *syseventspb.MetricSeries, attrs []*commonpb.KeyValue, st, t 
 // when it differs. See the package doc for how replicas add up.
 func (c *Consumer) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", metrics.ContentType)
+		w.Header()[httpheader.ContentType] = []string{metrics.ContentType}
 		_ = metrics.WriteText(w, c.PromSeries())
 	})
 }

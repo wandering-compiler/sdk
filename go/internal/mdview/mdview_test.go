@@ -4,22 +4,28 @@ import (
 	"context"
 	"reflect"
 	"testing"
-	"unicode"
 
 	"google.golang.org/grpc/metadata"
+
+	"github.com/wandering-compiler/sdk/go/internal/callmeta"
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 )
 
-// shapes are incoming metadata as contexts carry them: grpc-go's own
-// (lower-case keys), a hand-built map with upper-case and mixed keys, keys
+// in is a context whose incoming side is md parsed as a trusted wire
+// delivers it (what a tier's server or the in-process hop installs).
+func in(md metadata.MD) context.Context {
+	return callmeta.WithIncoming(context.Background(), callmeta.Parse(md))
+}
+
+// shapes are incoming metadata as the wire delivers it (lower-case keys),
+// a hand-built map with upper-case keys (Parse lower-cases them), keys
 // without values, several values, and none at all.
 func shapes() map[string]context.Context {
-	bg := context.Background()
 	return map[string]context.Context{
-		"none":   bg,
-		"nil md": metadata.NewIncomingContext(bg, nil),
-		"empty":  metadata.NewIncomingContext(bg, metadata.MD{}),
-		"wire":   metadata.NewIncomingContext(bg, metadata.Pairs("x-w17-user", "env", "w17-tx-id", "tx", "w17-language", "", "w17-language", "de", "w17-label-org", "o1", "w17-label-org", "o2")),
-		"handmade": metadata.NewIncomingContext(bg, metadata.MD{
+		"none":  context.Background(),
+		"empty": in(metadata.MD{}),
+		"wire":  in(metadata.Pairs("x-w17-user", "env", "w17-tx-id", "tx", "w17-language", "", "w17-language", "de", "w17-label-org", "o1", "w17-label-org", "o2")),
+		"handmade": in(metadata.MD{
 			"X-W17-User":         {"env-upper"},
 			"W17-Label-Kind":     {"bot"},
 			"w17-tx-id":          {},
@@ -32,89 +38,56 @@ func shapes() map[string]context.Context {
 
 var keys = []string{"x-w17-user", "w17-tx-id", "w17-language", "w17-label-org", "w17-label-kind", "x-w17-sort-by", "x-w17-paging-limit", "absent"}
 
-// Every reader answers what grpc-go's copying readers answer, on every
-// shape: Get and Each what metadata.FromIncomingContext then Get answers
-// (the readers that copied the whole metadata) and what
-// metadata.ValueFromIncomingContext answers (the ones that copied one key).
-func TestReaders_MatchGRPC(t *testing.T) {
+// Every reader answers what the Meta holds under the key, on every shape,
+// whatever the case the key is asked in.
+func TestReaders_ReadTheMeta(t *testing.T) {
 	for name, ctx := range shapes() {
-		copied, cok := metadata.FromIncomingContext(ctx)
+		m := callmeta.Incoming(ctx)
 		for _, k := range keys {
-			want := copied.Get(k)
-			first, n := Get(ctx, k)
-			if n != len(want) || (n > 0 && first != want[0]) || (n == 0 && first != "") {
-				t.Errorf("%s: Get(%q) = %q,%d; FromIncomingContext.Get = %q", name, k, first, n, want)
-			}
-			var each []string
-			Each(ctx, k, func(v string) bool { each = append(each, v); return true })
-			if len(each) != len(want) || (len(want) > 0 && !reflect.DeepEqual(each, want)) {
-				t.Errorf("%s: Each(%q) = %q, want %q", name, k, each, want)
-			}
-			fold := metadata.ValueFromIncomingContext(ctx, k)
-			if n != len(fold) || (n > 0 && first != fold[0]) {
-				t.Errorf("%s: Get(%q) = %q,%d; ValueFromIncomingContext = %q", name, k, first, n, fold)
+			want := m.Lookup(k)
+			for _, ask := range []string{k, upper(k)} {
+				first, n := Get(ctx, ask)
+				if n != len(want) || (n > 0 && first != want[0]) || (n == 0 && first != "") {
+					t.Errorf("%s: Get(%q) = %q,%d; want %q", name, ask, first, n, want)
+				}
+				var each []string
+				Each(ctx, ask, func(v string) bool { each = append(each, v); return true })
+				if len(each) != len(want) || (len(want) > 0 && !reflect.DeepEqual(each, want)) {
+					t.Errorf("%s: Each(%q) = %q, want %q", name, ask, each, want)
+				}
+				if v := Values(ctx, ask); len(v) != len(want) || (len(want) > 0 && !reflect.DeepEqual(v, want)) {
+					t.Errorf("%s: Values(%q) = %q, want %q", name, ask, v, want)
+				}
 			}
 		}
 		got := map[string]string{}
 		present := Range(ctx, func(k, first string) bool { got[k] = first; return true })
 		want := map[string]string{}
-		for k, v := range copied {
-			if len(v) > 0 {
-				want[k] = v[0]
-			}
+		m.RangeWire(func(k string, vals []string) bool { want[k] = vals[0]; return true })
+		if present != (m != nil) || !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: Range = %v,%v; want %v,%v", name, got, present, want, m != nil)
 		}
-		if present != cok || !reflect.DeepEqual(got, want) {
-			t.Errorf("%s: Range = %v (present %v), want %v (ok %v)", name, got, present, want, cok)
-		}
-	}
-}
-
-// The two hand-built key shapes on which Get's match (case folding) and
-// the copy's (lower-casing) disagree, pinned as documented on Get: U+017F
-// for an `s` is found, U+0130 for an `i` is not. No other rune matters:
-// they and U+212A (which both matches take) are the only non-ASCII runes
-// either relates to an ASCII letter.
-func TestGet_FoldAgainstLower(t *testing.T) {
-	ctx := metadata.NewIncomingContext(context.Background(), metadata.MD{
-		"x-w17-ſcope": {"long-s"},
-		"İd":          {"dotted"},
-		"\u212Aind":   {"kelvin"},
-	})
-	if v, _ := Get(ctx, "x-w17-scope"); v != "long-s" {
-		t.Errorf("U+017F: Get = %q, want the folded key's value", v)
-	}
-	if v, _ := Get(ctx, "id"); v != "" {
-		t.Errorf("U+0130: Get = %q, want none", v)
-	}
-	if v, _ := Get(ctx, "kind"); v != "kelvin" {
-		t.Errorf("U+212A: Get = %q", v)
-	}
-	copied, _ := metadata.FromIncomingContext(ctx)
-	if len(copied.Get("x-w17-scope")) != 0 || copied.Get("id")[0] != "dotted" || copied.Get("kind")[0] != "kelvin" {
-		t.Errorf("the copy's matches moved: %v", copied)
-	}
-	for r := rune(0x80); r <= unicode.MaxRune; r++ {
-		if r == 0x017F || r == 0x0130 || r == 0x212A {
-			continue
-		}
-		related := unicode.ToLower(r) < 0x80
-		// EqualFold's simple folding: r's orbit holds an ASCII letter.
-		for f := unicode.SimpleFold(r); f != r && !related; f = unicode.SimpleFold(f) {
-			related = f < 0x80
-		}
-		if related {
-			t.Errorf("%U relates to an ASCII letter: Get's documented divergence is incomplete", r)
+		if Present(ctx) != (m != nil) {
+			t.Errorf("%s: Present", name)
 		}
 	}
 }
 
-// A context's incoming metadata is the innermost one put on it: a
-// handler's metadata.NewIncomingContext shadows what a transport or the
-// in-process hop delivered, for every reader.
+func upper(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if 'a' <= c && c <= 'z' {
+			b[i] = c - 'a' + 'A'
+		}
+	}
+	return string(b)
+}
+
+// A context's incoming metadata is the innermost Meta put on it.
 func TestReaders_SeeTheInnermostMetadata(t *testing.T) {
-	outer := metadata.NewIncomingContext(context.Background(), metadata.Pairs("x-w17-user", "delivered", "w17-label-org", "o1"))
+	outer := in(metadata.Pairs("x-w17-user", "delivered", "w17-label-org", "o1"))
 	type k struct{}
-	ctx := metadata.NewIncomingContext(context.WithValue(outer, k{}, 1), metadata.Pairs("x-w17-user", "handler"))
+	ctx := callmeta.WithIncoming(context.WithValue(outer, k{}, 1), callmeta.Parse(metadata.Pairs("x-w17-user", "handler")))
 	if v, _ := Get(ctx, "x-w17-user"); v != "handler" {
 		t.Errorf("Get = %q", v)
 	}
@@ -128,9 +101,18 @@ func TestReaders_SeeTheInnermostMetadata(t *testing.T) {
 	}
 }
 
+// No raw metadata is read: grpc-go's incoming metadata on a context is
+// invisible to every reader.
+func TestReaders_IgnoreRawMetadata(t *testing.T) {
+	ctx := callmetatest.ClientContext(context.Background(), metadata.Pairs("x-w17-user", "raw"))
+	if v, n := Get(ctx, "x-w17-user"); n != 0 || v != "" || Present(ctx) {
+		t.Errorf("raw metadata read: %q,%d", v, n)
+	}
+}
+
 // Each and Range stop when fn says so.
 func TestEachRange_Stop(t *testing.T) {
-	ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs("a", "1", "a", "2", "b", "3"))
+	ctx := in(metadata.Pairs("a", "1", "a", "2", "b", "3"))
 	n := 0
 	Each(ctx, "a", func(string) bool { n++; return false })
 	if n != 1 {
@@ -156,14 +138,12 @@ func TestLower(t *testing.T) {
 
 var sinkS string
 
-// Allocations, on a ten-key incoming metadata: a one-key read copies that
-// key's list (nothing when the key is absent); Range copies the whole
-// metadata once, a map (its tables) and a list per key.
+// Allocations, on a ten-key incoming metadata: every read is in place.
 func TestAllocs(t *testing.T) {
 	if raceEnabled {
 		t.Skip("the race detector's instrumentation allocates")
 	}
-	ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs(
+	ctx := in(metadata.Pairs(
 		"x-w17-user", "env", "w17-language", "de", "w17-label-org", "o1", "x-w17-scope-org_id", "o1", "traceparent", "tp",
 		"x-request-id", "r", "x-w17-audience", "a", "x-w17-paging-limit", "20", "x-w17-sort-by", "3", "x-w17-data-scope", "owner"))
 	for _, c := range []struct {
@@ -171,10 +151,10 @@ func TestAllocs(t *testing.T) {
 		fn      func()
 		ceiling float64
 	}{
-		{"Get", func() { sinkS, _ = Get(ctx, "w17-language") }, 1},
+		{"Get", func() { sinkS, _ = Get(ctx, "w17-language") }, 0},
 		{"Get, absent", func() { sinkS, _ = Get(ctx, "absent") }, 0},
-		{"Each", func() { Each(ctx, "w17-language", func(v string) bool { sinkS = v; return true }) }, 1},
-		{"Range", func() { Range(ctx, func(k, v string) bool { sinkS = v; return true }) }, 14},
+		{"Each", func() { Each(ctx, "w17-language", func(v string) bool { sinkS = v; return true }) }, 0},
+		{"Range", func() { Range(ctx, func(k, v string) bool { sinkS = v; return true }) }, 1},
 	} {
 		n := testing.AllocsPerRun(100, c.fn)
 		t.Logf("%s: %v allocs", c.name, n)

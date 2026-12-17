@@ -10,23 +10,25 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/encoding/protowire"
 
+	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 	"github.com/wandering-compiler/sdk/go/lib/ratelimit"
+	"github.com/wandering-compiler/sdk/go/lib/reqmeta"
 )
 
 // AdmitPrincipal charges one authenticated request to its caller's
 // per-principal budget (`principal_rate`, [ratelimit.NewPrincipal]): cost
-// tokens, or nothing for an exempt method (cost <= 0). authResp is what the
-// auth method answered, marshalled — the caller is its `user_id`, field 2 of
-// every auth response by contract. It reports false after writing the 429,
+// tokens, or nothing for an exempt method (cost <= 0). p is what the auth
+// method answered — the caller is its `user_id`, field 2 of every auth
+// response by contract ([reqmeta.Principal.UserID], parsed once). It reports false after writing the 429,
 // with Retry-After the seconds until the bucket can pay the cost.
 //
 // A nil limiter (the limit is off) admits everything, as does an answer
 // without an id.
-func AdmitPrincipal(l *ratelimit.Limiter, w http.ResponseWriter, r *http.Request, authResp []byte, cost int) bool {
+func AdmitPrincipal(l *ratelimit.Limiter, w http.ResponseWriter, r *http.Request, p reqmeta.Principal, cost int) bool {
 	if l == nil || cost <= 0 {
 		return true
 	}
-	ok, wait := l.AllowPrincipal(PrincipalOf(authResp), cost)
+	ok, wait := l.AllowPrincipal(p.UserID(), cost)
 	if ok {
 		return true
 	}
@@ -67,7 +69,7 @@ func WriteTooManyRequestsAfter(ctx context.Context, w http.ResponseWriter, wait 
 	if secs < 1 {
 		secs = 1
 	}
-	w.Header().Set("Retry-After", strconv.Itoa(secs))
+	w.Header()[httpheader.RetryAfter] = []string{strconv.Itoa(secs)}
 	WriteError(w, http.StatusTooManyRequests, GRPCCodeName(codes.ResourceExhausted),
 		ClientSentence(ctx, codes.ResourceExhausted))
 }

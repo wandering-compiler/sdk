@@ -19,6 +19,7 @@ import (
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	"github.com/wandering-compiler/sdk/go/core/observx/requestlog"
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/redact"
 )
 
@@ -39,7 +40,7 @@ func sampleRequest() *descriptorpb.FieldDescriptorProto {
 }
 
 func callerCtx() context.Context {
-	return metadata.NewIncomingContext(context.Background(), metadata.Pairs(
+	return callmetatest.NewIncomingContext(context.Background(), metadata.Pairs(
 		"x-w17-scope-org_id", "org-42", "x-w17-scope-user_id", "u-7"))
 }
 

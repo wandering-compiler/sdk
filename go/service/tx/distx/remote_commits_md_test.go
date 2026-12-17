@@ -9,6 +9,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 	distxpb "github.com/wandering-compiler/sdk/go/pb/common/distx"
 	"github.com/wandering-compiler/sdk/go/service/tx/distx"
@@ -21,7 +22,7 @@ import (
 type mdOutcomeClient struct{ sent metadata.MD }
 
 func (c *mdOutcomeClient) Await(ctx context.Context, _ *distxpb.AwaitRequest, _ ...grpc.CallOption) (grpc.ServerStreamingClient[distxpb.AwaitResponse], error) {
-	c.sent, _ = metadata.FromOutgoingContext(principal.ForwardToOutgoing(ctx))
+	c.sent, _ = callmetatest.FromOutgoingContext(principal.ForwardToOutgoing(ctx))
 	return nil, status.Error(codes.NotFound, "unknown")
 }
 
@@ -31,7 +32,7 @@ func (c *mdOutcomeClient) Await(ctx context.Context, _ *distxpb.AwaitRequest, _ 
 // the transaction, and the py/ts/rs runtimes send exactly the token too.
 func TestRemoteCommits_TheWaitCarriesOnlyTheRoutingToken(t *testing.T) {
 	c := &mdOutcomeClient{}
-	ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs(
+	ctx := callmetatest.NewIncomingContext(context.Background(), metadata.Pairs(
 		txregistry.HeaderName, "tx-1",
 		distx.ConnIDHeader, "replica-7",
 		"x-w17-user", "e30",

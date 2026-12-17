@@ -8,6 +8,7 @@ import (
 
 	"google.golang.org/grpc/metadata"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/materialize"
 	"github.com/wandering-compiler/sdk/go/service/tx/txregistry"
 )
@@ -44,7 +45,7 @@ func TestFetchBatches_InsideATransactionRunsSequentially(t *testing.T) {
 		t.Fatalf("outside a transaction the fetch never ran in parallel (peak %d); the test proves nothing", peak)
 	}
 	for name, ctx := range map[string]context.Context{
-		"adopted distributed transaction": metadata.NewIncomingContext(context.Background(), metadata.Pairs(txregistry.HeaderName, "tx-1")),
+		"adopted distributed transaction": callmetatest.NewIncomingContext(context.Background(), metadata.Pairs(txregistry.HeaderName, "tx-1")),
 		"caller-marked transaction":       materialize.WithinTx(context.Background()),
 	} {
 		peak, got := run(ctx)

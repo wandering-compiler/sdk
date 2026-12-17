@@ -12,6 +12,7 @@ import (
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	"github.com/wandering-compiler/sdk/go/lib/eventbus"
+	"github.com/wandering-compiler/sdk/go/lib/reqmeta"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 )
 
@@ -26,11 +27,11 @@ func TestEventbusEventSource_SlowClientLosesOnlyItsOwnFrames(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	slow, err := source.Subscribe(ctx, []string{"t.x"}, nil)
+	slow, err := source.Subscribe(ctx, []string{"t.x"}, reqmeta.Principal{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	fast, err := source.Subscribe(ctx, []string{"t.x"}, nil)
+	fast, err := source.Subscribe(ctx, []string{"t.x"}, reqmeta.Principal{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +120,7 @@ func TestEventbusEventSource_AClientThatCannotTakeAnInvalidationIsEnded(t *testi
 	source := restgw.NewEventbusEventSource(bus, []string{"default"}, rawTranscode, nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	slow, err := source.Subscribe(ctx, []string{eventbus.W17InvalidateTopic}, nil)
+	slow, err := source.Subscribe(ctx, []string{eventbus.W17InvalidateTopic}, reqmeta.Principal{})
 	if err != nil {
 		t.Fatal(err)
 	}

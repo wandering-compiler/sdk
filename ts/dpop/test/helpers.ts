@@ -24,23 +24,36 @@ export function decodeProof(proof: string): DecodedProof {
   };
 }
 
-/** Verifies an ES256 JWS against the jwk in its own header, the way a DPoP server does. */
+/**
+ * Verifies an ES256 or EdDSA JWS against the jwk in its own header, the way a
+ * DPoP server does: the alg must match the key's type.
+ */
 export async function verifyProof(proof: string): Promise<boolean> {
   const d = decodeProof(proof);
   const jwk = d.header.jwk as JsonWebKey;
+  const ed = d.header.alg === "EdDSA";
+  if (
+    ed ? jwk.kty !== "OKP" || jwk.crv !== "Ed25519" : d.header.alg !== "ES256" || jwk.kty !== "EC"
+  )
+    return false;
   const pub = await crypto.subtle.importKey(
     "jwk",
     jwk,
-    { name: "ECDSA", namedCurve: "P-256" },
+    ed ? { name: "Ed25519" } : { name: "ECDSA", namedCurve: "P-256" },
     false,
     ["verify"],
   );
   return crypto.subtle.verify(
-    { name: "ECDSA", hash: "SHA-256" },
+    sigParams(d.header.alg as string),
     pub,
     d.signature,
     utf8(d.signingInput),
   );
+}
+
+/** The WebCrypto parameters that verify a signature of a JWS alg. */
+export function sigParams(alg: string): AlgorithmIdentifier | EcdsaParams {
+  return alg === "EdDSA" ? { name: "Ed25519" } : { name: "ECDSA", hash: "SHA-256" };
 }
 
 export interface Sent {
@@ -91,7 +104,11 @@ export function json(
  */
 export function teed(resp: Response): Response {
   const [mine] = resp.body!.tee();
-  return new Response(mine, { status: resp.status, statusText: resp.statusText, headers: resp.headers });
+  return new Response(mine, {
+    status: resp.status,
+    statusText: resp.statusText,
+    headers: resp.headers,
+  });
 }
 
 export function useNonce(nonce: string): Response {

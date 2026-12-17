@@ -10,6 +10,8 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/wandering-compiler/sdk/go/lib/dpop"
+	"github.com/wandering-compiler/sdk/go/lib/httpheader"
+	"github.com/wandering-compiler/sdk/go/lib/reqmeta"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 )
 
@@ -41,7 +43,7 @@ func WatchStreamBinding(ctx context.Context, check BindingCheck, r *http.Request
 		return ctx, func() {}
 	}
 	token, ok := "", false
-	if vals := r.Header.Values("Authorization"); len(vals) == 1 {
+	if vals := r.Header[httpheader.Authorization]; len(vals) == 1 {
 		token, ok = dpop.AccessToken(vals[0])
 	}
 	if !ok || thumbprint == "" {
@@ -49,18 +51,18 @@ func WatchStreamBinding(ctx context.Context, check BindingCheck, r *http.Request
 		cancel()
 		return dead, cancel
 	}
-	userData := restgw.AuthUserDataFromContext(r.Context())
-	probe := func(ctx context.Context, _ *http.Request) ([]byte, error) {
+	current := restgw.AuthPrincipalFromContext(r.Context())
+	probe := func(ctx context.Context, _ *http.Request) (reqmeta.Principal, error) {
 		err := check(ctx, token, thumbprint)
 		switch {
 		case err == nil:
-			return userData, nil
+			return current, nil
 		case dpop.HTTPStatus(err) == http.StatusUnauthorized:
 			// A dpop refusal is a verdict: say it the way the restgw
 			// watchdog reads one.
-			return nil, status.Error(codes.Unauthenticated, err.Error())
+			return reqmeta.Principal{}, status.Error(codes.Unauthenticated, err.Error())
 		}
-		return nil, err
+		return reqmeta.Principal{}, err
 	}
 	return restgw.WatchStreamAuth(ctx, probe, r, interval)
 }

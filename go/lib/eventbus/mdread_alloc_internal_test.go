@@ -8,6 +8,7 @@ import (
 
 	"google.golang.org/grpc/metadata"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta"
 	"github.com/wandering-compiler/sdk/go/lib/reqmd"
 )
 
@@ -19,17 +20,23 @@ import (
 //   - the event's metadata and labels of a gateway-tier emit made with a
 //     route's attached build (its outgoing side, 7 keys): 22 → 4 (the build
 //     is read in place, twice, instead of copied twice).
+//   - ScopeFrom again (TODO #1 phase B), of a delivery whose incoming side
+//     is the typed metadata a served call and a restored envelope carry:
+//     21 → 16 (the incoming side read in place, the organization's one
+//     list and each scope's key shared by both sides). A delivery whose
+//     incoming side is raw metadata parsed on the read (a subscriber
+//     generated before the typed restore) costs 26.
 const (
-	ceilScopeFrom          = 21
+	ceilScopeFrom          = 16
 	ceilGatewayEmitContext = 4
 )
 
 func TestAllocs_ScopeFrom(t *testing.T) {
-	ctx := metadata.NewOutgoingContext(
-		metadata.NewIncomingContext(context.Background(), metadata.MD{
+	ctx := callmeta.WithSides(context.Background(),
+		callmeta.ParseShared(metadata.MD{
 			"x-w17-user": {"dXNlcg=="}, "x-w17-scope-org_id": {"org-1"}, "w17-language": {"de"}, "traceparent": {"tp"},
 		}),
-		metadata.MD{"x-w17-scope-org_id": {"org-1"}, "x-request-id": {"r"}})
+		callmeta.ParseShared(metadata.MD{"x-w17-scope-org_id": {"org-1"}, "x-request-id": {"r"}}))
 	scopes := []string{"org_id", "tenant_id"}
 	n := testing.AllocsPerRun(200, func() {
 		if _, err := ScopeFrom(ctx, "org-1", scopes); err != nil {

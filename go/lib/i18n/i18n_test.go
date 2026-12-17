@@ -8,6 +8,7 @@ import (
 
 	"google.golang.org/grpc/metadata"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/i18n"
 )
 
@@ -55,7 +56,7 @@ func TestT_RegisteredLocale_TranslatesAndSubstitutes(t *testing.T) {
 		"must be at most {max} characters",
 		"musí být nejvýše {max} znaků")))
 
-	ctx := metadata.NewIncomingContext(context.Background(),
+	ctx := callmetatest.NewIncomingContext(context.Background(),
 		metadata.Pairs(i18n.LanguageMetadataKey, "cs"))
 
 	got := i18n.T(ctx, "must be at most {max} characters",
@@ -75,7 +76,7 @@ func TestT_RegisteredLocale_TranslatesAndSubstitutes(t *testing.T) {
 func TestT_AcceptLanguageMultiValue_NegotiatesCatalog(t *testing.T) {
 	resetState(t)
 	i18n.Register("cs", []byte(minimalPO("cs", "hello", "ahoj")))
-	ctx := metadata.NewIncomingContext(context.Background(),
+	ctx := callmetatest.NewIncomingContext(context.Background(),
 		metadata.Pairs(i18n.LanguageMetadataKey, "fr-FR,fr;q=0.9,cs;q=0.8"))
 	if got := i18n.T(ctx, "hello", nil); got != "ahoj" {
 		t.Errorf("T(Accept-Language) = %q, want \"ahoj\" (cs via negotiation, not default)", got)
@@ -85,7 +86,7 @@ func TestT_AcceptLanguageMultiValue_NegotiatesCatalog(t *testing.T) {
 func TestT_AcceptLanguageRegion_FallsBackToBase(t *testing.T) {
 	resetState(t)
 	i18n.Register("en", []byte(minimalPO("en", "hello", "hi")))
-	ctx := metadata.NewIncomingContext(context.Background(),
+	ctx := callmetatest.NewIncomingContext(context.Background(),
 		metadata.Pairs(i18n.LanguageMetadataKey, "en-US,en;q=0.9"))
 	if got := i18n.T(ctx, "hello", nil); got != "hi" {
 		t.Errorf("T(en-US,…) = %q, want \"hi\" (en base catalog)", got)
@@ -100,7 +101,7 @@ func TestT_AcceptLanguageRegion_FallsBackToBase(t *testing.T) {
 func TestT_EmptyMsgid_ReturnsEmpty(t *testing.T) {
 	resetState(t)
 	i18n.Register("cs", []byte(minimalPO("cs", "hello", "ahoj")))
-	ctx := metadata.NewIncomingContext(context.Background(),
+	ctx := callmetatest.NewIncomingContext(context.Background(),
 		metadata.Pairs(i18n.LanguageMetadataKey, "cs"))
 	if got := i18n.T(ctx, "", nil); got != "" {
 		t.Errorf("T(empty msgid) = %q, want \"\" (must not leak the .po header)", got)
@@ -117,7 +118,7 @@ func TestT_RequestedLocaleMissing_FallsBackToDefault(t *testing.T) {
 		"is required",
 		"is required (EN catalog)")))
 
-	ctx := metadata.NewIncomingContext(context.Background(),
+	ctx := callmetatest.NewIncomingContext(context.Background(),
 		metadata.Pairs(i18n.LanguageMetadataKey, "cs"))
 
 	got := i18n.T(ctx, "is required", nil)
@@ -182,7 +183,7 @@ func TestLocaleFromContext_LastValueWins(t *testing.T) {
 	md.Append(i18n.LanguageMetadataKey, "de")
 	md.Append(i18n.LanguageMetadataKey, "en")
 	md.Append(i18n.LanguageMetadataKey, "cs")
-	ctx := metadata.NewIncomingContext(context.Background(), md)
+	ctx := callmetatest.NewIncomingContext(context.Background(), md)
 
 	got := i18n.LocaleFromContext(ctx)
 	if got != "cs" {
@@ -203,7 +204,7 @@ func TestLocaleReaders_AgreeOnPrecedence(t *testing.T) {
 		md.Append(i18n.LanguageMetadataKey, v)
 		md.Append(i18n.FormatLocaleMetadataKey, v)
 	}
-	ctx := metadata.NewIncomingContext(context.Background(), md)
+	ctx := callmetatest.NewIncomingContext(context.Background(), md)
 
 	lang := i18n.LocaleFromContext(ctx)
 	format := i18n.FormatLocaleFromContext(ctx)
@@ -246,7 +247,7 @@ func TestRegisterFS_WalksAndRegisters(t *testing.T) {
 
 	// Each registered language resolves its msgid.
 	for _, lang := range []string{"en", "cs"} {
-		ctx := metadata.NewIncomingContext(context.Background(),
+		ctx := callmetatest.NewIncomingContext(context.Background(),
 			metadata.Pairs(i18n.LanguageMetadataKey, lang))
 		want := "ok-" + lang
 		if got := i18n.T(ctx, "ok", nil); got != want {
@@ -311,7 +312,7 @@ func (failingFS) Open(name string) (fs.File, error) {
 // until then the fallback and the answer were the same string.
 func TestLocaleFromContext_OutgoingMetadata(t *testing.T) {
 	resetState(t)
-	ctx := metadata.AppendToOutgoingContext(context.Background(), i18n.LanguageMetadataKey, "de")
+	ctx := callmetatest.AppendToOutgoingContext(context.Background(), i18n.LanguageMetadataKey, "de")
 	if got := i18n.LocaleFromContext(ctx); got != "de" {
 		t.Errorf("LocaleFromContext = %q, want %q (outgoing metadata)", got, "de")
 	}
@@ -322,9 +323,9 @@ func TestLocaleFromContext_OutgoingMetadata(t *testing.T) {
 // was CALLED with, not the one it is about to forward.
 func TestLocaleFromContext_IncomingBeatsOutgoing(t *testing.T) {
 	resetState(t)
-	ctx := metadata.NewIncomingContext(context.Background(),
+	ctx := callmetatest.NewIncomingContext(context.Background(),
 		metadata.Pairs(i18n.LanguageMetadataKey, "cs"))
-	ctx = metadata.AppendToOutgoingContext(ctx, i18n.LanguageMetadataKey, "de")
+	ctx = callmetatest.AppendToOutgoingContext(ctx, i18n.LanguageMetadataKey, "de")
 	if got := i18n.LocaleFromContext(ctx); got != "cs" {
 		t.Errorf("LocaleFromContext = %q, want %q (incoming wins)", got, "cs")
 	}

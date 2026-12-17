@@ -7,14 +7,14 @@ import (
 	"testing"
 	"time"
 
-	_ "modernc.org/sqlite"
-
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
+	_ "modernc.org/sqlite"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	distxpb "github.com/wandering-compiler/sdk/go/pb/common/distx"
 	"github.com/wandering-compiler/sdk/go/service/tx/distx"
 	"github.com/wandering-compiler/sdk/go/service/tx/txregistry"
@@ -41,14 +41,14 @@ func newClientServer(t *testing.T, opts ...distx.Option) (distxpb.W17Distributed
 		"main":  dbMain,
 		"audit": dbAudit,
 	})
-	srv := grpc.NewServer()
+	srv := callmetatest.NewServer()
 	distxpb.RegisterW17DistributedTransactionServer(srv, distx.NewServer(reg, opts...))
 
 	lis := bufconn.Listen(1024 * 1024)
 	go func() { _ = srv.Serve(lis) }()
 	t.Cleanup(srv.Stop)
 
-	conn, err := grpc.NewClient("passthrough://bufconn",
+	conn, err := callmetatest.NewClient("passthrough://bufconn",
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
 		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) {
 			return lis.DialContext(ctx)

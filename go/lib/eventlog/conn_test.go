@@ -10,11 +10,11 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	w17pb "github.com/wandering-compiler/sdk/go/pb/w17"
 )
 
@@ -40,7 +40,7 @@ func TestConn_RecordsTheRequestsBackendCall(t *testing.T) {
 	backend := &fakeConn{}
 	cc := s.Conn(backend, map[string]*Method{"/acme.tasks.TaskService/Create": testMethod})
 	handler := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		ctx := metadata.NewOutgoingContext(req.Context(), authMD("staff-1", false, "org-1"))
+		ctx := callmetatest.NewOutgoingContext(req.Context(), authMD("staff-1", false, "org-1"))
 		_ = cc.Invoke(ctx, "/acme.auth.Auth/Lookup", &descriptorpb.FieldDescriptorProto{}, &descriptorpb.EnumValueDescriptorProto{})
 		_ = cc.Invoke(ctx, "/acme.tasks.TaskService/Create", sampleReq(), &descriptorpb.EnumValueDescriptorProto{})
 		_ = cc.Invoke(ctx, "/acme.tasks.TaskService/Create", sampleReq(), &descriptorpb.EnumValueDescriptorProto{}) // a second call: not recorded again

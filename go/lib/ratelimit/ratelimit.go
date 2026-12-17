@@ -42,8 +42,10 @@ import (
 	"sync"
 	"time"
 
-	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/peer"
+
+	"github.com/wandering-compiler/sdk/go/internal/callmeta"
+	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 )
 
 // Defaults. Generous on purpose: this guards a human action (signing in),
@@ -786,11 +788,7 @@ func (l *Limiter) ClientKey(ctx context.Context) string {
 // reaches the process. The fix is upstream — terminate HTTP at the proxy, or
 // enable PROXY protocol — which is why this reports rather than guesses.
 func (l *Limiter) clientKey(ctx context.Context) (string, keyState) {
-	var forwarded []string
-	if md, ok := metadata.FromIncomingContext(ctx); ok {
-		forwarded = md.Get("x-forwarded-for")
-	}
-	return l.keyFor(peerIP(ctx), forwarded)
+	return l.keyFor(peerIP(ctx), callmeta.ClientValues(ctx, "x-forwarded-for"))
 }
 
 // keyFor is the transport-free half of clientKey: the immediate peer and the
@@ -942,7 +940,7 @@ func (l *Limiter) requestKey(r *http.Request) (string, keyState) {
 	if err != nil {
 		ip = netip.Addr{}
 	}
-	return l.keyFor(ip, r.Header.Values("X-Forwarded-For"))
+	return l.keyFor(ip, r.Header[httpheader.XForwardedFor])
 }
 
 func peerIP(ctx context.Context) netip.Addr {

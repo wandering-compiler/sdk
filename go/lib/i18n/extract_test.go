@@ -7,6 +7,7 @@ import (
 
 	"google.golang.org/grpc/metadata"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/i18n"
 )
 
@@ -194,7 +195,7 @@ func TestMarshalPO_RoundTripsThroughRegister(t *testing.T) {
 	}
 	i18n.Register("cs", body)
 
-	ctx := metadata.NewIncomingContext(context.Background(),
+	ctx := callmetatest.NewIncomingContext(context.Background(),
 		metadata.Pairs(i18n.LanguageMetadataKey, "cs"))
 	got := i18n.T(ctx, "must be at most {max} characters", map[string]string{"max": "10"})
 	want := "musí být nejvýše 10 znaků"

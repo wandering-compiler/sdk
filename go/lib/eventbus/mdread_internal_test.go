@@ -8,6 +8,8 @@ import (
 
 	"google.golang.org/grpc/metadata"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta"
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/internal/reqstate"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 	"github.com/wandering-compiler/sdk/go/lib/reqmd"
@@ -18,11 +20,24 @@ type mdTestKey struct{}
 // oldContextMD is contextMD before it read an attached build in place: a
 // copy of the incoming side, else of the outgoing side.
 func oldContextMD(ctx context.Context) (metadata.MD, bool) {
-	if md, ok := metadata.FromIncomingContext(ctx); ok && len(md) > 0 {
+	if md, ok := callmetatest.FromIncomingContext(ctx); ok && len(md) > 0 {
 		return md, true
 	}
-	md, ok := metadata.FromOutgoingContext(ctx)
+	md, ok := callmetatest.Sent(ctx)
 	return md, ok && len(md) > 0
+}
+
+// contextMD is what rangeContext hands its fn, collected.
+func contextMD(ctx context.Context) (metadata.MD, bool) {
+	md := metadata.MD{}
+	ok := rangeContext(ctx, func(k string, vs []string) bool {
+		md[k] = vs
+		return true
+	})
+	if !ok {
+		return nil, false
+	}
+	return md, true
 }
 
 // TestContextReaders_SameAsTheCopy: every reader over contextMD answers
@@ -41,22 +56,19 @@ func TestContextReaders_SameAsTheCopy(t *testing.T) {
 	attached := build("x-w17-user", "dXNlcg==", "x-w17-scope-org_id", "org-1", "w17-label-org", "org-1", "w17-label-kind", "bot",
 		"authorization", "Bearer s", "w17-tx-id", "tx", "w17-origins", "rest", "w17-language", "de", "w17-language", "cs",
 		"x-w17-data-scope", "org", "traceparent", "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01")
-	if reqstate.AttachedMD(attached) == nil {
-		t.Fatal("not an attached build: the in-place path is not exercised")
-	}
 	hand := func(md metadata.MD) context.Context {
 		ctx := reqmd.Begin(context.Background())
-		return reqstate.AttachBuilt(ctx, reqstate.From(ctx), md)
+		return reqstate.AttachBuilt(ctx, reqstate.From(ctx), callmeta.Parse(md))
 	}
 	shapes := map[string]context.Context{
 		"attached":            attached,
 		"attached, upper key": hand(metadata.MD{"W17-Label-Org": {"o"}, "x-w17-scope-org_id": {"org-2"}}),
 		"attached, no values": hand(metadata.MD{"w17-label-org": {"o"}, "x-empty": nil}),
-		"appended":            metadata.AppendToOutgoingContext(attached, "w17-label-org", "org-2", "x-w17-scope-org_id", "org-3"),
-		"replaced":            metadata.NewOutgoingContext(attached, metadata.MD{"w17-label-x": {"y"}}),
+		"appended":            callmetatest.AppendToOutgoingContext(attached, "w17-label-org", "org-2", "x-w17-scope-org_id", "org-3"),
+		"replaced":            callmetatest.NewOutgoingContext(attached, metadata.MD{"w17-label-x": {"y"}}),
 		"value":               context.WithValue(attached, mdTestKey{}, 1),
-		"incoming wins":       metadata.NewIncomingContext(attached, metadata.MD{"w17-label-org": {"in"}, "x-w17-scope-org_id": {"org-in"}}),
-		"empty incoming":      metadata.NewIncomingContext(attached, metadata.MD{}),
+		"incoming wins":       callmetatest.NewIncomingContext(attached, metadata.MD{"w17-label-org": {"in"}, "x-w17-scope-org_id": {"org-in"}}),
+		"empty incoming":      callmetatest.NewIncomingContext(attached, metadata.MD{}),
 		"nothing":             context.Background(),
 	}
 	scopes := []RowScope{{Name: "org_id"}, {Name: "org_id", Owner: true}}
@@ -92,9 +104,9 @@ func TestContextReaders_SameAsTheCopy(t *testing.T) {
 		}
 		_ = RowScopes(ctx, scopes)
 	}
-	// The attached build: the answer is the build's map, not a copy.
+	// The attached build is read in place: the Meta's own lists.
 	got, _ := contextMD(attached)
-	if reflect.ValueOf(got).UnsafePointer() != reflect.ValueOf(reqstate.AttachedMD(attached)).UnsafePointer() {
+	if g, w := got["x-w17-user"], callmeta.Outgoing(attached).Values(callmeta.User); len(g) == 0 || &g[0] != &w[0] {
 		t.Error("the attached build was copied")
 	}
 	if g, w := RowScopes(attached, scopes), RowScopes(context.WithValue(attached, mdTestKey{}, 2), scopes); !reflect.DeepEqual(g, w) {
@@ -110,18 +122,18 @@ func TestScopeFrom_LeavesTheContextAlone(t *testing.T) {
 	in := metadata.MD{"x-w17-user": {user}, "x-w17-scope-org_id": {"org-1"}, "w17-language": {"de"}}
 	out := metadata.MD{"x-w17-scope-org_id": {"org-1"}, "traceparent": {"tp"}}
 	for name, ctx := range map[string]context.Context{
-		"both sides": metadata.NewOutgoingContext(metadata.NewIncomingContext(context.Background(), in), out),
-		"incoming":   metadata.NewIncomingContext(context.Background(), in),
-		"user only":  metadata.NewIncomingContext(context.Background(), metadata.MD{"x-w17-user": {user}}),
+		"both sides": callmetatest.NewOutgoingContext(callmetatest.NewIncomingContext(context.Background(), in), out),
+		"incoming":   callmetatest.NewIncomingContext(context.Background(), in),
+		"user only":  callmetatest.NewIncomingContext(context.Background(), metadata.MD{"x-w17-user": {user}}),
 	} {
-		inBefore, _ := metadata.FromIncomingContext(ctx)
-		outBefore, _ := metadata.FromOutgoingContext(ctx)
+		inBefore, _ := callmetatest.FromIncomingContext(ctx)
+		outBefore, _ := callmetatest.FromOutgoingContext(ctx)
 		got, err := ScopeFrom(ctx, "org-1", []string{"org_id", "tenant_id"})
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		inAfter, _ := metadata.FromIncomingContext(ctx)
-		outAfter, _ := metadata.FromOutgoingContext(ctx)
+		inAfter, _ := callmetatest.FromIncomingContext(ctx)
+		outAfter, _ := callmetatest.FromOutgoingContext(ctx)
 		if !reflect.DeepEqual(inBefore, inAfter) || !reflect.DeepEqual(outBefore, outAfter) {
 			t.Errorf("%s: the context's metadata changed: in %v → %v, out %v → %v", name, inBefore, inAfter, outBefore, outAfter)
 		}
@@ -131,14 +143,14 @@ func TestScopeFrom_LeavesTheContextAlone(t *testing.T) {
 			wantIn.Set(principal.ScopeKey(s), "org-1")
 			wantOut.Set(principal.ScopeKey(s), "org-1")
 		}
-		gotIn, _ := metadata.FromIncomingContext(got)
-		gotOut, _ := metadata.FromOutgoingContext(got)
+		gotIn, _ := callmetatest.FromIncomingContext(got)
+		gotOut, _ := callmetatest.FromOutgoingContext(got)
 		if !reflect.DeepEqual(gotIn, wantIn) || !reflect.DeepEqual(gotOut, wantOut) {
 			t.Errorf("%s: in %v, want %v; out %v, want %v", name, gotIn, wantIn, gotOut, wantOut)
 		}
 	}
 	// Refusals are unchanged: another organization, an anonymous emitter.
-	ctx := metadata.NewIncomingContext(context.Background(), metadata.MD{"x-w17-scope-org_id": {"org-2"}})
+	ctx := callmetatest.NewIncomingContext(context.Background(), metadata.MD{"x-w17-scope-org_id": {"org-2"}})
 	if _, err := ScopeFrom(ctx, "org-1", []string{"org_id"}); !errors.Is(err, ErrScopeFrom) {
 		t.Errorf("another organization: %v", err)
 	}

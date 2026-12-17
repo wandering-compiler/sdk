@@ -10,6 +10,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"sync"
 )
 
 // Trace is a call's W3C trace context.
@@ -40,13 +41,20 @@ func (t Trace) SpanIDString() string { return hex.EncodeToString(t.SpanID[:]) }
 // parent: `00-<trace id>-<span id>-<flags>`.
 func (t Trace) Traceparent() string {
 	var b [55]byte
+	return string(t.AppendTraceparent(b[:0]))
+}
+
+// AppendTraceparent appends [Trace.Traceparent] to dst (55 bytes): for a
+// caller that compares or writes it without making a string.
+func (t Trace) AppendTraceparent(dst []byte) []byte {
+	var b [55]byte
 	b[0], b[1], b[2] = '0', '0', '-'
 	hex.Encode(b[3:35], t.TraceID[:])
 	b[35] = '-'
 	hex.Encode(b[36:52], t.SpanID[:])
 	b[52] = '-'
 	hex.Encode(b[53:55], []byte{t.Flags})
-	return string(b[:])
+	return append(dst, b[:]...)
 }
 
 // Child is a new span of t's trace whose parent is t's span.
@@ -127,9 +135,12 @@ func New(traceparent string) Trace {
 }
 
 // RandomID fills b with random bytes, never all zero (an invalid W3C id).
+// The bytes are crypto/rand's, read ahead in blocks (randomBytes): every
+// byte is handed out once, so ids stay as unique and unpredictable as one
+// read per id made them, at a fraction of the reads.
 func RandomID(b []byte) {
 	for {
-		_, _ = rand.Read(b) // crypto/rand.Read never fails (Go 1.24+)
+		randomBytes(b)
 		for _, c := range b {
 			if c != 0 {
 				return
@@ -138,11 +149,58 @@ func RandomID(b []byte) {
 	}
 }
 
+// randomBlock is how many of crypto/rand's bytes one read fetches ahead:
+// 32 calls' trace and span ids.
+const randomBlock = 512
+
+// randomBuf is one block read ahead and how much of it is used. Each sits
+// in a sync.Pool, so the goroutines of a busy process draw from their own
+// P's block without contending; a block the pool lets go is never read
+// again (its unused bytes are simply not used).
+type randomBuf struct {
+	b   [randomBlock]byte
+	off int
+}
+
+var randomBufs = sync.Pool{New: func() any { return &randomBuf{off: randomBlock} }}
+
+// randomBytes fills b with bytes from crypto/rand, each used once: it
+// copies the next unused bytes of a block read ahead, and zeroes them in
+// the block once copied so no id outlives its use there. A request larger
+// than a quarter block reads crypto/rand directly.
+func randomBytes(b []byte) {
+	if len(b) > randomBlock/4 {
+		_, _ = rand.Read(b) // crypto/rand.Read never fails (Go 1.24+)
+		return
+	}
+	r := randomBufs.Get().(*randomBuf)
+	if r.off+len(b) > randomBlock {
+		_, _ = rand.Read(r.b[:])
+		r.off = 0
+	}
+	used := r.b[r.off : r.off+len(b)]
+	copy(b, used)
+	clear(used)
+	r.off += len(b)
+	randomBufs.Put(r)
+}
+
 type key struct{}
 
 // NewContext is ctx carrying t: the span the code running under ctx is in.
 func NewContext(ctx context.Context, t Trace) context.Context {
 	return context.WithValue(ctx, key{}, t)
+}
+
+// ValueFor is what a context node carrying t answers for k ([NewContext]'s
+// node): t and true for the trace's key, false for any other. For a
+// context node of the SDK's own that keeps the trace in a field instead
+// of a node per value (the request state of an HTTP edge).
+func ValueFor(k any, t Trace) (any, bool) {
+	if _, ok := k.(key); ok {
+		return t, true
+	}
+	return nil, false
 }
 
 // FromContext is the trace context ctx carries ([NewContext]).

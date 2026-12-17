@@ -9,6 +9,7 @@ import (
 
 	"google.golang.org/grpc/metadata"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/kvfs"
 	"github.com/wandering-compiler/sdk/go/lib/kvfs/local_fs"
 )
@@ -26,7 +27,7 @@ func TestPut_KeyNamesTheContentOnly(t *testing.T) {
 		"x-w17-scope-org_slug", strings.Repeat("northwind-traders-", 3)+"ltd-ab",
 		"x-w17-scope-org_permissions", strings.Repeat("documents.read,", 20),
 	)
-	h, err := kvfs.Put(metadata.NewIncomingContext(context.Background(), md), d, kvfs.Placement{BucketPath: "/attachments"}, strings.NewReader("x"))
+	h, err := kvfs.Put(callmetatest.NewIncomingContext(context.Background(), md), d, kvfs.Placement{BucketPath: "/attachments"}, strings.NewReader("x"))
 	if err != nil {
 		t.Fatalf("Put: %v", err)
 	}

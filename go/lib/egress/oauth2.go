@@ -16,6 +16,7 @@ import (
 
 	"google.golang.org/grpc/codes"
 
+	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 	"github.com/wandering-compiler/sdk/go/lib/sysevents"
 )
 
@@ -186,8 +187,8 @@ func (c *caller) fetchToken(ctx context.Context, cv callEnv) (string, time.Durat
 	if err != nil {
 		return "", 0, stop(callError(codes.Internal, c.client, ReasonTokenRefused, "token request: "+transportText(err), nil))
 	}
-	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	r.Header.Set("Accept", "application/json")
+	r.Header.Set(httpheader.ContentType, "application/x-www-form-urlencoded")
+	r.Header.Set(httpheader.Accept, "application/json")
 	if !c.dsn.ClientAuthInBody {
 		// RFC 6749 section 2.3.1: the id and secret are form-encoded before
 		// they go into HTTP Basic.

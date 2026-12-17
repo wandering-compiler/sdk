@@ -12,6 +12,7 @@ import (
 
 	grpcerrgen "github.com/wandering-compiler/sdk/go/core/grpcerr/gen"
 	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
+	"github.com/wandering-compiler/sdk/go/internal/callmeta"
 )
 
 // recoveryUnaryInterceptor is the process-wide gRPC panic net. It is
@@ -39,7 +40,10 @@ func recoveryUnaryInterceptor(
 	info *grpc.UnaryServerInfo,
 	handler grpc.UnaryHandler,
 ) (resp any, err error) {
-	ctx = obscore.WithRequestScope(ctx)
+	// The call's incoming metadata parsed into the typed Meta the SDK reads
+	// (internal/callmeta), and grpc-go's raw incoming side emptied: here,
+	// outermost, before anything below reads the call.
+	ctx = obscore.WithRequestScope(callmeta.AdoptWire(ctx))
 	defer func() {
 		if r := recover(); r != nil {
 			obscore.ReportError(ctx, fmt.Errorf("PANIC %s: %v\n%s", info.FullMethod, r, debug.Stack()))
@@ -73,7 +77,7 @@ func recoveryStreamInterceptor(
 	info *grpc.StreamServerInfo,
 	handler grpc.StreamHandler,
 ) (err error) {
-	if ctx := obscore.WithRequestScope(ss.Context()); ctx != ss.Context() {
+	if ctx := obscore.WithRequestScope(callmeta.AdoptWire(ss.Context())); ctx != ss.Context() {
 		ss = scopedStream{ServerStream: ss, ctx: ctx}
 	}
 	defer func() {

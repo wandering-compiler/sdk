@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"google.golang.org/grpc/metadata"
+
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 )
 
 // A `#, fuzzy` entry is a translator's unreviewed guess — gettext's msgfmt
@@ -23,7 +25,7 @@ func TestFuzzyEntryIsNotServed(t *testing.T) {
 	Reset()
 	t.Cleanup(Reset)
 	_ = RegisterCatalog("cs", []byte(fuzzyPO))
-	ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs("w17-language", "cs"))
+	ctx := callmetatest.NewIncomingContext(context.Background(), metadata.Pairs("w17-language", "cs"))
 	if got := T(ctx, "bye", nil); got != "bye" {
 		t.Errorf("T(cs, bye) = %q, want the msgid: a fuzzy entry is untranslated", got)
 	}

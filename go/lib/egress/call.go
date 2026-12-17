@@ -19,6 +19,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/wandering-compiler/sdk/go/lib/egress/wire"
+	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 	"github.com/wandering-compiler/sdk/go/lib/sysevents"
 	w17pb "github.com/wandering-compiler/sdk/go/pb/w17"
 )
@@ -427,12 +428,12 @@ func (c *caller) attempt(ctx context.Context, m *method, target *url.URL, header
 	}
 	r.Header = header.Clone()
 	if wire.IsSOAP(m.call) {
-		r.Header.Set("Accept", "text/xml, application/soap+xml")
+		r.Header.Set(httpheader.Accept, "text/xml, application/soap+xml")
 	} else {
-		r.Header.Set("Accept", "application/json")
+		r.Header.Set(httpheader.Accept, "application/json")
 	}
 	if contentType != "" {
-		r.Header.Set("Content-Type", contentType)
+		r.Header.Set(httpheader.ContentType, contentType)
 	}
 	c.authorize(r, cv)
 	if c.dsn.Dynamic && c.dsn.Proxy != nil {
@@ -495,7 +496,7 @@ func (c *caller) attempt(ctx context.Context, m *method, target *url.URL, header
 			map[string]string{"http_status": strconv.Itoa(resp.StatusCode)}))
 	}
 	if resp.StatusCode/100 != 2 {
-		return resp.StatusCode, raw, redirectLocation(resp), retryAfter(resp.Header.Get("Retry-After")), nil
+		return resp.StatusCode, raw, redirectLocation(resp), retryAfter(resp.Header.Get(httpheader.RetryAfter)), nil
 	}
 	if wire.IsSOAP(m.call) {
 		// Some services answer a fault with 200.
@@ -677,7 +678,7 @@ func encodeBody(call *w17pb.EgressCall, req *wire.Request) ([]byte, string, erro
 func (c *caller) authorize(r *http.Request, cv callEnv) {
 	switch c.dsn.Auth {
 	case AuthBearer, AuthOAuth2CC:
-		r.Header.Set("Authorization", "Bearer "+cv.token)
+		r.Header.Set(httpheader.Authorization, "Bearer "+cv.token)
 	case AuthBasic:
 		r.SetBasicAuth(cv.user, cv.password)
 	case AuthAPIKey:

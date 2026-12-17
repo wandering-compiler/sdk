@@ -9,6 +9,7 @@ import (
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/metadata"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 	"github.com/wandering-compiler/sdk/go/service/inprocgrpc"
 )
@@ -24,10 +25,10 @@ func TestGatewayStampMiddleware(t *testing.T) {
 		{Key: principal.RestPrefixKey, Value: "/api/v1"},
 		{Key: "x-w17-user-id", Value: "forged"},
 	}, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		got, _ = metadata.FromOutgoingContext(r.Context())
+		got, _ = callmetatest.FromOutgoingContext(r.Context())
 	}))
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/auth/oauth/start", nil)
-	req = req.WithContext(metadata.AppendToOutgoingContext(req.Context(), principal.RestPrefixKey, "/evil", "w17-language", "cs"))
+	req = req.WithContext(callmetatest.AppendToOutgoingContext(req.Context(), principal.RestPrefixKey, "/evil", "w17-language", "cs"))
 	h.ServeHTTP(httptest.NewRecorder(), req)
 	if v := got.Get(principal.RestPrefixKey); len(v) != 1 || v[0] != "/api/v1" {
 		t.Errorf("rest prefix = %v, want only the gateway's /api/v1", v)
@@ -43,7 +44,7 @@ func TestGatewayStampMiddleware(t *testing.T) {
 	var viaDefault metadata.MD
 	MetadataDefaultStampMiddleware([]DefaultMetadataStamp{{Key: principal.RestPrefixKey, Value: "/api/v1"}},
 		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			viaDefault, _ = metadata.FromOutgoingContext(r.Context())
+			viaDefault, _ = callmetatest.FromOutgoingContext(r.Context())
 		})).
 		ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
 	if len(viaDefault.Get(principal.RestPrefixKey)) != 0 {
@@ -59,7 +60,7 @@ type probeHealth struct {
 }
 
 func (p *probeHealth) Check(ctx context.Context, _ *healthpb.HealthCheckRequest) (*healthpb.HealthCheckResponse, error) {
-	p.got, _ = metadata.FromIncomingContext(ctx)
+	p.got, _ = callmetatest.FromIncomingContext(ctx)
 	return &healthpb.HealthCheckResponse{}, nil
 }
 

@@ -1021,6 +1021,10 @@ impl Core {
             chain: p.chain,
             // One event, one call: senders do not sample in 0.3 (0 reads as 1).
             weight: 0,
+            // Every unary body is recorded whole (docs/behaviour/business-sdks.md,
+            // "What is recorded"): none left out, none cut.
+            omitted: 0,
+            truncated: Vec::new(),
         }
     }
 

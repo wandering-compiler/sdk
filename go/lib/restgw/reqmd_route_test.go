@@ -29,7 +29,9 @@ import (
 	"google.golang.org/grpc/metadata"
 
 	"github.com/wandering-compiler/sdk/go/core/tracectx"
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
+	"github.com/wandering-compiler/sdk/go/lib/reqmeta"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 	"github.com/wandering-compiler/sdk/go/lib/sysevents"
 	syseventspb "github.com/wandering-compiler/sdk/go/pb/w17/sysevents"
@@ -82,7 +84,7 @@ func stampIdentity(st *restgw.MDStamp) {
 	st.Set("x-w17-device", "dev")
 	st.Delete("x-w17-dpop-jkt")
 	st.Set("x-w17-principal-kind", "bearer")
-	st.User([]byte("abc"))
+	st.User(reqmeta.PrincipalFromBytes([]byte("abc")))
 }
 
 // appendOnContext appends the caller's scopes and labels, and the extras,
@@ -91,16 +93,16 @@ func stampIdentity(st *restgw.MDStamp) {
 func appendOnContext(ctx context.Context, s routeShape) context.Context {
 	if s.auth {
 		for n, v := range routeScopes {
-			ctx = metadata.AppendToOutgoingContext(ctx, restgw.ScopeKey(n), v)
+			ctx = callmetatest.AppendToOutgoingContext(ctx, restgw.ScopeKey(n), v)
 		}
 		for n, v := range routeLabels {
-			ctx = metadata.AppendToOutgoingContext(ctx, "w17-label-"+n, v)
+			ctx = callmetatest.AppendToOutgoingContext(ctx, "w17-label-"+n, v)
 		}
 	}
 	if s.extras {
-		ctx = metadata.AppendToOutgoingContext(ctx, "x-w17-data-scope", "owner")
-		ctx = metadata.AppendToOutgoingContext(ctx, "w17-language", "de")
-		ctx = metadata.AppendToOutgoingContext(ctx, "x-w17-paging-limit", "20")
+		ctx = callmetatest.AppendToOutgoingContext(ctx, "x-w17-data-scope", "owner")
+		ctx = callmetatest.AppendToOutgoingContext(ctx, "w17-language", "de")
+		ctx = callmetatest.AppendToOutgoingContext(ctx, "x-w17-paging-limit", "20")
 	}
 	return ctx
 }
@@ -269,13 +271,13 @@ func serveMD(t *testing.T, deferred, sysEvents, lang bool, s routeShape) capture
 	}
 	var c captured
 	auth := func(ctx context.Context) metadata.MD {
-		md, _ := metadata.FromOutgoingContext(restgw.WithPropagatedMetadata(ctx))
+		md, _ := callmetatest.Sent(restgw.WithPropagatedMetadata(ctx))
 		return md
 	}
 	h := mdChain(rec, deferred, func(ctx context.Context) { c.authAtEdge = auth(ctx) }, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c.authAtRoute = auth(r.Context())
 		rpc, probe := routeCtx(r.Context(), s)
-		c.route, _ = metadata.FromOutgoingContext(rpc)
+		c.route, _ = callmetatest.Sent(rpc)
 		c.routeTrace, _ = tracectx.FromContext(rpc)
 		// A stream's re-auth probe authenticates with the context its
 		// watchdog was started with (restgw.WatchStreamAuth detaches it).
@@ -286,18 +288,18 @@ func serveMD(t *testing.T, deferred, sysEvents, lang bool, s routeShape) capture
 		// one on its own build.
 		if s.oldMode {
 			gctx := restgw.WithPropagatedMetadata(r.Context())
-			gctx = metadata.AppendToOutgoingContext(gctx, principal.DataScopeMetadataKey, "owner")
-			gctx = restgw.SetUserMetadata(gctx, []byte("abc"))
+			gctx = callmetatest.AppendToOutgoingContext(gctx, principal.DataScopeMetadataKey, "owner")
+			gctx = restgw.SetUserMetadata(gctx, reqmeta.PrincipalFromBytes([]byte("abc")))
 			for n, v := range routeScopes {
-				gctx = metadata.AppendToOutgoingContext(gctx, restgw.ScopeKey(n), v)
+				gctx = callmetatest.AppendToOutgoingContext(gctx, restgw.ScopeKey(n), v)
 			}
-			c.gate, _ = metadata.FromOutgoingContext(gctx)
+			c.gate, _ = callmetatest.Sent(gctx)
 		} else {
 			st := restgw.NewOutgoingStamp(r.Context(), 2+len(routeScopes))
 			st.Append(principal.DataScopeMetadataKey, "owner")
-			st.User([]byte("abc"))
+			st.User(reqmeta.PrincipalFromBytes([]byte("abc")))
 			st.Scopes(routeScopes)
-			c.gate, _ = metadata.FromOutgoingContext(st.Attach(r.Context()))
+			c.gate, _ = callmetatest.Sent(st.Attach(r.Context()))
 		}
 	}))
 	h.ServeHTTP(&mdWriter{h: http.Header{}}, mdRequest(lang))
@@ -481,7 +483,8 @@ func routeAllocs(t *testing.T, s routeShape) float64 {
 // (every layer copying the context's metadata, the route copying it once
 // more) the same paths cost 112 (unary) and 114 (stream); the stream's call
 // keys moved from the context into its one build (Builder.AttachCopy for
-// the watchdog) took it from 42 to 37.
+// the watchdog) took it from 42 to 37; the request's state as its own
+// context node (internal/reqstate) one more from each.
 func TestReqMD_RouteAllocCeiling(t *testing.T) {
 	if restgw.RaceEnabled {
 		t.Skip("the race detector's instrumentation allocates")
@@ -491,8 +494,8 @@ func TestReqMD_RouteAllocCeiling(t *testing.T) {
 		s       routeShape
 		ceiling float64
 	}{
-		{"unary", routeShape{auth: true, extras: true}, 31},
-		{"stream", routeShape{stream: true, auth: true, extras: true}, 37},
+		{"unary", routeShape{auth: true, extras: true}, 30},
+		{"stream", routeShape{stream: true, auth: true, extras: true}, 36},
 	} {
 		n := routeAllocs(t, c.s)
 		t.Logf("%s: %v allocs", c.name, n)

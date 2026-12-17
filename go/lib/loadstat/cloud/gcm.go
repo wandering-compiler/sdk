@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 	"github.com/wandering-compiler/sdk/go/lib/loadstat"
 )
 
@@ -180,9 +181,9 @@ func (s *GCMStore) do(ctx context.Context, what, method, u string, body, out any
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+tok)
+	req.Header.Set(httpheader.Authorization, "Bearer "+tok)
 	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set(httpheader.ContentType, "application/json")
 	}
 	resp, err := s.hc.Do(req)
 	if err != nil {

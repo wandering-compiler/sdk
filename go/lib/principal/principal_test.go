@@ -9,6 +9,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 	authpb "github.com/wandering-compiler/sdk/go/pb/consoleapi/auth"
 )
@@ -25,14 +26,14 @@ func envelopeCtx(t *testing.T, msg proto.Message, kv ...string) context.Context 
 		t.Fatalf("marshal: %v", err)
 	}
 	pairs := append([]string{"x-w17-user", base64.StdEncoding.EncodeToString(raw)}, kv...)
-	return metadata.NewIncomingContext(context.Background(), metadata.Pairs(pairs...))
+	return callmetatest.NewIncomingContext(context.Background(), metadata.Pairs(pairs...))
 }
 
 // TestUserID_FromScope pins the fast path: when the project declares
 // a user_id data scope the gateway threads x-w17-scope-user_id, and
 // the helper reads it without touching the envelope.
 func TestUserID_FromScope(t *testing.T) {
-	ctx := metadata.NewIncomingContext(context.Background(),
+	ctx := callmetatest.NewIncomingContext(context.Background(),
 		metadata.Pairs("x-w17-scope-user_id", "u-42"))
 	got, err := principal.UserID(ctx, &authpb.SignInResp{})
 	if err != nil {
@@ -82,12 +83,12 @@ func TestUserID_FailsClosed(t *testing.T) {
 		ctx  context.Context
 	}{
 		{"no metadata at all", context.Background()},
-		{"empty metadata", metadata.NewIncomingContext(context.Background(), metadata.MD{})},
-		{"empty scope value", metadata.NewIncomingContext(context.Background(),
+		{"empty metadata", callmetatest.NewIncomingContext(context.Background(), metadata.MD{})},
+		{"empty scope value", callmetatest.NewIncomingContext(context.Background(),
 			metadata.Pairs("x-w17-scope-user_id", ""))},
-		{"envelope not base64", metadata.NewIncomingContext(context.Background(),
+		{"envelope not base64", callmetatest.NewIncomingContext(context.Background(),
 			metadata.Pairs("x-w17-user", "!!!not-base64!!!"))},
-		{"envelope not a proto", metadata.NewIncomingContext(context.Background(),
+		{"envelope not a proto", callmetatest.NewIncomingContext(context.Background(),
 			metadata.Pairs("x-w17-user", base64.StdEncoding.EncodeToString([]byte{0xff, 0xff, 0xff})))},
 		{"envelope with empty user_id", envelopeCtxNoT(&authpb.SignInResp{})},
 	}
@@ -106,7 +107,7 @@ func TestUserID_FailsClosed(t *testing.T) {
 
 func envelopeCtxNoT(msg proto.Message) context.Context {
 	raw, _ := proto.Marshal(msg)
-	return metadata.NewIncomingContext(context.Background(),
+	return callmetatest.NewIncomingContext(context.Background(),
 		metadata.Pairs("x-w17-user", base64.StdEncoding.EncodeToString(raw)))
 }
 
@@ -139,7 +140,7 @@ func TestEnvelope_FailsClosed(t *testing.T) {
 // (or team_id) uses — the same key convention the generated storage
 // layer reads.
 func TestScope(t *testing.T) {
-	ctx := metadata.NewIncomingContext(context.Background(),
+	ctx := callmetatest.NewIncomingContext(context.Background(),
 		metadata.Pairs("x-w17-scope-org_id", "org-1"))
 	if got, ok := principal.Scope(ctx, "org_id"); !ok || got != "org-1" {
 		t.Errorf("Scope(org_id) = %q,%v want org-1,true", got, ok)

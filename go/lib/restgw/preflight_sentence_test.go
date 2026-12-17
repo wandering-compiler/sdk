@@ -5,9 +5,9 @@ import (
 	"testing"
 
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/i18n"
 )
 
@@ -54,7 +54,7 @@ func TestPreflightSentence_AgreesWithTheDemotionUnderALocale(t *testing.T) {
 		// The locale rides on gRPC metadata, and a GATEWAY's own request locale is
 		// on the OUTGOING side — it is the one attaching metadata for the hop it is
 		// about to make, which is exactly the path the pre-flight validation runs on.
-		ctx := metadata.AppendToOutgoingContext(context.Background(), i18n.LanguageMetadataKey, lang)
+		ctx := callmetatest.AppendToOutgoingContext(context.Background(), i18n.LanguageMetadataKey, lang)
 		_, viaDemotion := clientFacing(ctx, invalidArgStatus(), nil)
 		if got := PreflightSentence(ctx); got != viaDemotion {
 			t.Errorf("lang %q: pre-flight says %q, the demotion says %q — one code must answer one sentence in every language",

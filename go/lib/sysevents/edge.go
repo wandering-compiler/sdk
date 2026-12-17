@@ -7,17 +7,18 @@ import (
 	"net/http"
 	"net/netip"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/wandering-compiler/sdk/go/internal/mdview"
-	"github.com/wandering-compiler/sdk/go/internal/reqstate"
+	"github.com/wandering-compiler/sdk/go/internal/callmeta"
 	"github.com/wandering-compiler/sdk/go/lib/ratelimit"
 	"github.com/wandering-compiler/sdk/go/lib/reqmd"
 	syseventspb "github.com/wandering-compiler/sdk/go/pb/w17/sysevents"
@@ -49,6 +50,21 @@ type Method struct {
 	// ((w17.request_events).audit_mode = AUDIT_MODE_SYNC) — see
 	// [Call.Finish].
 	Sync bool
+
+	// id is TypeID(FullMethod), computed on the method's first call: a
+	// generated Method is a package-level table entry, and its fields do
+	// not change once it is used. 0: not computed yet.
+	id atomic.Uint64
+}
+
+// typeID is m's type id, computed once.
+func (m *Method) typeID() uint64 {
+	if id := m.id.Load(); id != 0 {
+		return id
+	}
+	id := TypeID(m.FullMethod)
+	m.id.Store(id)
+	return id
 }
 
 // Describe names the method serving the request: its type id, route and
@@ -58,7 +74,7 @@ func (c *Call) Describe(m *Method) {
 	if c == nil || m == nil {
 		return
 	}
-	id := TypeID(m.FullMethod)
+	id := m.typeID()
 	c.mu.Lock()
 	c.method, c.typeID = m.FullMethod, id
 	if m.Route != "" {
@@ -120,32 +136,22 @@ func (c *Call) SetCaller(ctx context.Context, consentField int32) {
 		return
 	}
 	// What a backend call made with ctx carries — built from the request's
-	// metadata when the gateway keeps it in its state (lib/reqmd). When ctx
-	// is the very context a gateway build attached (the generated route
-	// calls this right after its Attach) and nothing is pending on it, that
-	// is the build's map exactly as reqmd.Metadata would copy it, read in
-	// place: the event only reads it, and nothing writes into an attached
-	// build again (reqmd.Builder).
-	var md metadata.MD
-	ok := false
-	if reqstate.Pending(ctx) == nil {
-		md = reqstate.AttachedMDAsCopied(ctx)
-		ok = md != nil
+	// metadata when the gateway keeps it in its state (lib/reqmd), else
+	// ctx's outgoing side (the build a generated route attached right
+	// before calling this) — else what ctx carries in. The typed Meta is
+	// immutable: the event reads it in place.
+	m := reqmd.Built(ctx)
+	if m == nil {
+		m = callmeta.Incoming(ctx)
 	}
-	if !ok {
-		md, ok = reqmd.Metadata(ctx)
-	}
-	if !ok {
-		md, ok = metadata.FromIncomingContext(ctx)
-	}
-	if !ok {
+	if m == nil {
 		return
 	}
-	c.SetMetadata(md)
+	c.setMeta(m)
 	if consentField == 0 {
 		return
 	}
-	if consent, ok := ConsentOf(md, protowire.Number(consentField)); ok {
+	if consent, ok := consentOfRaw(m.Principal(), protowire.Number(consentField)); ok {
 		c.SetConsent(consent)
 	}
 }
@@ -162,6 +168,19 @@ func ConsentOf(md metadata.MD, field protowire.Number) (consent, ok bool) {
 	if err != nil {
 		return false, false
 	}
+	return consentOf(raw, field)
+}
+
+// consentOfRaw is [ConsentOf] of a call's parsed principal.
+func consentOfRaw(p callmeta.Principal, field protowire.Number) (consent, ok bool) {
+	if !p.OK() {
+		return false, false
+	}
+	return consentOf([]byte(p.Raw()), field)
+}
+
+// consentOf reads field off a marshalled auth response.
+func consentOf(raw []byte, field protowire.Number) (consent, ok bool) {
 	for len(raw) > 0 {
 		num, typ, n := protowire.ConsumeTag(raw)
 		if n < 0 {
@@ -226,7 +245,7 @@ type callRec struct {
 	r    *Recorder
 	q    *queue
 	slot bool
-	md   metadata.MD
+	md   *callmeta.Meta
 	// in is the context a StartEdge call began with: its incoming metadata
 	// is copied for the event when the call ends, only if the handler
 	// handed over none of its own (SetMetadata, SetCaller), which replaces
@@ -251,7 +270,7 @@ func (rec *callRec) finish(httpStatus int) <-chan error {
 func (rec *callRec) pending() *pending {
 	md := rec.md
 	if rec.in != nil && !rec.call.hasMetadata() {
-		md, _ = metadata.FromIncomingContext(rec.in)
+		md = callmeta.Incoming(rec.in)
 	}
 	return rec.call.fill(&rec.p, md, rec.start, rec.t, rec.origin, &rec.edge)
 }
@@ -272,7 +291,7 @@ func (rec *callRec) end() {
 
 // fill turns the request's Call into the queued record p: what the
 // handler handed over, over what the edge saw.
-func (c *Call) fill(p *pending, md metadata.MD, start time.Time, t Trace, origin string, e *edgeCall) *pending {
+func (c *Call) fill(p *pending, md *callmeta.Meta, start time.Time, t Trace, origin string, e *edgeCall) *pending {
 	p.kind, p.md, p.start, p.dur, p.trace, p.origin, p.edge = syseventspb.Kind_KIND_UNARY, md, start, time.Since(start), t, origin, e
 	c.mu.Lock()
 	p.typeID = c.typeID
@@ -281,21 +300,33 @@ func (c *Call) fill(p *pending, md metadata.MD, start time.Time, t Trace, origin
 	if c.purposesSet {
 		e.purposes = c.purposes
 	}
-	if c.req != nil {
-		p.req = c.req
-	}
-	if c.resp != nil {
-		p.resp = c.resp
-		p.respWire, p.respWired = c.respWire, c.respWired
-	}
 	if c.md != nil {
 		p.md = c.md
 	}
 	p.err = c.err
+	switch {
+	case len(e.purposes) == 0:
+		// An edge call without a purpose is read for nothing but
+		// telemetry, which reads no body: neither is kept.
+		p.omit = OmittedRequest | OmittedResponse
+	default:
+		p.req = c.req
+		if c.resp != nil {
+			p.resp = c.resp
+			p.respWire, p.respWired = c.respWire, c.respWired
+		} else if c.err == nil && c.code == codes.OK && !c.keepResponse {
+			// The method does not record its response
+			// ((w17.request_events).response): left out on purpose.
+			p.omit = OmittedResponse
+		}
+	}
 	c.mu.Unlock()
 	if c.stream.Load() {
 		p.kind = syseventspb.Kind_KIND_STREAM
 		p.in, p.out = c.in.Load(), c.out.Load()
+		// A stream carries no bodies (and no reader decodes one): none is
+		// encoded, and none is "left out".
+		p.req, p.resp, p.respWire, p.respWired, p.omit = nil, nil, nil, false, 0
 	}
 	return p
 }
@@ -344,9 +375,14 @@ func (r *Recorder) StartEdge(ctx context.Context, s EdgeStart) (context.Context,
 	if err != nil {
 		return ctx, func() {}, err
 	}
-	// The incoming traceparent alone now; the whole incoming metadata only
-	// when the call ends without metadata of the handler's (callRec.in).
-	tp, _ := mdview.Get(ctx, TraceparentKey)
+	// The client's traceparent alone now (a public edge's server keeps its
+	// client's metadata raw and untrusted: callmeta.ClientValues); the
+	// call's incoming Meta only when the call ends without metadata of the
+	// handler's (callRec.in).
+	var tp string
+	if v := callmeta.ClientValues(ctx, TraceparentKey); len(v) > 0 {
+		tp = v[0]
+	}
 	t := newTrace(tp)
 	rec := &callRec{r: r, q: q, slot: slot, in: ctx, start: start, t: t, origin: origin}
 	c := &rec.call
@@ -363,7 +399,9 @@ func (r *Recorder) StartEdge(ctx context.Context, s EdgeStart) (context.Context,
 // `x-forwarded-for` metadata, as ratelimit.ClientIP reads it) and the
 // `user-agent`.
 func GRPCClient(ctx context.Context, trusted []netip.Prefix) (ip, userAgent string) {
-	userAgent, _ = mdview.Get(ctx, "user-agent")
+	if ua := callmeta.ClientValues(ctx, "user-agent"); len(ua) > 0 {
+		userAgent = ua[0]
+	}
 	p, ok := peer.FromContext(ctx)
 	if !ok || p.Addr == nil {
 		return "", userAgent
@@ -376,7 +414,7 @@ func GRPCClient(ctx context.Context, trusted []netip.Prefix) (ip, userAgent stri
 	if err != nil {
 		return "", userAgent
 	}
-	if got := ratelimit.ClientIP(addr, metadata.ValueFromIncomingContext(ctx, "x-forwarded-for"), trusted); got.IsValid() {
+	if got := ratelimit.ClientIP(addr, callmeta.ClientValues(ctx, "x-forwarded-for"), trusted); got.IsValid() {
 		return got.Unmap().String(), userAgent
 	}
 	return "", userAgent

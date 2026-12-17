@@ -11,6 +11,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/wandering-compiler/sdk/go/lib/reqmeta"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 )
 
@@ -19,11 +20,11 @@ import (
 // max(re-auth interval, cache TTL), not never.
 func TestWatchStreamAuth_RevocationLandsThroughTheCacheTTL(t *testing.T) {
 	var revoked atomic.Bool
-	inner := restgw.AuthFunc(func(context.Context, *http.Request) ([]byte, error) {
+	inner := restgw.AuthFunc(func(context.Context, *http.Request) (reqmeta.Principal, error) {
 		if revoked.Load() {
-			return nil, status.Error(codes.Unauthenticated, "revoked")
+			return reqmeta.Principal{}, status.Error(codes.Unauthenticated, "revoked")
 		}
-		return []byte("principal"), nil
+		return reqmeta.PrincipalFromBytes([]byte("principal")), nil
 	})
 	const ttl, interval = 300 * time.Millisecond, 20 * time.Millisecond
 	cached := restgw.CachedAuthFunc(inner, ttl)

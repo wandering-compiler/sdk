@@ -119,6 +119,22 @@ message SystemEvent {
   // max(weight, 1) calls — in call and error counts and in duration
   // histograms — so a sampled stream still reports true rates.
   uint32 weight = 20;
+  // omitted — the bodies the recorder left out ON PURPOSE, a bit mask:
+  // 1 the request, 2 the response. A body is recorded only where it is
+  // declared to be read: an edge call's when the surface or method gives it
+  // a purpose (marketing, audit) — its response only when the method
+  // records it ((w17.request_events).response) — and an inner call's
+  // (storage, business, …) unless the process that runs the domain's
+  // subscriber knows that no consumer reads it. A body too large for the
+  // record even when cut (64 KiB) is left out too. A reader takes a set
+  // bit as "not recorded", never as an empty message; an unset bit with no
+  // bytes is an empty message (or a body the call never had: a failed
+  // call's response, a stream's).
+  uint32 omitted = 21;
+  // truncated — the paths of the body fields cut to fit the record's
+  // ceiling (64 KiB for the bodies together), each prefixed with its body:
+  // `request.notes`, `response.items`. Empty when nothing was cut.
+  repeated string truncated = 22;
 }
 
 // MetricsSnapshot is a process's metrics at one instant: every series'

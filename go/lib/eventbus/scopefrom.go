@@ -4,15 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
-	"google.golang.org/grpc/metadata"
-
+	"github.com/wandering-compiler/sdk/go/internal/callmeta"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 )
-
-// userMetadataKey is the gateway-verified user envelope's key
-// (principal's x-w17-user).
-const userMetadataKey = "x-w17-user"
 
 // ErrScopeFrom is the class of every refusal ScopeFrom answers.
 var ErrScopeFrom = errors.New("eventbus: scope_from")
@@ -34,13 +30,10 @@ func ScopeFrom(ctx context.Context, org string, scopes []string) (context.Contex
 	if org == "" {
 		return ctx, Permanent(fmt.Errorf("%w: the payload names no organization", ErrScopeFrom))
 	}
-	// One copy of each side, read for the checks and rewritten for the
-	// handler: metadata.FromIncomingContext and FromOutgoingContext hand
-	// back copies of their own, so writing them leaves ctx as it was.
-	in, _ := metadata.FromIncomingContext(ctx)
+	in := callmeta.Incoming(ctx)
 	carried := false
 	for _, s := range scopes {
-		for _, v := range in.Get(principal.ScopeKey(s)) {
+		for _, v := range in.Lookup(strings.ToLower(principal.ScopeKey(s))) {
 			if v == "" {
 				continue
 			}
@@ -50,20 +43,16 @@ func ScopeFrom(ctx context.Context, org string, scopes []string) (context.Contex
 			}
 		}
 	}
-	if !carried && len(in.Get(userMetadataKey)) == 0 {
+	if !carried && len(in.Values(callmeta.User)) == 0 {
 		return ctx, Permanent(fmt.Errorf("%w: the event was emitted by an anonymous call, which never chooses the organization a handler runs in", ErrScopeFrom))
 	}
-	if in == nil {
-		in = metadata.MD{}
-	}
-	out, _ := metadata.FromOutgoingContext(ctx)
-	if out == nil {
-		out = metadata.MD{}
-	}
+	ib, ob := in.Edit(), callmeta.Outgoing(ctx).Edit()
+	list := []string{org} // shared: never written again
 	for _, s := range scopes {
-		in.Set(principal.ScopeKey(s), org)
-		out.Set(principal.ScopeKey(s), org)
+		wire := strings.ToLower(principal.ScopeKey(s))
+		ib.SetScopeOwned(wire, list)
+		ob.SetScopeOwned(wire, list)
 	}
-	ctx = metadata.NewIncomingContext(ctx, in)
-	return metadata.NewOutgoingContext(ctx, out), nil
+	ctx = callmeta.ReplaceIncoming(ctx, ib.Meta())
+	return callmeta.WithOutgoing(ctx, ob.Meta()), nil
 }

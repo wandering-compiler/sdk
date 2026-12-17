@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 )
 
 // The environment [OptionsFromEnv] reads: the OpenTelemetry exporter
@@ -196,9 +198,9 @@ func (c *Consumer) postOnce(ctx context.Context, target string, payload []byte, 
 	if err != nil {
 		return 0, errPermanent
 	}
-	req.Header.Set("Content-Type", "application/x-protobuf")
+	req.Header.Set(httpheader.ContentType, "application/x-protobuf")
 	if encoding != "" {
-		req.Header.Set("Content-Encoding", encoding)
+		req.Header.Set(httpheader.ContentEncoding, encoding)
 	}
 	for k, v := range c.o.Headers {
 		req.Header.Set(k, v)
@@ -215,7 +217,7 @@ func (c *Consumer) postOnce(ctx context.Context, target string, payload []byte, 
 	case resp.StatusCode == http.StatusTooManyRequests, resp.StatusCode == http.StatusBadGateway,
 		resp.StatusCode == http.StatusServiceUnavailable, resp.StatusCode == http.StatusGatewayTimeout:
 		var ra time.Duration
-		if s, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && s > 0 {
+		if s, err := strconv.Atoi(resp.Header.Get(httpheader.RetryAfter)); err == nil && s > 0 {
 			ra = time.Duration(s) * time.Second
 		}
 		return ra, fmt.Errorf("telemetry: %s answered %d", target, resp.StatusCode)

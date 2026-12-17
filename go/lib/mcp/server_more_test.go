@@ -11,6 +11,8 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/structpb"
+
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 )
 
 // TestAddTool_RegistersHandler: AddTool wires a tool into the inner server
@@ -117,7 +119,7 @@ func TestCallUnary_DecodesArgsAndMergesMetadata(t *testing.T) {
 	s := NewServer("t", "1", auth)
 
 	// Pre-existing outgoing metadata → exercises metadata.Join branch.
-	ctx := metadata.NewOutgoingContext(context.Background(), metadata.Pairs("pre", "x"))
+	ctx := callmetatest.NewOutgoingContext(context.Background(), metadata.Pairs("pre", "x"))
 
 	req := mcp.CallToolRequest{}
 	req.Params.Name = "echo"
@@ -126,7 +128,7 @@ func TestCallUnary_DecodesArgsAndMergesMetadata(t *testing.T) {
 	var seenMD metadata.MD
 	in := &structpb.Struct{}
 	res, err := s.CallUnary(ctx, req, in, func(c context.Context, msg proto.Message) (proto.Message, error) {
-		seenMD, _ = metadata.FromOutgoingContext(c)
+		seenMD, _ = callmetatest.FromOutgoingContext(c)
 		return msg, nil
 	})
 	if err != nil {

@@ -19,6 +19,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/redact"
 	w17pb "github.com/wandering-compiler/sdk/go/pb/w17"
 )
@@ -449,10 +450,10 @@ func TestRecord_SetCallerFromContext(t *testing.T) {
 	r, c := newTestRecorder(t, map[w17pb.RequestApi]Purposes{w17pb.RequestApi_REQUEST_API_REST: {Audit: true}})
 	s := r.Surface(w17pb.RequestApi_REQUEST_API_REST)
 	out := s.Start(testMethod)
-	out.SetCallerOutgoing(metadata.NewOutgoingContext(context.Background(), authMD("u-out", false, "o")))
+	out.SetCallerOutgoing(callmetatest.NewOutgoingContext(context.Background(), authMD("u-out", false, "o")))
 	out.Finish(context.Background(), 200)
 	in := s.Start(testMethod)
-	in.SetCallerIncoming(metadata.NewIncomingContext(context.Background(), authMD("u-in", false, "o")))
+	in.SetCallerIncoming(callmetatest.NewIncomingContext(context.Background(), authMD("u-in", false, "o")))
 	in.Finish(context.Background(), 0)
 	var nilRec *Record
 	nilRec.SetCallerOutgoing(context.Background())

@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/wandering-compiler/sdk/go/lib/reqmeta"
 )
 
 // The auth cache's key used to be one string: the base64 of the credential
@@ -203,15 +205,15 @@ func TestAuthCacheKey_StructMatchesString(t *testing.T) {
 				}
 				want, oldHit := oldStore[oldKey]
 				got, newHit := c.get(newKey)
-				if oldHit != newHit || string(got) != want {
-					t.Fatalf("dpop %v seed %d #%d: string key hit %v (%q), struct key hit %v (%q): %s", dpopMode, seed, i, oldHit, want, newHit, got, kc.describe)
+				if oldHit != newHit || got.Raw() != want {
+					t.Fatalf("dpop %v seed %d #%d: string key hit %v (%q), struct key hit %v (%q): %s", dpopMode, seed, i, oldHit, want, newHit, got.Raw(), kc.describe)
 				}
 				if oldHit {
 					hits++
 					continue
 				}
 				oldStore[oldKey] = strconv.Itoa(i)
-				c.put(newKey, []byte(strconv.Itoa(i)))
+				c.put(newKey, reqmeta.PrincipalFromBytes([]byte(strconv.Itoa(i))))
 			}
 			if hits == 0 || len(oldStore) < 100 {
 				t.Fatalf("dpop %v seed %d: %d hits over %d entries — the pools no longer exercise sharing", dpopMode, seed, hits, len(oldStore))
@@ -298,7 +300,8 @@ func TestHashHeadersExcept_SameBytes(t *testing.T) {
 }
 
 // Building a key allocates nothing for headers within the stack buffer, and
-// a cache hit only the copy of the answer it hands out.
+// a cache hit nothing at all: the principal it hands out is immutable, so it
+// is the cached value itself.
 func TestAuthCacheKey_Allocs(t *testing.T) {
 	if raceEnabled {
 		t.Skip("the race detector's instrumentation allocates")
@@ -341,7 +344,8 @@ func TestAuthCacheKey_Allocs(t *testing.T) {
 		}
 	})
 
-	inner := func(context.Context, *http.Request) ([]byte, error) { return []byte("principal"), nil }
+	answer := reqmeta.PrincipalFromBytes([]byte("principal"))
+	inner := func(context.Context, *http.Request) (reqmeta.Principal, error) { return answer, nil }
 	plain := CachedAuthFuncWithKeyHeaders(inner, time.Hour, nil)
 	decided := CachedAuthFuncWithDecision(inner, time.Hour, nil, func(context.Context, *http.Request) AuthCacheDecision {
 		return AuthCacheDecision{Namespace: "dpop", Subject: "k", IgnoreHeader: "Dpop"}
@@ -349,14 +353,17 @@ func TestAuthCacheKey_Allocs(t *testing.T) {
 	ctx := r.Context()
 	plainReq := r.Clone(ctx)
 	delete(plainReq.Header, "Dpop")
-	for name, fn := range map[string]func() ([]byte, error){
-		"CachedAuthFuncWithKeyHeaders hit": func() ([]byte, error) { return plain(ctx, plainReq) },
-		"CachedAuthFuncWithDecision hit":   func() ([]byte, error) { return decided(ctx, r) },
+	for name, fn := range map[string]func() (reqmeta.Principal, error){
+		"CachedAuthFuncWithKeyHeaders hit": func() (reqmeta.Principal, error) { return plain(ctx, plainReq) },
+		"CachedAuthFuncWithDecision hit":   func() (reqmeta.Principal, error) { return decided(ctx, r) },
 	} {
 		if _, err := fn(); err != nil {
 			t.Fatal(err)
 		}
-		pin(name, 1, func() {
+		// The hit hands out the cached principal itself: an immutable value,
+		// no copy (it was one allocation, the clone, while the cache held
+		// a []byte).
+		pin(name, 0, func() {
 			if _, err := fn(); err != nil {
 				t.Fatal(err)
 			}

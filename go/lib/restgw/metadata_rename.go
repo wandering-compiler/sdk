@@ -48,10 +48,11 @@ package restgw
 
 import (
 	"net/http"
+	"strings"
 
-	"google.golang.org/grpc/metadata"
-
+	"github.com/wandering-compiler/sdk/go/internal/callmeta"
 	"github.com/wandering-compiler/sdk/go/internal/reqstate"
+	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 	"github.com/wandering-compiler/sdk/go/lib/reqmd"
 )
@@ -93,11 +94,19 @@ func MetadataRenameMiddleware(rules []HeaderRenameRule, next http.Handler) http.
 	if len(rules) == 0 {
 		return next
 	}
+	// The HTTP names canonicalised once, into a copy (the caller's slice is
+	// left as it was): the per-request reads index the header map — what
+	// Header.Get finds — without canonicalising each name every time.
+	canon := make([]HeaderRenameRule, len(rules))
+	for i, rule := range rules {
+		canon[i] = HeaderRenameRule{HTTP: http.CanonicalHeaderKey(rule.HTTP), Metadata: rule.Metadata}
+	}
+	rules = canon
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if ctx := r.Context(); reqmd.On(ctx) {
 			// The request keeps its metadata in its state (lib/reqmd).
 			for _, rule := range rules {
-				if v := r.Header.Get(rule.HTTP); v != "" {
+				if v := httpheader.First(r.Header, rule.HTTP); v != "" {
 					reqmd.Append(ctx, rule.Metadata, v)
 				}
 			}
@@ -106,15 +115,14 @@ func MetadataRenameMiddleware(rules []HeaderRenameRule, next http.Handler) http.
 		}
 		var pairs []string
 		for _, rule := range rules {
-			v := r.Header.Get(rule.HTTP)
+			v := httpheader.First(r.Header, rule.HTTP)
 			if v == "" {
 				continue
 			}
 			pairs = append(pairs, rule.Metadata, v)
 		}
 		if len(pairs) > 0 {
-			ctx := metadata.AppendToOutgoingContext(r.Context(), pairs...)
-			r = r.WithContext(ctx)
+			r = r.WithContext(appendOutgoing(r.Context(), pairs...))
 		}
 		next.ServeHTTP(w, r)
 	})
@@ -181,7 +189,7 @@ func MetadataDefaultStampMiddleware(stamps []DefaultMetadataStamp, next http.Han
 			next.ServeHTTP(w, r)
 			return
 		}
-		md, _ := metadata.FromOutgoingContext(ctx)
+		out := callmeta.Outgoing(ctx)
 		// The headers a deferred propagation layer kept in the request's
 		// state are written too, as if they were on the context.
 		var propagated []string
@@ -190,13 +198,12 @@ func MetadataDefaultStampMiddleware(stamps []DefaultMetadataStamp, next http.Han
 		}
 		var pairs []string
 		for _, s := range stamps {
-			if len(md.Get(s.Key)) == 0 && !reqstate.HasKey(propagated, s.Key) {
+			if len(out.Lookup(strings.ToLower(s.Key))) == 0 && !reqstate.HasKey(propagated, s.Key) {
 				pairs = append(pairs, s.Key, s.Value)
 			}
 		}
 		if len(pairs) > 0 {
-			ctx = metadata.AppendToOutgoingContext(ctx, pairs...)
-			r = r.WithContext(ctx)
+			r = r.WithContext(appendOutgoing(ctx, pairs...))
 		}
 		next.ServeHTTP(w, r)
 	})

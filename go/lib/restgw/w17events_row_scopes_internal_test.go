@@ -7,7 +7,9 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/eventbus"
+	"github.com/wandering-compiler/sdk/go/lib/reqmeta"
 	w17pb "github.com/wandering-compiler/sdk/go/pb/w17"
 )
 
@@ -26,13 +28,15 @@ func (b *lastDispatch) Dispatch(_ context.Context, _, _ string, m proto.Message)
 // a member never heard about her own row changing unless she changed it
 // herself: not when staff edited it, not when a job did.
 func TestHub_RowScopes(t *testing.T) {
-	labelsOf := func(b []byte) map[string]string {
+	labelsOf := func(p reqmeta.Principal) map[string]string {
+		b := []byte(p.Raw())
 		if len(b) == 0 {
 			return nil
 		}
 		return map[string]string{"org": "x"}
 	}
-	scopesOf := func(b []byte) map[string]string {
+	scopesOf := func(p reqmeta.Principal) map[string]string {
+		b := []byte(p.Raw())
 		if len(b) == 0 {
 			return nil
 		}
@@ -56,7 +60,7 @@ func TestHub_RowScopes(t *testing.T) {
 		for _, who := range []string{"alice", "bob", ""} {
 			c := &hubClient{
 				wanted: map[string]struct{}{"note.changed": {}, eventbus.W17InvalidateTopic: {}},
-				labels: labelsOf([]byte(who)), scopes: scopesOf([]byte(who)), out: make(chan Event, 8),
+				labels: labelsOf(reqmeta.PrincipalFromBytes([]byte(who))), scopes: scopesOf(reqmeta.PrincipalFromBytes([]byte(who))), out: make(chan Event, 8),
 			}
 			clients[who] = c
 			e.clients[c] = struct{}{}
@@ -72,7 +76,7 @@ func TestHub_RowScopes(t *testing.T) {
 		}
 	}
 	req := func(kv ...string) context.Context {
-		return metadata.NewIncomingContext(context.Background(), metadata.Pairs(kv...))
+		return callmetatest.NewIncomingContext(context.Background(), metadata.Pairs(kv...))
 	}
 	staff := req("x-w17-scope-org_id", "x", "x-w17-scope-user_id", "staff-1", "x-w17-data-scope", "org", "w17-label-org", "x")
 	alice := req("x-w17-scope-org_id", "x", "x-w17-scope-user_id", "alice", "x-w17-data-scope", "owner", "w17-label-org", "x")

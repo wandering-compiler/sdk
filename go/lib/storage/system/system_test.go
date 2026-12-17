@@ -2,6 +2,7 @@ package system_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"log/slog"
 	"sort"
@@ -67,8 +68,8 @@ func TestDPoPOnTheImplicitAliasKeepsTheKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rec := dpop.JTIRecord{Thumbprint: "tp", ProofHash: "h", FirstSeen: time.Now()}
-	if _, stored, err := newStore.Record(t.Context(), "jti-1", rec, time.Minute); err != nil || !stored {
+	rec := dpop.JTIRecord{Thumbprint: "tp", ProofSum: sha256.Sum256([]byte("h")), FirstSeen: time.Now()}
+	if _, stored, err := newStore.Record(t.Context(), dpop.JTIKey{Thumb: "tp", JTI: "jti-1"}, rec, time.Minute); err != nil || !stored {
 		t.Fatalf("Record = %v, %v", stored, err)
 	}
 	newKeys := mr.Keys()
@@ -83,7 +84,7 @@ func TestDPoPOnTheImplicitAliasKeepsTheKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := oldStore.Record(context.Background(), "jti-1", rec, time.Minute); err != nil {
+	if _, _, err := oldStore.Record(context.Background(), dpop.JTIKey{Thumb: "tp", JTI: "jti-1"}, rec, time.Minute); err != nil {
 		t.Fatal(err)
 	}
 	oldKeys := mr2.Keys()
@@ -100,7 +101,7 @@ func TestDPoPOnTheImplicitAliasKeepsTheKeys(t *testing.T) {
 	}
 	t.Cleanup(c1.Close)
 	old1, _ := dpopstore.NewRedisJTIStore(redisclient.Wrap(c1), dpopstore.WithRedisPrefix("w17:dpop:app_gateway_:rest:bound:"))
-	if _, stored, err := old1.Record(context.Background(), "jti-1", rec, time.Minute); err != nil || stored {
+	if _, stored, err := old1.Record(context.Background(), dpop.JTIKey{Thumb: "tp", JTI: "jti-1"}, rec, time.Minute); err != nil || stored {
 		t.Errorf("the 0.2 store did not see the alias store's jti: stored=%v err=%v", stored, err)
 	}
 }

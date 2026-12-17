@@ -6,6 +6,7 @@ import (
 
 	"google.golang.org/grpc/metadata"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/eventbus"
 )
 
@@ -28,7 +29,7 @@ import (
 // such an event is denied on every delivery. Both readers must see the
 // same side.
 func TestEventContextReaders_GatewayTierReadsOutgoing(t *testing.T) {
-	ctx := metadata.AppendToOutgoingContext(context.Background(),
+	ctx := callmetatest.AppendToOutgoingContext(context.Background(),
 		"x-w17-user", "envelope-bytes",
 		"x-w17-scope-team_id", "alpha",
 		"w17-label-team_id", "alpha",
@@ -62,7 +63,7 @@ func TestEventContextReaders_GatewayTierReadsOutgoing(t *testing.T) {
 // storage / business handler RECEIVED its call, so the gateway's stamps
 // are incoming. Both readers must land on that same side.
 func TestEventContextReaders_ServerTierReadsIncoming(t *testing.T) {
-	ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs(
+	ctx := callmetatest.NewIncomingContext(context.Background(), metadata.Pairs(
 		"x-w17-scope-team_id", "beta",
 		"w17-label-team_id", "beta",
 	))
@@ -82,11 +83,11 @@ func TestEventContextReaders_ServerTierReadsIncoming(t *testing.T) {
 // both) must not have one field sourced from one side and the other from
 // the other.
 func TestEventContextReaders_OneSideOnly(t *testing.T) {
-	ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs(
+	ctx := callmetatest.NewIncomingContext(context.Background(), metadata.Pairs(
 		"w17-label-team_id", "incoming",
 		"origin", "incoming",
 	))
-	ctx = metadata.AppendToOutgoingContext(ctx,
+	ctx = callmetatest.AppendToOutgoingContext(ctx,
 		"w17-label-team_id", "outgoing",
 		"origin", "outgoing",
 	)
@@ -133,7 +134,7 @@ func TestEventContextReaders_NoMetadata(t *testing.T) {
 // Reported from downstream as "creating an organisation no longer provisions
 // its wallet", with no log line anywhere.
 func TestMetadataFromContext_DropsTheTransactionHeader(t *testing.T) {
-	ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs(
+	ctx := callmetatest.NewIncomingContext(context.Background(), metadata.Pairs(
 		"w17-tx-id", "tx-42",
 		"w17-conn-id", "conn-3",
 		"traceparent", "00-abc-def-01",
@@ -167,7 +168,7 @@ func TestMetadataFromContext_DropsTheTransactionHeader(t *testing.T) {
 // apply every scope, narrowing an org-wide request's reaction to the
 // caller's own rows.
 func TestMetadataFromContext_KeepsTheDataScope(t *testing.T) {
-	ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs(
+	ctx := callmetatest.NewIncomingContext(context.Background(), metadata.Pairs(
 		"x-w17-data-scope", "org",
 		"x-w17-scope-org_id", "org-7",
 	))

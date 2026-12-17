@@ -10,6 +10,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/service/inprocgrpc"
 )
 
@@ -62,8 +63,8 @@ type mdRecorder struct {
 }
 
 func (r *mdRecorder) serve(ctx context.Context, _ *wrapperspb.StringValue) (*wrapperspb.StringValue, error) {
-	r.incoming, _ = metadata.FromIncomingContext(ctx)
-	r.outgoing, r.outgoingOK = metadata.FromOutgoingContext(ctx)
+	r.incoming, _ = callmetatest.FromIncomingContext(ctx)
+	r.outgoing, r.outgoingOK = callmetatest.FromOutgoingContext(ctx)
 	return wrapperspb.String("ok"), nil
 }
 
@@ -150,7 +151,7 @@ func keys(md metadata.MD) []string {
 func TestConn_NestedCall_SeesOnlyWhatAWireHopWouldDeliver(t *testing.T) {
 	conn, _, inner := nestedCallFixture(t)
 
-	ctx := metadata.NewOutgoingContext(context.Background(), gatewayMD())
+	ctx := callmetatest.NewOutgoingContext(context.Background(), gatewayMD())
 	out := new(wrapperspb.StringValue)
 	if err := conn.Invoke(ctx, relayMethod, wrapperspb.String("x"), out); err != nil {
 		t.Fatalf("Invoke: %v", err)
@@ -192,7 +193,7 @@ func TestConn_NestedCall_SeesOnlyWhatAWireHopWouldDeliver(t *testing.T) {
 func TestConn_Handler_StartsWithACleanOutgoingSide(t *testing.T) {
 	conn, outer, _ := nestedCallFixture(t)
 
-	ctx := metadata.NewOutgoingContext(context.Background(), gatewayMD())
+	ctx := callmetatest.NewOutgoingContext(context.Background(), gatewayMD())
 	out := new(wrapperspb.StringValue)
 	if err := conn.Invoke(ctx, relayMethod, wrapperspb.String("x"), out); err != nil {
 		t.Fatalf("Invoke: %v", err)
@@ -227,7 +228,7 @@ func TestConn_CallerWithNoOutgoingMetadata_DoesNotLeakItsIncoming(t *testing.T) 
 	rec := &mdRecorder{}
 	conn.RegisterService(unaryDesc("test.Record", "Record", rec.serve), nil)
 
-	ctx := metadata.NewIncomingContext(context.Background(), gatewayMD())
+	ctx := callmetatest.NewIncomingContext(context.Background(), gatewayMD())
 	out := new(wrapperspb.StringValue)
 	if err := conn.Invoke(ctx, recordMethod, wrapperspb.String("x"), out); err != nil {
 		t.Fatalf("Invoke: %v", err)
@@ -250,7 +251,7 @@ func TestConn_UnauthenticatedCaller_StaysUnauthenticated(t *testing.T) {
 	rec := &mdRecorder{}
 	conn.RegisterService(unaryDesc("test.Record", "Record", rec.serve), nil)
 
-	ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs(mdTxID, "tx-abc"))
+	ctx := callmetatest.NewIncomingContext(context.Background(), metadata.Pairs(mdTxID, "tx-abc"))
 	out := new(wrapperspb.StringValue)
 	if err := conn.Invoke(ctx, recordMethod, wrapperspb.String("x"), out); err != nil {
 		t.Fatalf("Invoke: %v", err)
@@ -279,15 +280,15 @@ func TestConn_Stream_NestedCall_SeesOnlyWhatAWireHopWouldDeliver(t *testing.T) {
 			StreamName: "Count", ServerStreams: true,
 			Handler: func(_ any, stream grpc.ServerStream) error {
 				ctx := stream.Context()
-				handlerIncoming, _ = metadata.FromIncomingContext(ctx)
-				handlerOutgoing, _ = metadata.FromOutgoingContext(ctx)
+				handlerIncoming, _ = callmetatest.FromIncomingContext(ctx)
+				handlerOutgoing, _ = callmetatest.FromOutgoingContext(ctx)
 				out := new(wrapperspb.StringValue)
 				return conn.Invoke(ctx, recordMethod, wrapperspb.String("x"), out)
 			},
 		}},
 	}, nil)
 
-	ctx := metadata.NewOutgoingContext(context.Background(), gatewayMD())
+	ctx := callmetatest.NewOutgoingContext(context.Background(), gatewayMD())
 	cs, err := conn.NewStream(ctx, &grpc.StreamDesc{StreamName: "Count", ServerStreams: true}, countMethod)
 	if err != nil {
 		t.Fatalf("NewStream: %v", err)

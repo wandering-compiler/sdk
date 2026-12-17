@@ -17,6 +17,8 @@ import (
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	"github.com/wandering-compiler/sdk/go/core/tracectx"
+	"github.com/wandering-compiler/sdk/go/internal/callmeta"
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/eventbus"
 	syseventspb "github.com/wandering-compiler/sdk/go/pb/w17/sysevents"
 )
@@ -30,11 +32,19 @@ import (
 // mdTrace is one fixed trace (tracectx.New makes a new span id per call).
 var mdTrace = tracectx.New("00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01")
 
+// metaOf is md as a call's typed metadata (nil for nil).
+func metaOf(md metadata.MD) *callmeta.Meta {
+	if md == nil {
+		return nil
+	}
+	return callmeta.Parse(md)
+}
+
 // mdPending is a call record carrying md, built afresh per use (the writer
 // builds the event into the record).
 func mdPending(md metadata.MD, errText string) *pending {
 	p := &pending{
-		typeID: 7, kind: syseventspb.Kind_KIND_UNARY, req: wrapperspb.String("hi"), md: md,
+		typeID: 7, kind: syseventspb.Kind_KIND_UNARY, req: wrapperspb.String("hi"), md: metaOf(md),
 		start: time.Unix(1700000000, 0), dur: time.Millisecond, origin: OriginStorage, chain: []string{"rest"},
 		trace: mdTrace,
 	}
@@ -66,7 +76,7 @@ func checkMDEncoding(t *testing.T, r *Recorder, md metadata.MD, errText string) 
 	var enc eventEncoder
 	// A dirty encoder (an earlier event's scratch) and an arena already
 	// holding a batch's events: the appended bytes are this event's alone.
-	_, _ = enc.appendEventMD(nil, &syseventspb.SystemEvent{}, metadata.MD{"x-left-over": {"v"}})
+	_, _ = enc.appendEventMD(nil, &syseventspb.SystemEvent{}, callmeta.Parse(metadata.MD{"x-left-over": {"v"}}))
 	arena := []byte("earlier events")
 	gotEv, out, direct, ok := r.encode(&enc, arena, mdPending(md, errText), true)
 	if ok != wantOK {
@@ -83,7 +93,7 @@ func checkMDEncoding(t *testing.T, r *Recorder, md metadata.MD, errText string) 
 		if len(gotEv.GetMetadata()) != 0 {
 			t.Fatalf("md %v: written from md, yet the event carries a map", md)
 		}
-		gotEv.Metadata = eventbus.MetadataFromMD(direct) // what the writer sets on a batch written as messages
+		gotEv.Metadata = eventbus.MetadataFromMeta(direct) // what the writer sets on a batch written as messages
 	}
 	if !proto.Equal(gotEv, wantEv) {
 		t.Fatalf("md %v: event\n got %v\nwant %v", md, gotEv, wantEv)
@@ -162,10 +172,10 @@ func TestEncode_DirectOnlyForEncodedSinks(t *testing.T) {
 		t.Fatalf("encoded sink: direct %v, metadata %v", direct, ev.GetMetadata())
 	}
 	built := &syseventspb.SystemEvent{Kind: syseventspb.Kind_KIND_METRICS}
-	if ev, _, direct, _ := r.encode(&enc, nil, &pending{ev: built, md: md}, true); ev != built || direct != nil {
+	if ev, _, direct, _ := r.encode(&enc, nil, &pending{ev: built, md: metaOf(md)}, true); ev != built || direct != nil {
 		t.Fatal("an event built already was rebuilt")
 	}
-	if _, err := enc.appendEventMD(nil, &syseventspb.SystemEvent{Metadata: map[string]string{"a": "b"}}, md); err == nil {
+	if _, err := enc.appendEventMD(nil, &syseventspb.SystemEvent{Metadata: map[string]string{"a": "b"}}, metaOf(md)); err == nil {
 		t.Fatal("metadata given twice was encoded")
 	}
 }
@@ -180,7 +190,7 @@ func TestEncode_StreamSinkBatchCarriesTheFilteredMetadata(t *testing.T) {
 		if strings.Contains(name, "invalid") || name == "upper case" {
 			continue
 		}
-		ctx := metadata.NewIncomingContext(context.Background(), md)
+		ctx := callmetatest.NewIncomingContext(context.Background(), md)
 		_, _ = icpt(ctx, wrapperspb.String(name), &grpcInfo, func(context.Context, any) (any, error) { return wrapperspb.String("ok"), nil })
 	}
 	closeOK(t, r)

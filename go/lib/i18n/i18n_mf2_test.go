@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"google.golang.org/grpc/metadata"
+
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 )
 
 func TestWithTranslationsHeader(t *testing.T) {
@@ -34,7 +36,7 @@ func TestWithTranslationsHeader(t *testing.T) {
 }
 
 func ctxLang(lang string) context.Context {
-	return metadata.NewIncomingContext(context.Background(), metadata.Pairs(LanguageMetadataKey, lang))
+	return callmetatest.NewIncomingContext(context.Background(), metadata.Pairs(LanguageMetadataKey, lang))
 }
 
 func TestMF2Catalog_FormatsTranslationsAsMF2(t *testing.T) {

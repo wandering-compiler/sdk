@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 )
 
 // DefaultBodyReadTimeout is the bound [BodyReadDeadline] puts on reading a
@@ -47,10 +49,10 @@ func hasWholeBody(r *http.Request) bool {
 	if r.Body == nil || r.Body == http.NoBody || r.ContentLength == 0 {
 		return false
 	}
-	if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+	if strings.EqualFold(httpheader.First(r.Header, httpheader.Upgrade), "websocket") {
 		return false
 	}
-	return !isMultipart(r.Header.Get("Content-Type"))
+	return !isMultipart(httpheader.First(r.Header, httpheader.ContentType))
 }
 
 // readDeadliner is a writer that sets its connection's read deadline

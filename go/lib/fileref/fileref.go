@@ -27,10 +27,10 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 )
 
@@ -158,7 +158,7 @@ func (s *server) Readable(ctx context.Context, in *wrapperspb.StringValue) (*wra
 	if !wellFormedKey(key) {
 		return wrapperspb.Bool(false), nil
 	}
-	md, _ := metadata.FromIncomingContext(ctx)
+	md := callmeta.Incoming(ctx)
 	lifted := false
 	switch principal.DataScope(ctx) {
 	case principal.DataScopeOrg, principal.DataScopeAll:
@@ -206,7 +206,7 @@ func wellFormedKey(key string) bool {
 
 // bind resolves args against the caller's metadata; false when one of
 // them needs a scope the caller does not carry exactly once.
-func bind(args []Arg, key string, md metadata.MD, lifted bool) ([]any, bool) {
+func bind(args []Arg, key string, md *callmeta.Meta, lifted bool) ([]any, bool) {
 	out := make([]any, 0, len(args))
 	for _, a := range args {
 		if a.Scope == "" {
@@ -222,7 +222,7 @@ func bind(args []Arg, key string, md metadata.MD, lifted bool) ([]any, bool) {
 			out = append(out, nil)
 			continue
 		}
-		vals := md.Get(principal.ScopeKey(a.Scope))
+		vals := md.Lookup(strings.ToLower(principal.ScopeKey(a.Scope)))
 		if len(vals) != 1 || vals[0] == "" {
 			return nil, false
 		}

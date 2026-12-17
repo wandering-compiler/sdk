@@ -21,6 +21,7 @@ import (
 
 	"github.com/wandering-compiler/sdk/go/lib/egress/mail"
 	"github.com/wandering-compiler/sdk/go/lib/egress/wire"
+	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 	w17pb "github.com/wandering-compiler/sdk/go/pb/w17"
 	checkpb "github.com/wandering-compiler/sdk/go/pb/w17/egresscheck"
 )
@@ -395,7 +396,7 @@ func (k *checker) present(ctx context.Context, c *caller, cv callEnv, method, ta
 	if err != nil {
 		return 0, err
 	}
-	req.Header.Set("Accept", "application/json")
+	req.Header.Set(httpheader.Accept, "application/json")
 	c.authorize(req, cv)
 	resp, err := cv.http.Do(req)
 	if err != nil {

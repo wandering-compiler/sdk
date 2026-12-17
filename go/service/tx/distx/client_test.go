@@ -10,6 +10,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/test/bufconn"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	distxpb "github.com/wandering-compiler/sdk/go/pb/common/distx"
 	"github.com/wandering-compiler/sdk/go/service/inprocgrpc"
 	"github.com/wandering-compiler/sdk/go/service/tx/distx"
@@ -35,7 +36,7 @@ type fakeDistxServer struct {
 }
 
 func (f *fakeDistxServer) Begin(ctx context.Context, _ *distxpb.BeginRequest) (*distxpb.BeginResponse, error) {
-	f.beginMD, _ = metadata.FromIncomingContext(ctx)
+	f.beginMD, _ = callmetatest.FromIncomingContext(ctx)
 	if f.connID != "" {
 		// The proxy stamps the routing token into the RESPONSE metadata
 		// (a gRPC response header), never the body — body conn_id stays
@@ -48,13 +49,13 @@ func (f *fakeDistxServer) Begin(ctx context.Context, _ *distxpb.BeginRequest) (*
 }
 
 func (f *fakeDistxServer) Commit(ctx context.Context, req *distxpb.CommitRequest) (*distxpb.CommitResponse, error) {
-	f.commitMD, _ = metadata.FromIncomingContext(ctx)
+	f.commitMD, _ = callmetatest.FromIncomingContext(ctx)
 	f.lastTxID = req.GetTxId()
 	return &distxpb.CommitResponse{}, nil
 }
 
 func (f *fakeDistxServer) Rollback(ctx context.Context, req *distxpb.RollbackRequest) (*distxpb.RollbackResponse, error) {
-	f.rollbackMD, _ = metadata.FromIncomingContext(ctx)
+	f.rollbackMD, _ = callmetatest.FromIncomingContext(ctx)
 	f.lastTxID = req.GetTxId()
 	return &distxpb.RollbackResponse{}, nil
 }
@@ -68,12 +69,12 @@ func (f *fakeDistxServer) Rollback(ctx context.Context, req *distxpb.RollbackReq
 func newFakeClient(t *testing.T, srv *fakeDistxServer) distxpb.W17DistributedTransactionClient {
 	t.Helper()
 	lis := bufconn.Listen(1 << 20)
-	gs := grpc.NewServer()
+	gs := callmetatest.NewServer()
 	distxpb.RegisterW17DistributedTransactionServer(gs, srv)
 	go func() { _ = gs.Serve(lis) }()
 	t.Cleanup(gs.Stop)
 
-	conn, err := grpc.NewClient(
+	conn, err := callmetatest.NewClient(
 		"passthrough:///bufnet",
 		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) {
 			return lis.DialContext(ctx)
@@ -90,7 +91,7 @@ func newFakeClient(t *testing.T, srv *fakeDistxServer) distxpb.W17DistributedTra
 // outgoing returns the values of key in ctx's OUTGOING metadata.
 func outgoing(t *testing.T, ctx context.Context, key string) []string {
 	t.Helper()
-	md, ok := metadata.FromOutgoingContext(ctx)
+	md, ok := callmetatest.FromOutgoingContext(ctx)
 	if !ok {
 		return nil
 	}

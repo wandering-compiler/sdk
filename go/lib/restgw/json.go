@@ -28,6 +28,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"strings"
@@ -38,6 +39,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
+	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 	"github.com/wandering-compiler/sdk/go/lib/protojsonx"
 	"github.com/wandering-compiler/sdk/go/lib/secheaders"
 	"github.com/wandering-compiler/sdk/go/lib/sysevents"
@@ -181,7 +183,7 @@ func DecodeRequestRewrite(r *http.Request, msg proto.Message, rewriteJSON func([
 	defer readBufPool.Put(buf)
 	// Bound the read so an unbounded body can't exhaust memory.
 	// Read one extra byte to detect overflow.
-	n, err := buf.ReadFrom(io.LimitReader(r.Body, MaxRequestBodyBytes+1))
+	n, err := readBounded(buf, r.Body, MaxRequestBodyBytes)
 	if err != nil {
 		return fmt.Errorf("reading request body: %w", err)
 	}
@@ -198,7 +200,7 @@ func DecodeRequestRewrite(r *http.Request, msg proto.Message, rewriteJSON func([
 		}
 		return nil
 	}
-	form := isFormMedia(mediaType(r.Header.Get("Content-Type")))
+	form := isFormMedia(mediaType(httpheader.First(r.Header, httpheader.ContentType)))
 	if form {
 		if body, err = formToJSON(body); err != nil {
 			return err
@@ -215,6 +217,50 @@ func DecodeRequestRewrite(r *http.Request, msg proto.Message, rewriteJSON func([
 		body = rewriteJSON(body)
 	}
 	return unmarshalProto(body, msg, form, true)
+}
+
+// readBounded reads body into buf until EOF, but never more than limit+1
+// bytes: one byte past the limit is enough for the caller to refuse the body
+// (n > limit), and nothing beyond it is read into memory. It answers how many
+// bytes it read.
+//
+// It is buf.ReadFrom(io.LimitReader(body, limit+1)) without the
+// *io.LimitedReader: handed to ReadFrom as an io.Reader, that wrapper escaped
+// to the heap on every request with a body. The bound is the same — every
+// Read is given at most the bytes still allowed — and so is the error: a read
+// error ends the read and is returned, io.EOF is the normal end.
+func readBounded(buf *bytes.Buffer, body io.Reader, limit int64) (int64, error) {
+	if limit < 0 {
+		return 0, nil // nothing allowed; the caller refuses (0 > limit)
+	}
+	var n int64
+	for {
+		// Bytes still allowed, the overflow byte included; limit+1 cannot
+		// overflow below because n <= limit+1 is kept and a limit of
+		// math.MaxInt64 is capped first.
+		allowed := min(limit, math.MaxInt64-1) - n + 1
+		if allowed <= 0 {
+			return n, nil
+		}
+		buf.Grow(bytes.MinRead)
+		p := buf.AvailableBuffer()
+		p = p[:cap(p)]
+		if int64(len(p)) > allowed {
+			p = p[:allowed]
+		}
+		m, err := body.Read(p)
+		if m < 0 || m > len(p) {
+			return n, io.ErrNoProgress
+		}
+		buf.Write(p[:m])
+		n += int64(m)
+		if err == io.EOF {
+			return n, nil
+		}
+		if err != nil {
+			return n, err
+		}
+	}
 }
 
 // isFormMedia reports an HTML form's encoding.
@@ -480,7 +526,7 @@ func WriteJSON(w http.ResponseWriter, status int, data []byte) {
 	h := w.Header()
 	// An API body is never framed: no X-Frame-Options (secheaders.ForAPIBody).
 	secheaders.ForAPIBody(h)
-	h["Content-Type"] = ctJSON // shared slice — see ctJSON
+	h[httpheader.ContentType] = ctJSON // shared slice — see ctJSON
 	w.WriteHeader(status)
 	_, _ = w.Write(data) // client disconnects mid-write are normal — drop the error.
 }
@@ -518,7 +564,7 @@ func requestContext(rOpt []*http.Request) context.Context {
 // request for the same URL.
 func responseFormatOpt(w http.ResponseWriter, rOpt []*http.Request) WireFormat {
 	if len(rOpt) > 0 && rOpt[0] != nil {
-		addVary(w.Header(), "Accept")
+		addVary(w.Header(), httpheader.Accept)
 		return ResponseFormat(rOpt[0])
 	}
 	return WireJSON
@@ -527,22 +573,22 @@ func responseFormatOpt(w http.ResponseWriter, rOpt []*http.Request) WireFormat {
 // varyAccept / varyOrigin are shared, never-mutated header values for the
 // common case of a response with no Vary yet (see ctJSON for the pattern).
 var (
-	varyAccept = []string{"Accept"}
-	varyOrigin = []string{"Origin"}
+	varyAccept = []string{httpheader.Accept}
+	varyOrigin = []string{httpheader.Origin}
 )
 
 // addVary adds token to the response's Vary header unless it (or `*`) is
 // already listed, so stacked writers never repeat a token.
 func addVary(h http.Header, token string) {
-	vals := h["Vary"]
+	vals := h[httpheader.Vary]
 	if len(vals) == 0 {
 		switch token {
-		case "Accept":
-			h["Vary"] = varyAccept
-		case "Origin":
-			h["Vary"] = varyOrigin
+		case httpheader.Accept:
+			h[httpheader.Vary] = varyAccept
+		case httpheader.Origin:
+			h[httpheader.Vary] = varyOrigin
 		default:
-			h["Vary"] = []string{token}
+			h[httpheader.Vary] = []string{token}
 		}
 		return
 	}
@@ -554,7 +600,7 @@ func addVary(h http.Header, token string) {
 		}
 	}
 	// A fresh slice: the existing one may be a shared value above.
-	h["Vary"] = append(append(make([]string, 0, len(vals)+1), vals...), token)
+	h[httpheader.Vary] = append(append(make([]string, 0, len(vals)+1), vals...), token)
 }
 
 // writeNegotiated encodes msg in the chosen WireFormat and writes
@@ -575,7 +621,7 @@ func writeNegotiated(ctx context.Context, w http.ResponseWriter, format WireForm
 		}
 		h := w.Header()
 		secheaders.ForAPIBody(h)
-		h["Content-Type"] = ctProtobuf // shared slice — see ctProtobuf
+		h[httpheader.ContentType] = ctProtobuf // shared slice — see ctProtobuf
 		w.WriteHeader(status)
 		_, _ = w.Write(data) // client disconnects mid-write are normal — drop the error.
 		// The request's system event records the body as it was sent (it
@@ -599,7 +645,7 @@ func writeNegotiated(ctx context.Context, w http.ResponseWriter, format WireForm
 	}
 	h := w.Header()
 	secheaders.ForAPIBody(h)
-	h["Content-Type"] = ctJSON // shared slice — see ctJSON
+	h[httpheader.ContentType] = ctJSON // shared slice — see ctJSON
 	w.WriteHeader(status)
 	_, _ = w.Write(data) // client disconnects mid-write are normal — drop the error.
 	*bp = data

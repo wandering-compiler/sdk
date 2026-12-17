@@ -6,6 +6,7 @@ import (
 
 	"google.golang.org/grpc/metadata"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 )
 
@@ -15,9 +16,9 @@ import (
 func TestLabel_AbsentOrEmptyIsNotPresent(t *testing.T) {
 	cases := map[string]context.Context{
 		"no metadata": context.Background(),
-		"absent": metadata.NewIncomingContext(context.Background(),
+		"absent": callmetatest.NewIncomingContext(context.Background(),
 			metadata.Pairs("w17-label-other", "bot")),
-		"empty": metadata.NewIncomingContext(context.Background(),
+		"empty": callmetatest.NewIncomingContext(context.Background(),
 			metadata.Pairs(principal.LabelKey("account_kind"), "")),
 	}
 	for name, ctx := range cases {
@@ -27,7 +28,7 @@ func TestLabel_AbsentOrEmptyIsNotPresent(t *testing.T) {
 			}
 		})
 	}
-	ctx := metadata.NewIncomingContext(context.Background(),
+	ctx := callmetatest.NewIncomingContext(context.Background(),
 		metadata.Pairs(principal.LabelKey("account_kind"), "bot"))
 	if v, ok := principal.Label(ctx, "account_kind"); !ok || v != "bot" {
 		t.Fatalf("Label = (%q, %v), want (\"bot\", true)", v, ok)
@@ -41,7 +42,7 @@ func TestLabel_AbsentOrEmptyIsNotPresent(t *testing.T) {
 // read: a value a handler put on its outgoing context (for a downstream
 // call) is not the caller's identity.
 func TestReaders_IgnoreOutgoingMetadata(t *testing.T) {
-	ctx := metadata.NewOutgoingContext(context.Background(), metadata.Pairs(
+	ctx := callmetatest.NewOutgoingContext(context.Background(), metadata.Pairs(
 		principal.LabelKey("account_kind"), "bot",
 		principal.ScopeKey("org_id"), "7",
 	))
@@ -59,7 +60,7 @@ func TestReaders_FirstValueWins(t *testing.T) {
 	md := metadata.MD{}
 	md.Append(principal.LabelKey("account_kind"), "bot", "human")
 	md.Append(principal.ScopeKey("org_id"), "7", "8")
-	ctx := metadata.NewIncomingContext(context.Background(), md)
+	ctx := callmetatest.NewIncomingContext(context.Background(), md)
 	if v, _ := principal.Label(ctx, "account_kind"); v != "bot" {
 		t.Errorf("Label = %q, want the first value %q", v, "bot")
 	}

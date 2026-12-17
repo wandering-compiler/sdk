@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"net/http"
 
+	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 	"github.com/wandering-compiler/sdk/go/lib/httproute"
-	"github.com/wandering-compiler/sdk/go/lib/principal"
 )
 
 // ErrOrgPathConflict: the path names one organization and the W17-Org header
@@ -33,10 +33,10 @@ func WithOrgFromPath(r *http.Request, param string) (*http.Request, error) {
 	if v == "" {
 		return nil, fmt.Errorf("path param %q is empty — it names the organization", param)
 	}
-	if h := r.Header.Get(principal.OrgScopeHeader); h != "" && h != v {
+	if h := httpheader.First(r.Header, httpheader.W17Org); h != "" && h != v {
 		return nil, fmt.Errorf("%w (path %q, header %q)", ErrOrgPathConflict, v, h)
 	}
 	cloned := r.Clone(r.Context())
-	cloned.Header.Set(principal.OrgScopeHeader, v)
+	cloned.Header[httpheader.W17Org] = []string{v}
 	return cloned, nil
 }

@@ -14,6 +14,7 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
 
+	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 	"github.com/wandering-compiler/sdk/go/lib/loadstat"
 )
 
@@ -115,9 +116,9 @@ func (s *AzmonStore) do(ctx context.Context, what, scope, method, u string, body
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+tok)
+	req.Header.Set(httpheader.Authorization, "Bearer "+tok)
 	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set(httpheader.ContentType, "application/json")
 	}
 	resp, err := s.hc.Do(req)
 	if err != nil {

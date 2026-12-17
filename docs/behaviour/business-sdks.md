@@ -294,6 +294,13 @@ type written whole. A manifest without the section (codegen before 0.3, or a run
 know the credential fields) has no plans, and the tier writes no bodies. The repository's
 `testdata/redact` vectors hold the four encoders together.
 
+**What is recorded (0.4).** Go's recorder keeps a body only where a reader of it is declared:
+an edge call's for its purpose, an inner call's unless the process running the domain's
+subscriber declared that no consumer reads it (`sysevents.DeclareBodyReads`), each cut to the
+record's 64 KiB ceiling (`SystemEvent.omitted`, `.truncated`). A Python, TypeScript or Rust
+tier never runs the subscriber, so no declaration reaches it: it records every unary body, the
+safe default, and needs no change; the subscriber reads its events as before.
+
 **Configuration.** The broker is the manifest's: `events.nats.dsn_env` (NATS, or the Service
 Bus connection string in its place), else `events.redis_streams.dsn_env`, each resolved
 through the secrets chain, on a connection of the recorder's own. The service name is the

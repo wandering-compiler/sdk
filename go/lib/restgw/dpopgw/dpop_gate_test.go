@@ -15,9 +15,11 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/dpop"
 	"github.com/wandering-compiler/sdk/go/lib/dpop/dpopclient"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
+	"github.com/wandering-compiler/sdk/go/lib/reqmeta"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 	"github.com/wandering-compiler/sdk/go/lib/restgw/dpopgw"
 )
@@ -471,24 +473,24 @@ func TestDPoPGate_MintUnrecordedIsReported(t *testing.T) {
 // SetDeviceMetadata stamps x-w17-device on the outgoing side and removes it
 // for an empty thumbprint, without touching the caller's metadata.
 func TestSetDeviceMetadata(t *testing.T) {
-	base := metadata.NewOutgoingContext(context.Background(), metadata.Pairs("x-w17-user", "env", principal.DeviceMetadataKey, "stale"))
+	base := callmetatest.NewOutgoingContext(context.Background(), metadata.Pairs("x-w17-user", "env", principal.DeviceMetadataKey, "stale"))
 	ctx := dpopgw.SetDeviceMetadata(base, dpopgw.Verified{Thumbprint: "jkt-1", AccessToken: "tok-1"})
-	md, _ := metadata.FromOutgoingContext(ctx)
+	md, _ := callmetatest.FromOutgoingContext(ctx)
 	if got := md.Get(principal.DeviceMetadataKey); len(got) != 1 || got[0] != "jkt-1" {
 		t.Errorf("device = %v, want [jkt-1]", got)
 	}
 	if got := md.Get("x-w17-user"); len(got) != 1 {
 		t.Errorf("envelope lost: %v", got)
 	}
-	orig, _ := metadata.FromOutgoingContext(base)
+	orig, _ := callmetatest.FromOutgoingContext(base)
 	if got := orig.Get(principal.DeviceMetadataKey); got[0] != "stale" {
 		t.Errorf("caller's metadata modified: %v", got)
 	}
-	md, _ = metadata.FromOutgoingContext(dpopgw.SetDeviceMetadata(base, dpopgw.Verified{}))
+	md, _ = callmetatest.FromOutgoingContext(dpopgw.SetDeviceMetadata(base, dpopgw.Verified{}))
 	if got := md.Get(principal.DeviceMetadataKey); len(got) != 0 {
 		t.Errorf("empty thumbprint left %v", got)
 	}
-	md, _ = metadata.FromOutgoingContext(dpopgw.SetDeviceMetadata(context.Background(), dpopgw.Verified{Thumbprint: "jkt-2", AccessToken: "tok-2"}))
+	md, _ = callmetatest.FromOutgoingContext(dpopgw.SetDeviceMetadata(context.Background(), dpopgw.Verified{Thumbprint: "jkt-2", AccessToken: "tok-2"}))
 	if got := md.Get(principal.DeviceMetadataKey); len(got) != 1 || got[0] != "jkt-2" {
 		t.Errorf("no prior metadata: device = %v", got)
 	}
@@ -527,10 +529,10 @@ func TestDPoPError_Status(t *testing.T) {
 // thumbprint (or "none") and counts its calls.
 type dpCountingAuth struct{ calls atomic.Int32 }
 
-func (c *dpCountingAuth) fn(_ context.Context, r *http.Request) ([]byte, error) {
+func (c *dpCountingAuth) fn(_ context.Context, r *http.Request) (reqmeta.Principal, error) {
 	c.calls.Add(1)
 	v, _ := dpopgw.FromContext(r.Context())
-	return []byte("principal-for:" + v.Thumbprint), nil
+	return reqmeta.PrincipalFromBytes([]byte("principal-for:" + v.Thumbprint)), nil
 }
 
 // authThrough runs the cached AuthFunc behind the gate, the way a generated
@@ -543,7 +545,7 @@ func authThrough(t *testing.T, g *dpopgw.Gate, authFn restgw.AuthFunc, r *http.R
 		if err != nil {
 			t.Fatalf("auth: %v", err)
 		}
-		got = string(data)
+		got = data.Raw()
 	}))
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, r)
@@ -615,7 +617,7 @@ func TestCachedDPoPAuthFunc_NeverAnswersAnUnverifiedRequest(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if string(data) == "principal-for:"+key.Thumbprint() {
+			if data.Raw() == "principal-for:"+key.Thumbprint() {
 				t.Errorf("%s: answered with the cached principal of the real device", name)
 			}
 			if inner.calls.Load() != before+1 {
@@ -734,12 +736,12 @@ func TestDPoPGate_UnboundProofIsNoDevice(t *testing.T) {
 	if seen.DeviceID() != "" {
 		t.Errorf("an unbound proof yields device id %q", seen.DeviceID())
 	}
-	base := metadata.NewOutgoingContext(context.Background(), metadata.Pairs(principal.DeviceMetadataKey, "stale"))
-	md, _ := metadata.FromOutgoingContext(dpopgw.SetDeviceMetadata(base, *seen))
+	base := callmetatest.NewOutgoingContext(context.Background(), metadata.Pairs(principal.DeviceMetadataKey, "stale"))
+	md, _ := callmetatest.FromOutgoingContext(dpopgw.SetDeviceMetadata(base, *seen))
 	if got := md.Get(principal.DeviceMetadataKey); len(got) != 0 {
 		t.Fatalf("SetDeviceMetadata stamped %v for a key the client just generated", got)
 	}
-	if dev, ok := principal.DeviceID(metadata.NewIncomingContext(context.Background(), md)); ok {
+	if dev, ok := principal.DeviceID(callmetatest.NewIncomingContext(context.Background(), md)); ok {
 		t.Errorf("principal.DeviceID = %q for an unbound proof", dev)
 	}
 	if (dpopgw.Verified{Thumbprint: "jkt", AccessToken: "tok"}).DeviceID() != "jkt" {

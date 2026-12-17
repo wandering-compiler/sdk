@@ -24,6 +24,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+
+	"github.com/wandering-compiler/sdk/go/lib/httpheader"
+	"github.com/wandering-compiler/sdk/go/lib/reqmeta"
 )
 
 // WSAuthMode enumerates accepted credential sources. Strings
@@ -101,7 +104,7 @@ const MaxTicketAuthorizationBytes = 8 << 10
 // recorded value is capped (MaxTicketAuthorizationBytes) and the
 // default store is bounded (NewMemoryTicketStore).
 func WSAuthTicketPrincipal(r *http.Request) (map[string]string, error) {
-	auth := r.Header.Get("Authorization")
+	auth := httpheader.First(r.Header, httpheader.Authorization)
 	if auth == "" {
 		return nil, ErrWSAuthTicketNoHeader
 	}
@@ -179,20 +182,20 @@ func NewWSAuth(cfg WSAuthConfig) AuthFunc {
 	// leaves this process, so a client cannot present it.
 	promotedMarker := randomMarker()
 
-	return func(ctx context.Context, r *http.Request) ([]byte, error) {
+	return func(ctx context.Context, r *http.Request) (reqmeta.Principal, error) {
 		// A credential THIS wrapper promoted, on a re-auth of a stream it
 		// already authenticated. Honoured in every mode.
-		if markerMatches(r.Header.Get(promotedHeader), promotedMarker) && r.Header.Get("Authorization") != "" {
+		if markerMatches(httpheader.First(r.Header, promotedHeader), promotedMarker) && httpheader.First(r.Header, httpheader.Authorization) != "" {
 			return cfg.Inner(ctx, r)
 		}
-		if acceptHeader && r.Header.Get("Authorization") != "" {
+		if acceptHeader && httpheader.First(r.Header, httpheader.Authorization) != "" {
 			return cfg.Inner(ctx, r)
 		}
 		if acceptTicket {
 			ticket := r.URL.Query().Get(param)
 			if ticket == "" {
 				if !acceptHeader {
-					return nil, ErrWSAuthNoTicket
+					return reqmeta.Principal{}, ErrWSAuthNoTicket
 				}
 				// Header+ticket allowed, neither present →
 				// let Inner produce its standard
@@ -201,11 +204,11 @@ func NewWSAuth(cfg WSAuthConfig) AuthFunc {
 			}
 			labels, err := cfg.TicketStore.Redeem(ctx, ticket)
 			if err != nil {
-				return nil, err
+				return reqmeta.Principal{}, err
 			}
 			auth := labels[WSAuthTicketHeaderLabel]
 			if auth == "" {
-				return nil, errors.New("restgw: ticket labels missing authorization")
+				return reqmeta.Principal{}, errors.New("restgw: ticket labels missing authorization")
 			}
 			// The redeemed credential is written onto the
 			// CALLER'S request, not onto a private clone.
@@ -232,8 +235,8 @@ func NewWSAuth(cfg WSAuthConfig) AuthFunc {
 			// Nothing is widened — the header carries exactly
 			// what the ticket's own labels carried, and it is
 			// set only after a successful redemption.
-			r.Header.Set("Authorization", auth)
-			r.Header.Set(promotedHeader, promotedMarker)
+			r.Header[httpheader.Authorization] = []string{auth}
+			r.Header[promotedHeader] = []string{promotedMarker}
 			return cfg.Inner(ctx, r)
 		}
 		return cfg.Inner(ctx, r)
@@ -243,7 +246,7 @@ func NewWSAuth(cfg WSAuthConfig) AuthFunc {
 // promotedHeader carries the per-instance marker described on NewWSAuth.
 // The name is fixed; the VALUE is the secret, and it is regenerated per
 // NewWSAuth call.
-const promotedHeader = "X-W17-Ticket-Promoted"
+const promotedHeader = httpheader.XW17TicketPromoted
 
 // randomMarker mints the per-instance nonce: 256 random bits. crypto/rand
 // never returns an error (it aborts the process instead), so there is no

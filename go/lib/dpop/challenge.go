@@ -7,6 +7,8 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
+
+	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 )
 
 // Header and metadata names. HTTP header names are case-insensitive; gRPC
@@ -14,7 +16,7 @@ import (
 const (
 	// AuthScheme is the Authorization scheme of a DPoP-bound token.
 	AuthScheme = "DPoP"
-	// HeaderProof carries the proof. It is the name as the wire writes it;
+	// HeaderProof carries the proof. It is the name as RFC 9449 spells it;
 	// net/http keys a request's headers by [HeaderProofKey].
 	HeaderProof = "DPoP"
 	// HeaderProofKey is [HeaderProof] in net/http's canonical form
@@ -22,10 +24,12 @@ const (
 	// proof under. Indexing r.Header[HeaderProofKey] reads the proof
 	// without the canonicalisation r.Header.Values(HeaderProof) allocates
 	// on every call ("DPoP" is not canonical).
-	HeaderProofKey = "Dpop"
-	// HeaderNonce carries a server nonce on a response.
+	HeaderProofKey = httpheader.DPoP
+	// HeaderNonce carries a server nonce on a response, as RFC 9449 spells
+	// it; httpheader.DPoPNonce is its canonical form.
 	HeaderNonce = "DPoP-Nonce"
-	// HeaderWWWAuthenticate carries the challenge on a refusal.
+	// HeaderWWWAuthenticate carries the challenge on a refusal, as RFC 9110
+	// spells it; httpheader.WWWAuthenticate is its canonical form.
 	HeaderWWWAuthenticate = "WWW-Authenticate"
 
 	// MetadataAuthorization is the gRPC request key of the token.
@@ -127,15 +131,15 @@ func isRefusal(err error) bool {
 // no challenge, since the proof itself was fine. The caller writes the
 // status ([HTTPStatus]) and body.
 func SetChallenge(h http.Header, err error) {
-	h.Set("Cache-Control", "no-store")
+	h[httpheader.CacheControl] = []string{"no-store"}
 	if errors.Is(err, ErrUnavailable) {
-		h.Set("Retry-After", "1")
+		h[httpheader.RetryAfter] = []string{"1"}
 		return
 	}
-	h.Set(HeaderWWWAuthenticate, WWWAuthenticate(err))
+	h[httpheader.WWWAuthenticate] = []string{WWWAuthenticate(err)}
 	var ne *NonceError
 	if errors.As(err, &ne) {
-		h.Set(HeaderNonce, ne.Nonce)
+		h[httpheader.DPoPNonce] = []string{ne.Nonce}
 	}
 }
 

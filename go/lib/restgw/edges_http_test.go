@@ -14,10 +14,10 @@ import (
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/metadata"
 	grpcstatus "google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/structpb"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/i18n"
 	"github.com/wandering-compiler/sdk/go/lib/ratelimit"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
@@ -56,7 +56,7 @@ func czech(t *testing.T) context.Context {
 	}
 	i18n.Register("cs", []byte(po))
 	t.Cleanup(i18n.Reset)
-	return metadata.AppendToOutgoingContext(context.Background(), i18n.LanguageMetadataKey, "cs")
+	return callmetatest.AppendToOutgoingContext(context.Background(), i18n.LanguageMetadataKey, "cs")
 }
 
 // ---- gateway-written envelopes carry catalog sentences only ----
@@ -370,7 +370,7 @@ func TestObservabilityMiddleware_BackendReceivesTheValidatedID(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var forwarded []string
 			backend := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				md, _ := metadata.FromOutgoingContext(r.Context())
+				md, _ := callmetatest.FromOutgoingContext(r.Context())
 				forwarded = md.Get("x-request-id")
 			})
 			h := tc.mw(restgw.MetadataPropagationMiddleware([]string{"X-Request-Id"}, backend))

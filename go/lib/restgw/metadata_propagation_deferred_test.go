@@ -18,8 +18,10 @@ import (
 	"google.golang.org/grpc/test/bufconn"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/i18n"
 	"github.com/wandering-compiler/sdk/go/lib/reqmd"
+	"github.com/wandering-compiler/sdk/go/lib/reqmeta"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 	"github.com/wandering-compiler/sdk/go/service/inprocgrpc"
 )
@@ -33,7 +35,7 @@ type mdBackend struct {
 }
 
 func (b *mdBackend) Check(ctx context.Context, req *healthpb.HealthCheckRequest) (*healthpb.HealthCheckResponse, error) {
-	md, _ := metadata.FromIncomingContext(ctx)
+	md, _ := callmetatest.FromIncomingContext(ctx)
 	b.mu.Lock()
 	b.seen[req.GetService()] = md.Copy()
 	b.mu.Unlock()
@@ -52,11 +54,11 @@ func backendConn(t *testing.T, topology string, b *mdBackend) grpc.ClientConnInt
 		return c
 	case "split":
 		lis := bufconn.Listen(1 << 20)
-		srv := grpc.NewServer()
+		srv := callmetatest.NewServer()
 		healthpb.RegisterHealthServer(srv, b)
 		go func() { _ = srv.Serve(lis) }()
 		t.Cleanup(srv.Stop)
-		cc, err := grpc.NewClient("passthrough:///bufnet",
+		cc, err := callmetatest.NewClient("passthrough:///bufnet",
 			grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) { return lis.Dial() }),
 			grpc.WithTransportCredentials(insecure.NewCredentials()))
 		if err != nil {
@@ -89,7 +91,7 @@ type propagationRun struct {
 	authHdrs  map[string]string
 	locale    string
 	format    string
-	inHandler metadata.MD // what metadata.FromOutgoingContext(r.Context()) sees
+	inHandler metadata.MD // what callmetatest.FromOutgoingContext(r.Context()) sees
 }
 
 // runPropagation serves one request through the generated chain's
@@ -111,7 +113,7 @@ func runPropagation(t *testing.T, topology string, deferred, withState bool) pro
 		return client.Check(ctx, &healthpb.HealthCheckRequest{Service: svc})
 	}))
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		run.inHandler, _ = metadata.FromOutgoingContext(r.Context())
+		run.inHandler, _ = callmetatest.FromOutgoingContext(r.Context())
 		if _, err := auth(r.Context(), r); err != nil {
 			t.Fatal(err)
 		}
@@ -120,9 +122,9 @@ func runPropagation(t *testing.T, topology string, deferred, withState bool) pro
 		// The generated handler's one build (rest_handler.ftmpl).
 		rpcCtx := r.Context()
 		st := restgw.NewOutgoingStamp(rpcCtx, 1)
-		st.User([]byte("user"))
+		st.User(reqmeta.PrincipalFromBytes([]byte("user")))
 		rpcCtx = st.Attach(rpcCtx)
-		rpcCtx = metadata.AppendToOutgoingContext(rpcCtx, restgw.ScopeKey("org_id"), "o1")
+		rpcCtx = callmetatest.AppendToOutgoingContext(rpcCtx, restgw.ScopeKey("org_id"), "o1")
 		if again := restgw.WithPropagatedMetadata(rpcCtx); again != rpcCtx {
 			t.Error("the built context was given the propagated headers a second time")
 		}
@@ -272,10 +274,10 @@ func TestDeferredPropagation_AttachedOnce(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/x", nil)
 	req.Header.Set("X-Request-Id", "rid-1")
 	h.ServeHTTP(httptest.NewRecorder(), req)
-	if _, ok := metadata.FromOutgoingContext(outer); ok {
+	if _, ok := callmetatest.FromOutgoingContext(outer); ok {
 		t.Fatal("the deferred layer put metadata on the context")
 	}
-	md, _ := metadata.FromOutgoingContext(built)
+	md, _ := callmetatest.FromOutgoingContext(built)
 	if got := md.Get("x-request-id"); len(got) != 1 || got[0] != "rid-1" {
 		t.Fatalf("attached x-request-id = %q", got)
 	}

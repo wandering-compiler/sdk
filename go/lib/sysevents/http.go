@@ -17,7 +17,9 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta"
 	"github.com/wandering-compiler/sdk/go/internal/reqstate"
+	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 	"github.com/wandering-compiler/sdk/go/lib/ratelimit"
 	"github.com/wandering-compiler/sdk/go/lib/redact"
 	syseventspb "github.com/wandering-compiler/sdk/go/pb/w17/sysevents"
@@ -87,7 +89,7 @@ type Call struct {
 	code      codes.Code
 	consent   *bool
 	refused   bool
-	md        metadata.MD
+	md        *callmeta.Meta
 	err       error
 	stream    atomic.Bool
 	in, out   atomic.Uint32
@@ -170,11 +172,16 @@ type httpCall struct {
 // it arrived: an edge node authenticates inside its handler, after this
 // middleware, so only the handler knows who the caller is.
 func (c *Call) SetMetadata(md metadata.MD) {
-	if c == nil {
+	if c == nil || md == nil {
 		return
 	}
+	c.setMeta(callmeta.ParseShared(md))
+}
+
+// setMeta is [Call.SetMetadata] of the typed, immutable Meta.
+func (c *Call) setMeta(m *callmeta.Meta) {
 	c.mu.Lock()
-	c.md = md
+	c.md = m
 	c.mu.Unlock()
 }
 
@@ -387,6 +394,10 @@ func (r *Recorder) HTTPMiddleware(opts HTTPOptions) func(http.Handler) http.Hand
 		if origin == "" {
 			origin = r.origin
 		}
+		// The configured name, canonicalised once: the per-request read
+		// indexes the header map (what Header.Get finds) without
+		// canonicalising, and allocating for, "X-Request-ID" each time.
+		requestIDHeader := http.CanonicalHeaderKey(opts.RequestIDHeader)
 		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 			if r.closed.Load() {
 				next.ServeHTTP(w, req)
@@ -414,8 +425,8 @@ func (r *Recorder) HTTPMiddleware(opts HTTPOptions) func(http.Handler) http.Hand
 			if opts.RequestIDFrom != nil {
 				e.requestID = opts.RequestIDFrom(ctx)
 			}
-			if e.requestID == "" && opts.RequestIDHeader != "" {
-				e.requestID = req.Header.Get(opts.RequestIDHeader)
+			if e.requestID == "" && requestIDHeader != "" {
+				e.requestID = httpheader.First(req.Header, requestIDHeader)
 			}
 			if opts.Purposes != nil {
 				e.purposes = opts.Purposes(req)
@@ -426,7 +437,7 @@ func (r *Recorder) HTTPMiddleware(opts HTTPOptions) func(http.Handler) http.Hand
 					reqOrigin = o
 				}
 			}
-			md, _ := metadata.FromIncomingContext(ctx)
+			md := callmeta.Incoming(ctx)
 			t := newTrace(traceparentHeader(req.Header))
 			hc.r, hc.q, hc.slot, hc.md, hc.start, hc.t, hc.origin = r, q, slot, md, start, t, reqOrigin
 			c := &hc.call
@@ -435,7 +446,7 @@ func (r *Recorder) HTTPMiddleware(opts HTTPOptions) func(http.Handler) http.Hand
 			sw := &hc.sw
 			sw.ResponseWriter, sw.call = w, c
 			// An edge starts the chain: a client's `w17-origins` is not read.
-			hctx := withEdgeTraceChain(ctx, t, under(nil, reqOrigin))
+			hctx := withEdgeTraceChainOn(ctx, t, under(nil, reqOrigin))
 			// The handler finds the Call in the request's state (restgw's),
 			// without a context value of its own; without the state, or
 			// when an outer recorder's call is in it, as a context value.
@@ -463,7 +474,10 @@ func (r *Recorder) HTTPMiddleware(opts HTTPOptions) func(http.Handler) http.Hand
 				}
 				r.enqueue(q, hc.pending(), slot)
 			}()
-			next.ServeHTTP(sw, req.WithContext(hctx))
+			if hctx != ctx {
+				req = req.WithContext(hctx)
+			}
+			next.ServeHTTP(sw, req)
 			returned = true
 		})
 	}
@@ -473,7 +487,7 @@ func (r *Recorder) HTTPMiddleware(opts HTTPOptions) func(http.Handler) http.Hand
 // header (textproto.CanonicalMIMEHeaderKey): the header is read by that key
 // directly, so the lower-case key is not canonicalised again per request as
 // Header.Get does — the same entry Get finds.
-const canonicalTraceparent = "Traceparent"
+const canonicalTraceparent = httpheader.Traceparent
 
 // traceparentHeader is the request's `traceparent` header (Header.Get's
 // answer): its first value, "" when there is none.
@@ -522,7 +536,7 @@ func clientIP(r *http.Request, trusted []netip.Prefix) string {
 	if err != nil {
 		return ""
 	}
-	ip := ratelimit.ClientIP(peer, r.Header.Values("X-Forwarded-For"), trusted)
+	ip := ratelimit.ClientIP(peer, r.Header[httpheader.XForwardedFor], trusted)
 	if !ip.IsValid() {
 		return ""
 	}

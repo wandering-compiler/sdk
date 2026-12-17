@@ -14,6 +14,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	_ "modernc.org/sqlite"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/pgdriver"
 	"github.com/wandering-compiler/sdk/go/service/tx/sqltx"
 	"github.com/wandering-compiler/sdk/go/service/tx/txregistry"
@@ -228,7 +229,7 @@ func runLive(t *testing.T, l liveDB) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		actx := metadata.NewIncomingContext(ctx, metadata.Pairs(txregistry.HeaderName, id))
+		actx := callmetatest.NewIncomingContext(ctx, metadata.Pairs(txregistry.HeaderName, id))
 		hooks := 0
 		if err := method(actx, reg, l.db, sql.LevelDefault, sqltx.Single, func(conn *sqltx.Tx) error {
 			conn.OnCommit(func() { hooks++ })
@@ -251,7 +252,7 @@ func runLive(t *testing.T, l liveDB) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		actx := metadata.NewIncomingContext(ctx, metadata.Pairs(txregistry.HeaderName, id))
+		actx := callmetatest.NewIncomingContext(ctx, metadata.Pairs(txregistry.HeaderName, id))
 		hooks := 0
 		if err := method(actx, reg, l.db, sql.LevelDefault, sqltx.Single, func(conn *sqltx.Tx) error {
 			conn.OnCommit(func() { hooks++ })

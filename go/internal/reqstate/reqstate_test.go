@@ -7,8 +7,6 @@ import (
 	"reflect"
 	"sync"
 	"testing"
-
-	"google.golang.org/grpc/metadata"
 )
 
 func TestOfInstallsOnceAndReuses(t *testing.T) {
@@ -85,31 +83,6 @@ func TestLockedAndRedactorConcurrent(t *testing.T) {
 	n := st.Redactor.Apply("", func(_ string, v []string) string { return string(rune('0' + len(v))) })
 	if n != "8" || st.Kind.Get() != "web" {
 		t.Fatalf("redactor %q kind %q", n, st.Kind.Get())
-	}
-}
-
-func TestMergePairs(t *testing.T) {
-	pairs := []string{"a", "1", "b", "2", "a", "3"}
-	if got := MergePairs(nil, pairs); !reflect.DeepEqual(got, metadata.MD{"a": {"1", "3"}, "b": {"2"}}) {
-		t.Fatalf("into nil: %v", got)
-	}
-	md := metadata.MD{"a": {"x"}, "c": {"y"}}
-	got := MergePairs(md, pairs)
-	if !reflect.DeepEqual(got, metadata.MD{"a": {"1", "3", "x"}, "b": {"2"}, "c": {"y"}}) {
-		t.Fatalf("in front: %v", got)
-	}
-	// A value slice MergePairs made is capped: appending copies.
-	if cap(got["b"]) != 1 {
-		t.Fatalf("uncapped: %v", got)
-	}
-	if got2 := MergePairs(nil, []string{"p", "1", "q", "2"}); len(got2["p"]) != 1 || cap(got2["p"]) != 1 {
-		t.Fatalf("uncapped: %v", got2)
-	}
-	if LastValue(pairs, "A") != "3" || LastValue(pairs, "z") != "" || LastValue([]string{"a", " "}, "a") != "" {
-		t.Fatal("LastValue")
-	}
-	if !HasKey(pairs, "B") || HasKey(pairs, "z") || HasKey(nil, "a") {
-		t.Fatal("HasKey")
 	}
 }
 

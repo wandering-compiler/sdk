@@ -8,10 +8,10 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/emptypb"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/service/inprocgrpc"
 )
 
@@ -34,7 +34,7 @@ func TestTierChain_RunsTheSameComposedAndSplit(t *testing.T) {
 		mk := func(name string, panics bool) grpc.UnaryServerInterceptor {
 			return func(ctx context.Context, req any, info *grpc.UnaryServerInfo, h grpc.UnaryHandler) (any, error) {
 				mark(name + ":before:" + info.FullMethod)
-				md, _ := metadata.FromIncomingContext(ctx)
+				md, _ := callmetatest.FromIncomingContext(ctx)
 				if panics && len(md.Get("x-boom")) > 0 {
 					panic("interceptor panic")
 				}
@@ -47,7 +47,7 @@ func TestTierChain_RunsTheSameComposedAndSplit(t *testing.T) {
 		var out []outcome
 		for _, ctx := range []context.Context{
 			context.Background(),
-			metadata.AppendToOutgoingContext(context.Background(), "x-boom", "1"),
+			callmetatest.AppendToOutgoingContext(context.Background(), "x-boom", "1"),
 		} {
 			mu.Lock()
 			order = nil

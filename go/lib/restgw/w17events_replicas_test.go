@@ -22,6 +22,7 @@ import (
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	"github.com/wandering-compiler/sdk/go/lib/eventbus"
+	"github.com/wandering-compiler/sdk/go/lib/reqmeta"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 )
 
@@ -55,7 +56,7 @@ func startHubReplica(t *testing.T, dsn, channel, topic string) *hubReplica {
 	src := restgw.NewEventbusEventSource(bus, []string{channel}, hubTranscode, nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	frames, err := src.Subscribe(ctx, []string{topic}, nil)
+	frames, err := src.Subscribe(ctx, []string{topic}, reqmeta.Principal{})
 	if err != nil {
 		t.Fatalf("hub Subscribe: %v", err)
 	}

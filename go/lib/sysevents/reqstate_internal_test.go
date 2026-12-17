@@ -11,6 +11,7 @@ import (
 
 	"google.golang.org/grpc/metadata"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/internal/reqstate"
 	"github.com/wandering-compiler/sdk/go/lib/reqmd"
 )
@@ -87,18 +88,18 @@ func TestHTTP_EdgeAttachesPropagatedHeaders(t *testing.T) {
 		ctx := reqstate.With(req.Context(), st)
 		switch mode {
 		case onContext:
-			ctx = metadata.AppendToOutgoingContext(ctx, pairs...)
-			ctx = metadata.AppendToOutgoingContext(ctx, "x-request-id", "renamed")
+			ctx = callmetatest.AppendToOutgoingContext(ctx, pairs...)
+			ctx = callmetatest.AppendToOutgoingContext(ctx, "x-request-id", "renamed")
 		case propagatedInState:
 			st.MDAppendPairs(pairs...)
-			ctx = metadata.AppendToOutgoingContext(ctx, "x-request-id", "renamed")
+			ctx = callmetatest.AppendToOutgoingContext(ctx, "x-request-id", "renamed")
 		case allInState:
 			st.MDOn = true
 			st.MDAppendPairs(pairs...)
 			st.MDAppend("x-request-id", "renamed")
 		}
 		r.HTTPMiddleware(HTTPOptions{Origin: "web"})(http.HandlerFunc(func(_ http.ResponseWriter, h *http.Request) {
-			_, onCtx = metadata.FromOutgoingContext(h.Context())
+			_, onCtx = callmetatest.FromOutgoingContext(h.Context())
 			md, _ = reqmd.Metadata(h.Context())
 			pending = reqstate.Pending(h.Context()) != nil
 		})).ServeHTTP(httptest.NewRecorder(), req.WithContext(ctx))

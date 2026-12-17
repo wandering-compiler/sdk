@@ -42,17 +42,14 @@
 // binary, a stream's re-auth probe — [Builder.AttachCopy]) carries the
 // request's metadata already, and nothing adds it again.
 //
-// The map a build attaches is never written again — a builder write after
-// Attach goes to a copy — and the mark names it, so the receiving side of a
-// composed binary's in-process hop (service/inprocgrpc) hands that very map
-// to the callee as its incoming metadata when the call's outgoing side is
-// still exactly it, and the callee's readers read it in place
-// (internal/mdview) instead of copying it.
+// What a build attaches is the call's typed, immutable outgoing metadata
+// (internal/callmeta): a composed binary's in-process hop hands that very
+// value to the callee as its incoming metadata, and the wire's serializer
+// writes it as the metadata the tiers have always sent.
 package reqmd
 
 import (
 	"context"
-	"maps"
 	"net/http"
 	"strings"
 
@@ -60,6 +57,7 @@ import (
 
 	"github.com/wandering-compiler/sdk/go/core/tracectx"
 	"github.com/wandering-compiler/sdk/go/internal/callchain"
+	"github.com/wandering-compiler/sdk/go/internal/callmeta"
 	"github.com/wandering-compiler/sdk/go/internal/reqstate"
 )
 
@@ -91,7 +89,9 @@ func Middleware(next http.Handler) http.Handler {
 // request, for a unit of work that is none — an MCP tool call. The state is
 // always new, so two calls never share their pairs.
 func Begin(ctx context.Context) context.Context {
-	return reqstate.With(ctx, &reqstate.State{MDOn: true})
+	st := reqstate.New(ctx)
+	st.MDOn = true
+	return st
 }
 
 // deferred is ctx's state when the request keeps its metadata in the
@@ -177,13 +177,12 @@ func Delete(ctx context.Context, key string) bool {
 // none) and the call-scoped keys the build would write ("" when none).
 type view struct {
 	pairs       []string
-	md          metadata.MD
+	out         *callmeta.Meta
 	tp, origins string
 }
 
 func viewOf(ctx context.Context) view {
-	var v view
-	v.md, _ = metadata.FromOutgoingContext(ctx)
+	v := view{out: callmeta.Outgoing(ctx)}
 	if st := reqstate.Pending(ctx); st != nil {
 		v.pairs = st.MD
 		if st.MDOn {
@@ -213,7 +212,7 @@ func Has(ctx context.Context, key string) bool {
 	if _, ok := v.callScoped(key); ok {
 		return true
 	}
-	return len(v.md.Get(key)) > 0 || reqstate.HasKey(v.pairs, key)
+	return len(v.out.Lookup(lower(key))) > 0 || reqstate.HasKey(v.pairs, key)
 }
 
 // Last is the last non-blank value of key a backend call made with ctx
@@ -224,7 +223,7 @@ func Last(ctx context.Context, key string) string {
 	if s, ok := v.callScoped(key); ok {
 		return s
 	}
-	vals := v.md.Get(key)
+	vals := v.out.Lookup(lower(key))
 	for i := len(vals) - 1; i >= 0; i-- {
 		if strings.TrimSpace(vals[i]) != "" {
 			return vals[i]
@@ -246,7 +245,7 @@ func Get(ctx context.Context, key string) []string {
 			out = append(out, v.pairs[i+1])
 		}
 	}
-	return append(out, v.md.Get(key)...)
+	return append(out, v.out.Lookup(lower(key))...)
 }
 
 // callKeys is the call-scoped keys a build writes for a call made with ctx:
@@ -266,22 +265,19 @@ func callKeys(ctx context.Context, st *reqstate.State) (tp, origins string) {
 	return tp, origins
 }
 
-// Builder builds one backend call's outgoing metadata: every value is
-// carved out of one backing array sized for the call, each slice capped at
-// its values so an append to it copies and never writes into its
-// neighbour's. MD is the metadata built so far.
+// Builder builds one backend call's outgoing metadata, the typed immutable
+// value the call carries (internal/callmeta): every value is carved out of
+// one backing array sized for the call, each list capped at its values so
+// an append to it copies and never writes into its neighbour's.
 //
-// A map the builder attached is never written again: the context it went on
-// may be read by anyone holding it — a composed binary's callee may be
-// handed it as its incoming metadata (service/inprocgrpc) — so a write after
-// [Builder.Attach] (Set, Append, Delete) first moves the builder onto a copy
-// of its own. Write MD only through those methods.
+// What a builder attached is never changed by it again: a later write goes
+// to the builder's own copy (callmeta.Builder), so a build may be attached,
+// added to and attached again ([Builder.AttachCopy]).
 type Builder struct {
-	MD       metadata.MD
-	vals     []string
-	st       *reqstate.State
-	ok       bool
-	attached bool // MD is on a context: copy it before the next write
+	m    callmeta.Builder
+	vals []string
+	st   *reqstate.State
+	ok   bool
 }
 
 // NewBuilder starts the metadata of a backend call made with ctx, with room
@@ -289,33 +285,26 @@ type Builder struct {
 // [Builder.Append]): the request's pending metadata (its pairs, by key and
 // in their order), then the context's outgoing metadata, then the
 // call-scoped keys — the metadata the call would carry had every layer
-// written the context. The map and the backing array are sized exactly.
+// written the context. The backing array is sized exactly.
 func NewBuilder(ctx context.Context, n int) Builder {
-	base, ok := metadata.FromOutgoingContext(ctx)
+	base := callmeta.Outgoing(ctx)
 	st := reqstate.Pending(ctx)
 	if st == nil {
-		if base == nil {
-			base = make(metadata.MD, n)
-		}
-		return Builder{MD: base, vals: make([]string, 0, max(n, 1)), ok: ok}
+		return Builder{m: base.EditValue(), vals: make([]string, 0, max(n, 1)), ok: base != nil}
 	}
 	pairs := st.MD
 	var tp, origins string
 	if st.MDOn {
 		tp, origins = callKeys(ctx, st)
 	}
-	nk, nv := distinctKeys(pairs)+n, len(pairs)/2+n
+	nv := len(pairs)/2 + n
 	if tp != "" {
-		nk, nv = nk+1, nv+1
+		nv++
 	}
 	if origins != "" {
-		nk, nv = nk+1, nv+1
+		nv++
 	}
-	md := base
-	if md == nil {
-		md = make(metadata.MD, nk)
-	}
-	b := Builder{MD: md, vals: make([]string, 0, max(nv, 1)), st: st, ok: true}
+	b := Builder{m: base.EditValue(), vals: make([]string, 0, max(nv, 1)), st: st, ok: true}
 	b.mergePairs(pairs)
 	if tp != "" {
 		b.Set(TraceparentKey, tp)
@@ -326,32 +315,17 @@ func NewBuilder(ctx context.Context, n int) Builder {
 	return b
 }
 
-// NewBuilderOn is a builder onto md (made when nil) with room for n values
-// in one backing array: for metadata the caller already holds.
+// NewBuilderOn is a builder starting from md (none when nil) with room for
+// n values in one backing array: for metadata the caller already holds.
 func NewBuilderOn(md metadata.MD, n int) Builder {
-	if md == nil {
-		md = metadata.MD{}
+	b := Builder{vals: make([]string, 0, max(n, 1))}
+	if len(md) > 0 {
+		b.m = callmeta.Parse(md).EditValue()
 	}
-	return Builder{MD: md, vals: make([]string, 0, max(n, 1))}
+	return b
 }
 
-// distinctKeys is how many keys pairs name (compared as written: the pairs'
-// keys are lower-case).
-func distinctKeys(pairs []string) int {
-	n := 0
-outer:
-	for i := 0; i+1 < len(pairs); i += 2 {
-		for j := 0; j < i; j += 2 {
-			if pairs[j] == pairs[i] {
-				continue outer
-			}
-		}
-		n++
-	}
-	return n
-}
-
-// mergePairs puts pairs in front of each key's values in b.MD, key by key in
+// mergePairs puts pairs in front of each key's values, key by key in
 // their order, each key's values contiguous in the backing array.
 func (b *Builder) mergePairs(pairs []string) {
 outer:
@@ -369,20 +343,10 @@ outer:
 			}
 		}
 		vs := b.vals[start:len(b.vals):len(b.vals)]
-		if cur := b.MD[k]; len(cur) > 0 {
+		if cur := b.m.Lookup(k); len(cur) > 0 {
 			vs = append(vs, cur...)
 		}
-		b.MD[k] = vs
-	}
-}
-
-// own makes b.MD the builder's to write: a copy of the map it attached
-// (the lists are shared: every one is capped, and a write replaces a key's
-// list instead of writing into it).
-func (b *Builder) own() {
-	if b.attached {
-		b.MD = maps.Clone(b.MD)
-		b.attached = false
+		b.m.SetWireOwned(k, vs)
 	}
 }
 
@@ -395,74 +359,66 @@ func (b *Builder) one(v string) []string {
 	return b.vals[i : i+1 : i+1]
 }
 
-// Set makes v key's only value, as md.Set(key, v) does (key as given: the
-// gateway's keys are lower-case).
+// Set makes v key's only value, as md.Set(key, v) did on the outgoing
+// metadata.
 func (b *Builder) Set(key, v string) {
-	b.own()
-	if b.MD == nil {
-		b.MD = metadata.MD{}
-	}
-	b.MD[key] = b.one(v)
+	b.m.SetWireOwned(key, b.one(v))
 }
 
-// Delete removes key, as md.Delete does.
+// Delete removes key, as md.Delete did.
 func (b *Builder) Delete(key string) {
-	b.own()
-	delete(b.MD, key)
+	b.m.DeleteWire(key)
 }
 
-// Append adds v after key's values, as AppendToOutgoingContext over the
-// metadata does. A key with values gets a new list; the old one is never
-// written into.
+// Append adds v after key's values, as AppendToOutgoingContext did. A key
+// with values gets a new list; the old one is never written into.
 func (b *Builder) Append(key, v string) {
-	b.own()
-	if b.MD == nil {
-		b.MD = metadata.MD{}
-	}
-	cur := b.MD[key]
+	k := lower(key)
+	cur := b.m.Lookup(k)
 	if len(cur) == 0 {
-		b.MD[key] = b.one(v)
+		b.m.SetWireOwned(k, b.one(v))
 		return
 	}
-	b.MD[key] = append(cur[:len(cur):len(cur)], v)
+	b.m.SetWireOwned(k, append(cur[:len(cur):len(cur)], v))
 }
+
+// SetPrincipal stamps the verified principal p under x-w17-user as env,
+// its envelope (base64 of p's bytes): neither is encoded or decoded again
+// (a gateway's memo holds both).
+func (b *Builder) SetPrincipal(env string, p callmeta.Principal) {
+	b.m.SetPrincipalEnvelopeOwned(b.one(env), p)
+}
+
+// MD is the build so far as raw metadata (read-only lists): for a reader
+// of every key (a cursor's caller binding).
+func (b *Builder) MD() metadata.MD { return b.m.Meta().MD() }
+
+// Has reports whether the build so far carries key.
+func (b *Builder) Has(key string) bool { return len(b.m.Lookup(lower(key))) > 0 }
 
 // Attach returns ctx carrying the metadata built, recording that it carries
 // the request's metadata so no later build adds it again — ctx itself when
 // there is nothing to carry (no request metadata, no outgoing metadata on
-// ctx, nothing set).
-//
-// The map attached is final: the builder's later writes go to a copy (see
-// [Builder]), and the mark — the returned context itself — names the map,
-// so a composed binary's in-process hop handed exactly that context can hand
-// the map to the callee as its incoming metadata without copying it
-// (service/inprocgrpc, reqstate.AttachedMD).
+// ctx, nothing set). The mark and the metadata are one context node.
 func (b *Builder) Attach(ctx context.Context) context.Context {
-	if !b.ok && len(b.MD) == 0 {
+	if !b.ok && b.m.Empty() {
 		return ctx
 	}
-	b.attached = true
+	m := b.m.Meta()
 	if b.st != nil && !reqstate.Built(ctx, b.st) {
-		return reqstate.AttachBuilt(ctx, b.st, b.MD)
+		return reqstate.AttachBuilt(ctx, b.st, m)
 	}
-	return metadata.NewOutgoingContext(ctx, b.MD)
+	return callmeta.WithOutgoing(ctx, m)
 }
 
-// AttachCopy is [Builder.Attach] of a copy of the metadata built so far,
-// and the builder goes on: a stream route hands its re-auth watchdog the
-// request's metadata and the identity it authenticates, then adds the
-// call's own keys (the caller's scopes and labels, the data scope, the
-// bindings) and attaches the whole build to the watchdog's context for
-// the call. The copy shares no list the builder writes into: every list
-// is capped, and Set and Append replace a key's list in the builder's map.
+// AttachCopy is [Builder.Attach], and the builder goes on: a stream route
+// hands its re-auth watchdog the request's metadata and the identity it
+// authenticates, then adds the call's own keys (the caller's scopes and
+// labels, the data scope, the bindings) and attaches the whole build to
+// the watchdog's context for the call. Nothing the builder writes after
+// reaches what it attached.
 func (b *Builder) AttachCopy(ctx context.Context) context.Context {
-	if !b.ok && len(b.MD) == 0 {
-		return ctx
-	}
-	if b.st != nil {
-		ctx = reqstate.MarkBuilt(ctx, b.st)
-	}
-	return metadata.NewOutgoingContext(ctx, maps.Clone(b.MD))
+	return b.Attach(ctx)
 }
 
 // AttachMD attaches md — a backend call's metadata the caller holds whole:
@@ -470,17 +426,19 @@ func (b *Builder) AttachCopy(ctx context.Context) context.Context {
 // gateway's stamps — as the call's build: the request's pending pairs in
 // front of md's values (none on the rpc surface), then the call-scoped keys
 // written from ctx, which replace md's, marked like [Builder.Attach]. md is
-// the build's from here on. Without a request that keeps its metadata in the
-// library ([On]) md is attached as it is.
+// the build's from here on (never written again). Without a request that
+// keeps its metadata in the library ([On]) md is attached as it is.
 func AttachMD(ctx context.Context, md metadata.MD) context.Context {
+	return attachMeta(ctx, callmeta.ParseShared(md))
+}
+
+// attachMeta is [AttachMD] of metadata already typed.
+func attachMeta(ctx context.Context, m *callmeta.Meta) context.Context {
 	st := deferred(ctx)
 	if st == nil {
-		return metadata.NewOutgoingContext(ctx, md)
+		return callmeta.WithOutgoing(ctx, m)
 	}
-	if md == nil {
-		md = metadata.MD{}
-	}
-	b := Builder{MD: md, vals: make([]string, 0, len(st.MD)/2+2), st: st, ok: true}
+	b := Builder{m: m.EditValue(), vals: make([]string, 0, len(st.MD)/2+2), st: st, ok: true}
 	b.mergePairs(st.MD)
 	if tp, origins := callKeys(ctx, st); tp != "" || origins != "" {
 		if tp != "" {
@@ -505,12 +463,25 @@ func Outgoing(ctx context.Context) context.Context {
 	return b.Attach(ctx)
 }
 
-// Metadata is the metadata a backend call made with ctx carries, built: a
-// copy the caller owns. ok is false when there is none.
+// Metadata is the metadata a backend call made with ctx carries, built, as
+// raw metadata: a map the caller owns (its lists are shared and read-only).
+// ok is false when there is none.
 func Metadata(ctx context.Context) (metadata.MD, bool) {
+	m := Built(ctx)
+	if m == nil {
+		return nil, false
+	}
+	return m.MD(), true
+}
+
+// Built is the typed metadata a backend call made with ctx carries — the
+// request's pending metadata built, else what the hop rule delivers of
+// ctx (callmeta.ForHop: the outgoing side, with the call's trace context
+// and chain) — nil when there is none. Immutable: read it in place.
+func Built(ctx context.Context) *callmeta.Meta {
 	if reqstate.Pending(ctx) == nil {
-		return metadata.FromOutgoingContext(ctx)
+		return callmeta.ForHop(ctx)
 	}
 	b := NewBuilder(ctx, 0)
-	return b.MD, true
+	return b.m.Meta()
 }

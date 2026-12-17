@@ -65,17 +65,20 @@ func onceSlotFrom(ctx context.Context) *atomic.Value {
 	return nil
 }
 
-// onceEntry is what steps 1-5 established for one proof and request.
+// onceEntry is what steps 1-5 established for one proof and request: made
+// by [Verifier.checkProof] for every full verification (one allocation,
+// claims and payload included), stored in the slot only after steps 6 and 7
+// passed, and read-only from then on — a second pass reads it, never writes
+// it. A refused verification, or one with no slot, drops it.
 type onceEntry struct {
 	v                   *Verifier
 	proof               string
 	method, path, token string
 	thumb               string
 	hash                proofSum
-	// jtiKey is the replay store's key of the proof ([jtiKey]), built by
-	// the first pass and recorded under by the second.
-	jtiKey string
-	claims *claimsIn
+	// The replay store's key is thumb and claims.JTI, both held here: the
+	// second pass records under the same JTIKey without building anything.
+	claims claimsIn
 }
 
 // onceMatch returns the entry when it was made by v for exactly req's proof,
@@ -92,12 +95,15 @@ func onceMatch(s *atomic.Value, v *Verifier, req Request) *onceEntry {
 	return e
 }
 
-// onceStore keeps what a successful verification of req established.
-func onceStore(s *atomic.Value, v *Verifier, req Request, thumb string, hash proofSum, jtiKey string, c *claimsIn) {
+// onceStore keeps e, what a successful verification of req established, in
+// the slot. e is not shared yet: the request fields are written before the
+// atomic store publishes it, and nothing writes it after.
+func onceStore(s *atomic.Value, v *Verifier, req Request, e *onceEntry) {
 	if s == nil {
 		return
 	}
-	s.Store(&onceEntry{v: v, proof: req.Proofs[0], method: req.Method, path: req.Path, token: req.AccessToken, thumb: thumb, hash: hash, jtiKey: jtiKey, claims: c})
+	e.v, e.proof, e.method, e.path, e.token = v, req.Proofs[0], req.Method, req.Path, req.AccessToken
+	s.Store(e)
 }
 
 // fullCheckHook, when set (tests only), runs each time the verifier parses

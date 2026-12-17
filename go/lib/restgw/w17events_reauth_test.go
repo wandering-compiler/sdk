@@ -15,6 +15,7 @@ import (
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	"github.com/wandering-compiler/sdk/go/lib/eventbus"
+	"github.com/wandering-compiler/sdk/go/lib/reqmeta"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 )
 
@@ -59,7 +60,8 @@ func eventsUnderReauth(t *testing.T, authFn restgw.AuthFunc) (<-chan struct{}, *
 	transcode := func(_ string, envelope []byte) ([]byte, map[string]string, bool, error) {
 		return envelope, map[string]string{"project_id": "alpha"}, false, nil
 	}
-	principal := func(userData []byte) map[string]string {
+	principal := func(p reqmeta.Principal) map[string]string {
+		userData := []byte(p.Raw())
 		if len(userData) == 0 {
 			return nil
 		}
@@ -100,11 +102,11 @@ func endsWithin(done <-chan struct{}, d time.Duration) bool {
 // a revoked credential keep receiving the organization's events for days.
 func TestW17Events_RevokedCredentialEndsTheStream(t *testing.T) {
 	var calls atomic.Int32
-	authFn := restgw.AuthFunc(func(context.Context, *http.Request) ([]byte, error) {
+	authFn := restgw.AuthFunc(func(context.Context, *http.Request) (reqmeta.Principal, error) {
 		if calls.Add(1) > 3 {
-			return nil, status.Error(codes.Unauthenticated, "revoked")
+			return reqmeta.Principal{}, status.Error(codes.Unauthenticated, "revoked")
 		}
-		return []byte("alpha"), nil
+		return reqmeta.PrincipalFromBytes([]byte("alpha")), nil
 	})
 	done, _, _ := eventsUnderReauth(t, authFn)
 	if !endsWithin(done, 2*time.Second) {
@@ -118,11 +120,11 @@ func TestW17Events_RevokedCredentialEndsTheStream(t *testing.T) {
 // events on labels frozen at connect.
 func TestW17Events_ChangedMembershipEndsTheStream(t *testing.T) {
 	var calls atomic.Int32
-	authFn := restgw.AuthFunc(func(context.Context, *http.Request) ([]byte, error) {
+	authFn := restgw.AuthFunc(func(context.Context, *http.Request) (reqmeta.Principal, error) {
 		if calls.Add(1) > 3 {
-			return []byte("beta"), nil
+			return reqmeta.PrincipalFromBytes([]byte("beta")), nil
 		}
-		return []byte("alpha"), nil
+		return reqmeta.PrincipalFromBytes([]byte("alpha")), nil
 	})
 	done, _, _ := eventsUnderReauth(t, authFn)
 	if !endsWithin(done, 2*time.Second) {
@@ -135,9 +137,9 @@ func TestW17Events_ChangedMembershipEndsTheStream(t *testing.T) {
 // stream, and keep receiving events.
 func TestW17Events_SameLabelsKeepTheStream(t *testing.T) {
 	var calls atomic.Int32
-	authFn := restgw.AuthFunc(func(context.Context, *http.Request) ([]byte, error) {
+	authFn := restgw.AuthFunc(func(context.Context, *http.Request) (reqmeta.Principal, error) {
 		n := calls.Add(1)
-		return []byte("alpha|" + string('a'+n%26)), nil
+		return reqmeta.PrincipalFromBytes([]byte("alpha|" + string('a'+n%26))), nil
 	})
 	done, rec, dispatch := eventsUnderReauth(t, authFn)
 	if endsWithin(done, 150*time.Millisecond) {
@@ -160,11 +162,11 @@ func TestW17Events_SameLabelsKeepTheStream(t *testing.T) {
 // UNAVAILABLE is not a verdict on the credential.
 func TestW17Events_AuthOutageKeepsTheStream(t *testing.T) {
 	var calls atomic.Int32
-	authFn := restgw.AuthFunc(func(context.Context, *http.Request) ([]byte, error) {
+	authFn := restgw.AuthFunc(func(context.Context, *http.Request) (reqmeta.Principal, error) {
 		if calls.Add(1) > 1 {
-			return nil, status.Error(codes.Unavailable, "connection refused")
+			return reqmeta.Principal{}, status.Error(codes.Unavailable, "connection refused")
 		}
-		return []byte("alpha"), nil
+		return reqmeta.PrincipalFromBytes([]byte("alpha")), nil
 	})
 	defer restgw.SetStreamReauthRetryMinForTest(time.Millisecond)()
 	done, rec, dispatch := eventsUnderReauth(t, authFn)

@@ -240,8 +240,9 @@ func TestMemberBytes_SubSliceCapped(t *testing.T) {
 // by readHeader, proofHeaderThumbprint and parseClaims, each with a buffer
 // the function decoded itself (base64 DecodeString), a sub-slice of it
 // (memberBytes), or — parseClaims — the payload parseCompact decoded for
-// checkProof. No exported API passes a caller's []byte into the view. And
-// stringBytes's view of a string is only ever handed to a function that
+// checkProof (decodePayload: into the request's new entry's own array, or
+// onto the heap). No exported API passes a caller's []byte into the view.
+// And stringBytes's view of a string is only ever handed to a function that
 // reads it and keeps none of it.
 func TestStrictObject_CallSitesOwnTheirBuffers(t *testing.T) {
 	fset := token.NewFileSet()
@@ -324,8 +325,17 @@ func TestStrictObject_CallSitesOwnTheirBuffers(t *testing.T) {
 	if o := origins["checkProof"]["payload"]; o != "parseCompact" {
 		t.Errorf("checkProof's payload comes from %q", o)
 	}
-	if o := origins["parseCompact"]["payload"]; o != "base64.RawURLEncoding.DecodeString" {
+	if o := origins["parseCompact"]["payload"]; o != "decodePayload" {
 		t.Errorf("parseCompact's payload comes from %q, not its own decode", o)
+	}
+	if o := origins["decodePayload"]["out"]; o != "base64.RawURLEncoding.DecodeString" {
+		t.Errorf("decodePayload's heap payload comes from %q, not its own decode", o)
+	}
+	// The buffer checkProof decodes into is the payload array of the entry
+	// it has just allocated (e = new(onceEntry); c := &e.claims), never one
+	// it was handed.
+	if o := origins["checkProof"]["e"]; o != "new" {
+		t.Errorf("checkProof's entry comes from %q, not new", o)
 	}
 	// stringBytes's views go only to readers that keep nothing.
 	if len(views) == 0 {
@@ -459,9 +469,6 @@ func TestSignatureCache_AgreesWithTheHexKeyedCache(t *testing.T) {
 				sum := sumProof(proof)
 				h := sha256.Sum256([]byte(proof))
 				hx := hex.EncodeToString(h[:])
-				if sum.hexString() != hx || !sum.hexIs(hx) {
-					t.Fatalf("hex of %s = %s, want %s", proof, sum.hexString(), hx)
-				}
 				var got, want bool
 				if rng.Intn(2) == 0 {
 					got, want = v.cached(&sum, now), ref.cached(hx, now)
@@ -509,18 +516,23 @@ func TestSignatureCache_WindowAndCap(t *testing.T) {
 type recordingStore struct {
 	*MemoryJTIStore
 	recs []JTIRecord
+	keys []JTIKey
 }
 
-func (s *recordingStore) Record(ctx context.Context, key string, rec JTIRecord, ttl time.Duration) (JTIRecord, bool, error) {
+func (s *recordingStore) Record(ctx context.Context, key JTIKey, rec JTIRecord, ttl time.Duration) (JTIRecord, bool, error) {
 	s.recs = append(s.recs, rec)
+	s.keys = append(s.keys, key)
 	return s.MemoryJTIStore.Record(ctx, key, rec, ttl)
 }
 
-// The record's ProofHash is still the lowercase hex of the proof's SHA-256:
-// records written by an earlier verifier (another replica, a Redis store)
-// compare equal to this one's, so a proof presented again is still the same
-// proof and a different proof with the same jti still a replay.
-func TestVerify_RecordProofHashUnchanged(t *testing.T) {
+// The record's ProofSum is the proof's SHA-256 — the bytes whose lowercase
+// hex the record held before it was typed, which the stores still persist
+// (dpopstore) — and its key is the thumbprint and the jti, whose canonical
+// bytes are the string the key was: records written by an earlier verifier
+// (another replica, a Redis store) are found and compare equal to this
+// one's, so a proof presented again is still the same proof and a different
+// proof with the same jti still a replay.
+func TestVerify_RecordProofSumAndKey(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 	store := &recordingStore{MemoryJTIStore: NewMemoryJTIStore(0)}
 	v, err := NewVerifier(Config{Origin: "https://api.example.com", JTIs: NewMemoryJTIStore(0), MintJTIs: store, Now: func() time.Time { return now }})
@@ -535,8 +547,12 @@ func TestVerify_RecordProofHashUnchanged(t *testing.T) {
 		t.Fatal(err)
 	}
 	sum := sha256.Sum256([]byte(p))
-	if len(store.recs) != 1 || store.recs[0].ProofHash != hex.EncodeToString(sum[:]) {
-		t.Fatalf("records %+v, want the hex sha256 of the proof", store.recs)
+	if len(store.recs) != 1 || store.recs[0].ProofSum != sum {
+		t.Fatalf("records %+v, want the sha256 of the proof", store.recs)
+	}
+	if tp := k.Thumbprint(); store.keys[0] != (JTIKey{Thumb: tp, JTI: "j"}) || string(store.keys[0].AppendBytes(nil)) != tp+"\x00j" ||
+		store.keys[0].Sum() != sha256.Sum256([]byte(tp+"\x00j")) {
+		t.Fatalf("key %+v, want the thumbprint and the jti, joined by NUL as before", store.keys[0])
 	}
 	// Presented again: the stored hex compares equal.
 	if _, err := v.Verify(context.Background(), req); err != nil {

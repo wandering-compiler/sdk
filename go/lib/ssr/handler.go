@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/wandering-compiler/sdk/go/lib/frontendserve"
+	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 	"github.com/wandering-compiler/sdk/go/lib/kvfs"
 	"github.com/wandering-compiler/sdk/go/lib/ratelimit"
 )
@@ -297,7 +298,7 @@ func (h *Handler) Stamps() *Stamps { return h.stamps }
 
 // ServePage implements frontendserve.PageRenderer.
 func (h *Handler) ServePage(w http.ResponseWriter, r *http.Request, shell []byte) bool {
-	addVary(w.Header(), "User-Agent")
+	addVary(w.Header(), httpheader.UserAgent)
 	if h.disabled || (r.Method != http.MethodGet && r.Method != http.MethodHead) {
 		return false
 	}
@@ -537,7 +538,7 @@ func (h *Handler) maxAge(e *Entry) string {
 // head, everyone else the shell with head and body.
 func (h *Handler) answer(w http.ResponseWriter, r *http.Request, shell []byte, class Class, e *Entry, cacheControl string) {
 	hd := w.Header()
-	hd.Set("Cache-Control", cacheControl)
+	hd[httpheader.CacheControl] = []string{cacheControl}
 	if e.Location != "" {
 		hd.Set("Location", e.Location)
 		w.WriteHeader(e.Status)
@@ -552,8 +553,8 @@ func (h *Handler) answer(w http.ResponseWriter, r *http.Request, shell []byte, c
 		h.shellBad.Do(func() {
 			h.d.Logf("ssr: frontend %s: %v — bots get the shell", h.cfg.Name, err)
 		})
-		hd.Del("Cache-Control")
-		hd.Set("Cache-Control", "no-cache")
+		delete(hd, httpheader.CacheControl)
+		hd[httpheader.CacheControl] = []string{"no-cache"}
 		frontendserve.WriteCompressed(w, r, http.StatusOK, "text/html; charset=utf-8", shell)
 		return
 	}
@@ -564,8 +565,8 @@ func (h *Handler) answer(w http.ResponseWriter, r *http.Request, shell []byte, c
 // needs a session.
 func (h *Handler) shell(w http.ResponseWriter, r *http.Request, shell []byte) {
 	hd := w.Header()
-	hd.Set("Cache-Control", "no-cache")
-	hd.Set("X-Robots-Tag", "noindex")
+	hd[httpheader.CacheControl] = []string{"no-cache"}
+	hd[httpheader.XRobotsTag] = []string{"noindex"}
 	page, err := Compose(shell, "", "", true)
 	if err != nil {
 		page = shell
@@ -577,19 +578,19 @@ func (h *Handler) shell(w http.ResponseWriter, r *http.Request, shell []byte) {
 // and come back, where an empty shell would be indexed as an empty page.
 func (h *Handler) unavailable(w http.ResponseWriter, r *http.Request, retry int) {
 	hd := w.Header()
-	hd.Set("Retry-After", strconv.Itoa(retry))
-	hd.Set("Cache-Control", "no-store")
+	hd[httpheader.RetryAfter] = []string{strconv.Itoa(retry)}
+	hd[httpheader.CacheControl] = []string{"no-store"}
 	frontendserve.WriteCompressed(w, r, http.StatusServiceUnavailable, "text/plain; charset=utf-8", []byte("503 Service Unavailable: the page is being prepared, retry later\n"))
 }
 
 // addVary adds a field name to Vary unless it is there.
 func addVary(hd http.Header, name string) {
-	for _, v := range hd.Values("Vary") {
+	for _, v := range hd[httpheader.Vary] {
 		for _, f := range strings.Split(v, ",") {
 			if strings.EqualFold(strings.TrimSpace(f), name) {
 				return
 			}
 		}
 	}
-	hd.Add("Vary", name)
+	hd.Add(httpheader.Vary, name)
 }

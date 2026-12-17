@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/wandering-compiler/sdk/go/lib/eventbus"
+	"github.com/wandering-compiler/sdk/go/lib/reqmeta"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 )
@@ -260,7 +261,8 @@ func TestEventbusEventSource_TranscodeError(t *testing.T) {
 func TestEventbusEventSource_LabelFiltering(t *testing.T) {
 	// Every p.evt is tagged {project_id: "alpha"}; principal labels =
 	// {project_id: <userData string>}.
-	principal := func(userData []byte) map[string]string {
+	principal := func(p reqmeta.Principal) map[string]string {
+		userData := []byte(p.Raw())
 		if len(userData) == 0 {
 			return nil
 		}
@@ -288,7 +290,8 @@ func TestEventbusEventSource_LabelFiltering(t *testing.T) {
 // across organizations (e.g. the unlabelled w17.invalidate carrying entity
 // IDs). It still reaches a no-label principal.
 func TestEventbusEventSource_UnlabelledEventNoCrossOrg(t *testing.T) {
-	principal := func(userData []byte) map[string]string {
+	principal := func(p reqmeta.Principal) map[string]string {
+		userData := []byte(p.Raw())
 		if len(userData) == 0 {
 			return nil // no-label / anonymous principal
 		}
@@ -335,7 +338,8 @@ func TestEventbusEventSource_UnlabelledEventDeniedToUnresolvedPrincipal(t *testi
 	// principal's organization did not resolve, so it carries NO labels (the
 	// fail-closed branch stamps neither scope nor label). The resolved
 	// "alpha" principal is the control that proves delivery happened.
-	principal := func(userData []byte) map[string]string {
+	principal := func(p reqmeta.Principal) map[string]string {
+		userData := []byte(p.Raw())
 		if string(userData) == "alpha" {
 			return map[string]string{"project_id": "alpha"}
 		}
@@ -387,7 +391,7 @@ func TestEventbusEventSource_NoIsolationStillBroadcasts(t *testing.T) {
 // factory short-circuits subscribe with a clear error.
 func TestEventbusEventSource_NilFactoryRefused(t *testing.T) {
 	source := restgw.NewEventbusEventSource(nil, []string{"default"}, rawTranscode, nil)
-	_, err := source.Subscribe(context.Background(), []string{"x"}, nil)
+	_, err := source.Subscribe(context.Background(), []string{"x"}, reqmeta.Principal{})
 	if err == nil {
 		t.Fatal("expected error for nil factory")
 	}
@@ -401,7 +405,7 @@ func TestEventbusEventSource_NilFactoryRefused(t *testing.T) {
 func TestEventbusEventSource_NilTranscodeRefused(t *testing.T) {
 	bus := eventbus.NewMemoryBus()
 	source := restgw.NewEventbusEventSource(bus, []string{"default"}, nil, nil)
-	_, err := source.Subscribe(context.Background(), []string{"x"}, nil)
+	_, err := source.Subscribe(context.Background(), []string{"x"}, reqmeta.Principal{})
 	if err == nil {
 		t.Fatal("expected error for nil transcode")
 	}
@@ -473,7 +477,7 @@ func TestEventbusEventSource_PartialOpenDrainsWithoutHoldingTheHubLock(t *testin
 
 	returned := make(chan error, 1)
 	go func() {
-		_, err := source.Subscribe(context.Background(), []string{"task.created"}, nil)
+		_, err := source.Subscribe(context.Background(), []string{"task.created"}, reqmeta.Principal{})
 		returned <- err
 	}()
 

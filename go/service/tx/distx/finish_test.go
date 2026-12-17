@@ -15,6 +15,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	distxpb "github.com/wandering-compiler/sdk/go/pb/common/distx"
 	"github.com/wandering-compiler/sdk/go/service/tx/distx"
 	"github.com/wandering-compiler/sdk/go/service/tx/txregistry"
@@ -30,12 +31,12 @@ func busyRegistry(t *testing.T) (distxpb.W17DistributedTransactionClient, *txreg
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	reg := txregistry.NewMemory(map[string]*sql.DB{"main": db}, txregistry.WithFinishWait(50*time.Millisecond))
-	srv := grpc.NewServer()
+	srv := callmetatest.NewServer()
 	distxpb.RegisterW17DistributedTransactionServer(srv, distx.NewServer(reg))
 	lis := bufconn.Listen(1024 * 1024)
 	go func() { _ = srv.Serve(lis) }()
 	t.Cleanup(srv.Stop)
-	conn, err := grpc.NewClient("passthrough://bufconn",
+	conn, err := callmetatest.NewClient("passthrough://bufconn",
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
 		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return lis.DialContext(ctx) }))
 	if err != nil {

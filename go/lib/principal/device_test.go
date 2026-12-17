@@ -6,6 +6,7 @@ import (
 
 	"google.golang.org/grpc/metadata"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 )
 
@@ -20,11 +21,11 @@ func TestDeviceID_ReadsTheStamp(t *testing.T) {
 		ok   bool
 	}{
 		{"no metadata", context.Background(), "", false},
-		{"no device", metadata.NewIncomingContext(context.Background(), metadata.Pairs("x-w17-user", "env")), "", false},
-		{"empty", metadata.NewIncomingContext(context.Background(), metadata.Pairs(principal.DeviceMetadataKey, "")), "", false},
-		{"two values", metadata.NewIncomingContext(context.Background(), metadata.Pairs(principal.DeviceMetadataKey, "a", principal.DeviceMetadataKey, "b")), "", false},
-		{"stamped", metadata.NewIncomingContext(context.Background(), metadata.Pairs(principal.DeviceMetadataKey, "jkt-1")), "jkt-1", true},
-		{"outgoing only", metadata.NewOutgoingContext(context.Background(), metadata.Pairs(principal.DeviceMetadataKey, "jkt-1")), "", false},
+		{"no device", callmetatest.NewIncomingContext(context.Background(), metadata.Pairs("x-w17-user", "env")), "", false},
+		{"empty", callmetatest.NewIncomingContext(context.Background(), metadata.Pairs(principal.DeviceMetadataKey, "")), "", false},
+		{"two values", callmetatest.NewIncomingContext(context.Background(), metadata.Pairs(principal.DeviceMetadataKey, "a", principal.DeviceMetadataKey, "b")), "", false},
+		{"stamped", callmetatest.NewIncomingContext(context.Background(), metadata.Pairs(principal.DeviceMetadataKey, "jkt-1")), "jkt-1", true},
+		{"outgoing only", callmetatest.NewOutgoingContext(context.Background(), metadata.Pairs(principal.DeviceMetadataKey, "jkt-1")), "", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -41,7 +42,7 @@ func TestDeviceID_ReadsTheStamp(t *testing.T) {
 // the gateway's own stamp, and an unverified request (SetDeviceID with "")
 // carries none at all.
 func TestDeviceID_ClientCannotInject(t *testing.T) {
-	forged := metadata.NewIncomingContext(context.Background(), metadata.Pairs(
+	forged := callmetatest.NewIncomingContext(context.Background(), metadata.Pairs(
 		principal.DeviceMetadataKey, "attacker-device",
 		"X-W17-Device", "attacker-device-2",
 		"traceparent", "00-trace-span-01",
@@ -64,7 +65,7 @@ func TestDeviceID_ClientCannotInject(t *testing.T) {
 	if dev, ok := principal.DeviceID(ctx); !ok || dev != "verified-jkt" {
 		t.Errorf("DeviceID = (%q, %v), want the gateway's verified-jkt", dev, ok)
 	}
-	out, _ := metadata.FromOutgoingContext(ctx)
+	out, _ := callmetatest.FromOutgoingContext(ctx)
 	if got := out.Get(principal.DeviceMetadataKey); len(got) != 1 || got[0] != "verified-jkt" {
 		t.Errorf("outgoing device = %v, want [verified-jkt]", got)
 	}
@@ -81,25 +82,25 @@ func TestDeviceID_ClientCannotInject(t *testing.T) {
 // incoming principal wins: a stale outgoing device (a context reused across
 // requests) is dropped when the verified caller carries none.
 func TestForwardToOutgoing_RelaysDevice(t *testing.T) {
-	ctx := principal.ForwardToOutgoing(metadata.NewIncomingContext(context.Background(), metadata.Pairs(
+	ctx := principal.ForwardToOutgoing(callmetatest.NewIncomingContext(context.Background(), metadata.Pairs(
 		"x-w17-user", "env", principal.DeviceMetadataKey, "jkt-1",
 	)))
-	out, _ := metadata.FromOutgoingContext(ctx)
+	out, _ := callmetatest.FromOutgoingContext(ctx)
 	if got := out.Get(principal.DeviceMetadataKey); len(got) != 1 || got[0] != "jkt-1" {
 		t.Fatalf("outgoing device = %v, want [jkt-1]", got)
 	}
 
-	stale := metadata.NewOutgoingContext(context.Background(), metadata.Pairs(principal.DeviceMetadataKey, "previous-callers-device"))
-	stale = metadata.NewIncomingContext(stale, metadata.Pairs("x-w17-user", "bearer-caller"))
-	out, _ = metadata.FromOutgoingContext(principal.ForwardToOutgoing(stale))
+	stale := callmetatest.NewOutgoingContext(context.Background(), metadata.Pairs(principal.DeviceMetadataKey, "previous-callers-device"))
+	stale = callmetatest.NewIncomingContext(stale, metadata.Pairs("x-w17-user", "bearer-caller"))
+	out, _ = callmetatest.FromOutgoingContext(principal.ForwardToOutgoing(stale))
 	if got := out.Get(principal.DeviceMetadataKey); len(got) != 0 {
 		t.Errorf("a stale outgoing device rode along with another caller's principal: %v", got)
 	}
 
 	// Idempotent: a second forward does not duplicate the value.
-	twice := principal.ForwardToOutgoing(principal.ForwardToOutgoing(metadata.NewIncomingContext(context.Background(),
+	twice := principal.ForwardToOutgoing(principal.ForwardToOutgoing(callmetatest.NewIncomingContext(context.Background(),
 		metadata.Pairs("x-w17-user", "env", principal.DeviceMetadataKey, "jkt-1"))))
-	out, _ = metadata.FromOutgoingContext(twice)
+	out, _ = callmetatest.FromOutgoingContext(twice)
 	if got := out.Get(principal.DeviceMetadataKey); len(got) != 1 {
 		t.Errorf("device duplicated by a second forward: %v", got)
 	}
@@ -111,19 +112,19 @@ func TestForwardToOutgoing_RelaysTheMintKey(t *testing.T) {
 	if !principal.IsGatewayOwnedKey(principal.MintKeyMetadataKey) {
 		t.Fatal("the mint key must be gateway-owned, or a client could name the key its token binds to")
 	}
-	ctx := principal.ForwardToOutgoing(metadata.NewIncomingContext(context.Background(), metadata.Pairs(
+	ctx := principal.ForwardToOutgoing(callmetatest.NewIncomingContext(context.Background(), metadata.Pairs(
 		principal.MintKeyMetadataKey, "jkt-1",
 	)))
-	out, _ := metadata.FromOutgoingContext(ctx)
+	out, _ := callmetatest.FromOutgoingContext(ctx)
 	if got := out.Get(principal.MintKeyMetadataKey); len(got) != 1 || got[0] != "jkt-1" {
 		t.Fatalf("outgoing mint key = %v, want [jkt-1]", got)
 	}
 
 	// A context reused across requests does not hand one caller's key to
 	// the next caller's mint.
-	stale := metadata.NewOutgoingContext(context.Background(), metadata.Pairs(principal.MintKeyMetadataKey, "previous-callers-key"))
-	stale = metadata.NewIncomingContext(stale, metadata.Pairs("x-w17-user", "bearer-caller"))
-	out, _ = metadata.FromOutgoingContext(principal.ForwardToOutgoing(stale))
+	stale := callmetatest.NewOutgoingContext(context.Background(), metadata.Pairs(principal.MintKeyMetadataKey, "previous-callers-key"))
+	stale = callmetatest.NewIncomingContext(stale, metadata.Pairs("x-w17-user", "bearer-caller"))
+	out, _ = callmetatest.FromOutgoingContext(principal.ForwardToOutgoing(stale))
 	if got := out.Get(principal.MintKeyMetadataKey); len(got) != 0 {
 		t.Errorf("a stale mint key was relayed: %v", got)
 	}

@@ -68,7 +68,7 @@ const (
 	DefaultMaxWait      = 20 * time.Millisecond
 	DefaultWriters      = 2
 	DefaultFlushTimeout = 30 * time.Second
-	// DefaultOutcomeWorkers is how many accepted rows' outcomes are
+	// DefaultOutcomeWorkers is how many written batches' outcomes are
 	// delivered at once ([Config.OutcomeWorkers]).
 	DefaultOutcomeWorkers = 64
 )
@@ -148,21 +148,22 @@ type Config struct {
 
 	// Outcome receives the result of every row handed in with
 	// [Buffer.Accept] — nil when it is written, else its own error — once
-	// its batch was written (or, on a shutdown that gave up, abandoned).
-	// ctx is the accepting call's, detached from its cancellation: its
-	// metadata (the caller's language, trace) without its deadline. It runs
-	// on the buffer's outcome workers, never on a writer, and [Buffer.Close]
-	// waits for it. nil: Accept is refused ([ErrNoOutcome]).
+	// its batch was written (or, on a shutdown that gave up, abandoned):
+	// the accepted rows of one written batch together, in order, once the
+	// whole batch (every half of a split one included) was answered. Each
+	// row's ctx ([RowOutcome]) is the accepting call's, detached from its
+	// cancellation. It runs on the buffer's outcome workers, never on a
+	// writer, and [Buffer.Close] waits for it. nil: Accept is refused
+	// ([ErrNoOutcome]).
 	//
-	// publishCtx bounds the delivery of the outcome. It is ONE context per
+	// publishCtx bounds the delivery of the outcomes. It is ONE context per
 	// written batch, shared by its accepted rows: its deadline is
 	// [OutcomePublishTimeout] for every accepted row of the batch, counted
 	// from the batch's first answer — the budget the rows had when each
-	// had its own context — and it is cancelled once every one of them was
-	// delivered.
-	Outcome func(ctx, publishCtx context.Context, r Row, err error)
-	// OutcomeWorkers is how many outcomes are delivered at once.
-	// 0 → DefaultOutcomeWorkers.
+	// had its own context — and it is cancelled once Outcome returned.
+	Outcome OutcomeSink
+	// OutcomeWorkers is how many written batches' outcomes are delivered
+	// at once. 0 → DefaultOutcomeWorkers.
 	OutcomeWorkers int
 }
 
@@ -192,42 +193,38 @@ func InCallerTx(ctx context.Context) bool {
 }
 
 type pending struct {
-	ctx   context.Context
+	ctx   context.Context // the caller's; &detached for an accepted row
 	row   Row
 	start time.Time
 	done  chan error // buffered 1; nil for an accepted row
 	// accepted: handed in with Accept — its caller was answered already,
 	// and its result goes to Config.Outcome.
 	accepted bool
+	// detached is an accepted row's ctx: its call's, without the call's
+	// cancellation (the row outlives the call).
+	detached detachedCtx
 }
 
-// outcome is one accepted row's result on its way to Config.Outcome.
-type outcome struct {
-	p     *pending
-	err   error
-	batch *outcomeBatch
+// acceptedPending is the record of a row handed in with Accept.
+func acceptedPending(ctx context.Context, r Row) *pending {
+	p := &pending{row: r, start: time.Now(), accepted: true}
+	p.detached.parent = ctx
+	p.ctx = &p.detached
+	return p
 }
 
-// outcomeBatch is the publish context the accepted rows of one written
-// batch share ([Config.Outcome]).
+// outcomeBatch is the results of one written batch's accepted rows on
+// their way to Config.Outcome, and the publish context they share.
 type outcomeBatch struct {
 	ctx    context.Context
 	cancel context.CancelFunc
-	left   atomic.Int64 // outcomes not delivered yet
+	rows   []RowOutcome
 }
 
 func newOutcomeBatch(rows int) *outcomeBatch {
-	ob := &outcomeBatch{}
+	ob := &outcomeBatch{rows: make([]RowOutcome, 0, rows)}
 	ob.ctx, ob.cancel = context.WithTimeout(context.Background(), time.Duration(rows)*OutcomePublishTimeout)
-	ob.left.Store(int64(rows))
 	return ob
-}
-
-// delivered counts one outcome delivered; the last one ends the context.
-func (ob *outcomeBatch) delivered() {
-	if ob.left.Add(-1) == 0 {
-		ob.cancel()
-	}
 }
 
 // answers is what the answers of one written batch share: the number of
@@ -244,7 +241,7 @@ type Buffer struct {
 	err      error // a Config New refused: every Submit answers it
 	in       chan *pending
 	batches  chan []*pending
-	outcomes chan outcome // nil without Config.Outcome
+	outcomes chan *outcomeBatch // nil without Config.Outcome
 	stop     chan struct{}
 
 	mu     sync.RWMutex // held for reading while a row is handed in
@@ -325,9 +322,9 @@ func New(cfg Config) *Buffer {
 	}
 	var owg sync.WaitGroup
 	if b.cfg.Outcome != nil {
-		// Room for every row of the batches being written, so a writer
-		// hands its answers over without waiting on a slow publish.
-		b.outcomes = make(chan outcome, b.cfg.MaxRows*b.cfg.Writers)
+		// Room for the batches being written, so a writer hands its
+		// answers over without waiting on a slow publish.
+		b.outcomes = make(chan *outcomeBatch, b.cfg.Writers)
 		owg.Add(b.cfg.OutcomeWorkers)
 		for range b.cfg.OutcomeWorkers {
 			go func() {
@@ -419,7 +416,7 @@ func (b *Buffer) Accept(ctx context.Context, r Row) error {
 		return err
 	}
 	// The caller is answered now; the row outlives its call.
-	p := &pending{ctx: context.WithoutCancel(ctx), row: r, start: time.Now(), accepted: true}
+	p := acceptedPending(ctx, r)
 	b.mu.RLock()
 	if b.closed {
 		b.mu.RUnlock()
@@ -544,7 +541,11 @@ func (b *Buffer) write(batch []*pending) error {
 			a.accepted++
 		}
 	}
-	return b.writeRows(live, &a)
+	err := b.writeRows(live, &a)
+	if a.batch != nil {
+		b.outcomes <- a.batch
+	}
+	return err
 }
 
 // writeRows writes rows as one statement; a statement error splits them.
@@ -607,23 +608,24 @@ func (b *Buffer) answer(p *pending, err error, a *answers) {
 		if a.batch == nil {
 			a.batch = newOutcomeBatch(a.accepted)
 		}
-		b.outcomes <- outcome{p: p, err: err, batch: a.batch}
+		a.batch.rows = append(a.batch.rows, RowOutcome{Ctx: p.ctx, Row: p.row, Err: err})
 		return
 	}
 	p.done <- err
 }
 
-// deliver hands one accepted row's result to Config.Outcome. A panic there
-// is the outcome's own failure: logged, and the worker goes on.
-func (b *Buffer) deliver(o outcome) {
-	defer o.batch.delivered()
+// deliver hands one written batch's accepted rows' results to
+// Config.Outcome, then ends their publish context. A panic there is the
+// outcome's own failure: logged, and the worker goes on.
+func (b *Buffer) deliver(ob *outcomeBatch) {
+	defer ob.cancel()
 	defer func() {
 		if r := recover(); r != nil {
 			log.Printf("batchwrite %s: outcome panicked: %v\n%s", b.cfg.Method, r, debug.Stack())
 		}
 	}()
-	b.cfg.Outcome(o.p.ctx, o.batch.ctx, o.p.row, o.err)
-	b.stats.outcomes.Add(1)
+	b.cfg.Outcome.Outcomes(ob.ctx, ob.rows)
+	b.stats.outcomes.Add(int64(len(ob.rows)))
 }
 
 // Stats is a snapshot of a buffer's counters.

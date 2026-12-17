@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/wandering-compiler/sdk/go/lib/sysevents"
 	syseventspb "github.com/wandering-compiler/sdk/go/pb/w17/sysevents"
 )
 
@@ -121,6 +122,18 @@ func (s Sources) Selects(ev *syseventspb.SystemEvent) bool {
 		}
 	}
 	return false
+}
+
+// bodySelectors are the calls s selects, as the recorders select an inner
+// call's bodies: by its origin and the root of its chain.
+func (s Sources) bodySelectors() []sysevents.BodySelector {
+	var out []sysevents.BodySelector
+	for _, sel := range s.sel {
+		for o := range sel.origins {
+			out = append(out, sysevents.BodySelector{Origin: o, Root: sel.root})
+		}
+	}
+	return out
 }
 
 // Root is the origin a call's chain starts at: the edge the request

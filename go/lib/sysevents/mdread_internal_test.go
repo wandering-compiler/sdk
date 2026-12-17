@@ -16,6 +16,8 @@ import (
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta"
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/internal/reqstate"
 	"github.com/wandering-compiler/sdk/go/lib/eventbus"
 	"github.com/wandering-compiler/sdk/go/lib/paging"
@@ -52,7 +54,7 @@ func authResp(user string, consent *bool) string {
 func oldCallerMD(ctx context.Context) (metadata.MD, bool) {
 	md, ok := reqmd.Metadata(ctx)
 	if !ok {
-		md, ok = metadata.FromIncomingContext(ctx)
+		md, ok = callmetatest.FromIncomingContext(ctx)
 	}
 	return md, ok
 }
@@ -85,12 +87,9 @@ func callerShapes(t *testing.T) []mdShape {
 		return b.Attach(ctx)
 	}
 	attached := built()
-	if reqstate.AttachedMD(attached) == nil {
-		t.Fatal("the route's build is not an attached build: the in-place path is not exercised")
-	}
 	hand := func(md metadata.MD) context.Context {
 		ctx := reqmd.Begin(context.Background())
-		return reqstate.AttachBuilt(ctx, reqstate.From(ctx), md)
+		return reqstate.AttachBuilt(ctx, reqstate.From(ctx), callmeta.Parse(md))
 	}
 	actAs, err := principal.ActAs(attached, &authpb.SignInResp{UserId: "u-act"}, map[string]string{"org_id": "org-9"})
 	if err != nil {
@@ -99,35 +98,39 @@ func callerShapes(t *testing.T) []mdShape {
 	forwarded := paging.Forward(attached)
 	return []mdShape{
 		{"attached build", attached, true},
-		{"attached build, upper-case key", hand(metadata.MD{"X-W17-User": {user}, "w17-label-org": {"org-2"}}), false},
-		{"attached build, key without values", hand(metadata.MD{"x-w17-user": {user}, "x-empty": nil}), false},
-		{"value on the build", context.WithValue(attached, struct{ k int }{1}, "v"), false},
-		{"appended to the build", metadata.AppendToOutgoingContext(attached, "x-w17-user", authResp("u-2", nil), "x-custom", "c"), false},
-		{"build replaced", metadata.NewOutgoingContext(attached, metadata.MD{"x-w17-user": {authResp("u-3", nil)}}), false},
-		{"ActAs on the build", actAs, false},
-		// Forward with no page to relay is the build's context itself.
-		{"paging.Forward on the build", forwarded, forwarded == attached},
+		{"attached build, upper-case key", hand(metadata.MD{"X-W17-User": {user}, "w17-label-org": {"org-2"}}), true},
+		{"attached build, key without values", hand(metadata.MD{"x-w17-user": {user}, "x-empty": nil}), true},
+		{"value on the build", context.WithValue(attached, struct{ k int }{1}, "v"), true},
+		{"appended to the build", callmetatest.AppendToOutgoingContext(attached, "x-w17-user", authResp("u-2", nil), "x-custom", "c"), true},
+		{"build replaced", callmetatest.NewOutgoingContext(attached, metadata.MD{"x-w17-user": {authResp("u-3", nil)}}), true},
+		{"ActAs on the build", actAs, true},
+		{"paging.Forward on the build", forwarded, true},
 		{"pending, no build", func() context.Context {
 			ctx := reqmd.Begin(context.Background())
 			reqmd.Set(ctx, "x-w17-user", user)
 			return ctx
 		}(), false},
-		{"incoming only", metadata.NewIncomingContext(context.Background(), metadata.MD{"x-w17-user": {user}, "Traceparent": {"x"}}), false},
-		{"outgoing only", metadata.NewOutgoingContext(context.Background(), metadata.MD{"x-w17-user": {user}, "authorization": {"t"}}), false},
+		{"incoming only", callmetatest.NewIncomingContext(context.Background(), metadata.MD{"x-w17-user": {user}, "Traceparent": {"x"}}), false},
+		{"outgoing only", callmetatest.NewOutgoingContext(context.Background(), metadata.MD{"x-w17-user": {user}, "authorization": {"t"}}), true},
 		{"nothing", context.Background(), false},
 	}
 }
 
 // TestSetCaller_SameAsTheCopy: the metadata SetCaller hands the event is
 // the copy's — keys, every value, what the event's filter keeps and the
-// consent — and, for exactly the attached build, the build's own map.
+// consent — and, whenever the context's outgoing side is what a call
+// carries, that very Meta (immutable: read in place).
 func TestSetCaller_SameAsTheCopy(t *testing.T) {
 	for _, s := range callerShapes(t) {
 		want, wantOK := oldCallerMD(s.ctx)
 		c := &Call{}
 		c.SetCaller(s.ctx, consentField)
-		got := c.md
-		if wantOK != (got != nil) {
+		gotM := c.md
+		got := gotM.MD()
+		if gotM == nil {
+			got = nil
+		}
+		if wantOK != (gotM != nil) {
 			t.Errorf("%s: metadata handed over %v, the copy's ok %v", s.name, got != nil, wantOK)
 			continue
 		}
@@ -153,7 +156,7 @@ func TestSetCaller_SameAsTheCopy(t *testing.T) {
 		if !reflect.DeepEqual(c.consent, c2.consent) {
 			t.Errorf("%s: consent %v, the copy's %v", s.name, deref(c.consent), deref(c2.consent))
 		}
-		inPlace := got != nil && reflect.ValueOf(got).UnsafePointer() == reflect.ValueOf(reqstate.AttachedMD(s.ctx)).UnsafePointer()
+		inPlace := gotM != nil && gotM == callmeta.Outgoing(s.ctx)
 		if inPlace != s.inPlace {
 			t.Errorf("%s: read in place %v, want %v", s.name, inPlace, s.inPlace)
 		}
@@ -200,9 +203,9 @@ func TestStartEdge_EventSameAsTheCopy(t *testing.T) {
 			r, q := allocRecorder()
 			ctx := context.Background()
 			if in != nil {
-				ctx = metadata.NewIncomingContext(ctx, in)
+				ctx = callmetatest.NewIncomingContext(ctx, in)
 			}
-			copied, _ := metadata.FromIncomingContext(ctx)
+			copied, _ := callmetatest.FromIncomingContext(ctx)
 			cctx, end, err := r.StartEdge(ctx, EdgeStart{Origin: OriginRPC})
 			if err != nil {
 				t.Fatal(err)
@@ -212,7 +215,7 @@ func TestStartEdge_EventSameAsTheCopy(t *testing.T) {
 			}
 			// A handler's own incoming metadata changes nothing: the
 			// event is the call's as it arrived.
-			_ = metadata.NewIncomingContext(cctx, metadata.MD{"x-w17-user": {"shadow"}})
+			_ = callmetatest.NewIncomingContext(cctx, metadata.MD{"x-w17-user": {"shadow"}})
 			end()
 			p := <-q.items
 			q.release()
@@ -226,7 +229,7 @@ func TestStartEdge_EventSameAsTheCopy(t *testing.T) {
 			}
 			// A call's trace: the incoming one's trace and parent, else a
 			// new root (a new trace id each time: only its shape compares).
-			wt := callTrace(copied)
+			wt := callTrace(callmeta.Parse(copied))
 			if wt.IsRoot() {
 				if len(ev.GetParentSpanId()) != 0 || len(ev.GetTraceId()) != 16 {
 					t.Errorf("incoming %d: trace %x parent %x, want a new root", i, ev.GetTraceId(), ev.GetParentSpanId())
@@ -243,7 +246,7 @@ func TestStartEdge_EventSameAsTheCopy(t *testing.T) {
 
 // oldGRPCClient is GRPCClient over a copy of the incoming metadata.
 func oldGRPCClient(ctx context.Context, trusted []netip.Prefix) (ip, userAgent string) {
-	md, _ := metadata.FromIncomingContext(ctx)
+	md, _ := callmetatest.FromIncomingContext(ctx)
 	if vs := md.Get("user-agent"); len(vs) > 0 {
 		userAgent = vs[0]
 	}
@@ -278,7 +281,7 @@ func TestGRPCClient_SameAsTheCopy(t *testing.T) {
 		for j, p := range peers {
 			ctx := context.Background()
 			if md != nil {
-				ctx = metadata.NewIncomingContext(ctx, md)
+				ctx = callmetatest.NewIncomingContext(ctx, md)
 			}
 			if p != nil {
 				ctx = peer.NewContext(ctx, p)
@@ -312,7 +315,7 @@ func TestIncomingChain_SameAsTheSplit(t *testing.T) {
 	long := strings.Repeat("a,", 40) + "a"
 	for _, v := range []string{"", ",", "rest", "rest,business", "rest,,business", ",rest", "rest,", "REST,x", "rest,bü,x", "a-b_c,0", long, strings.Repeat("x", 33), "rest,business,storage,storage"} {
 		md := metadata.MD{OriginsKey: {v, "second"}}
-		if got, want := incomingChain(md), oldIncomingChain(md); !reflect.DeepEqual(got, want) {
+		if got, want := incomingChain(callmeta.Parse(md)), oldIncomingChain(md); !reflect.DeepEqual(got, want) {
 			t.Errorf("%q: %q, want %q", v, got, want)
 		}
 	}
@@ -321,24 +324,21 @@ func TestIncomingChain_SameAsTheSplit(t *testing.T) {
 	}
 }
 
-// TestWithTraceChain_ListsAreTheirOwn: the outgoing traceparent and chain
-// share one backing array; an append to either, through grpc-go's API or
-// on a copy, leaves the other as it was.
-func TestWithTraceChain_ListsAreTheirOwn(t *testing.T) {
+// TestWithTraceChain_OnTheContext: the served call's trace and chain are on
+// its context (one node), nothing is written to its outgoing side, and a
+// call made with it carries both (callmeta.ForHop).
+func TestWithTraceChain_OnTheContext(t *testing.T) {
 	tr := newTrace("")
 	ctx := withTraceChain(context.Background(), tr, []string{"rest", "business"})
-	md, _ := metadata.FromOutgoingContext(ctx)
+	if callmeta.Outgoing(ctx) != nil {
+		t.Fatalf("outgoing side written: %v", callmeta.Outgoing(ctx).MD())
+	}
+	if got, ok := TraceFromContext(ctx); !ok || got != tr {
+		t.Errorf("trace %v, want %v", got, tr)
+	}
+	sent, _ := callmetatest.Sent(ctx)
 	want := metadata.MD{TraceparentKey: {tr.Traceparent()}, OriginsKey: {"rest,business"}}
-	if !sameMD(md, want) {
-		t.Fatalf("outgoing %v, want %v", md, want)
-	}
-	ctx2 := metadata.AppendToOutgoingContext(ctx, TraceparentKey, "appended")
-	md2, _ := metadata.FromOutgoingContext(ctx2)
-	if !slices.Equal(md2[OriginsKey], []string{"rest,business"}) || !slices.Equal(md2[TraceparentKey], []string{tr.Traceparent(), "appended"}) {
-		t.Errorf("after an append: %v", md2)
-	}
-	md[TraceparentKey] = append(md[TraceparentKey], "x")
-	if again, _ := metadata.FromOutgoingContext(ctx); !sameMD(again, want) {
-		t.Errorf("a copy's append reached the context: %v", again)
+	if !sameMD(sent, want) {
+		t.Fatalf("sent %v, want %v", sent, want)
 	}
 }

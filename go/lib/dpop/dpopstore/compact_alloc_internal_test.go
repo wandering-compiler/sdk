@@ -57,13 +57,13 @@ func TestCompactRound_Allocations(t *testing.T) {
 	i := 0
 	record := func() {
 		i++
-		if _, _, err := s.Record(ctx, keys[i%len(keys)], dpop.JTIRecord{Thumbprint: "tp", ProofHash: "h", FirstSeen: now}, time.Hour); err != nil {
+		if _, _, err := s.Record(ctx, jk(keys[i%len(keys)]), dpop.JTIRecord{Thumbprint: "tp", ProofSum: ph("h"), FirstSeen: now}, time.Hour); err != nil {
 			t.Fatal(err)
 		}
 	}
 	record()
-	k := s.keys(keys[0], dpop.JTIRecord{Thumbprint: "tp", FirstSeen: now}, time.Hour)
-	val := encodeCompact(dpop.JTIRecord{Thumbprint: "tp", ProofHash: "h", FirstSeen: now})
+	k := s.keys(jk(keys[0]), dpop.JTIRecord{Thumbprint: "tp", FirstSeen: now}, time.Hour)
+	val := encodeCompact(dpop.JTIRecord{Thumbprint: "tp", ProofSum: ph("h"), FirstSeen: now})
 	lowest := func(f func()) float64 {
 		n := testing.AllocsPerRun(500, f)
 		for range 2 {

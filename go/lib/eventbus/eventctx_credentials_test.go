@@ -6,6 +6,7 @@ import (
 
 	"google.golang.org/grpc/metadata"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/eventbus"
 	"github.com/wandering-compiler/sdk/go/lib/i18n"
 )
@@ -57,8 +58,8 @@ func TestMetadataFromContext_DropsCredentials(t *testing.T) {
 		name string
 		ctx  context.Context
 	}{
-		{"server tier (incoming)", metadata.NewIncomingContext(context.Background(), metadata.Pairs(pairs...))},
-		{"gateway tier (outgoing)", metadata.AppendToOutgoingContext(context.Background(), pairs...)},
+		{"server tier (incoming)", callmetatest.NewIncomingContext(context.Background(), metadata.Pairs(pairs...))},
+		{"gateway tier (outgoing)", callmetatest.AppendToOutgoingContext(context.Background(), pairs...)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			md := eventbus.MetadataFromContext(tc.ctx)
@@ -98,7 +99,7 @@ func TestMetadataFromContext_DropsCredentials(t *testing.T) {
 // keys (and the metadata convention in general), first for the
 // gateway-owned namespaces whose readers take the first value.
 func TestMetadataFromContext_RepeatedKeysMatchTheirReaders(t *testing.T) {
-	ctx := metadata.NewIncomingContext(context.Background(), metadata.MD{
+	ctx := callmetatest.NewIncomingContext(context.Background(), metadata.MD{
 		"w17-language":       {"en", "cs"},
 		"w17-format-locale":  {"en-US", "cs-CZ"},
 		"x-w17-scope-org_id": {"org-first", "org-second"},
@@ -109,7 +110,7 @@ func TestMetadataFromContext_RepeatedKeysMatchTheirReaders(t *testing.T) {
 
 	// Replay the envelope's metadata the way subscriber dispatch does and ask
 	// the locale readers again: they must answer as they did for the emitter.
-	replayed := metadata.NewIncomingContext(context.Background(), metadata.New(md))
+	replayed := callmetatest.NewIncomingContext(context.Background(), metadata.New(md))
 	if got, want := i18n.LocaleFromContext(replayed), i18n.LocaleFromContext(ctx); got != want {
 		t.Errorf("subscriber language = %q, emitter language = %q (Event.Metadata[w17-language] = %q)",
 			got, want, md["w17-language"])
@@ -152,7 +153,7 @@ func TestMetadataFromContext_DropsCommonSecretHeaderShapes(t *testing.T) {
 	for _, k := range carried {
 		pairs = append(pairs, k, "v")
 	}
-	md := eventbus.MetadataFromContext(metadata.NewIncomingContext(context.Background(), metadata.Pairs(pairs...)))
+	md := eventbus.MetadataFromContext(callmetatest.NewIncomingContext(context.Background(), metadata.Pairs(pairs...)))
 	for _, k := range credentials {
 		if v, ok := md[k]; ok {
 			t.Errorf("Event.Metadata carries credential header %q=%q", k, v)
@@ -171,12 +172,12 @@ func TestMetadataFromContext_DropsCommonSecretHeaderShapes(t *testing.T) {
 // An empty value is no language on either side: the envelope keeps the last
 // non-empty value, so the subscriber resolves what the emitter did.
 func TestMetadataFromContext_AnEmptyLastLocaleValueIsSkipped(t *testing.T) {
-	ctx := metadata.NewIncomingContext(context.Background(), metadata.MD{
+	ctx := callmetatest.NewIncomingContext(context.Background(), metadata.MD{
 		"w17-language":      {"cs", ""},
 		"w17-format-locale": {"cs-CZ", " "},
 	})
 	md := eventbus.MetadataFromContext(ctx)
-	replayed := metadata.NewIncomingContext(context.Background(), metadata.New(md))
+	replayed := callmetatest.NewIncomingContext(context.Background(), metadata.New(md))
 	if got, want := i18n.LocaleFromContext(replayed), i18n.LocaleFromContext(ctx); got != want || want != "cs" {
 		t.Errorf("subscriber language = %q, emitter language = %q, want cs on both", got, want)
 	}

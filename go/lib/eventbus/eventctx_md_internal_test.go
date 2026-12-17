@@ -8,6 +8,7 @@ import (
 
 	"google.golang.org/grpc/metadata"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 )
 
@@ -63,7 +64,7 @@ func TestMetadataFromMD_SameAsFromContext(t *testing.T) {
 		{"x-w17-user": {"u1", "u2"}, "w17-language": {"cs", "", "en", " "}, "authorization": {"Bearer x"}, "w17-tx-id": {"t"}, "x-request-id": {"r"}, "empty": {}},
 		{"X-W17-User": {"u"}, "W17-Label-Org": {"o"}, "x-api-key": {"k"}},
 	} {
-		want := MetadataFromContext(metadata.NewIncomingContext(context.Background(), md))
+		want := MetadataFromContext(callmetatest.NewIncomingContext(context.Background(), md))
 		got := MetadataFromMD(md)
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("MetadataFromMD(%v) = %v, want %v", md, got, want)

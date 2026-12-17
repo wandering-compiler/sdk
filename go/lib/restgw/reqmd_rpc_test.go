@@ -18,6 +18,7 @@ import (
 	"google.golang.org/grpc/metadata"
 
 	"github.com/wandering-compiler/sdk/go/core/tracectx"
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 	"github.com/wandering-compiler/sdk/go/lib/reqmd"
 	"github.com/wandering-compiler/sdk/go/lib/sysevents"
@@ -33,7 +34,7 @@ const clientTraceparent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-
 // rpcIncoming is what a client sends: a credential, a request id, its
 // trace context, and gateway-owned keys it must not get through.
 func rpcIncoming() context.Context {
-	return metadata.NewIncomingContext(context.Background(), metadata.Pairs(
+	return callmetatest.ClientContext(context.Background(), metadata.Pairs(
 		"authorization", "Bearer tok",
 		"x-request-id", "rid-1",
 		"traceparent", clientTraceparent,
@@ -66,14 +67,14 @@ func rpcAugment(t testing.TB, rec *sysevents.Recorder, deferred bool, call func(
 	if deferred {
 		authCtx = reqmd.Outgoing(ctx)
 	}
-	c.auth, _ = metadata.FromOutgoingContext(authCtx)
+	c.auth, _ = callmetatest.Sent(authCtx)
 	md.Set("x-w17-user", "YWJj")
 	md.Set("x-w17-scope-org_id", "o1")
 	md.Set("x-w17-data-scope", "owner")
 	md.Set("w17-label-org", "o1")
 	ctx = principal.WithGatewayMD(ctx, md)
-	c.backend, _ = metadata.FromOutgoingContext(ctx)
-	c.incoming, _ = metadata.FromIncomingContext(ctx)
+	c.backend, _ = callmetatest.Sent(ctx)
+	c.incoming, _ = callmetatest.FromIncomingContext(ctx)
 	c.trace, _ = tracectx.FromContext(ctx)
 	if call != nil {
 		call(ctx)
@@ -116,14 +117,15 @@ func TestReqMD_RPCWireIdentity(t *testing.T) {
 // TestReqMD_RPCWireIdentityPinned pins the backend call's metadata under
 // the edge: the client's keys it may send, the principal, and the edge's
 // own span and chain — never the client's traceparent or origins, nor a
-// gateway-owned key it sent.
+// gateway-owned key it sent. Deliberate change (TODO #1): nor the client's
+// credential (authorization), which the edge verifies and the backend never
+// reads from a client.
 func TestReqMD_RPCWireIdentityPinned(t *testing.T) {
 	c := rpcAugment(t, newMDRecorder(t), true, nil)
 	if client, _ := tracectx.Parse(clientTraceparent); c.trace.TraceID != client.TraceID || c.trace.ParentSpanID != client.SpanID {
 		t.Fatalf("the edge's span %v is not the client's child", c.trace)
 	}
 	want := metadata.MD{
-		"authorization":      {"Bearer tok"},
 		"x-request-id":       {"rid-1"},
 		"traceparent":        {c.trace.Traceparent()},
 		"w17-origins":        {"rpc"},
@@ -141,7 +143,6 @@ func TestReqMD_RPCWireIdentityPinned(t *testing.T) {
 	// The incoming side: the sanitized copy with the stamps (what the
 	// gateway-tier emit reads) — the client's own traceparent stays there.
 	in := metadata.MD{
-		"authorization":      {"Bearer tok"},
 		"x-request-id":       {"rid-1"},
 		"traceparent":        {clientTraceparent},
 		"x-w17-user":         {"YWJj"},

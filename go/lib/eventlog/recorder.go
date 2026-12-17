@@ -27,6 +27,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
+	"github.com/wandering-compiler/sdk/go/internal/callmeta"
 	"github.com/wandering-compiler/sdk/go/internal/otelhook"
 	"github.com/wandering-compiler/sdk/go/internal/redisclient"
 	"github.com/wandering-compiler/sdk/go/lib/dsnredact"
@@ -652,7 +653,7 @@ func (rec *Record) SetResult(resp proto.Message, err error) {
 // metadata it sends the backend, or the incoming metadata on the rpc surface.
 func (rec *Record) SetCaller(md metadata.MD) {
 	if rec != nil && !rec.finished {
-		rec.readCaller(md)
+		rec.readCaller(md.Get)
 	}
 }
 
@@ -673,7 +674,7 @@ func (rec *Record) SetCallerOutgoing(ctx context.Context) {
 	// What a backend call made with ctx carries — built from the request's
 	// metadata when the gateway keeps it in its state (lib/reqmd).
 	if md, ok := reqmd.Metadata(ctx); ok {
-		rec.readCaller(md)
+		rec.readCaller(md.Get)
 	}
 }
 
@@ -683,8 +684,8 @@ func (rec *Record) SetCallerIncoming(ctx context.Context) {
 	if rec == nil || rec.finished {
 		return
 	}
-	if md, ok := metadata.FromIncomingContext(ctx); ok {
-		rec.readCaller(md)
+	if m := callmeta.Incoming(ctx); m != nil {
+		rec.readCaller(m.Lookup)
 	}
 }
 
@@ -756,7 +757,7 @@ var orgScopes = [...]string{"org_id"}
 // the organization from the scopes ([orgScopes]): the stamped
 // `x-w17-scope-*` first, the auth response's scopes map when the metadata
 // carries none.
-func (rec *Record) readCaller(md metadata.MD) {
+func (rec *Record) readCaller(get func(key string) []string) {
 	org, rank := "", len(orgScopes)
 	take := func(key, val string) {
 		for i, k := range orgScopes {
@@ -766,7 +767,7 @@ func (rec *Record) readCaller(md metadata.MD) {
 		}
 	}
 	for _, k := range orgScopes {
-		if v := md.Get("x-w17-scope-" + k); len(v) > 0 {
+		if v := get("x-w17-scope-" + k); len(v) > 0 {
 			take(k, v[0])
 		}
 	}
@@ -776,7 +777,7 @@ func (rec *Record) readCaller(md metadata.MD) {
 			rec.orgID = org
 		}
 	}()
-	v := md.Get("x-w17-user")
+	v := get("x-w17-user")
 	if len(v) == 0 || v[0] == "" {
 		return
 	}

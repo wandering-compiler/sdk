@@ -9,11 +9,12 @@ import (
 
 	"google.golang.org/grpc/metadata"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/i18n"
 )
 
 func inLang(lang string) context.Context {
-	return metadata.NewIncomingContext(context.Background(),
+	return callmetatest.NewIncomingContext(context.Background(),
 		metadata.Pairs(i18n.LanguageMetadataKey, lang))
 }
 
@@ -235,14 +236,14 @@ func TestRegisterFS_NoCatalogIsReported(t *testing.T) {
 // incoming metadata.
 func TestFormatLocaleFromContext_OutgoingMetadata(t *testing.T) {
 	resetState(t)
-	ctx := metadata.AppendToOutgoingContext(context.Background(),
+	ctx := callmetatest.AppendToOutgoingContext(context.Background(),
 		i18n.LanguageMetadataKey, "en",
 		i18n.FormatLocaleMetadataKey, "cs")
 	if got := i18n.FormatLocaleFromContext(ctx); got != "cs" {
 		t.Errorf("FormatLocaleFromContext(outgoing cs, language en) = %q, want cs", got)
 	}
 	// Incoming outranks outgoing, mirroring LocaleFromContext.
-	in := metadata.NewIncomingContext(ctx, metadata.Pairs(i18n.FormatLocaleMetadataKey, "de"))
+	in := callmetatest.NewIncomingContext(ctx, metadata.Pairs(i18n.FormatLocaleMetadataKey, "de"))
 	if got := i18n.FormatLocaleFromContext(in); got != "de" {
 		t.Errorf("FormatLocaleFromContext(incoming de, outgoing cs) = %q, want de", got)
 	}

@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+
+	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 )
 
 // Content negotiation. The REST gateway speaks JSON by
@@ -59,7 +61,7 @@ func RequestFormat(r *http.Request) WireFormat {
 	if r == nil {
 		return WireJSON
 	}
-	if isProtobufMedia(mediaType(r.Header.Get("Content-Type"))) {
+	if isProtobufMedia(mediaType(httpheader.First(r.Header, httpheader.ContentType))) {
 		return WireProto
 	}
 	return WireJSON
@@ -80,7 +82,7 @@ func ResponseFormat(r *http.Request) WireFormat {
 	if r == nil {
 		return WireJSON
 	}
-	accept := r.Header.Get("Accept")
+	accept := httpheader.First(r.Header, httpheader.Accept)
 	if accept == "" {
 		return WireJSON
 	}

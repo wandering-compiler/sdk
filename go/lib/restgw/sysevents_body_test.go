@@ -37,7 +37,8 @@ func recordedResponse(t *testing.T, resp proto.Message, accept string, write fun
 	t.Helper()
 	var k keptBatches
 	r := sysevents.New(sysevents.Config{Service: "gw", Sink: &k})
-	m := &sysevents.Method{FullMethod: "/pkg.Svc/Get", Response: true}
+	// An edge call keeps its bodies only for a purpose that reads them.
+	m := &sysevents.Method{FullMethod: "/pkg.Svc/Get", Response: true, Purposes: []sysevents.Purpose{sysevents.PurposeAudit}}
 	h := r.HTTPMiddleware(sysevents.HTTPOptions{Origin: sysevents.OriginREST})(http.HandlerFunc(func(w http.ResponseWriter, hr *http.Request) {
 		c := sysevents.CallFrom(hr.Context())
 		c.Describe(m)

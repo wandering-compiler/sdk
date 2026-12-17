@@ -19,9 +19,11 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/eventbus"
 	"github.com/wandering-compiler/sdk/go/lib/httproute"
 	"github.com/wandering-compiler/sdk/go/lib/kvfs"
+	"github.com/wandering-compiler/sdk/go/lib/reqmeta"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 )
 
@@ -117,9 +119,9 @@ func TestWriteAuthError_MapsStatusAndPlain(t *testing.T) {
 // SetUserMetadata copies + extends pre-existing outgoing metadata
 // rather than dropping it (the md.Copy arm).
 func TestSetUserMetadata_PreservesExistingOutgoing(t *testing.T) {
-	seed := metadata.NewOutgoingContext(context.Background(), metadata.Pairs("x-trace", "abc"))
-	ctx := restgw.SetUserMetadata(seed, []byte{0x09})
-	md, ok := metadata.FromOutgoingContext(ctx)
+	seed := callmetatest.NewOutgoingContext(context.Background(), metadata.Pairs("x-trace", "abc"))
+	ctx := restgw.SetUserMetadata(seed, reqmeta.PrincipalFromBytes([]byte{0x09}))
+	md, ok := callmetatest.FromOutgoingContext(ctx)
 	if !ok {
 		t.Fatal("outgoing metadata missing")
 	}
@@ -134,7 +136,7 @@ func TestSetUserMetadata_PreservesExistingOutgoing(t *testing.T) {
 // GetUserMetadata treats an empty value the same as absent.
 func TestGetUserMetadata_EmptyValueIsAbsent(t *testing.T) {
 	in := metadata.New(map[string]string{"x-w17-user": ""})
-	ctx := metadata.NewIncomingContext(context.Background(), in)
+	ctx := callmetatest.NewIncomingContext(context.Background(), in)
 	if _, ok := restgw.GetUserMetadata(ctx); ok {
 		t.Error("empty metadata value should report ok=false")
 	}
@@ -144,8 +146,8 @@ func TestGetUserMetadata_EmptyValueIsAbsent(t *testing.T) {
 // (UNAUTHENTICATED), NOT a 500 — the ticket path maps its own
 // status.
 func TestRequireAuth_TicketSentinel401(t *testing.T) {
-	authFn := restgw.AuthFunc(func(context.Context, *http.Request) ([]byte, error) {
-		return nil, restgw.ErrWSAuthNoTicket
+	authFn := restgw.AuthFunc(func(context.Context, *http.Request) (reqmeta.Principal, error) {
+		return reqmeta.Principal{}, restgw.ErrWSAuthNoTicket
 	})
 	called := false
 	h := restgw.RequireAuth(authFn, func(http.ResponseWriter, *http.Request) { called = true })
@@ -165,8 +167,8 @@ func TestRequireAuth_TicketSentinel401(t *testing.T) {
 // RequireAuth: a non-ticket transport error falls through to
 // WriteAuthError's 500/5xx treatment.
 func TestRequireAuth_TransportError500(t *testing.T) {
-	authFn := restgw.AuthFunc(func(context.Context, *http.Request) ([]byte, error) {
-		return nil, errors.New("store unreachable")
+	authFn := restgw.AuthFunc(func(context.Context, *http.Request) (reqmeta.Principal, error) {
+		return reqmeta.Principal{}, errors.New("store unreachable")
 	})
 	called := false
 	h := restgw.RequireAuth(authFn, func(http.ResponseWriter, *http.Request) { called = true })
@@ -183,8 +185,8 @@ func TestRequireAuth_TransportError500(t *testing.T) {
 // RequireAuth: on success it stashes the principal bytes so a
 // downstream streaming handler recovers them.
 func TestRequireAuth_StashesPrincipal(t *testing.T) {
-	authFn := restgw.AuthFunc(func(context.Context, *http.Request) ([]byte, error) {
-		return []byte("principal-bytes"), nil
+	authFn := restgw.AuthFunc(func(context.Context, *http.Request) (reqmeta.Principal, error) {
+		return reqmeta.PrincipalFromBytes([]byte("principal-bytes")), nil
 	})
 	var seen []byte
 	h := restgw.RequireAuth(authFn, func(_ http.ResponseWriter, r *http.Request) {
@@ -1065,14 +1067,14 @@ func (badSubscriber) Drain(context.Context) error { return nil }
 func TestEventbusSource_EnsureOpenErrors(t *testing.T) {
 	t.Run("subscriber factory error", func(t *testing.T) {
 		src := restgw.NewEventbusEventSource(errFactory{}, []string{"default"}, rawTranscode, nil)
-		if _, err := src.Subscribe(context.Background(), []string{"x"}, nil); err == nil ||
+		if _, err := src.Subscribe(context.Background(), []string{"x"}, reqmeta.Principal{}); err == nil ||
 			!strings.Contains(err.Error(), "subscriber for channel") {
 			t.Errorf("want subscriber-for-channel error, got %v", err)
 		}
 	})
 	t.Run("subscribe error", func(t *testing.T) {
 		src := restgw.NewEventbusEventSource(subErrFactory{}, []string{"default"}, rawTranscode, nil)
-		if _, err := src.Subscribe(context.Background(), []string{"x"}, nil); err == nil ||
+		if _, err := src.Subscribe(context.Background(), []string{"x"}, reqmeta.Principal{}); err == nil ||
 			!strings.Contains(err.Error(), "subscribe") {
 			t.Errorf("want subscribe error, got %v", err)
 		}

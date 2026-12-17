@@ -13,7 +13,9 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/wandering-compiler/sdk/go/internal/reqstate"
 	"github.com/wandering-compiler/sdk/go/lib/dpop"
+	"github.com/wandering-compiler/sdk/go/lib/reqmeta"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 	"github.com/wandering-compiler/sdk/go/lib/restgw/dpopgw"
 )
@@ -42,14 +44,21 @@ type innerSeen struct {
 	auth  atomic.Value
 }
 
-func (s *innerSeen) fn(_ context.Context, r *http.Request) ([]byte, error) {
+func (s *innerSeen) fn(_ context.Context, r *http.Request) (reqmeta.Principal, error) {
 	s.calls.Add(1)
 	s.auth.Store(r.Header.Get("Authorization"))
-	return []byte("principal"), nil
+	return reqmeta.PrincipalFromBytes([]byte("principal")), nil
 }
 
 func upgrade(ticket string) *http.Request {
-	return httptest.NewRequest(http.MethodGet, "/v1/notes/live?ticket="+ticket, nil)
+	return staged(httptest.NewRequest(http.MethodGet, "/v1/notes/live?ticket="+ticket, nil))
+}
+
+// staged is r with the gateway's per-request state, as restgw's chain
+// hands every request to a stream's auth: where WSAuth keeps its marks.
+func staged(r *http.Request) *http.Request {
+	_, r = reqstate.Of(r)
+	return r
 }
 
 // The bound-ticket flow end to end: the exchange is a verified DPoP request,
@@ -234,7 +243,7 @@ func TestDPoPWSAuth_HeaderModeAndForgery(t *testing.T) {
 	})
 	authFn := a.AuthFunc()
 
-	r := dpReq(t, key, http.MethodGet, "/v1/notes/live", "tok-1", "")
+	r := staged(dpReq(t, key, http.MethodGet, "/v1/notes/live", "tok-1", ""))
 	if _, err := authFn(r.Context(), r); err != nil {
 		t.Fatalf("verified upgrade: %v", err)
 	}
@@ -242,25 +251,26 @@ func TestDPoPWSAuth_HeaderModeAndForgery(t *testing.T) {
 		t.Errorf("Thumbprint = (%q, %v)", dev, ok)
 	}
 
-	bad := dpReq(t, dpKey(t), http.MethodGet, "/v1/notes/live", "tok-1", "")
+	bad := staged(dpReq(t, dpKey(t), http.MethodGet, "/v1/notes/live", "tok-1", ""))
 	_, err := authFn(bad.Context(), bad)
 	var de *dpopgw.Error
 	if !errors.As(err, &de) || status.Code(err) != codes.Unauthenticated || !errors.Is(err, dpop.ErrBindingMismatch) {
 		t.Errorf("wrong key: %v, want a 401-class DPoPError for a binding mismatch", err)
 	}
 
-	forged := httptest.NewRequest(http.MethodGet, "/v1/notes/live", nil)
+	forged := staged(httptest.NewRequest(http.MethodGet, "/v1/notes/live", nil))
 	forged.Header.Set("Authorization", "Bearer tok-1")
 	forged.Header.Set("X-W17-Dpop-Jkt", key.Thumbprint())
 	forged.Header.Set("X-W17-Ticket-Promoted", "guess")
+	forged.Header.Set("X-W17-Dpop-Promoted", "guess")
 	if _, err := authFn(forged.Context(), forged); err != nil {
 		t.Fatalf("bearer upgrade: %v", err)
 	}
 	if dev, ok := a.Thumbprint(forged); ok {
 		t.Errorf("a client's own headers made Thumbprint report %q", dev)
 	}
-	if forged.Header.Get("X-W17-Dpop-Jkt") != "" {
-		t.Error("the client's thumbprint header reached Inner")
+	if forged.Header.Get("X-W17-Dpop-Jkt") != "" || forged.Header.Get("X-W17-Dpop-Promoted") != "" {
+		t.Error("the client's mark headers reached Inner")
 	}
 
 	// Another instance's marker is not this one's.
@@ -381,11 +391,11 @@ func TestDPoPWSAuth_RefusedByInnerIsNotMarked(t *testing.T) {
 	b := &bindings{}
 	b.set("tok-1", key.Thumbprint())
 	g := dpGate(t, dpVerifier(t, nil), b)
-	refuse := func(context.Context, *http.Request) ([]byte, error) {
-		return nil, status.Error(codes.Unauthenticated, "session revoked")
+	refuse := func(context.Context, *http.Request) (reqmeta.Principal, error) {
+		return reqmeta.Principal{}, status.Error(codes.Unauthenticated, "session revoked")
 	}
 	a := dpopgw.NewWSAuth(dpopgw.WSAuthConfig{WSAuthConfig: restgw.WSAuthConfig{Inner: refuse}, Gate: g})
-	r := dpReq(t, key, http.MethodGet, "/v1/notes/live", "tok-1", "")
+	r := staged(dpReq(t, key, http.MethodGet, "/v1/notes/live", "tok-1", ""))
 	if _, err := a.AuthFunc()(r.Context(), r); status.Code(err) != codes.Unauthenticated {
 		t.Fatalf("err = %v, want Inner's refusal", err)
 	}
@@ -421,7 +431,7 @@ func TestDPoPWSAuth_UnboundHeaderProofIsNoDevice(t *testing.T) {
 	g := dpGate(t, dpVerifier(t, nil), &bindings{})
 	inner := &innerSeen{}
 	a := dpopgw.NewWSAuth(dpopgw.WSAuthConfig{WSAuthConfig: restgw.WSAuthConfig{Inner: inner.fn}, Gate: g})
-	r := dpReq(t, dpKey(t), http.MethodGet, "/v1/notes/live", "", "")
+	r := staged(dpReq(t, dpKey(t), http.MethodGet, "/v1/notes/live", "", ""))
 	r.Header.Set("Cookie", "session=s1")
 	if _, err := a.AuthFunc()(r.Context(), r); err != nil {
 		t.Fatalf("cookie upgrade: %v", err)
@@ -438,7 +448,7 @@ func TestDPoPWSAuth_UnboundHeaderProofIsNoDevice(t *testing.T) {
 	b := &bindings{}
 	b.set("tok-1", key.Thumbprint())
 	ab := dpopgw.NewWSAuth(dpopgw.WSAuthConfig{WSAuthConfig: restgw.WSAuthConfig{Inner: inner.fn}, Gate: dpGate(t, dpVerifier(t, nil), b)})
-	br := dpReq(t, key, http.MethodGet, "/v1/notes/live", "tok-1", "")
+	br := staged(dpReq(t, key, http.MethodGet, "/v1/notes/live", "tok-1", ""))
 	if _, err := ab.AuthFunc()(br.Context(), br); err != nil {
 		t.Fatal(err)
 	}

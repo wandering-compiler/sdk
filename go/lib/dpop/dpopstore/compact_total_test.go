@@ -75,11 +75,11 @@ func TestCompactRedisJTIStore_ReplayRefusedAcrossStores(t *testing.T) {
 			now := time.Now()
 			for i := range 20 {
 				key := fmt.Sprint("tp\x00", i)
-				if _, created, err := a.Record(ctx, key, dpop.JTIRecord{Thumbprint: "tp", ProofHash: hexHash(i), FirstSeen: now}, time.Minute); err != nil || !created {
+				if _, created, err := a.Record(ctx, jk(key), dpop.JTIRecord{Thumbprint: "tp", ProofSum: ph(hexHash(i)), FirstSeen: now}, time.Minute); err != nil || !created {
 					t.Fatalf("a %d: %v %v", i, created, err)
 				}
-				got, created, err := b.Record(ctx, key, dpop.JTIRecord{Thumbprint: "tp", ProofHash: hexHash(1000 + i), FirstSeen: now.Add(time.Second)}, time.Minute)
-				if err != nil || created || got.ProofHash != hexHash(i) || !got.FirstSeen.Equal(now.Truncate(time.Millisecond)) {
+				got, created, err := b.Record(ctx, jk(key), dpop.JTIRecord{Thumbprint: "tp", ProofSum: ph(hexHash(1000 + i)), FirstSeen: now.Add(time.Second)}, time.Minute)
+				if err != nil || created || got.ProofSum != ph(hexHash(i)) || !got.FirstSeen.Equal(now.Truncate(time.Millisecond)) {
 					t.Fatalf("b %d = (%+v, %v, %v), want a's record", i, got, created, err)
 				}
 			}
@@ -121,13 +121,13 @@ func TestCompactRedisJTIStore_TotalFlushInterval(t *testing.T) {
 			s := newCompact(t, c, prefix, 0, 0, dpopstore.WithRedisTotalFlushInterval(20*time.Millisecond))
 			now := time.Now()
 			for i := range 7 {
-				if _, created, err := s.Record(context.Background(), fmt.Sprint("tp\x00", i), dpop.JTIRecord{Thumbprint: "tp", ProofHash: "h", FirstSeen: now}, time.Minute); err != nil || !created {
+				if _, created, err := s.Record(context.Background(), jk(fmt.Sprint("tp\x00", i)), dpop.JTIRecord{Thumbprint: "tp", ProofSum: ph("h"), FirstSeen: now}, time.Minute); err != nil || !created {
 					t.Fatal(created, err)
 				}
 			}
 			waitFor(t, "the flush", func() bool { return totalCounted(t, c, prefix) == 7 })
 			// A repeat or a refusal adds nothing.
-			if _, created, err := s.Record(context.Background(), "tp\x000", dpop.JTIRecord{Thumbprint: "tp", ProofHash: "h", FirstSeen: now}, time.Minute); err != nil || created {
+			if _, created, err := s.Record(context.Background(), jk("tp\x000"), dpop.JTIRecord{Thumbprint: "tp", ProofSum: ph("h"), FirstSeen: now}, time.Minute); err != nil || created {
 				t.Fatal(created, err)
 			}
 			time.Sleep(60 * time.Millisecond)
@@ -163,7 +163,7 @@ func TestCompactRedisJTIStore_CloseFlushes(t *testing.T) {
 			s := newCompact(t, c, prefix, 0, 0, dpopstore.WithRedisTotalFlushInterval(time.Hour))
 			now := time.Now()
 			for i := range 5 {
-				if _, _, err := s.Record(context.Background(), fmt.Sprint("tp\x00", i), dpop.JTIRecord{Thumbprint: "tp", ProofHash: "h", FirstSeen: now}, time.Minute); err != nil {
+				if _, _, err := s.Record(context.Background(), jk(fmt.Sprint("tp\x00", i)), dpop.JTIRecord{Thumbprint: "tp", ProofSum: ph("h"), FirstSeen: now}, time.Minute); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -202,7 +202,7 @@ func TestCompactRedisJTIStore_CapReachedThroughTheEstimate(t *testing.T) {
 			ctx := context.Background()
 			now := time.Now()
 			rec := func(s *dpopstore.CompactRedisJTIStore, tp string) error {
-				_, _, err := s.Record(ctx, tp+"\x00j", dpop.JTIRecord{Thumbprint: tp, ProofHash: "h", FirstSeen: now}, time.Minute)
+				_, _, err := s.Record(ctx, jk(tp+"\x00j"), dpop.JTIRecord{Thumbprint: tp, ProofSum: ph("h"), FirstSeen: now}, time.Minute)
 				return err
 			}
 			for i := range capacity {
@@ -254,7 +254,7 @@ func TestCompactRedisJTIStore_EstimateFollowsTheBuckets(t *testing.T) {
 	rec := func(at time.Time) error {
 		n++
 		tp := fmt.Sprint("tp", n)
-		_, _, err := s.Record(ctx, tp+"\x00j", dpop.JTIRecord{Thumbprint: tp, ProofHash: "h", FirstSeen: at}, ttl)
+		_, _, err := s.Record(ctx, jk(tp+"\x00j"), dpop.JTIRecord{Thumbprint: tp, ProofSum: ph("h"), FirstSeen: at}, ttl)
 		return err
 	}
 	for range 3 {

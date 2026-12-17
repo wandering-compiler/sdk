@@ -13,6 +13,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protowire"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 	w17pb "github.com/wandering-compiler/sdk/go/pb/w17"
 )
@@ -52,7 +53,7 @@ func (s *outcomeSink) wait(t *testing.T) {
 func TestAcceptAnswersBeforeTheWriteAndReportsTheOutcome(t *testing.T) {
 	rec := &recorder{gate: make(chan struct{})}
 	sink := newSink(3)
-	b := New(Config{Method: "S.M", MaxRows: 10, MaxWait: time.Millisecond, Writers: 1, Flush: rec.flush, Outcome: sink.outcome})
+	b := New(Config{Method: "S.M", MaxRows: 10, MaxWait: time.Millisecond, Writers: 1, Flush: rec.flush, Outcome: OutcomeFunc(sink.outcome)})
 	defer func() { _ = b.Close(context.Background()) }()
 
 	for _, k := range []string{"a", "bad-b", "c"} {
@@ -80,7 +81,7 @@ func TestAcceptAnswersBeforeTheWriteAndReportsTheOutcome(t *testing.T) {
 func TestAnAcceptedRowOutlivesItsCaller(t *testing.T) {
 	rec := &recorder{gate: make(chan struct{})}
 	sink := newSink(1)
-	b := New(Config{Method: "S.M", MaxRows: 10, MaxWait: time.Millisecond, Writers: 1, Flush: rec.flush, Outcome: sink.outcome})
+	b := New(Config{Method: "S.M", MaxRows: 10, MaxWait: time.Millisecond, Writers: 1, Flush: rec.flush, Outcome: OutcomeFunc(sink.outcome)})
 	defer func() { _ = b.Close(context.Background()) }()
 	ctx, cancel := context.WithCancel(context.Background())
 	if err := b.Accept(ctx, Row{Key: "k"}); err != nil {
@@ -102,7 +103,7 @@ func TestAcceptRefusals(t *testing.T) {
 		t.Fatalf("no Outcome: %v", err)
 	}
 
-	b := New(Config{Method: "S.M", Flush: rec.flush, Outcome: func(context.Context, context.Context, Row, error) {}})
+	b := New(Config{Method: "S.M", Flush: rec.flush, Outcome: OutcomeFunc(func(context.Context, context.Context, Row, error) {})})
 	if err := b.Close(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +121,7 @@ func TestAFullBufferRefusesAtTheCallersDeadline(t *testing.T) {
 	rec := &recorder{gate: make(chan struct{})}
 	var outcomes sync.Map
 	b := New(Config{Method: "S.M", MaxRows: 1, MaxWait: time.Millisecond, Writers: 1, Flush: rec.flush,
-		Outcome: func(_, _ context.Context, r Row, err error) { outcomes.Store(r.Key, err) }})
+		Outcome: OutcomeFunc(func(_, _ context.Context, r Row, err error) { outcomes.Store(r.Key, err) })})
 	defer func() { _ = b.Close(context.Background()) }()
 	// One row in the held flush, one waiting for the writer, the channel's
 	// room (MaxRows × (Writers+1) = 2): the next caller waits for room.
@@ -155,12 +156,12 @@ func TestCloseWaitsForTheOutcomes(t *testing.T) {
 	var mu sync.Mutex
 	delivered := 0
 	b := New(Config{Method: "S.M", MaxRows: 50, MaxWait: time.Hour, Writers: 2, OutcomeWorkers: 2, Flush: rec.flush,
-		Outcome: func(context.Context, context.Context, Row, error) {
+		Outcome: OutcomeFunc(func(context.Context, context.Context, Row, error) {
 			time.Sleep(2 * time.Millisecond) // a publish
 			mu.Lock()
 			delivered++
 			mu.Unlock()
-		}})
+		})})
 	for _, k := range keys("k", 120) {
 		if err := b.Accept(context.Background(), Row{Key: k}); err != nil {
 			t.Fatal(err)
@@ -180,12 +181,12 @@ func TestAnOutcomePanicIsContained(t *testing.T) {
 	rec := &recorder{}
 	sink := newSink(2)
 	b := New(Config{Method: "S.M", MaxRows: 10, MaxWait: time.Millisecond, Writers: 1, OutcomeWorkers: 1, Flush: rec.flush,
-		Outcome: func(ctx, _ context.Context, r Row, err error) {
+		Outcome: OutcomeFunc(func(ctx, _ context.Context, r Row, err error) {
 			if r.Key == "boom" {
 				panic("publish")
 			}
 			sink.outcome(ctx, ctx, r, err)
-		}})
+		})})
 	defer func() { _ = b.Close(context.Background()) }()
 	for _, k := range []string{"boom", "a", "b"} {
 		if err := b.Accept(context.Background(), Row{Key: k}); err != nil {
@@ -198,7 +199,7 @@ func TestAnOutcomePanicIsContained(t *testing.T) {
 func TestAbandonedAcceptedRowsFail(t *testing.T) {
 	rec := &recorder{gate: make(chan struct{})} // never opened
 	sink := newSink(1)
-	b := New(Config{Method: "S.M", MaxRows: 10, MaxWait: time.Millisecond, Writers: 1, Flush: rec.flush, Outcome: sink.outcome})
+	b := New(Config{Method: "S.M", MaxRows: 10, MaxWait: time.Millisecond, Writers: 1, Flush: rec.flush, Outcome: OutcomeFunc(sink.outcome)})
 	if err := b.Accept(context.Background(), Row{Key: "k"}); err != nil {
 		t.Fatal(err)
 	}
@@ -226,14 +227,16 @@ func TestOutcomesPublishesTheRowsResult(t *testing.T) {
 	wrapped := status.New(codes.InvalidArgument, "S.M: duplicate key")
 	wrapped, _ = wrapped.WithDetails(&w17pb.ErrorDetail{Code: "UNIQUE_VIOLATION"})
 	wrap := func(context.Context, error) error { return wrapped.Err() }
-	f := Outcomes("S.M", publish, wrap)
+	f := Outcomes("S.M", Publish(publish), wrap)
 
 	ctx := context.Background()
-	f(ctx, ctx, Row{Key: "id-1", User: "u1", Labels: map[string]string{"org_id": "o"}}, nil)
-	f(ctx, ctx, Row{Key: "id-2", User: "u1"}, errors.New("pq: duplicate key"))
-	f(ctx, ctx, Row{Key: "id-3", User: "u1"}, ErrClosed)
+	f.Outcomes(ctx, []RowOutcome{
+		{Ctx: ctx, Row: Row{Key: "id-1", User: "u1", Labels: map[string]string{"org_id": "o"}}},
+		{Ctx: ctx, Row: Row{Key: "id-2", User: "u1"}, Err: errors.New("pq: duplicate key")},
+		{Ctx: ctx, Row: Row{Key: "id-3", User: "u1"}, Err: ErrClosed},
+	})
 	pubErr = errors.New("broker down")
-	f(ctx, ctx, Row{Key: "id-4", User: "u1"}, nil) // counted, logged, not fatal
+	f.Outcomes(ctx, []RowOutcome{{Ctx: ctx, Row: Row{Key: "id-4", User: "u1"}}}) // counted, logged, not fatal
 
 	if len(got) != 4 {
 		t.Fatalf("published %d", len(got))
@@ -265,7 +268,7 @@ func TestCallerReadsTheGatewayStamps(t *testing.T) {
 	env = protowire.AppendTag(env, 2, protowire.BytesType)
 	env = protowire.AppendString(env, "user-9")
 	md := metadata.Pairs("x-w17-user", base64.StdEncoding.EncodeToString(env), "w17-label-org_id", "org-1")
-	user, labels := Caller(metadata.NewIncomingContext(context.Background(), md))
+	user, labels := Caller(callmetatest.NewIncomingContext(context.Background(), md))
 	if user != "user-9" || labels["org_id"] != "org-1" || len(labels) != 1 {
 		t.Fatalf("Caller = %q %v", user, labels)
 	}

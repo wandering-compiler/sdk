@@ -5,11 +5,13 @@ import (
 	"time"
 
 	"google.golang.org/protobuf/proto"
+
+	"github.com/wandering-compiler/sdk/go/lib/reqmeta"
 )
 
 // AuthLookupCache is a TTL cache for a TYPED per-request identity
 // lookup — the shape the admin bundle's middleware runs on every
-// request, where [CachedAuthFunc]'s `[]byte` contract does not fit.
+// request, where [CachedAuthFunc]'s principal contract does not fit.
 //
 // # Why it stores bytes anyway
 //
@@ -17,10 +19,10 @@ import (
 // That is not indirection for its own sake: a cached proto handed to
 // two concurrent requests is one message two handlers may write
 // through, and the identity of every request holding it changes
-// underneath them. [authCache] learned that the hard way and clones its
-// payload for the same reason. Marshalling makes the hazard impossible
-// rather than forbidden, and one unmarshal is far cheaper than the gRPC
-// round trip a hit avoids.
+// underneath them. [authCache] learned that the hard way, and now keeps
+// only immutable principals for the same reason. Marshalling makes the
+// hazard impossible rather than forbidden, and one unmarshal is far
+// cheaper than the gRPC round trip a hit avoids.
 //
 // # The key rule is the same one, deliberately
 //
@@ -71,7 +73,7 @@ func (c *AuthLookupCache) Get(r *http.Request, into proto.Message) bool {
 	if !ok {
 		return false
 	}
-	if err := proto.Unmarshal(raw, into); err != nil {
+	if err := proto.Unmarshal([]byte(raw.Raw()), into); err != nil {
 		// A stored value that will not decode is this cache's own bug,
 		// not the caller's problem: drop it and answer "miss" so the
 		// request goes to the real lookup and the user notices nothing.
@@ -99,5 +101,5 @@ func (c *AuthLookupCache) Put(r *http.Request, msg proto.Message) {
 	if err != nil {
 		return
 	}
-	c.c.put(key, raw)
+	c.c.put(key, reqmeta.PrincipalFromBytes(raw))
 }

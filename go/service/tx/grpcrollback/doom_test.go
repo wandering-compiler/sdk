@@ -15,6 +15,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/service/tx/grpcrollback"
 	"github.com/wandering-compiler/sdk/go/service/tx/txregistry"
 )
@@ -61,7 +62,7 @@ func failingCall(ctx context.Context, reg *txregistry.Memory) error {
 func TestInterceptor_DoneContextBehindASiblingStillDiscardsTheTransaction(t *testing.T) {
 	reg, db, id, release := doomFixture(t, txregistry.WithFinishWait(time.Minute))
 
-	ctx, cancel := context.WithCancel(metadata.NewIncomingContext(context.Background(),
+	ctx, cancel := context.WithCancel(callmetatest.NewIncomingContext(context.Background(),
 		metadata.Pairs(txregistry.HeaderName, id)))
 	cancel()
 
@@ -96,7 +97,7 @@ func TestInterceptor_ZeroFinishWaitDoomsTheTransaction(t *testing.T) {
 	t.Cleanup(func() { log.SetOutput(prev) })
 
 	reg, db, id, release := doomFixture(t, txregistry.WithFinishWait(0))
-	ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs(txregistry.HeaderName, id))
+	ctx := callmetatest.NewIncomingContext(context.Background(), metadata.Pairs(txregistry.HeaderName, id))
 	if err := failingCall(ctx, reg); status.Code(err) != codes.DeadlineExceeded {
 		t.Fatalf("handler error not propagated: %v", err)
 	}

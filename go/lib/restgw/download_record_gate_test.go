@@ -8,9 +8,9 @@ import (
 	"testing"
 
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/kvfs/memory"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 )
@@ -85,7 +85,7 @@ func TestServeDownloadGated_FieldRange(t *testing.T) {
 	}, "", false, false, false)
 	got := map[string][]string{}
 	gate := func(ctx context.Context, key string) (bool, error) {
-		md, _ := metadata.FromOutgoingContext(ctx)
+		md, _ := callmetatest.FromOutgoingContext(ctx)
 		got[key] = md.Get("x-w17-data-scope")
 		return true, nil
 	}

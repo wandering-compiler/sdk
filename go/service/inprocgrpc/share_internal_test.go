@@ -1,18 +1,16 @@
 package inprocgrpc
 
-// The callee's incoming metadata is the caller's attached build, by
-// reference, when that is exactly what the copy would be — and everything
-// else about the server context is what it was. Pinned three ways:
+// The callee's incoming metadata is the hop's typed metadata
+// (callmeta.ForHop) — the caller's attached build itself, an immutable
+// value, when nothing is relayed over it — and everything else about the
+// server context is what the wire delivers. Pinned three ways:
 //
-//   - differential: serverContext against the implementation it replaced
-//     (legacyServerContext, kept here verbatim), on every caller shape —
-//     a gateway build, a build followed by a hand-written append, ActAs,
-//     paging.Forward, a transaction scope, a relayed principal, keys a copy
-//     would change, no metadata at all — compared value for value (nil and
-//     empty lists told apart), with the identity of the map the callee got;
-//   - immutability: nothing the callee can do through the SDK or grpc-go
-//     changes the caller's map, and the builder's own writes after Attach go
-//     to a copy;
+//   - differential: serverContext against a reference built from what a
+//     call made with the caller's context sends (callmetatest.Sent), on
+//     every caller shape, compared value for value, with the identity of
+//     the Meta the callee got; and against a real wire;
+//   - immutability: the builder's own writes after Attach never reach the
+//     callee;
 //   - concurrency (run under -race): the callee's readers, a goroutine the
 //     callee left behind, and the caller's readers and builder, all at once.
 
@@ -29,7 +27,8 @@ import (
 	"google.golang.org/grpc/test/bufconn"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
-	"github.com/wandering-compiler/sdk/go/internal/reqstate"
+	"github.com/wandering-compiler/sdk/go/internal/callmeta"
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/batchwrite"
 	"github.com/wandering-compiler/sdk/go/lib/i18n"
 	"github.com/wandering-compiler/sdk/go/lib/listsort"
@@ -41,16 +40,20 @@ import (
 	"github.com/wandering-compiler/sdk/go/service/tx/txscope"
 )
 
-// legacyServerContext is serverContext before the bridge handed the callee
-// the caller's build by reference: the reference the differential test holds the
-// new one to.
-func legacyServerContext(ctx context.Context) context.Context {
+// referenceServerContext is the server context a hop gives its callee,
+// spelled out: the caller's transaction scope and paging mark left behind,
+// what a call made with the caller's context sends as the incoming side,
+// no outgoing side.
+func referenceServerContext(ctx context.Context) context.Context {
 	ctx = txscope.Detach(ctx)
 	ctx = paging.WithoutForward(ctx)
-	ctx = principal.ForwardToOutgoing(ctx)
-	md, _ := metadata.FromOutgoingContext(ctx)
-	ctx = metadata.NewIncomingContext(ctx, md)
-	return metadata.NewOutgoingContext(ctx, nil)
+	md, ok := callmetatest.Sent(ctx)
+	if ok {
+		ctx = callmetatest.NewIncomingContext(ctx, md)
+	} else {
+		ctx = callmeta.WithIncoming(ctx, nil)
+	}
+	return callmeta.WithOutgoing(ctx, nil)
 }
 
 // gatewayBuild is a gateway's backend call: a request that keeps its
@@ -73,7 +76,8 @@ func gatewayBuild(ctx context.Context) (context.Context, *reqmd.Builder) {
 type shareKey struct{}
 
 // callerShape is one caller's context; shared says whether the callee must
-// get the caller's attached build itself.
+// get the caller's outgoing Meta itself (whenever nothing is relayed over
+// it).
 type callerShape struct {
 	name   string
 	ctx    func(t *testing.T) context.Context
@@ -85,42 +89,42 @@ func callerShapes() []callerShape {
 	build := func(t *testing.T) context.Context { c, _ := gatewayBuild(bg); return c }
 	return []callerShape{
 		{"gateway build", build, true},
-		{"build, then a hand-written append", func(t *testing.T) context.Context {
-			return metadata.AppendToOutgoingContext(build(t), "x-custom", "1", "w17-language", "en")
-		}, false},
-		{"build, then a context value (metadata untouched, copied all the same)", func(t *testing.T) context.Context {
+		{"build, then an append", func(t *testing.T) context.Context {
+			return callmetatest.AppendToOutgoingContext(build(t), "x-custom", "1", "w17-language", "en")
+		}, true},
+		{"build, then a context value", func(t *testing.T) context.Context {
 			type later struct{}
 			return context.WithValue(build(t), later{}, 1)
-		}, false},
+		}, true},
 		{"build, then replaced", func(t *testing.T) context.Context {
-			out, _ := metadata.FromOutgoingContext(build(t))
+			out, _ := callmetatest.FromOutgoingContext(build(t))
 			out.Set("x-custom", "1")
-			return metadata.NewOutgoingContext(build(t), out)
-		}, false},
+			return callmetatest.NewOutgoingContext(build(t), out)
+		}, true},
 		{"build, then ActAs", func(t *testing.T) context.Context {
 			c, err := principal.ActAs(build(t), &authpb.SignInResp{UserId: "u-ana"}, map[string]string{"org_id": "o2"})
 			if err != nil {
 				t.Fatal(err)
 			}
 			return c
-		}, false},
+		}, true},
 		{"build under a transaction scope", func(t *testing.T) context.Context {
 			c, _ := txscope.New(bg)
 			c, _ = gatewayBuild(c)
-			return metadata.AppendToOutgoingContext(c, txregistry.HeaderName, "tx-1")
-		}, false},
+			return callmetatest.AppendToOutgoingContext(c, txregistry.HeaderName, "tx-1")
+		}, true},
 		{"build under a transaction scope, no append", func(t *testing.T) context.Context {
 			c, _ := txscope.New(bg)
 			c, _ = gatewayBuild(c)
 			return c
 		}, true},
 		{"build, paging forwarded", func(t *testing.T) context.Context {
-			c := metadata.NewIncomingContext(bg, metadata.Pairs(paging.LimitMDKey, "50", paging.TotalMDKey, "7"))
+			c := callmetatest.NewIncomingContext(bg, metadata.Pairs(paging.LimitMDKey, "50", paging.TotalMDKey, "7"))
 			c, _ = gatewayBuild(c)
 			return paging.Forward(c)
-		}, false},
+		}, true},
 		{"business tier relaying its principal", func(t *testing.T) context.Context {
-			c := metadata.NewIncomingContext(bg, metadata.Pairs("x-w17-user", "aW4=", "x-w17-scope-org_id", "o9", "w17-tx-id", "tx-in"))
+			c := callmetatest.NewIncomingContext(bg, metadata.Pairs("x-w17-user", "aW4=", "x-w17-scope-org_id", "o9", "w17-tx-id", "tx-in"))
 			c, _ = gatewayBuild(c)
 			return c
 		}, false},
@@ -130,26 +134,22 @@ func callerShapes() []callerShape {
 			b.Set("X-Upper", "v")
 			b.Set("x-w17-user", "ZW52")
 			return b.Attach(c)
-		}, false},
-		{"build with a key without values", func(t *testing.T) context.Context {
-			c := reqmd.Begin(bg)
-			b := reqmd.NewBuilder(c, 2)
-			b.Set("x-w17-user", "ZW52")
-			b.MD["x-empty"] = nil
-			return b.Attach(c)
-		}, false},
-		{"hand-written outgoing metadata", func(t *testing.T) context.Context {
-			return metadata.NewOutgoingContext(bg, metadata.Pairs("x-w17-user", "ZW52"))
-		}, false},
-		{"hand-written appends", func(t *testing.T) context.Context {
-			return metadata.AppendToOutgoingContext(bg, "x-w17-user", "ZW52", "A-Mixed", "1")
+		}, true},
+		{"outgoing metadata set whole", func(t *testing.T) context.Context {
+			return callmetatest.NewOutgoingContext(bg, metadata.Pairs("x-w17-user", "ZW52"))
+		}, true},
+		{"appends", func(t *testing.T) context.Context {
+			return callmetatest.AppendToOutgoingContext(bg, "x-w17-user", "ZW52", "A-Mixed", "1")
+		}, true},
+		{"raw outgoing metadata (never delivered)", func(t *testing.T) context.Context {
+			return metadata.AppendToOutgoingContext(bg, "x-w17-user", "cmF3", "x-raw", "1")
 		}, false},
 		{"reqmd.Outgoing without a request", func(t *testing.T) context.Context {
-			return reqmd.Outgoing(metadata.NewOutgoingContext(bg, metadata.Pairs("a", "1")))
-		}, false},
+			return reqmd.Outgoing(callmetatest.NewOutgoingContext(bg, metadata.Pairs("a", "1")))
+		}, true},
 		{"no metadata at all", func(t *testing.T) context.Context { return bg }, false},
 		{"incoming only", func(t *testing.T) context.Context {
-			return metadata.NewIncomingContext(bg, metadata.Pairs("w17-language", "cs"))
+			return callmetatest.NewIncomingContext(bg, metadata.Pairs("w17-language", "cs"))
 		}, false},
 	}
 }
@@ -172,8 +172,8 @@ type view struct {
 
 func observe(ctx context.Context) view {
 	var v view
-	v.in, v.inOK = metadata.FromIncomingContext(ctx)
-	v.out, v.outOK = metadata.FromOutgoingContext(ctx)
+	v.in, v.inOK = callmetatest.FromIncomingContext(ctx)
+	v.out, v.outOK = callmetatest.FromOutgoingContext(ctx)
 	v.scope = txscope.From(ctx)
 	v.forwarded = paging.Forwarded(ctx)
 	v.kept = ctx.Value(shareKey{})
@@ -187,110 +187,46 @@ func observe(ctx context.Context) view {
 	return v
 }
 
-func TestServerContext_MatchesLegacy(t *testing.T) {
+func TestServerContext_MatchesTheReference(t *testing.T) {
 	for _, s := range callerShapes() {
 		t.Run(s.name, func(t *testing.T) {
 			caller := s.ctx(t)
-			got, want := serverContext(caller), legacyServerContext(caller)
+			got, want := serverContext(caller), referenceServerContext(caller)
 			if g, w := observe(got), observe(want); !reflect.DeepEqual(g, w) {
-				t.Errorf("the callee sees\n %#v\nwas\n %#v", g, w)
+				t.Errorf("the callee sees\n %#v\nwant\n %#v", g, w)
 			}
 			// A nested call from the callee is handed what it was handed.
 			nested := func(c context.Context) view {
-				return observe(serverContext(metadata.AppendToOutgoingContext(c, "x-nested", "1")))
+				return observe(serverContext(callmetatest.AppendToOutgoingContext(c, "x-nested", "1")))
 			}
 			if g, w := nested(got), nested(want); !reflect.DeepEqual(g, w) {
-				t.Errorf("a nested call sees\n %#v\nwas\n %#v", g, w)
+				t.Errorf("a nested call sees\n %#v\nwant\n %#v", g, w)
 			}
-			// A handler's own NewIncomingContext shadows what it was handed,
-			// for every reader.
-			shadow := metadata.Pairs("x-w17-user", "c2hhZG93", "w17-language", "fr")
-			if g, w := observe(metadata.NewIncomingContext(got, shadow)), observe(metadata.NewIncomingContext(want, shadow)); !reflect.DeepEqual(g, w) {
-				t.Errorf("a shadowed callee sees\n %#v\nwas\n %#v", g, w)
+			// The caller's raw outgoing metadata never reaches the callee.
+			if v := callmetatest.ValueFromIncomingContext(got, "x-raw"); v != nil {
+				t.Errorf("raw outgoing metadata delivered: %v", v)
 			}
 			_, in := serve(caller)
-			built := builtOf(caller)
-			isShared := built != nil && in != nil && reflect.ValueOf(in).Pointer() == reflect.ValueOf(built).Pointer()
+			isShared := in != nil && in == callmeta.Outgoing(caller)
 			if isShared != s.shared {
-				t.Errorf("callee got the caller's build by reference: %v, want %v", isShared, s.shared)
+				t.Errorf("callee got the caller's build itself: %v, want %v", isShared, s.shared)
 			}
 		})
 	}
 }
 
-// builtOf is the map the caller's build attached, nil when ctx is not the
-// context the build returned.
-func builtOf(ctx context.Context) metadata.MD { return reqstate.AttachedMD(ctx) }
-
-// snapshot is a deep copy of md, to compare the map with afterwards.
-func snapshot(md metadata.MD) metadata.MD { return md.Copy() }
-
-// Nothing a callee does through the SDK or grpc-go writes into the caller's
-// build, and the builder's own later writes go to a copy.
+// The builder's writes after Attach never reach a callee handed the build.
 func TestSharedBuild_NeverWritten(t *testing.T) {
 	caller, b := gatewayBuild(context.Background())
-	attached := builtOf(caller)
-	if attached == nil {
-		t.Fatal("the build's mark names no map")
-	}
-	before := snapshot(attached)
-
-	callee, in := serve(caller)
-	if reflect.ValueOf(in).Pointer() != reflect.ValueOf(attached).Pointer() {
-		t.Fatal("the callee did not get the build by reference")
-	}
-
-	// Everything a handler may do with its context's metadata.
-	if in, ok := metadata.FromIncomingContext(callee); ok {
-		in.Set("x-w17-user", "forged")
-		in.Append("w17-language", "xx")
-		in["w17-label-org"][0] = "forged"
-		delete(in, "x-w17-scope-org_id")
-	}
-	if vs := metadata.ValueFromIncomingContext(callee, "x-w17-user"); len(vs) > 0 {
-		vs[0] = "forged"
-	}
-	// Every context a handler can derive with the SDK or grpc-go, and a
-	// nested in-process call's; whatever each one exposes is then written.
-	actAs, _ := principal.ActAs(callee, &authpb.SignInResp{UserId: "u-x"}, nil)
-	derived := []context.Context{
-		principal.Without(callee),
-		principal.ForwardToOutgoing(principal.Without(callee)),
-		actAs,
-		principal.ForwardToOutgoing(callee),
-		metadata.AppendToOutgoingContext(callee, "x-w17-user", "forged"),
-		paging.Forward(callee),
-		metadata.NewIncomingContext(callee, metadata.Pairs("x-w17-user", "forged")),
-		serverContext(principal.ForwardToOutgoing(callee)),
-		serverContext(callee),
-	}
-	for _, c := range derived {
-		if in, ok := metadata.FromIncomingContext(c); ok {
-			in.Set("x-w17-user", "forged")
-		}
-		if out, ok := metadata.FromOutgoingContext(c); ok {
-			out.Set("x-w17-user", "forged")
-			for _, vs := range out {
-				if len(vs) > 0 {
-					vs[0] = "forged"
-				}
-			}
-		}
-	}
-
-	// The builder writes on after Attach: a copy, not the attached map.
-	b.Set("x-w17-user", "rebuilt")
+	callee := serverContext(caller)
+	before, _ := callmetatest.FromIncomingContext(callee)
+	b.Set("x-w17-user", "other")
 	b.Append("w17-language", "en")
-	b.Delete("x-w17-scope-org_id")
-
-	if !reflect.DeepEqual(attached, before) {
-		t.Errorf("the caller's build changed:\n %v\nwas\n %v", attached, before)
-	}
-	if got, _ := metadata.FromOutgoingContext(caller); !reflect.DeepEqual(got, before) {
-		t.Errorf("the caller's outgoing side changed: %v", got)
-	}
-	if b.MD["x-w17-user"][0] != "rebuilt" || len(b.MD["x-w17-scope-org_id"]) != 0 {
-		t.Errorf("the builder lost its own writes: %v", b.MD)
+	b.Delete("x-w17-paging-limit")
+	b.Append("x-new", "1")
+	_ = b.Attach(context.Background())
+	if after, _ := callmetatest.FromIncomingContext(callee); !reflect.DeepEqual(after, before) {
+		t.Errorf("a write after Attach reached the callee: %v, was %v", after, before)
 	}
 }
 
@@ -314,9 +250,9 @@ func TestSharedBuild_ConcurrentReaders(t *testing.T) {
 		}
 		read(func() { observe(callee) })
 		read(func() { observe(serverContext(principal.ForwardToOutgoing(callee))) })
-		read(func() { _, _ = metadata.FromOutgoingContext(caller) })
+		read(func() { _, _ = callmetatest.FromOutgoingContext(caller) })
 		read(func() { _, _ = reqmd.Metadata(caller) })
-		read(func() { _ = metadata.ValueFromIncomingContext(callee, "w17-language") })
+		read(func() { _ = callmetatest.ValueFromIncomingContext(callee, "w17-language") })
 		read(func() { _ = principal.ForwardToOutgoing(callee) })
 		wg.Add(1)
 		go func() {
@@ -336,24 +272,18 @@ func TestSharedBuild_ConcurrentReaders(t *testing.T) {
 var sinkCtx context.Context
 
 // The receiving side's allocations: the server context of a gateway build
-// is grpc-go's two context nodes and the cleared outgoing value they box,
-// the build handed over by reference (was: a copy of the metadata — a map
-// and a list per key — and three context nodes).
+// is one context node, the build handed over itself (was: grpc-go's two
+// context nodes and the cleared outgoing value they box, 3; before that a
+// copy of the metadata and three context nodes).
 func TestServerContext_Allocs(t *testing.T) {
 	if raceEnabled {
 		t.Skip("the race detector's instrumentation allocates")
 	}
 	caller, _ := gatewayBuild(context.Background())
-	legacy := testing.AllocsPerRun(200, func() { sinkCtx = legacyServerContext(caller) })
 	got := testing.AllocsPerRun(200, func() { sinkCtx = serverContext(caller) })
-	t.Logf("server context of a gateway build: %v allocs (was %v)", got, legacy)
-	if got > 3 {
-		t.Errorf("server context of a gateway build: %v allocs, ceiling 3 (was %v)", got, legacy)
-	}
-	appended := metadata.AppendToOutgoingContext(caller, "x-custom", "1")
-	if n, was := testing.AllocsPerRun(200, func() { sinkCtx = serverContext(appended) }),
-		testing.AllocsPerRun(200, func() { sinkCtx = legacyServerContext(appended) }); n > was {
-		t.Errorf("a copied build: %v allocs, more than the %v it took", n, was)
+	t.Logf("server context of a gateway build: %v allocs (was 3)", got)
+	if got > 1 {
+		t.Errorf("server context of a gateway build: %v allocs, ceiling 1 (was 3)", got)
 	}
 }
 
@@ -370,7 +300,7 @@ func shareDesc(seen func(metadata.MD)) *grpc.ServiceDesc {
 				if err := dec(in); err != nil {
 					return nil, err
 				}
-				md, _ := metadata.FromIncomingContext(ctx)
+				md, _ := callmetatest.FromIncomingContext(callmeta.AdoptWire(ctx))
 				seen(md)
 				return in, nil
 			},
@@ -392,17 +322,14 @@ func TestSharedBuild_MatchesTheWire(t *testing.T) {
 	inproc := New()
 	inproc.RegisterService(shareDesc(seen), struct{}{})
 
-	srv := grpc.NewServer()
+	srv := callmetatest.NewServer()
 	srv.RegisterService(shareDesc(seen), struct{}{})
 	lis := bufconn.Listen(1 << 20)
 	go func() { _ = srv.Serve(lis) }()
 	defer srv.Stop()
-	relay := func(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn, invoker grpc.UnaryInvoker, opts ...grpc.CallOption) error {
-		return invoker(principal.ForwardToOutgoing(ctx), method, req, reply, cc, opts...)
-	}
-	wire, err := grpc.NewClient("passthrough://bufconn",
+	wire, err := callmetatest.NewClient("passthrough://bufconn",
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithChainUnaryInterceptor(relay),
+		grpc.WithChainUnaryInterceptor(callmeta.UnaryClientInterceptor),
 		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return lis.DialContext(ctx) }))
 	if err != nil {
 		t.Fatal(err)
@@ -418,7 +345,7 @@ func TestSharedBuild_MatchesTheWire(t *testing.T) {
 	}
 	transport := call(t, wire, context.Background())
 	for _, s := range callerShapes() {
-		if s.name == "build with a key without values" || s.name == "build with a key a copy lower-cases" {
+		if s.name == "build with a key a copy lower-cases" {
 			continue
 		}
 		t.Run(s.name, func(t *testing.T) {
@@ -438,34 +365,29 @@ func TestSharedBuild_MatchesTheWire(t *testing.T) {
 }
 
 // readerCeilings are the receiving side's readers on a callee's context
-// with their allocation ceilings. A one-key reader copies that key's list
-// (metadata.ValueFromIncomingContext; nothing when the key is absent or
-// empty) where it used to copy the whole incoming metadata: on this context
-// (ten keys) 10 allocations per reader (LocaleFromContext 11). A namespace
-// reader copies the whole metadata once (metadata.FromIncomingContext:
-// grpc-go has no narrower public read) — CallerLabels as before (12), and
-// ForwardToOutgoing no longer copies the relayed lists a second time (19).
+// with their allocation ceilings: every reader reads the typed Meta in
+// place (it was 10 per one-key reader on this context, a copy of the
+// key's list or of the whole metadata). CallerLabels makes the map it
+// returns; ForwardToOutgoing a new outgoing Meta and its context node.
 var readerCeilings = []struct {
 	name    string
 	read    func(ctx context.Context)
 	ceiling float64
 }{
-	{"principal.CallerUserID", func(ctx context.Context) { sinkS = principal.CallerUserID(ctx) }, 1},
-	{"principal.CallerLabels", func(ctx context.Context) { sinkM = principal.CallerLabels(ctx) }, 12}, // the copy and the map it returns
-	{"principal.Scope", func(ctx context.Context) { sinkS, _ = principal.Scope(ctx, "org_id") }, 1},
-	{"principal.Label", func(ctx context.Context) { sinkS, _ = principal.Label(ctx, "org") }, 1},
+	{"principal.CallerUserID", func(ctx context.Context) { sinkS = principal.CallerUserID(ctx) }, 0},
+	{"principal.CallerLabels", func(ctx context.Context) { sinkM = principal.CallerLabels(ctx) }, 2},
+	{"principal.Scope", func(ctx context.Context) { sinkS, _ = principal.Scope(ctx, "org_id") }, 0},
+	{"principal.Label", func(ctx context.Context) { sinkS, _ = principal.Label(ctx, "org") }, 0},
 	{"principal.KindFrom", func(ctx context.Context) { sinkS = principal.KindFrom(ctx) }, 0},
 	{"principal.DataScope", func(ctx context.Context) { sinkS = principal.DataScope(ctx) }, 0},
 	{"principal.DeviceID", func(ctx context.Context) { sinkS, _ = principal.DeviceID(ctx) }, 0},
-	// A business handler's call to storage: one copy of the incoming side,
-	// its relayed lists moved onto a new outgoing side (a map, the context).
-	{"principal.ForwardToOutgoing", func(ctx context.Context) { sinkCtx = principal.ForwardToOutgoing(ctx) }, 17},
+	{"principal.ForwardToOutgoing", func(ctx context.Context) { sinkCtx = principal.ForwardToOutgoing(ctx) }, 2},
 	{"batchwrite.InCallerTx", func(ctx context.Context) { sinkB = batchwrite.InCallerTx(ctx) }, 0},
-	{"listsort.SortByFromIncomingMD", func(ctx context.Context) { sinkI, _ = listsort.SortByFromIncomingMD(ctx) }, 1},
-	{"paging.LimitFromIncomingMD", func(ctx context.Context) { _, sinkB = paging.LimitFromIncomingMD(ctx) }, 1},
+	{"listsort.SortByFromIncomingMD", func(ctx context.Context) { sinkI, _ = listsort.SortByFromIncomingMD(ctx) }, 0},
+	{"paging.LimitFromIncomingMD", func(ctx context.Context) { _, sinkB = paging.LimitFromIncomingMD(ctx) }, 0},
 	{"paging.TotalFromIncomingMD", func(ctx context.Context) { _, sinkB = paging.TotalFromIncomingMD(ctx) }, 0},
 	{"txregistry.RequestTxID", func(ctx context.Context) { sinkS = txregistry.RequestTxID(ctx) }, 0},
-	{"i18n.LocaleFromContext", func(ctx context.Context) { sinkS = i18n.LocaleFromContext(ctx) }, 1},
+	{"i18n.LocaleFromContext", func(ctx context.Context) { sinkS = i18n.LocaleFromContext(ctx) }, 0},
 }
 
 var (

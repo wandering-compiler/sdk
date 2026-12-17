@@ -10,6 +10,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	distxpb "github.com/wandering-compiler/sdk/go/pb/common/distx"
 	"github.com/wandering-compiler/sdk/go/service/tx/grpcrollback"
 	"github.com/wandering-compiler/sdk/go/service/tx/txregistry"
@@ -46,7 +47,7 @@ func TestInterceptor_DoesNotRollBackOnAFailedControlPlaneCall(t *testing.T) {
 	roller := &recordingRoller{}
 	interceptor := grpcrollback.Interceptor(roller)
 
-	ctx := metadata.NewIncomingContext(context.Background(),
+	ctx := callmetatest.NewIncomingContext(context.Background(),
 		metadata.Pairs(txregistry.HeaderName, "tx-1"))
 	busy := status.Error(codes.FailedPrecondition, "still has a handler running")
 

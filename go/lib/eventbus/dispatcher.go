@@ -58,3 +58,27 @@ type EncodedDispatcher interface {
 	Dispatcher
 	DispatchEncoded(ctx context.Context, channel, topic string, raw []byte) error
 }
+
+// BatchDispatcher is a Dispatcher that also publishes several envelopes on
+// one channel at once: DispatchBatch(ctx, channel, errs, next) publishes
+// len(errs) events, in order, and sets errs[i] to the i-th one's error —
+// nil once the broker holds it — exactly as Dispatch would have answered
+// it, with the same checks and the same observer call per event. What it
+// saves is the waiting: the events are sent one after another and their
+// acknowledgements are awaited together, not one round trip per event.
+//
+// next(i) yields the i-th event's topic and envelope. It is called once
+// per event, in order, and the envelope it returns is read only until next
+// is called again or DispatchBatch returns — so a caller may hand back the
+// same message every time, refilled.
+//
+// ctx bounds the whole batch, and DispatchBatch neither detaches it nor
+// adds a timeout of its own: the caller hands in the context it made for
+// the batch. An event still unanswered when ctx ends answers ctx's error.
+//
+// Optional: a caller asks for it with a type assertion and falls back to a
+// loop over Dispatch. The NATS bus implements it.
+type BatchDispatcher interface {
+	Dispatcher
+	DispatchBatch(ctx context.Context, channel string, errs []error, next func(i int) (topic string, envelope proto.Message))
+}

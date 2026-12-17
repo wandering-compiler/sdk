@@ -10,6 +10,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/emptypb"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 )
 
@@ -33,7 +34,7 @@ func TestRequestID_GeneratedIDIsForwarded(t *testing.T) {
 	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seenID = restgw.RequestIDFromContext(r.Context())
 		hdrID = r.Header.Get("X-Request-Id")
-		outgoing, _ = metadata.FromOutgoingContext(r.Context())
+		outgoing, _ = callmetatest.FromOutgoingContext(r.Context())
 		if _, err := auth(r.Context(), r); err != nil {
 			t.Fatal(err)
 		}
@@ -71,7 +72,7 @@ func TestRequestID_GeneratedIDIsInTheHeaderForRenameAndHandler(t *testing.T) {
 	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seenID = restgw.RequestIDFromContext(r.Context())
 		hdrID = r.Header.Get("X-Request-Id")
-		outgoing, _ = metadata.FromOutgoingContext(r.Context())
+		outgoing, _ = callmetatest.FromOutgoingContext(r.Context())
 	})
 	rename := restgw.MetadataRenameMiddleware([]restgw.HeaderRenameRule{{HTTP: "X-Request-Id", Metadata: "w17-req"}}, inner)
 	h := restgw.ObservabilityMiddleware(rename, "test", restgw.RequestIDConfig{})
@@ -111,7 +112,7 @@ func TestRequestID_MalformedClientIDIsNeverForwarded(t *testing.T) {
 	}))
 	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seenID = restgw.RequestIDFromContext(r.Context())
-		outgoing, _ = metadata.FromOutgoingContext(r.Context())
+		outgoing, _ = callmetatest.FromOutgoingContext(r.Context())
 		if _, err := auth(r.Context(), r); err != nil {
 			t.Fatal(err)
 		}

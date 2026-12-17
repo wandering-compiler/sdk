@@ -7,6 +7,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/service/tx/grpcrollback"
 )
 
@@ -18,7 +19,7 @@ func TestInterceptor_MetadataWithoutTxID(t *testing.T) {
 	roller := &fakeRoller{}
 	interceptor := grpcrollback.Interceptor(roller)
 
-	ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs("x-other-header", "v"))
+	ctx := callmetatest.NewIncomingContext(context.Background(), metadata.Pairs("x-other-header", "v"))
 	handler := func(context.Context, any) (any, error) { return nil, context.Canceled }
 
 	if _, err := interceptor(ctx, nil, &grpc.UnaryServerInfo{}, handler); err == nil {

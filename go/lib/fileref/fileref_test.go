@@ -13,6 +13,7 @@ import (
 	"google.golang.org/grpc/test/bufconn"
 	_ "modernc.org/sqlite"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/fileref"
 )
 
@@ -57,11 +58,11 @@ func TestReadable_FollowsTheRecord(t *testing.T) {
 	// Through a real gRPC hop: the registration and the client the
 	// generated code uses.
 	lis := bufconn.Listen(1 << 20)
-	gs := grpc.NewServer()
+	gs := callmetatest.NewServer()
 	fileref.RegisterW17FileRefsServer(gs, srv)
 	go func() { _ = gs.Serve(lis) }()
 	t.Cleanup(gs.Stop)
-	conn, err := grpc.NewClient("passthrough:///bufnet",
+	conn, err := callmetatest.NewClient("passthrough:///bufnet",
 		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return lis.DialContext(ctx) }),
 		grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
@@ -70,7 +71,7 @@ func TestReadable_FollowsTheRecord(t *testing.T) {
 	t.Cleanup(func() { _ = conn.Close() })
 
 	caller := func(kv ...string) context.Context {
-		return metadata.NewOutgoingContext(context.Background(), metadata.Pairs(kv...))
+		return callmetatest.NewOutgoingContext(context.Background(), metadata.Pairs(kv...))
 	}
 	alice := caller("x-w17-scope-org_id", "org-a", "x-w17-scope-user_id", "alice")
 	bob := caller("x-w17-scope-org_id", "org-a", "x-w17-scope-user_id", "bob")

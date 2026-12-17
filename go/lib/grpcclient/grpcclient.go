@@ -73,6 +73,7 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/keepalive"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta"
 	"github.com/wandering-compiler/sdk/go/internal/otelhook"
 )
 
@@ -252,8 +253,24 @@ func Dial(addr string, lookup LookupFunc, opts ...grpc.DialOption) (*grpc.Client
 		grpc.WithDefaultServiceConfig(DefaultServiceConfig),
 		grpc.WithKeepaliveParams(DefaultClientKeepalive),
 	)
+	// The SDK's one client-side serializer (internal/callmeta): the call
+	// carries the hop's typed metadata — the caller's outgoing side with the
+	// verified principal relayed, the trace context and chain of the call —
+	// as its whole metadata; raw metadata a context carries never crosses.
+	dialOpts = append(dialOpts, callmeta.DialOptions()...)
 	dialOpts = append(dialOpts, opts...)
 	return grpc.NewClient(addr, dialOpts...)
+}
+
+// ExternalDialOptions are the dial options of a connection to ANOTHER
+// deployment's public surface (a generated client package's Dial, a
+// program's client of a gateway): the caller's own typed outgoing metadata
+// (a credential it set with reqmeta.WithCredential, its language, …) and
+// the call's trace context, written over whatever raw metadata the program
+// set itself, and the verified principal of a call being served never
+// relayed — it is this deployment's, never a remote gateway's to read.
+func ExternalDialOptions() []grpc.DialOption {
+	return callmeta.ExternalDialOptions()
 }
 
 // TLSDialOption returns one DialOption carrying the internal-mesh

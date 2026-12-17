@@ -7,17 +7,18 @@ import (
 
 	"google.golang.org/grpc/metadata"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/paging"
 )
 
 func outgoing(t *testing.T, ctx context.Context) metadata.MD {
 	t.Helper()
-	md, _ := metadata.FromOutgoingContext(ctx)
+	md, _ := callmetatest.FromOutgoingContext(ctx)
 	return md
 }
 
 func TestForward_CopiesIncomingPagingOntoOutgoing(t *testing.T) {
-	ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs(
+	ctx := callmetatest.NewIncomingContext(context.Background(), metadata.Pairs(
 		paging.BoundariesMDKey, "b64cursor",
 		paging.LimitMDKey, "25",
 		paging.TotalMDKey, "1",
@@ -42,12 +43,12 @@ func TestForward_ReplacesStaleOutgoingPagingAsASet(t *testing.T) {
 	// A context reused from an earlier page: boundaries and a limit already
 	// outgoing. The new request is a FIRST page — a limit, no boundaries — so
 	// the stale boundaries must not survive, or storage serves page 2 again.
-	ctx := metadata.NewOutgoingContext(context.Background(), metadata.Pairs(
+	ctx := callmetatest.NewOutgoingContext(context.Background(), metadata.Pairs(
 		paging.BoundariesMDKey, "stale",
 		paging.LimitMDKey, "10",
 		"w17-language", "cs",
 	))
-	ctx = metadata.NewIncomingContext(ctx, metadata.Pairs(paging.LimitMDKey, "50"))
+	ctx = callmetatest.NewIncomingContext(ctx, metadata.Pairs(paging.LimitMDKey, "50"))
 	out := outgoing(t, paging.Forward(ctx))
 	if got := out.Get(paging.LimitMDKey); !slices.Equal(got, []string{"50"}) {
 		t.Errorf("limit = %v, want [50] — the incoming value replaces, never appends", got)
@@ -61,8 +62,8 @@ func TestForward_ReplacesStaleOutgoingPagingAsASet(t *testing.T) {
 }
 
 func TestForward_NothingWhenIncomingCarriesNoPaging(t *testing.T) {
-	base := metadata.NewOutgoingContext(context.Background(), metadata.Pairs("k", "v"))
-	ctx := metadata.NewIncomingContext(base, metadata.Pairs("x-w17-user", "e"))
+	base := callmetatest.NewOutgoingContext(context.Background(), metadata.Pairs("k", "v"))
+	ctx := callmetatest.NewIncomingContext(base, metadata.Pairs("x-w17-user", "e"))
 	if got := paging.Forward(ctx); got != ctx {
 		t.Error("Forward returned a new context with nothing to forward")
 	}
@@ -74,8 +75,8 @@ func TestForward_NothingWhenIncomingCarriesNoPaging(t *testing.T) {
 
 func TestForward_DoesNotWriteThroughToTheParentsOutgoingMetadata(t *testing.T) {
 	parentMD := metadata.Pairs("k", "v")
-	ctx := metadata.NewOutgoingContext(context.Background(), parentMD)
-	ctx = metadata.NewIncomingContext(ctx, metadata.Pairs(paging.LimitMDKey, "5"))
+	ctx := callmetatest.NewOutgoingContext(context.Background(), parentMD)
+	ctx = callmetatest.NewIncomingContext(ctx, metadata.Pairs(paging.LimitMDKey, "5"))
 	_ = paging.Forward(ctx)
 	if len(parentMD.Get(paging.LimitMDKey)) != 0 {
 		t.Error("Forward mutated the parent's outgoing MD in place — a sibling call would inherit the page")

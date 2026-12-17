@@ -111,7 +111,7 @@ func Open(service, origin string, o StreamOptions) (r *Recorder, closeFn func(co
 	// The writer's identity: the broker and the domain. DurablePrefix names
 	// only the subscriber's consumer group, which a writer never joins, so
 	// a folded storage and business tier share the queue whatever theirs is.
-	key := o.NatsDSN + "\x00" + o.RedisDSN + "\x00" + o.Domain
+	key := streamKey(o)
 	shared.mu.Lock()
 	defer shared.mu.Unlock()
 	if s := shared.byKey[key]; s != nil {
@@ -130,7 +130,11 @@ func Open(service, origin string, o StreamOptions) (r *Recorder, closeFn func(co
 	}
 	cfg.Origin = origin
 	cfg.Sink = StreamSink{Dispatcher: bus}
-	s := &openStream{rec: New(cfg), bus: bus, refs: 1}
+	rec := New(cfg)
+	// What the domain's subscriber, should it run in this process, declares
+	// its consumers read of the inner calls' bodies (DeclareBodyReads).
+	rec.reads = slotFor(key)
+	s := &openStream{rec: rec, bus: bus, refs: 1}
 	// The process's Recorder, for the libraries that record without
 	// plumbing (StartOutbound): the first stream opened.
 	process.CompareAndSwap(nil, s.rec)

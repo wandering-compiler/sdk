@@ -6,7 +6,8 @@ import (
 	"net/http"
 	"net/netip"
 
-	"google.golang.org/grpc/metadata"
+	"github.com/wandering-compiler/sdk/go/internal/callmeta"
+	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 )
 
 // HTTPClientAddr is [ClientIP] of an HTTP request — its RemoteAddr and its
@@ -22,7 +23,7 @@ func HTTPClientAddr(r *http.Request, trusted []netip.Prefix) string {
 	if err != nil {
 		return ""
 	}
-	return ClientIP(peer, r.Header.Values("X-Forwarded-For"), trusted).Unmap().WithZone("").String()
+	return ClientIP(peer, r.Header[httpheader.XForwardedFor], trusted).Unmap().WithZone("").String()
 }
 
 // GRPCClientAddr is [ClientIP] of a gRPC call — the peer in ctx and the
@@ -32,9 +33,5 @@ func GRPCClientAddr(ctx context.Context, trusted []netip.Prefix) string {
 	if !p.IsValid() {
 		return ""
 	}
-	var forwarded []string
-	if md, ok := metadata.FromIncomingContext(ctx); ok {
-		forwarded = md.Get("x-forwarded-for")
-	}
-	return ClientIP(p, forwarded, trusted).Unmap().WithZone("").String()
+	return ClientIP(p, callmeta.ClientValues(ctx, "x-forwarded-for"), trusted).Unmap().WithZone("").String()
 }

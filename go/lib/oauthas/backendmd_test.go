@@ -20,6 +20,7 @@ import (
 	"google.golang.org/grpc/metadata"
 
 	"github.com/wandering-compiler/sdk/go/core/tracectx"
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/reqmd"
 )
 
@@ -36,7 +37,7 @@ func handMadeContext(ctx context.Context, clientAddr, userAgent, thumbprint stri
 	if thumbprint != "" {
 		md.Set("x-w17-dpop-jkt", thumbprint)
 	}
-	return metadata.NewOutgoingContext(ctx, md)
+	return callmetatest.NewOutgoingContext(ctx, md)
 }
 
 // mdBackend adapts the endpoints to their backend calls as the generated
@@ -47,8 +48,8 @@ type mdBackend struct {
 }
 
 func (b *mdBackend) record(name string, ctx context.Context, addr, ua, jkt string) {
-	b.old[name], _ = metadata.FromOutgoingContext(handMadeContext(ctx, addr, ua, jkt))
-	b.new[name], _ = metadata.FromOutgoingContext(BackendContext(ctx, addr, ua, jkt))
+	b.old[name], _ = callmetatest.FromOutgoingContext(handMadeContext(ctx, addr, ua, jkt))
+	b.new[name], _ = callmetatest.FromOutgoingContext(BackendContext(ctx, addr, ua, jkt))
 }
 
 func (b *mdBackend) Register(ctx context.Context, md ClientMetadata, addr string) (RegisteredClient, error) {
@@ -135,8 +136,8 @@ func mustReq(t *testing.T, method, target, body string) *http.Request {
 // keys on the wire, as before.
 func TestBackendContext_EmptyValues(t *testing.T) {
 	for _, c := range [][3]string{{"", "", ""}, {"a", "", ""}, {"", "u", ""}, {"", "", "j"}, {"a", "u", "j"}} {
-		old, _ := metadata.FromOutgoingContext(handMadeContext(context.Background(), c[0], c[1], c[2]))
-		got, _ := metadata.FromOutgoingContext(BackendContext(context.Background(), c[0], c[1], c[2]))
+		old, _ := callmetatest.FromOutgoingContext(handMadeContext(context.Background(), c[0], c[1], c[2]))
+		got, _ := callmetatest.FromOutgoingContext(BackendContext(context.Background(), c[0], c[1], c[2]))
 		if len(old) != len(got) || (len(old) > 0 && !reflect.DeepEqual(old, got)) {
 			t.Errorf("%q: sent %v, before %v", c, got, old)
 		}
@@ -150,15 +151,15 @@ func TestBackendContext_EmptyValues(t *testing.T) {
 func TestBackendContext_NoCallScopedKeysOutsideTheChain(t *testing.T) {
 	tr, _ := tracectx.Parse("00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01")
 	ctx := tracectx.NewContext(context.Background(), tr)
-	a, _ := metadata.FromOutgoingContext(BackendContext(ctx, "a", "", ""))
-	b, _ := metadata.FromOutgoingContext(BackendContext(ctx, "b", "ua", ""))
+	a, _ := callmetatest.FromOutgoingContext(BackendContext(ctx, "a", "", ""))
+	b, _ := callmetatest.FromOutgoingContext(BackendContext(ctx, "b", "ua", ""))
 	if len(a) != 1 || a.Get("x-forwarded-for")[0] != "a" || a.Get(reqmd.TraceparentKey) != nil {
 		t.Errorf("first call: %v", a)
 	}
 	if len(b) != 2 || b.Get("x-forwarded-for")[0] != "b" {
 		t.Errorf("second call: %v", b)
 	}
-	if _, ok := metadata.FromOutgoingContext(ctx); ok {
+	if _, ok := callmetatest.FromOutgoingContext(ctx); ok {
 		t.Error("the caller's context was written")
 	}
 }
@@ -170,7 +171,7 @@ func TestBackendContext_UnderTheLibrary(t *testing.T) {
 	tr, _ := tracectx.Parse("00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01")
 	ctx := reqmd.Begin(tracectx.NewContext(context.Background(), tr))
 	reqmd.Set(ctx, "x-w17-audience", "client")
-	got, _ := metadata.FromOutgoingContext(BackendContext(ctx, "a", "", ""))
+	got, _ := callmetatest.FromOutgoingContext(BackendContext(ctx, "a", "", ""))
 	want := metadata.MD{"x-w17-audience": {"client"}, "x-forwarded-for": {"a"}, reqmd.TraceparentKey: {tr.Traceparent()}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("sent %v, want %v", got, want)

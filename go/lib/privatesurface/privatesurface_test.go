@@ -15,6 +15,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/privatesurface"
 	"github.com/wandering-compiler/sdk/go/tooling/certgen"
 )
@@ -73,12 +74,12 @@ func TestCallerOnlyThroughTheProxy(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		conn, err := grpc.NewClient(lis.Addr().String(), grpc.WithTransportCredentials(credentials.NewTLS(cliTLS)))
+		conn, err := callmetatest.NewClient(lis.Addr().String(), grpc.WithTransportCredentials(credentials.NewTLS(cliTLS)))
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer func() { _ = conn.Close() }()
-		ctx, cancel := context.WithTimeout(metadata.NewOutgoingContext(context.Background(), md), 5*time.Second)
+		ctx, cancel := context.WithTimeout(callmetatest.NewOutgoingContext(context.Background(), md), 5*time.Second)
 		defer cancel()
 		_, err = healthpb.NewHealthClient(conn).Check(ctx, &healthpb.HealthCheckRequest{})
 		return err
@@ -100,7 +101,7 @@ func TestCallerOnlyThroughTheProxy(t *testing.T) {
 		t.Errorf("no forwarded caller: %v, want Unauthenticated", err)
 	}
 	// No client certificate at all: the handshake ends it.
-	conn, err := grpc.NewClient(lis.Addr().String(), grpc.WithTransportCredentials(credentials.NewTLS(&tlsNoCert)))
+	conn, err := callmetatest.NewClient(lis.Addr().String(), grpc.WithTransportCredentials(credentials.NewTLS(&tlsNoCert)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +146,7 @@ var tlsNoCert = tlsConfigInsecure()
 // never an identity stamp, and a product asks only for itself.
 func TestForwarded(t *testing.T) {
 	alpha := privatesurface.Identity{Domain: "alpha", Bundle: "alpha-admin"}
-	ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs(
+	ctx := callmetatest.ClientContext(context.Background(), metadata.Pairs(
 		"x-w17-dpop-jkt", "jkt1",
 		"x-w17-client-addr", "10.0.0.7",
 		"x-w17-product", "alpha",
@@ -167,11 +168,11 @@ func TestForwarded(t *testing.T) {
 			t.Errorf("forwarded %s", k)
 		}
 	}
-	out, _ := metadata.FromOutgoingContext(privatesurface.ToBackend(context.Background(), alpha, md))
+	out, _ := callmetatest.FromOutgoingContext(privatesurface.ToBackend(context.Background(), alpha, md))
 	if out.Get(privatesurface.CallerDomainKey)[0] != "alpha" || out.Get("x-w17-dpop-jkt")[0] != "jkt1" {
 		t.Errorf("to the backend: %v", out)
 	}
-	ctx = metadata.NewIncomingContext(context.Background(), metadata.Pairs("x-w17-product", "beta"))
+	ctx = callmetatest.ClientContext(context.Background(), metadata.Pairs("x-w17-product", "beta"))
 	if _, err := privatesurface.Forwarded(ctx, alpha); status.Code(err) != codes.PermissionDenied {
 		t.Errorf("alpha asking as beta: %v", err)
 	}
@@ -210,7 +211,7 @@ func TestDialRelaysTheGatewaysStamps(t *testing.T) {
 	}
 	defer func() { _ = conn.Close() }()
 	// The handler's incoming call, as its gateway stamped it.
-	in := metadata.NewIncomingContext(context.Background(), metadata.Pairs("x-w17-dpop-jkt", "jkt-of-the-device"))
+	in := callmetatest.NewIncomingContext(context.Background(), metadata.Pairs("x-w17-dpop-jkt", "jkt-of-the-device"))
 	ctx, cancel := context.WithTimeout(in, 5*time.Second)
 	defer cancel()
 	if _, err := healthpb.NewHealthClient(conn).Check(ctx, &healthpb.HealthCheckRequest{}); err != nil {

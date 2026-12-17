@@ -13,6 +13,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	distxpb "github.com/wandering-compiler/sdk/go/pb/common/distx"
 	"github.com/wandering-compiler/sdk/go/service/tx/distx"
 	"github.com/wandering-compiler/sdk/go/service/tx/txregistry"
@@ -402,9 +403,9 @@ func TestComposed_AStorageHandlersOwnTransactionIsTheSameOnBothTransports(t *tes
 func TestNested_AJoinRestoresHeadersTheCallerOverwrote(t *testing.T) {
 	forEachTransport(t, func(t *testing.T, h *harness) {
 		err := distx.Run(context.Background(), h.client, mainReq(), func(ctx context.Context) error {
-			ctx = metadata.NewOutgoingContext(ctx, metadata.Pairs("x-caller", "own-metadata"))
+			ctx = callmetatest.NewOutgoingContext(ctx, metadata.Pairs("x-caller", "own-metadata"))
 			if err := distx.Run(ctx, h.client, mainReq(), func(ctx context.Context) error {
-				md, _ := metadata.FromOutgoingContext(ctx)
+				md, _ := callmetatest.FromOutgoingContext(ctx)
 				if md.Get("x-caller")[0] != "own-metadata" {
 					t.Error("the join dropped the caller's own metadata")
 				}

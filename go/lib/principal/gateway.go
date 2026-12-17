@@ -5,6 +5,7 @@ import (
 
 	"google.golang.org/grpc/metadata"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta"
 	"github.com/wandering-compiler/sdk/go/lib/reqmd"
 )
 
@@ -40,16 +41,19 @@ var gatewayOwnedPrefixes = []string{"x-w17-", LabelKeyPrefix}
 // service/. service/tx pins both against [IsGatewayOwnedKey] in its tests.
 var gatewayOwnedKeys = []string{"w17-tx-id", "w17-conn-id", "w17-origins"}
 
-// SanitizeGatewayMD returns a copy of ctx's INCOMING metadata with the
-// edge-reserved keys ([IsEdgeReservedKey]) removed, ready for the caller to
-// stamp its verified principal onto and hand to [WithGatewayMD].
-//
-// Edge-reserved, not only gateway-owned: the same rule the REST and MCP
-// edges apply, so a native gRPC client cannot send what only the gateway's
-// own translation writes either — `grpcgateway-*` (the HTTP headers
-// grpc-gateway forwards) and a `grpc-metadata-` spelling of a gateway-owned
-// key. Nothing trusts those today; a future reader of them must not be
-// handed a forgeable value by the one edge that let it through.
+// SanitizeGatewayMD returns what a public edge accepts of ctx's INCOMING
+// metadata — a client's — ready for the caller to stamp its verified
+// principal onto and hand to [WithGatewayMD]. The client's metadata is
+// parsed as untrusted input, never relayed: kept are only the values a
+// client may state (its language and formatting locale, the organization
+// it asks for, its trace context), the custom keys a project or a plugin
+// declared for clients, and other valid custom keys on a bounded path.
+// Everything else is dropped — every gateway-owned key and namespace
+// (x-w17-*, w17-*, the scopes and labels, the transaction keys), the
+// client's credentials (authorization, cookie, dpop), the transport's own
+// keys (:authority, content-type, user-agent, grpc-*, *-bin) and the
+// grpc-gateway spellings ([IsEdgeReservedKey]): none of them is the
+// backend's to read from a client.
 //
 // Clearing rather than overwriting is the point. A gateway stamps
 // `x-w17-scope-<name>` once per scope the auth response actually returns,
@@ -63,17 +67,28 @@ var gatewayOwnedKeys = []string{"w17-tx-id", "w17-conn-id", "w17-origins"}
 // Never returns nil: a request with no metadata yields an empty MD the
 // caller can Set into.
 func SanitizeGatewayMD(ctx context.Context) metadata.MD {
-	in, _ := metadata.FromIncomingContext(ctx)
-	md := in.Copy()
-	if md == nil {
-		md = metadata.MD{}
+	in, _ := callmeta.ClientMD(ctx)
+	return callmeta.ParseUntrusted(in).MD()
+}
+
+// GatewayAuthMD is what a public edge hands its OWN auth method of ctx's
+// incoming metadata — a client's: every key the client sent except the
+// gateway-owned ones and their edge spellings ([IsEdgeReservedKey]), its
+// credentials included (authorization, dpop, a cookie, an API key header).
+// It is the gateway's input to verify, never forwarded: the backend gets
+// [SanitizeGatewayMD]'s allow-list and the principal the auth method
+// answered. A copy the caller owns; never nil.
+func GatewayAuthMD(ctx context.Context) metadata.MD {
+	in, _ := callmeta.ClientMD(ctx)
+	if in == nil {
+		return metadata.MD{}
 	}
-	for k := range md {
+	for k := range in {
 		if IsEdgeReservedKey(k) {
-			delete(md, k)
+			delete(in, k)
 		}
 	}
-	return md
+	return in
 }
 
 // WithGatewayMD installs the gateway's sanitized, principal-stamped
@@ -107,23 +122,23 @@ func SanitizeGatewayMD(ctx context.Context) metadata.MD {
 // (reqmd.AttachMD): the edge's span and chain are written from ctx by the
 // build, as for every other gateway call, and nothing is carried over.
 func WithGatewayMD(ctx context.Context, md metadata.MD) context.Context {
+	m := callmeta.Parse(md)
 	if reqmd.On(ctx) {
-		return reqmd.AttachMD(metadata.NewIncomingContext(ctx, md.Copy()), md.Copy())
+		return reqmd.AttachMD(callmeta.ReplaceIncoming(ctx, m), md.Copy())
 	}
-	out := md.Copy()
-	if prev, ok := metadata.FromOutgoingContext(ctx); ok {
+	out := m.Edit()
+	if prev := callmeta.Outgoing(ctx); prev != nil {
 		for _, k := range runtimeOutgoingKeys {
-			if vs := prev.Get(k); len(vs) > 0 {
+			if vs := prev.Values(k); len(vs) > 0 {
 				out.Set(k, vs...)
 			}
 		}
 	}
-	ctx = metadata.NewIncomingContext(ctx, md.Copy())
-	return metadata.NewOutgoingContext(ctx, out)
+	ctx = callmeta.ReplaceIncoming(ctx, m)
+	return callmeta.WithOutgoing(ctx, out.Meta())
 }
 
 // runtimeOutgoingKeys are the outgoing keys the system events recorder
 // sets for the call being served (sysevents.TraceparentKey,
-// sysevents.OriginsKey), kept by [WithGatewayMD]. Literals: lib/principal
-// does not import lib/sysevents.
-var runtimeOutgoingKeys = []string{"traceparent", "w17-origins"}
+// sysevents.OriginsKey), kept by [WithGatewayMD].
+var runtimeOutgoingKeys = [...]callmeta.Key{callmeta.Traceparent, callmeta.Origins}

@@ -10,10 +10,10 @@ import (
 	"testing"
 
 	"google.golang.org/grpc"
-	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	syseventspb "github.com/wandering-compiler/sdk/go/pb/w17/sysevents"
 )
 
@@ -89,7 +89,7 @@ func TestAllocs_UnaryCall(t *testing.T) {
 	r, q := allocRecorder()
 	icpt := r.UnaryServerInterceptor()
 	info := &grpc.UnaryServerInfo{FullMethod: echoMethod}
-	ctx := metadata.NewIncomingContext(context.Background(), allocMD())
+	ctx := callmetatest.NewIncomingContext(context.Background(), allocMD())
 	req := wrapperspb.String("hi")
 	resp := wrapperspb.String("re: hi")
 	handler := func(context.Context, any) (any, error) { return resp, nil }
@@ -113,7 +113,7 @@ func TestAllocs_MetadataWrittenFromMD(t *testing.T) {
 	for i := range 16 {
 		md[fmt.Sprintf("x-custom-%02d", i)] = []string{"v"}
 	}
-	ctx := metadata.NewIncomingContext(context.Background(), md)
+	ctx := callmetatest.NewIncomingContext(context.Background(), md)
 	req := wrapperspb.String("hi")
 	handler := func(context.Context, any) (any, error) { return req, nil }
 	var enc eventEncoder
@@ -136,7 +136,7 @@ func TestAllocs_MetadataWrittenFromMD(t *testing.T) {
 
 func TestAllocs_StartEdge(t *testing.T) {
 	r, q := allocRecorder()
-	ctx := metadata.NewIncomingContext(context.Background(), allocMD())
+	ctx := callmetatest.NewIncomingContext(context.Background(), allocMD())
 	s := EdgeStart{Origin: OriginMCP, UserAgent: "allocs/1", RequestID: "rid-1"}
 	var enc eventEncoder
 	arena := make([]byte, 0, 4096)
@@ -175,7 +175,7 @@ func TestAllocs_HTTPProtobufResponse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := &Method{FullMethod: echoMethod, Route: "/api/rows", Response: true}
+	m := &Method{FullMethod: echoMethod, Route: "/api/rows", Response: true, Purposes: audit}
 	each := func(sent bool) float64 {
 		h := r.HTTPMiddleware(HTTPOptions{Origin: OriginREST})(http.HandlerFunc(func(_ http.ResponseWriter, hr *http.Request) {
 			c := CallFrom(hr.Context())

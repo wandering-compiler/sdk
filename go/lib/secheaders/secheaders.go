@@ -29,7 +29,11 @@
 //     at most this origin, never a path or query.
 package secheaders
 
-import "net/http"
+import (
+	"net/http"
+
+	"github.com/wandering-compiler/sdk/go/lib/httpheader"
+)
 
 // Defaults are the headers [Middleware] sets, by name.
 //
@@ -37,11 +41,11 @@ import "net/http"
 // map afterwards reaches only a middleware built after it, never one that
 // is already serving.
 var Defaults = map[string]string{
-	"Strict-Transport-Security": "max-age=31536000; includeSubDomains",
-	"X-Content-Type-Options":    "nosniff",
-	"Content-Security-Policy":   "frame-ancestors 'none'",
-	"X-Frame-Options":           "DENY",
-	"Referrer-Policy":           "strict-origin-when-cross-origin",
+	httpheader.StrictTransportSecurity: "max-age=31536000; includeSubDomains",
+	httpheader.XContentTypeOptions:     "nosniff",
+	httpheader.ContentSecurityPolicy:   "frame-ancestors 'none'",
+	httpheader.XFrameOptions:           "DENY",
+	httpheader.ReferrerPolicy:          "strict-origin-when-cross-origin",
 }
 
 // Middleware sets [Defaults] on every response before next runs, so a
@@ -91,5 +95,5 @@ func Middleware(next http.Handler) http.Handler {
 // status is written, and a Go map of eight entries or fewer copies in far
 // fewer allocations.
 func ForAPIBody(h http.Header) {
-	delete(h, "X-Frame-Options")
+	delete(h, httpheader.XFrameOptions)
 }

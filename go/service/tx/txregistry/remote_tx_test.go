@@ -11,6 +11,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	_ "modernc.org/sqlite"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/service/tx/txregistry"
 )
 
@@ -38,7 +39,7 @@ func TestDeferUntilCommit_ARemoteTransactionParksOnTheRemoteHook(t *testing.T) {
 	log.SetOutput(&buf)
 	t.Cleanup(func() { log.SetOutput(prev) })
 
-	ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs(txregistry.HeaderName, "tx-remote-1"))
+	ctx := callmetatest.NewIncomingContext(context.Background(), metadata.Pairs(txregistry.HeaderName, "tx-remote-1"))
 	for _, want := range []txregistry.DeferOutcome{txregistry.EmitDeferred, txregistry.EmitNow, txregistry.EmitDropped} {
 		h := &remoteHook{out: want}
 		if got := txregistry.DeferUntilCommit(ctx, h, func() {}); got != want {

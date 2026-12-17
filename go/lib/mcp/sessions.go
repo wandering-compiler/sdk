@@ -12,6 +12,8 @@ import (
 	"time"
 
 	mcpserver "github.com/mark3labs/mcp-go/server"
+
+	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 )
 
 // The streamable HTTP transport keeps a session for every `initialize` (and
@@ -285,8 +287,8 @@ func (g *sessionGuard) middleware(next http.Handler, addrOf func(*http.Request) 
 			if perAddr {
 				code, msg = http.StatusTooManyRequests, "too many MCP sessions from this address"
 			}
-			w.Header().Set("Content-Type", "application/json")
-			w.Header().Set("Retry-After", "60")
+			w.Header()[httpheader.ContentType] = []string{"application/json"}
+			w.Header()[httpheader.RetryAfter] = []string{"60"}
 			w.WriteHeader(code)
 			body, _ := json.Marshal(map[string]any{
 				"jsonrpc": "2.0", "id": nil,

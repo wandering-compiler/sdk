@@ -2,6 +2,7 @@ package dpop
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"sync"
 	"time"
@@ -11,12 +12,45 @@ import (
 type JTIRecord struct {
 	// Thumbprint is the key that signed the proof, for per-key limits.
 	Thumbprint string
-	// ProofHash is the SHA-256 of the whole proof, hex. A presentation with
-	// the same jti and the same hash is the same proof presented again.
-	ProofHash string
+	// ProofSum is the SHA-256 of the whole proof. A presentation with the
+	// same jti and the same sum is the same proof presented again. A store
+	// that persists it as text writes it as lowercase hex at its own
+	// boundary.
+	ProofSum [sha256.Size]byte
 	// FirstSeen is when the proof was first accepted.
 	FirstSeen time.Time
 }
+
+// JTIKey is the key a [JTIStore] records a proof under: the thumbprint of the
+// key that signed it and its jti. A jti is unique per key, not globally, so
+// both are the key.
+type JTIKey struct {
+	Thumb, JTI string
+}
+
+// AppendBytes appends the key's canonical bytes to b: Thumb, one NUL byte,
+// JTI. It is the string form the keys had before they were typed, so a store
+// that hashes or persists a key keeps the names it already stored. The
+// verifier's Thumb is a fixed-length thumbprint, so the form is
+// unambiguous for its keys.
+func (k JTIKey) AppendBytes(b []byte) []byte {
+	b = append(b, k.Thumb...)
+	b = append(b, 0)
+	return append(b, k.JTI...)
+}
+
+// Sum is the SHA-256 of the key's canonical bytes ([JTIKey.AppendBytes]),
+// hashed from a stack buffer when the key fits it: a store that names an
+// entry after the hash of its key, as the stores of package dpopstore do.
+func (k JTIKey) Sum() [sha256.Size]byte {
+	var buf [jtiKeyStack]byte
+	return sha256.Sum256(k.AppendBytes(buf[:0]))
+}
+
+// jtiKeyStack fits the verifier's keys: a 43-byte thumbprint, the NUL and a
+// jti of at most MaxJTIBytes. A longer key (a caller's own) grows onto the
+// heap.
+const jtiKeyStack = thumbprintLen + 1 + MaxJTIBytes
 
 // JTIStore remembers the jti of every accepted proof for as long as the proof
 // could still be accepted. The verifier calls it only for a proof that passed
@@ -27,12 +61,16 @@ type JTIRecord struct {
 // returns the stored record and false. The verifier decides what a repeat
 // means.
 //
+// The strings of key and rec may share memory with the request they came
+// from: a store that keeps them beyond the call keeps a copy, or (as every
+// store here does) a hash of the key ([JTIKey.Sum]) instead.
+//
 // The in-memory [MemoryJTIStore] is per process and therefore correct only
 // with a single replica. With several replicas a proof accepted by one could
 // be replayed against another; they need a shared implementation (Redis, a
 // database) behind this interface.
 type JTIStore interface {
-	Record(ctx context.Context, key string, rec JTIRecord, ttl time.Duration) (JTIRecord, bool, error)
+	Record(ctx context.Context, key JTIKey, rec JTIRecord, ttl time.Duration) (JTIRecord, bool, error)
 }
 
 // ErrJTIStoreFull is returned by [MemoryJTIStore.Record] when the store, or
@@ -61,8 +99,9 @@ type jtiEntry struct {
 }
 
 // expiry is one heap item: entries leave the store in expiry order, so
-// freeing room never scans the store. K is the entry's key: the jti key of a
-// [MemoryJTIStore], the proof's hash in the verifier's reuse cache.
+// freeing room never scans the store. K is the entry's key: the hash of the
+// jti key in a [MemoryJTIStore], the proof's hash in the verifier's reuse
+// cache.
 type expiry[K comparable] struct {
 	key     K
 	expires time.Time
@@ -130,10 +169,12 @@ func (h *expiryHeap[K]) pop() expiry[K] {
 // Expired entries are dropped in expiry order (a min-heap), at a cost of
 // O(log n) each, as later Records pass their expiry time.
 type MemoryJTIStore struct {
-	mu     sync.Mutex
-	m      map[string]jtiEntry
+	mu sync.Mutex
+	// m is keyed by the jti key's hash ([JTIKey.Sum]): fixed-size, and it
+	// keeps none of the request's memory alive.
+	m      map[[sha256.Size]byte]jtiEntry
 	byKey  map[string]int // thumbprint → live entries
-	exp    expiryHeap[string]
+	exp    expiryHeap[[sha256.Size]byte]
 	max    int
 	maxKey int
 }
@@ -158,7 +199,7 @@ func NewMemoryJTIStore(maxEntries int, opts ...MemoryJTIOption) *MemoryJTIStore 
 		maxEntries = DefaultMaxJTIs
 	}
 	s := &MemoryJTIStore{
-		m:      make(map[string]jtiEntry),
+		m:      make(map[[sha256.Size]byte]jtiEntry),
 		byKey:  make(map[string]int),
 		max:    maxEntries,
 		maxKey: DefaultMaxJTIsPerKey,
@@ -171,7 +212,8 @@ func NewMemoryJTIStore(maxEntries int, opts ...MemoryJTIOption) *MemoryJTIStore 
 
 // Record implements [JTIStore]. The time it judges expiry by is
 // rec.FirstSeen, the verifier's clock.
-func (s *MemoryJTIStore) Record(_ context.Context, key string, rec JTIRecord, ttl time.Duration) (JTIRecord, bool, error) {
+func (s *MemoryJTIStore) Record(_ context.Context, jk JTIKey, rec JTIRecord, ttl time.Duration) (JTIRecord, bool, error) {
+	key := jk.Sum()
 	now := rec.FirstSeen
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -185,7 +227,7 @@ func (s *MemoryJTIStore) Record(_ context.Context, key string, rec JTIRecord, tt
 	e := jtiEntry{rec: rec, expires: now.Add(ttl)}
 	s.m[key] = e
 	s.byKey[rec.Thumbprint]++
-	s.exp.push(expiry[string]{key: key, expires: e.expires})
+	s.exp.push(expiry[[sha256.Size]byte]{key: key, expires: e.expires})
 	return rec, true, nil
 }
 

@@ -79,11 +79,15 @@ func corpus(t testing.TB) [][]byte {
 		},
 	}}
 	outbound := &syseventspb.SystemEvent{Kind: syseventspb.Kind_KIND_CLIENT, Outbound: &syseventspb.Outbound{Peer: "p", Notes: []*syseventspb.Note{{Name: "n", Attrs: map[string]string{"a": "b"}}}}}
+	omittedBoth := unary(t, 10)
+	omittedBoth.Request, omittedBoth.Response, omittedBoth.Omitted = nil, nil, sysevents.OmittedRequest|sysevents.OmittedResponse
+	omittedResp := unary(t, 11)
+	omittedResp.Response, omittedResp.Omitted, omittedResp.Truncated = nil, sysevents.OmittedResponse, []string{"request.title"}
 	notRedactable := unary(t, 8)
 	notRedactable.Request = []byte{0xff} // does not decode as CreateReq
 	full := mustMarshal(t, &syseventspb.SystemEvents{
 		Service: "app", Instance: "i1", Dropped: 3, Environment: "prod", ServiceVersion: "v1",
-		Events: []*syseventspb.SystemEvent{edge, inner, failed, unknown, stream, refused, metricsEv, outbound, notRedactable, {}},
+		Events: []*syseventspb.SystemEvent{edge, inner, failed, unknown, stream, refused, metricsEv, outbound, notRedactable, omittedBoth, omittedResp, {}},
 	})
 	plain := mustMarshal(t, unary(t, 9))
 

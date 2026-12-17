@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 	syseventspb "github.com/wandering-compiler/sdk/go/pb/w17/sysevents"
 )
 
@@ -22,7 +23,7 @@ func Handler() http.Handler { return Default.Handler() }
 // Handler serves r in the Prometheus text format.
 func (r *Registry) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", ContentType)
+		w.Header()[httpheader.ContentType] = []string{ContentType}
 		_ = WriteText(w, r.Snapshot().GetSeries())
 	})
 }

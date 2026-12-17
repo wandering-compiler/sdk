@@ -10,6 +10,8 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/descriptorpb"
 	"google.golang.org/protobuf/types/dynamicpb"
+
+	"github.com/wandering-compiler/sdk/go/lib/reqmeta"
 )
 
 // uint64BE folds a byte slice into a stable 64-bit fingerprint:
@@ -29,19 +31,22 @@ func TestUint64BE_PadsShortAndReadsLong(t *testing.T) {
 	}
 }
 
-// withAuthUserData is a no-op for empty userData — the NoAuth
+// withAuthPrincipal is a no-op for the zero principal — the NoAuth
 // path must not stamp a phantom principal on the context.
-func TestWithAuthUserData_EmptyIsNoOp(t *testing.T) {
+func TestWithAuthPrincipal_EmptyIsNoOp(t *testing.T) {
 	ctx := context.Background()
-	if got := withAuthUserData(ctx, nil); got != ctx {
-		t.Error("nil userData should return the ctx unchanged")
+	if got := withAuthPrincipal(ctx, reqmeta.Principal{}); got != ctx {
+		t.Error("the zero principal should return the ctx unchanged")
 	}
-	if AuthUserDataFromContext(ctx) != nil {
+	if AuthUserDataFromContext(ctx) != nil || AuthPrincipalFromContext(ctx).OK() {
 		t.Error("no principal should be present")
 	}
-	withData := withAuthUserData(ctx, []byte{0x01, 0x02})
+	withData := withAuthPrincipal(ctx, reqmeta.PrincipalFromBytes([]byte{0x01, 0x02}))
 	if got := AuthUserDataFromContext(withData); string(got) != "\x01\x02" {
 		t.Errorf("principal bytes = %v, want [1 2]", got)
+	}
+	if got := AuthPrincipalFromContext(withData).Raw(); got != "\x01\x02" {
+		t.Errorf("principal = %q, want 01 02", got)
 	}
 }
 

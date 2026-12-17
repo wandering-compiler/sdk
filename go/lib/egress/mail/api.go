@@ -18,6 +18,8 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"google.golang.org/grpc/codes"
+
+	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 )
 
 // apiSender sends through a transactional-mail API over HTTPS.
@@ -88,7 +90,7 @@ func (a *apiSender) send(ctx context.Context, m *message, raw []byte) (string, o
 	// 429 and 503 say the request was not taken; with an idempotency key
 	// any 5xx may be repeated.
 	if resp.StatusCode == 429 || resp.StatusCode == 503 || (resp.StatusCode >= 500 && a.idempotent()) {
-		return "", notSent(e).after(retryAfter(resp.Header.Get("Retry-After")))
+		return "", notSent(e).after(retryAfter(resp.Header.Get(httpheader.RetryAfter)))
 	}
 	return "", final(e)
 }
@@ -160,13 +162,13 @@ func (a *apiSender) request(ctx context.Context, m *message, raw []byte) (*http.
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Content-Type", ctype)
-	req.Header.Set("Accept", "application/json")
+	req.Header.Set(httpheader.ContentType, ctype)
+	req.Header.Set(httpheader.Accept, "application/json")
 	switch a.dsn.Provider {
 	case Postmark:
 		req.Header.Set("X-Postmark-Server-Token", a.dsn.Password)
 	case SendGrid, Resend:
-		req.Header.Set("Authorization", "Bearer "+a.dsn.Password)
+		req.Header.Set(httpheader.Authorization, "Bearer "+a.dsn.Password)
 	case Mailgun:
 		req.SetBasicAuth("api", a.dsn.Password)
 	case Brevo:

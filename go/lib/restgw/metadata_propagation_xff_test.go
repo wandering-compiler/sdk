@@ -6,8 +6,7 @@ import (
 	"net/netip"
 	"testing"
 
-	"google.golang.org/grpc/metadata"
-
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 )
 
@@ -34,7 +33,7 @@ func TestMetadataPropagation_XForwardedForIsTheResolvedClient(t *testing.T) {
 	for _, c := range cases {
 		var got []string
 		h := restgw.MetadataPropagationMiddleware([]string{"X-Forwarded-For", "X-Request-Id"}, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			md, _ := metadata.FromOutgoingContext(r.Context())
+			md, _ := callmetatest.FromOutgoingContext(r.Context())
 			got = md.Get("x-forwarded-for")
 		}))
 		h = restgw.ClientAddrMiddleware(c.trusted)(h)
@@ -75,7 +74,7 @@ func TestMetadataPropagation_HostIsTheResolvedRequestHost(t *testing.T) {
 	for _, c := range cases {
 		var got []string
 		h := restgw.MetadataPropagationMiddleware([]string{"Host"}, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			md, _ := metadata.FromOutgoingContext(r.Context())
+			md, _ := callmetatest.FromOutgoingContext(r.Context())
 			got = md.Get("x-forwarded-host")
 		}))
 		h = restgw.ClientAddrMiddleware(c.trusted)(h)

@@ -9,18 +9,50 @@ import (
 
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/encoding/protowire"
+
+	"github.com/wandering-compiler/sdk/go/internal/callmeta"
 )
 
 // callerUserIDFromEnvelopeV0 is CallerUserID's decode step as it was before
 // the stack buffer: the reference the differential test and fuzz target
-// hold userIDFromEnvelope to.
+// hold CallerUserID to.
 func callerUserIDFromEnvelopeV0(s string) string {
 	raw, err := base64.StdEncoding.DecodeString(s)
 	if err != nil {
 		return ""
 	}
-	return userIDField(raw)
+	b := raw
+	for len(b) > 0 {
+		num, typ, n := protowire.ConsumeTag(b)
+		if n < 0 {
+			return ""
+		}
+		b = b[n:]
+		if num == 2 && typ == protowire.BytesType {
+			v, m := protowire.ConsumeBytes(b)
+			if m < 0 {
+				return ""
+			}
+			return string(v)
+		}
+		m := protowire.ConsumeFieldValue(num, typ, b)
+		if m < 0 {
+			return ""
+		}
+		b = b[m:]
+	}
+	return ""
 }
+
+// userIDFromEnvelope is CallerUserID over a context carrying the envelope
+// s as its x-w17-user.
+func userIDFromEnvelope(s string) string {
+	return CallerUserID(callmeta.WithIncoming(context.Background(), callmeta.Parse(metadata.Pairs(userMetadataKey, s))))
+}
+
+// envelopeStackBuf is the size the decoder once kept on the stack: the
+// corpus straddles it.
+const envelopeStackBuf = 512
 
 // typicalEnvelope is a stamped AuthResp of realistic size: packed
 // permission ids, the user id, scopes, the session id, a label, a device id.
@@ -106,19 +138,16 @@ func FuzzUserIDFromEnvelope(f *testing.F) {
 	})
 }
 
-// The decode step allocates only the returned id: 1 (was 2 — the decoded
-// buffer and the id). CallerUserID as a whole: was 5, now 4.
+// CallerUserID reads the principal the call's typed metadata parsed once:
+// no allocation at all (it was 4 — grpc-go's copy of the metadata and the
+// returned id).
 func TestCallerUserIDAllocCeiling(t *testing.T) {
 	s := base64.StdEncoding.EncodeToString(typicalEnvelope("3d2a1b0c-4e5f-4a6b-9c7d-8e9f0a1b2c3d"))
-	if got := testing.AllocsPerRun(200, func() { _ = userIDFromEnvelope(s) }); got > 1 {
-		t.Errorf("userIDFromEnvelope allocs = %v, ceiling 1", got)
+	ctx := callmeta.WithIncoming(context.Background(), callmeta.Parse(metadata.Pairs(userMetadataKey, s)))
+	if got := CallerUserID(ctx); got != "3d2a1b0c-4e5f-4a6b-9c7d-8e9f0a1b2c3d" {
+		t.Fatalf("CallerUserID = %q", got)
 	}
-	ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs(userMetadataKey, s))
-	if got := testing.AllocsPerRun(200, func() { _ = CallerUserID(ctx) }); got > callerUserIDAllocCeiling {
-		t.Errorf("CallerUserID allocs = %v, ceiling %d", got, callerUserIDAllocCeiling)
+	if got := testing.AllocsPerRun(200, func() { _ = CallerUserID(ctx) }); got > 0 {
+		t.Errorf("CallerUserID allocs = %v, ceiling 0", got)
 	}
 }
-
-// callerUserIDAllocCeiling is CallerUserID's whole cost on a typical
-// envelope: metadata.FromIncomingContext's copy (3) and the returned id.
-const callerUserIDAllocCeiling = 4

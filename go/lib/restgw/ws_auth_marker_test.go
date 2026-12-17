@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/wandering-compiler/sdk/go/lib/reqmeta"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 )
 
@@ -20,9 +21,9 @@ const promotedHeader = "X-W17-Ticket-Promoted"
 func ticketOnly(t *testing.T, store restgw.TicketStore, calls *int) restgw.AuthFunc {
 	t.Helper()
 	return restgw.NewWSAuth(restgw.WSAuthConfig{
-		Inner: func(_ context.Context, r *http.Request) ([]byte, error) {
+		Inner: func(_ context.Context, r *http.Request) (reqmeta.Principal, error) {
 			*calls++
-			return []byte(r.Header.Get("Authorization")), nil
+			return reqmeta.PrincipalFromBytes([]byte(r.Header.Get("Authorization"))), nil
 		},
 		TicketStore: store,
 		Modes:       []string{restgw.WSAuthModeTicket},

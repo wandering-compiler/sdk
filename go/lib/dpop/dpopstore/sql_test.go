@@ -3,6 +3,7 @@ package dpopstore_test
 import (
 	"context"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"net/url"
 	"os"
@@ -72,7 +73,7 @@ func TestSQLJTIStore_PrunesExpiredRows(t *testing.T) {
 	base := time.Now()
 	rec := func(jti string, at time.Time) {
 		t.Helper()
-		if _, created, err := s.Record(ctx, "tp\x00"+jti, dpop.JTIRecord{Thumbprint: "tp", ProofHash: jti, FirstSeen: at}, time.Second); err != nil || !created {
+		if _, created, err := s.Record(ctx, jk("tp\x00"+jti), dpop.JTIRecord{Thumbprint: "tp", ProofSum: ph(jti), FirstSeen: at}, time.Second); err != nil || !created {
 			t.Fatalf("Record %s: %v %v", jti, created, err)
 		}
 	}
@@ -111,7 +112,7 @@ func TestSQLJTIStore_TotalCapBetweenRecounts(t *testing.T) {
 	}
 	base := time.Now()
 	rec := func(tp string, at time.Time) error {
-		_, _, err := s.Record(ctx, tp+"\x00j", dpop.JTIRecord{Thumbprint: tp, ProofHash: tp, FirstSeen: at}, 100*time.Millisecond)
+		_, _, err := s.Record(ctx, jk(tp+"\x00j"), dpop.JTIRecord{Thumbprint: tp, ProofSum: ph(tp), FirstSeen: at}, 100*time.Millisecond)
 		return err
 	}
 	for _, tp := range []string{"a", "b", "c"} {
@@ -140,11 +141,11 @@ func TestSQLJTIStore_FailuresAndConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	// No table: every Record fails, none is reported created.
-	if _, created, err := s.Record(context.Background(), "k", dpop.JTIRecord{Thumbprint: "tp", FirstSeen: time.Now()}, time.Minute); err == nil || created {
+	if _, created, err := s.Record(context.Background(), jk("k"), dpop.JTIRecord{Thumbprint: "tp", FirstSeen: time.Now()}, time.Minute); err == nil || created {
 		t.Errorf("Record without a table = (%v, %v), want an error", created, err)
 	}
 	_ = db.Close()
-	if _, created, err := s.Record(context.Background(), "k", dpop.JTIRecord{Thumbprint: "tp", FirstSeen: time.Now()}, time.Minute); err == nil || created {
+	if _, created, err := s.Record(context.Background(), jk("k"), dpop.JTIRecord{Thumbprint: "tp", FirstSeen: time.Now()}, time.Minute); err == nil || created {
 		t.Errorf("Record on a closed database = (%v, %v), want an error", created, err)
 	}
 
@@ -217,6 +218,12 @@ func TestSQLJTIStore_Contract_MySQLLive(t *testing.T) {
 // replica inserted the same jti in between) must report the winner's record,
 // not "created". A BEFORE INSERT trigger plays the other replica, so the race
 // is lost every time instead of by chance.
+// hexSum is ph(s) as the proof_hash column holds it: lowercase hex.
+func hexSum(s string) string {
+	sum := ph(s)
+	return hex.EncodeToString(sum[:])
+}
+
 func TestSQLJTIStore_LostRaceReadsTheWinner(t *testing.T) {
 	db := openSQLite(t)
 	s, err := dpopstore.NewSQLJTIStore(db, dpopstore.SQLite)
@@ -228,18 +235,18 @@ func TestSQLJTIStore_LostRaceReadsTheWinner(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := db.ExecContext(ctx, `CREATE TRIGGER other_replica BEFORE INSERT ON `+dpopstore.DefaultSQLTable+`
-		WHEN NEW.proof_hash = 'loser'
+		WHEN NEW.proof_hash = '`+hexSum("loser")+`'
 		BEGIN
 			INSERT INTO `+dpopstore.DefaultSQLTable+` (key_hash, thumbprint, proof_hash, first_seen, expires_at)
-			VALUES (NEW.key_hash, NEW.thumbprint, 'winner', NEW.first_seen - 1, NEW.expires_at);
+			VALUES (NEW.key_hash, NEW.thumbprint, '`+hexSum("winner")+`', NEW.first_seen - 1, NEW.expires_at);
 		END`); err != nil {
 		t.Fatal(err)
 	}
-	got, created, err := s.Record(ctx, "tp\x00j", dpop.JTIRecord{Thumbprint: "tp", ProofHash: "loser", FirstSeen: time.Now()}, time.Minute)
+	got, created, err := s.Record(ctx, jk("tp\x00j"), dpop.JTIRecord{Thumbprint: "tp", ProofSum: ph("loser"), FirstSeen: time.Now()}, time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if created || got.ProofHash != "winner" {
+	if created || got.ProofSum != ph("winner") {
 		t.Fatalf("lost race = (%+v, created %v), want the winner's record and not created", got, created)
 	}
 }

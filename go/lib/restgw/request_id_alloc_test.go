@@ -63,17 +63,18 @@ func TestRequestIDMiddleware_AllocationsInState(t *testing.T) {
 	w := httptest.NewRecorder()
 	allocs := testing.AllocsPerRun(200, func() {
 		// A fresh state per request, as RecoverPanicMiddleware makes: one
-		// for the state and one for its context value.
-		st := &reqstate.State{}
+		// allocation, the state being its own context node.
+		st := reqstate.New(base.Context())
 		req := *base
 		req.Header = base.Header
-		h.ServeHTTP(w, req.WithContext(reqstate.With(base.Context(), st)))
+		h.ServeHTTP(w, req.WithContext(st))
 		delete(base.Header, "X-Request-Id")
 		delete(w.Header(), "X-Request-Id")
 	})
-	// state + its context value + the request copy above + the id.
-	if allocs > 4 {
-		t.Errorf("request-id step in a request state allocates %.0f, want at most 4 (3 of them the test's own)", allocs)
+	// The state + the request copy above + the id (4 when the state needed
+	// a context value of its own).
+	if allocs > 3 {
+		t.Errorf("request-id step in a request state allocates %.0f, want at most 3 (2 of them the test's own)", allocs)
 	}
 	t.Logf("allocs per request: %.0f", allocs)
 }

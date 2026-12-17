@@ -262,7 +262,23 @@ type SystemEvent struct {
 	// the sampling factor here. A reader MUST count an event as
 	// max(weight, 1) calls — in call and error counts and in duration
 	// histograms — so a sampled stream still reports true rates.
-	Weight        uint32 `protobuf:"varint,20,opt,name=weight,proto3" json:"weight,omitempty"`
+	Weight uint32 `protobuf:"varint,20,opt,name=weight,proto3" json:"weight,omitempty"`
+	// omitted — the bodies the recorder left out ON PURPOSE, a bit mask:
+	// 1 the request, 2 the response. A body is recorded only where it is
+	// declared to be read: an edge call's when the surface or method gives it
+	// a purpose (marketing, audit) — its response only when the method
+	// records it ((w17.request_events).response) — and an inner call's
+	// (storage, business, …) unless the process that runs the domain's
+	// subscriber knows that no consumer reads it. A body too large for the
+	// record even when cut (64 KiB) is left out too. A reader takes a set
+	// bit as "not recorded", never as an empty message; an unset bit with no
+	// bytes is an empty message (or a body the call never had: a failed
+	// call's response, a stream's).
+	Omitted uint32 `protobuf:"varint,21,opt,name=omitted,proto3" json:"omitted,omitempty"`
+	// truncated — the paths of the body fields cut to fit the record's
+	// ceiling (64 KiB for the bodies together), each prefixed with its body:
+	// `request.notes`, `response.items`. Empty when nothing was cut.
+	Truncated     []string `protobuf:"bytes,22,rep,name=truncated,proto3" json:"truncated,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -435,6 +451,20 @@ func (x *SystemEvent) GetWeight() uint32 {
 		return x.Weight
 	}
 	return 0
+}
+
+func (x *SystemEvent) GetOmitted() uint32 {
+	if x != nil {
+		return x.Omitted
+	}
+	return 0
+}
+
+func (x *SystemEvent) GetTruncated() []string {
+	if x != nil {
+		return x.Truncated
+	}
+	return nil
 }
 
 // MetricsSnapshot is a process's metrics at one instant: every series'
@@ -1191,7 +1221,7 @@ var File_w17_sysevents_sysevents_proto protoreflect.FileDescriptor
 
 const file_w17_sysevents_sysevents_proto_rawDesc = "" +
 	"\n" +
-	"\x1dw17/sysevents/sysevents.proto\x12\rw17.sysevents\"\xfd\x05\n" +
+	"\x1dw17/sysevents/sysevents.proto\x12\rw17.sysevents\"\xb5\x06\n" +
 	"\vSystemEvent\x12\x17\n" +
 	"\atype_id\x18\x01 \x01(\x06R\x06typeId\x12\x18\n" +
 	"\arequest\x18\x02 \x01(\fR\arequest\x12\x1a\n" +
@@ -1214,7 +1244,9 @@ const file_w17_sysevents_sysevents_proto_rawDesc = "" +
 	"\ametrics\x18\x11 \x01(\v2\x1e.w17.sysevents.MetricsSnapshotR\ametrics\x123\n" +
 	"\boutbound\x18\x12 \x01(\v2\x17.w17.sysevents.OutboundR\boutbound\x12\x14\n" +
 	"\x05chain\x18\x13 \x03(\tR\x05chain\x12\x16\n" +
-	"\x06weight\x18\x14 \x01(\rR\x06weight\x1a;\n" +
+	"\x06weight\x18\x14 \x01(\rR\x06weight\x12\x18\n" +
+	"\aomitted\x18\x15 \x01(\rR\aomitted\x12\x1c\n" +
+	"\ttruncated\x18\x16 \x03(\tR\ttruncated\x1a;\n" +
 	"\rMetadataEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x94\x01\n" +

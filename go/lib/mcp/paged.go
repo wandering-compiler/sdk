@@ -115,7 +115,7 @@ func (s *Server) callPaged(
 	// The cursor carries the minting request whole, so it is signed for the
 	// caller it was minted for: presented by anyone else it fails as
 	// malformed. Authorization and scopes are still applied on every page.
-	key := paging.CallerKey(s.cursorKey, callerParts(b.MD)...)
+	key := paging.CallerKey(s.cursorKey, callerParts(b.MD())...)
 
 	var (
 		boundaries  []*w17pb.KeysetValue

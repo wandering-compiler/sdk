@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/wandering-compiler/sdk/go/lib/dpop"
+	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 )
 
@@ -86,7 +87,7 @@ func carriesDPoP(r *http.Request) bool {
 	if len(r.Header[dpop.HeaderProofKey]) > 0 {
 		return true
 	}
-	for _, a := range r.Header.Values("Authorization") {
+	for _, a := range r.Header[httpheader.Authorization] {
 		if isDPoPScheme(a) {
 			return true
 		}

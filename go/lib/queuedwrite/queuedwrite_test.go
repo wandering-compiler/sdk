@@ -13,6 +13,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/structpb"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/batchwrite"
 	"github.com/wandering-compiler/sdk/go/lib/eventbus"
 	"github.com/wandering-compiler/sdk/go/lib/queuedwrite"
@@ -69,7 +70,7 @@ func TestHandler(t *testing.T) {
 	var gotMD metadata.MD
 	var storeErr error
 	h := queuedwrite.Handler("Svc.M", func() proto.Message { return &structpb.Struct{} }, func(ctx context.Context, req proto.Message) error {
-		gotMD, _ = metadata.FromIncomingContext(ctx)
+		gotMD, _ = callmetatest.FromIncomingContext(ctx)
 		if req.(*structpb.Struct).GetFields()["id"].GetStringValue() != "r1" {
 			return errors.New("request not decoded")
 		}

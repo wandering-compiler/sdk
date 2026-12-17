@@ -7,6 +7,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 	"github.com/wandering-compiler/sdk/go/service/inprocgrpc"
 )
@@ -20,11 +21,11 @@ func TestConn_NestedCall_RelaysTheDeviceID(t *testing.T) {
 	md := gatewayMD()
 	md.Set(principal.DeviceMetadataKey, "jkt-1")
 	out := new(wrapperspb.StringValue)
-	if err := conn.Invoke(metadata.NewOutgoingContext(context.Background(), md), relayMethod, wrapperspb.String("x"), out); err != nil {
+	if err := conn.Invoke(callmetatest.NewOutgoingContext(context.Background(), md), relayMethod, wrapperspb.String("x"), out); err != nil {
 		t.Fatalf("Invoke: %v", err)
 	}
 	for name, rec := range map[string]*mdRecorder{"first hop": outer, "nested hop": inner} {
-		dev, ok := principal.DeviceID(metadata.NewIncomingContext(context.Background(), rec.incoming))
+		dev, ok := principal.DeviceID(callmetatest.NewIncomingContext(context.Background(), rec.incoming))
 		if !ok || dev != "jkt-1" {
 			t.Errorf("%s: device = (%q, %v), want jkt-1", name, dev, ok)
 		}
@@ -39,7 +40,7 @@ func TestConn_IncomingDeviceIsRelayed(t *testing.T) {
 	rec := &mdRecorder{}
 	conn.RegisterService(unaryDesc("test.Record", "Record", rec.serve), nil)
 
-	ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs(mdUser, "env", principal.DeviceMetadataKey, "jkt-2"))
+	ctx := callmetatest.NewIncomingContext(context.Background(), metadata.Pairs(mdUser, "env", principal.DeviceMetadataKey, "jkt-2"))
 	if err := conn.Invoke(ctx, recordMethod, wrapperspb.String("x"), new(wrapperspb.StringValue)); err != nil {
 		t.Fatalf("Invoke: %v", err)
 	}
