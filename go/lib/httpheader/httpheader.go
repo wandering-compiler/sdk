@@ -64,6 +64,7 @@ const (
 	SetCookie                     = "Set-Cookie"
 	StrictTransportSecurity       = "Strict-Transport-Security"
 	Traceparent                   = "Traceparent"
+	Tracestate                    = "Tracestate"
 	Upgrade                       = "Upgrade"
 	UserAgent                     = "User-Agent"
 	Vary                          = "Vary"

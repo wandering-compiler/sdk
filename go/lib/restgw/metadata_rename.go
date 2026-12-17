@@ -52,7 +52,6 @@ import (
 
 	"github.com/wandering-compiler/sdk/go/internal/callmeta"
 	"github.com/wandering-compiler/sdk/go/internal/reqstate"
-	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 	"github.com/wandering-compiler/sdk/go/lib/reqmd"
 )
@@ -117,7 +116,7 @@ func MetadataRenameMiddleware(rules []HeaderRenameRule, next http.Handler) http.
 		if ctx := r.Context(); reqmd.On(ctx) {
 			// The request keeps its metadata in its state (lib/reqmd).
 			for _, rule := range rules {
-				if v := httpheader.First(r.Header, rule.HTTP); v != "" {
+				if v := firstValue(r.Header, rule.HTTP); v != "" {
 					reqmd.Append(ctx, rule.Metadata, v)
 				}
 			}
@@ -126,7 +125,7 @@ func MetadataRenameMiddleware(rules []HeaderRenameRule, next http.Handler) http.
 		}
 		var pairs []string
 		for _, rule := range rules {
-			v := httpheader.First(r.Header, rule.HTTP)
+			v := firstValue(r.Header, rule.HTTP)
 			if v == "" {
 				continue
 			}

@@ -108,8 +108,9 @@ type MCPAuthFunc func(ctx context.Context, conn ConnectionInfo) (metadata.MD, er
 // key, and no value with a control byte or over the size bound. A
 // credential header (principal.IsCredentialHeader) is never forwarded, even
 // when listed. A forwarded single-valued HTTP header sent more than once
-// fails the request (restgw.ListHeader: the gateway does not choose which
-// value the backend reads).
+// fails the request (restgw.SingleHeaderValue: the gateway does not choose
+// which value the backend reads) — but a repeated traceparent is dropped,
+// its tracestate with it, as W3C Trace Context has a receiver do.
 func DefaultAuthFunc(forward ...string) MCPAuthFunc {
 	return func(_ context.Context, conn ConnectionInfo) (metadata.MD, error) {
 		md := metadata.MD{}
@@ -117,12 +118,21 @@ func DefaultAuthFunc(forward ...string) MCPAuthFunc {
 			if principal.IsEdgeReservedKey(key) || principal.IsCredentialHeader(key) {
 				continue
 			}
-			if conn.HTTPHeaders != nil {
+			if canon := http.CanonicalHeaderKey(key); len(conn.HTTPHeaders[canon]) > 0 {
 				// A single-valued header sent more than once is refused,
-				// not read for its first value (restgw.SingleHeader's rule).
-				canon := http.CanonicalHeaderKey(key)
-				if len(conn.HTTPHeaders[canon]) > 1 && !restgw.ListHeader(canon) {
+				// not read for its first value (restgw.SingleHeader's rule);
+				// a dropped trace context reads as absent.
+				v, ok := restgw.SingleHeaderValue(conn.HTTPHeaders, canon)
+				if !ok {
 					return nil, status.Errorf(codes.InvalidArgument, "the %s header was sent more than once; it takes one value", canon)
+				}
+				if v != "" {
+					md.Set(strings.ToLower(key), v)
+					continue
+				}
+				if conn.HTTPHeaders[canon][0] != "" {
+					// The dropped trace context: not looked up elsewhere.
+					continue
 				}
 			}
 			if v := lookup(conn, key); v != "" {

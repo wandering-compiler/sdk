@@ -8,6 +8,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/wandering-compiler/sdk/go/core/grpcerr"
+	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 	"github.com/wandering-compiler/sdk/go/lib/i18n"
 )
 
@@ -25,6 +26,14 @@ import (
 // field lines combine into one list) may legitimately arrive on several
 // lines — Accept-Language, Baggage, Tracestate, X-Forwarded-For, … — and is
 // read as before (listHeaders).
+//
+// Traceparent is the exception to the refusal: W3C Trace Context (§3.2.2,
+// §4.3) has a receiver that cannot use the traceparent it got — and two
+// are one it cannot use — start a new trace instead of failing the
+// request, and drop the tracestate that belonged to it. A repeated
+// Traceparent is therefore read as absent, Tracestate with it
+// (traceRestarted): the gateway's edge starts a new trace, and nothing of
+// the client's trace context reaches a backend.
 
 // MsgidRepeatedHeader is the sentence for a single-valued header sent more
 // than once.
@@ -61,9 +70,29 @@ var listHeaders = map[string]bool{
 func ListHeader(name string) bool { return listHeaders[http.CanonicalHeaderKey(name)] }
 
 // repeated reports whether the canonical header canon is single-valued and
-// was sent more than once.
+// was sent more than once — and so refuses the request. A repeated
+// Traceparent does not: it is dropped (traceRestarted).
 func repeated(h http.Header, canon string) bool {
-	return len(h[canon]) > 1 && !listHeaders[canon]
+	return len(h[canon]) > 1 && !listHeaders[canon] && canon != httpheader.Traceparent
+}
+
+// traceRestarted reports whether the request's trace context is dropped:
+// Traceparent sent more than once (W3C Trace Context: a traceparent the
+// receiver cannot use starts a new trace, and its tracestate goes with it).
+func traceRestarted(h http.Header) bool { return len(h[httpheader.Traceparent]) > 1 }
+
+// firstValue is the first value of the canonical header canon, as
+// r.Header.Get reads it — "" for Traceparent and Tracestate when the trace
+// context is dropped (traceRestarted).
+func firstValue(h http.Header, canon string) string {
+	vs := h[canon]
+	if len(vs) == 0 {
+		return ""
+	}
+	if (canon == httpheader.Traceparent || canon == httpheader.Tracestate) && traceRestarted(h) {
+		return ""
+	}
+	return vs[0]
 }
 
 // SingleHeader is the value of the (any case) header name as r.Header.Get
@@ -71,16 +100,37 @@ func repeated(h http.Header, canon string) bool {
 // was sent more than once: the caller refuses the request
 // ([WriteRepeatedHeader]) instead of picking one. Generated handlers read a
 // header binding through it.
+//
+// A repeated Traceparent is not refused: it reads as absent, and so does
+// Tracestate beside it (traceRestarted).
 func SingleHeader(r *http.Request, name string) (string, bool) {
+	return SingleHeaderValue(r.Header, name)
+}
+
+// SingleHeaderValue is [SingleHeader] over a header map: for an edge that
+// holds the request's headers but not the request (MCP over HTTP).
+func SingleHeaderValue(h http.Header, name string) (string, bool) {
 	canon := http.CanonicalHeaderKey(name)
-	vs := r.Header[canon]
-	if len(vs) == 0 {
-		return "", true
-	}
-	if len(vs) > 1 && !listHeaders[canon] {
+	if repeated(h, canon) {
 		return "", false
 	}
-	return vs[0], true
+	return firstValue(h, canon), true
+}
+
+// RepeatedHeader is the first of names (any case; the generator passes
+// them canonical) that is single-valued and was sent more than once, ""
+// when none. A generated handler calls it with every header it reads into
+// the request or its metadata before its auth call, so a request refused
+// for a repeated header ([WriteRepeatedHeader]) costs no auth call and no
+// limit; it then reads each header once through [SingleHeader]. A repeated
+// Traceparent is not reported: it is dropped (traceRestarted).
+func RepeatedHeader(r *http.Request, names ...string) string {
+	for _, n := range names {
+		if repeated(r.Header, http.CanonicalHeaderKey(n)) {
+			return n
+		}
+	}
+	return ""
 }
 
 // WriteRepeatedHeader refuses a request that sent the single-valued header

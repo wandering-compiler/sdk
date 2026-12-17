@@ -80,6 +80,21 @@ func (s *MDStamp) Device(id string) {
 	s.Set(principal.DeviceMetadataKey, id)
 }
 
+// Bind appends v under key for a declared metadata binding (a REST
+// endpoint's metadata_bindings): a client's value, routed into the key the
+// declaration names. A key no client value may take is never written,
+// whatever the declaration says: the gateway's own ([principal.
+// IsEdgeReservedKey]), a credential ([principal.IsCredentialHeader]) or
+// the transport's ([reqmeta.Transport]). The generator refuses such a
+// declaration (security report 01a280aa-0c17); this is the runtime half,
+// for generated code that did not come from it.
+func (s *MDStamp) Bind(key, v string) {
+	if principal.IsEdgeReservedKey(key) || principal.IsCredentialHeader(key) || reqmeta.Transport(key) {
+		return
+	}
+	s.Append(key, v)
+}
+
 // Scopes appends each non-empty value of scopes under its [ScopeKey]. An
 // empty value names no scope — every reader reads it as absent and the
 // storage guard refuses it as missing — so it is not sent (report

@@ -74,14 +74,17 @@ func SanitizeGatewayMD(ctx context.Context) metadata.MD {
 }
 
 // singleClientKeys are the values a public rpc client may state that take
-// ONE value: the organization it asks for, its trace context's parent and
-// its request id. (Its language and formatting locale are read last-wins,
-// as every surface reads them; a custom key is the project's to define.)
-var singleClientKeys = [...]string{"w17-org", "traceparent", "x-request-id"}
+// ONE value: the organization it asks for and its request id. (Its
+// language and formatting locale are read last-wins, as every surface
+// reads them; a custom key is the project's to define.) Its traceparent
+// takes one value too, but a repeated one is not refused: W3C Trace
+// Context has the receiver start a new trace instead, so the edge drops it
+// (callmeta.ParseUntrusted, lib/sysevents' edge).
+var singleClientKeys = [...]string{"w17-org", "x-request-id"}
 
 // RefuseRepeatedClientMD is the public rpc surface's refusal of a call
 // whose client sent a single-valued value it may state (w17-org,
-// traceparent, x-request-id) more than once: an INVALID_ARGUMENT status
+// x-request-id) more than once: an INVALID_ARGUMENT status
 // naming the key, nil when there is none. The gateway does not choose
 // which of the values the backend reads — the REST gateway refuses a
 // single-valued header sent twice the same way (restgw.SingleHeader;

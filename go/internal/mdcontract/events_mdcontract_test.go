@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/hex"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 
@@ -146,10 +147,11 @@ func TestQueuedWrite_AcceptThenDeliver(t *testing.T) {
 
 // goldenRow is a queued-write row as Accept encodes it today (proto
 // deterministic encoding of queuedwritepb.Row), carrying a principal, a
-// scope, a label, a data scope, a language and — as an envelope persisted
-// before the emit side filtered them would — a transaction key and a
+// scope, a label, a data scope, a language, the page of the request that
+// accepted it, and — as an envelope persisted before the emit side
+// filtered them would — an empty scope and label, a transaction key and a
 // credential.
-const goldenRow = "0a122f61636d652e4e6f7465732f43726561746512050a03726f771a1b0a0d617574686f72697a6174696f6e120a426561726572206f6c641a460a0b7472616365706172656e74123730302d30616637363531393136636434336464383434386562323131633830333139632d623761643662373136393230333333312d30311a130a0d7731372d6c6162656c2d6f726712026f311a120a0c7731372d6c616e6775616765120263731a170a097731372d74782d6964120a74782d736574746c65641a170a10782d7731372d646174612d73636f706512036f72671a180a12782d7731372d73636f70652d6f72675f696412026f311a160a0a782d7731372d75736572120845674e314c54453d"
+const goldenRow = "0a122f61636d652e4e6f7465732f43726561746512050a03726f771a1b0a0d617574686f72697a6174696f6e120a426561726572206f6c641a460a0b7472616365706172656e74123730302d30616637363531393136636434336464383434386562323131633830333139632d623761643662373136393230333333312d30311a130a0d7731372d6c6162656c2d6f726712026f311a120a0e7731372d6c6162656c2d7465616d12001a120a0c7731372d6c616e6775616765120263731a170a097731372d74782d6964120a74782d736574746c65641a170a10782d7731372d646174612d73636f706512036f72671a180a12782d7731372d706167696e672d6c696d6974120232301a180a12782d7731372d73636f70652d6f72675f696412026f311a170a13782d7731372d73636f70652d7465616d5f696412001a160a0a782d7731372d75736572120845674e314c54453d"
 
 func goldenRowMessage() *queuedwritepb.Row {
 	req, _ := proto.Marshal(wrapperspb.String("row"))
@@ -157,14 +159,17 @@ func goldenRowMessage() *queuedwritepb.Row {
 		Method:  "/acme.Notes/Create",
 		Request: req,
 		Metadata: map[string]string{
-			"x-w17-user":         userEnc(authResp("u-1")),
-			"x-w17-scope-org_id": "o1",
-			"w17-label-org":      "o1",
-			"x-w17-data-scope":   "org",
-			"w17-language":       "cs",
-			"traceparent":        "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01",
-			"w17-tx-id":          "tx-settled",
-			"authorization":      "Bearer old",
+			"x-w17-user":          userEnc(authResp("u-1")),
+			"x-w17-scope-org_id":  "o1",
+			"w17-label-org":       "o1",
+			"x-w17-data-scope":    "org",
+			"w17-language":        "cs",
+			"traceparent":         "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01",
+			"w17-tx-id":           "tx-settled",
+			"authorization":       "Bearer old",
+			"x-w17-paging-limit":  "20",
+			"x-w17-scope-team_id": "",
+			"w17-label-team":      "",
 		},
 	}
 }
@@ -213,16 +218,22 @@ func TestQueuedWrite_GoldenRowDelivers(t *testing.T) {
 				"w17-language":       {"cs"},
 				"traceparent":        {"00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"},
 			}
-			assertMD(t, "delivery incoming", in, restored)
+			// The page is the delivery's own (incoming) and crosses to a
+			// next call only when forwarded; the empty scope and label are
+			// absent everywhere (report 01a280aa-0c94, items 1 and 3).
+			restoredIn := metadata.Join(restored, metadata.MD{"x-w17-paging-limit": {"20"}})
+			assertMD(t, "delivery incoming", in, restoredIn)
 			assertMD(t, "delivery outgoing", out, restored)
 			assertMD(t, "next tier incoming", withoutWireKeys(t, b.tr.name, b.rec.last(t).in), restored)
 			want := readers{
-				CallerUserID: "u-1",
-				Scopes:       map[string]string{"org_id": "o1"},
-				Labels:       map[string]string{"org": "o1"},
-				DataScope:    "org",
-				Locale:       "cs",
-				FormatLocale: "cs",
+				CallerUserID:  "u-1",
+				Scopes:        map[string]string{"org_id": "o1"},
+				Labels:        map[string]string{"org": "o1"},
+				DataScope:     "org",
+				Locale:        "cs",
+				FormatLocale:  "cs",
+				PagingLimit:   20,
+				PagingLimitOK: true,
 			}
 			if !reflect.DeepEqual(r, want) {
 				t.Errorf("readers:\n got %+v\nwant %+v", r, want)
@@ -233,8 +244,11 @@ func TestQueuedWrite_GoldenRowDelivers(t *testing.T) {
 
 // The generated event subscriber's reinjection (eventbus codegen
 // subscriber.go, emitted into every subscriber dispatch) is the same
-// restore as queuedwrite.WithMetadata: an event envelope's Metadata map
-// replayed onto both sides, reserved keys dropped.
+// restore as queuedwrite.WithMetadata, written out as the rule says it: an
+// event envelope's Metadata map replayed, reserved keys dropped, an empty
+// scope or label dropped (it names none: report 01a280aa-0c94, item 3),
+// and the page keys on the incoming side only — by the hop rule they reach
+// a next call only when the handler forwards them (paging.Forward; item 1).
 func subscriberReinject(ctx context.Context, md map[string]string) context.Context {
 	if len(md) > 0 {
 		pairs := make([]string, 0, 2*len(md))
@@ -243,8 +257,15 @@ func subscriberReinject(ctx context.Context, md map[string]string) context.Conte
 			if eventbus.ReservedMetadataKey(k) {
 				continue
 			}
-			pairs = append(pairs, k, v)
+			if v == "" && (strings.HasPrefix(k, "x-w17-scope-") || strings.HasPrefix(k, "w17-label-")) {
+				continue
+			}
 			carried[k] = v
+			switch k {
+			case paging.LimitMDKey, paging.TotalMDKey, paging.BoundariesMDKey:
+				continue
+			}
+			pairs = append(pairs, k, v)
 		}
 		ctx = callmetatest.AppendToOutgoingContext(ctx, pairs...)
 		ctx = callmetatest.NewIncomingContext(ctx, metadata.New(carried))

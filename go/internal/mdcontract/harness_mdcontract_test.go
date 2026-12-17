@@ -405,6 +405,18 @@ var defaultPropagation = []string{"X-Request-Id", "traceparent", "tracestate", "
 // keys in the order the template writes them, then the call.
 func (g *gateway) route(cc grpc.ClientConnInterface, callErr *error) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The generated handler refuses a repeated header binding before
+		// its auth call (restgw.RepeatedHeader), then reads each once.
+		var single []string
+		for _, b := range g.bindings {
+			if b.header != "" {
+				single = append(single, b.header)
+			}
+		}
+		if h := restgw.RepeatedHeader(r, single...); h != "" {
+			restgw.WriteRepeatedHeader(r.Context(), w, h)
+			return
+		}
 		ctx := r.Context()
 		stamp := restgw.NewOutgoingStamp(ctx, 8+len(g.scopes)+len(g.labels))
 		// dpopEdgeStamp
@@ -431,14 +443,10 @@ func (g *gateway) route(cc grpc.ClientConnInterface, callErr *error) http.Handle
 			if b.query != "" {
 				v = restgw.QueryGet(r.URL.RawQuery, b.query)
 			} else {
-				var ok bool
-				if v, ok = restgw.SingleHeader(r, b.header); !ok {
-					restgw.WriteRepeatedHeader(r.Context(), w, b.header)
-					return
-				}
+				v, _ = restgw.SingleHeader(r, b.header)
 			}
 			if v != "" {
-				stamp.Append(b.key, v)
+				stamp.Bind(b.key, v)
 			}
 		}
 		if g.pageBounds {

@@ -231,10 +231,7 @@ func (p *propagation) value(r *http.Request, i int) string {
 	if p.resolved[i] {
 		return headerValue(r, p.headers[i])
 	}
-	if vs := r.Header[p.canon[i]]; len(vs) > 0 {
-		return vs[0]
-	}
-	return ""
+	return firstValue(r.Header, p.canon[i])
 }
 
 // WithPropagatedMetadata returns ctx carrying on its outgoing metadata the

@@ -157,6 +157,16 @@ func WireMetadata(ctx context.Context) metadata.MD {
 // it).
 func Reserved(key string) bool { return callmeta.Reserved(key) }
 
+// Transport reports whether the metadata key (any case) belongs to the
+// transport of the hop it travels over, not to the call: an HTTP/2
+// pseudo-header (`:authority`), `content-type`, `user-agent`, `te`, `host`
+// or a `grpc-*` key. No edge forwards one to a backend and no event carries
+// one; a generator refuses a declaration that would route a client's value
+// into one.
+func Transport(key string) bool {
+	return callmeta.TransportKey(strings.ToLower(strings.TrimSpace(key)))
+}
+
 // RelayCustom is dst sending, on its next calls, every custom value src's
 // caller sent (declared and runtime-only, plugin-owned included) — and
 // nothing else: system values (the principal, scopes, the transaction,

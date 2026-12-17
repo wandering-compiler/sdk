@@ -379,8 +379,11 @@ func (r *Recorder) StartEdge(ctx context.Context, s EdgeStart) (context.Context,
 	// client's metadata raw and untrusted: callmeta.ClientValues); the
 	// call's incoming Meta only when the call ends without metadata of the
 	// handler's (callRec.in).
+	// One value only: two are a traceparent the edge cannot use, and W3C
+	// Trace Context starts a new trace then (callmeta.ParseUntrusted drops
+	// them the same way).
 	var tp string
-	if v := callmeta.ClientValues(ctx, TraceparentKey); len(v) > 0 {
+	if v := callmeta.ClientValues(ctx, TraceparentKey); len(v) == 1 {
 		tp = v[0]
 	}
 	t := newTrace(tp)

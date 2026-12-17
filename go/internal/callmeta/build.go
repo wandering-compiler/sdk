@@ -695,8 +695,14 @@ func validRequestID(id string) bool {
 // scope and label keys), credentials (authorization, cookie, dpop), the
 // transport's own keys (:authority, content-type, user-agent, te, grpc-*,
 // *-bin) and forwarding headers. Lists are copied.
+//
+// A traceparent sent more than once is dropped, and the tracestate with
+// it: W3C Trace Context has a receiver that cannot use the traceparent it
+// got start a new trace rather than fail the call, and a tracestate
+// belongs to the traceparent it came with.
 func ParseUntrusted(md metadata.MD) *Meta {
 	var b Builder
+	restart := len(md.Get("traceparent")) > 1
 	for k, vals := range md {
 		if len(vals) == 0 || len(vals) > MaxValues {
 			continue
@@ -712,6 +718,9 @@ func ParseUntrusted(md metadata.MD) *Meta {
 			continue
 		}
 		k = strings.ToLower(k)
+		if restart && (k == "traceparent" || k == "tracestate") {
+			continue
+		}
 		cp := capped(append([]string(nil), vals...))
 		if sk, sys := KeyOf(k); sys {
 			if ClientStatable(sk) || (sk == RequestID && len(cp) == 1 && validRequestID(cp[0])) {

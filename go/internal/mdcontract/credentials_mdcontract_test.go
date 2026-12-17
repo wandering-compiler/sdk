@@ -27,6 +27,7 @@ import (
 
 	"github.com/wandering-compiler/sdk/go/lib/mcp"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
+	"github.com/wandering-compiler/sdk/go/lib/sysevents"
 )
 
 // credentialKeys are the keys that carry a caller's credential.
@@ -120,9 +121,22 @@ func TestSecurity_RESTForwardsNoCredentialOrTransportKey(t *testing.T) {
 					{Key: "authorization", Value: "Bearer constant"},
 					{Key: "te", Value: "trailers"},
 				},
-				bindings: []binding{{header: "X-Custom", key: "x-bound"}},
+				// metadata_bindings into a credential or a transport key:
+				// the generator refuses them, and the generated stamp
+				// (MDStamp.Bind) drops them for code that did not come from it.
+				bindings: []binding{
+					{header: "X-Custom", key: "x-bound"},
+					{header: "X-Custom", key: "authorization"},
+					{header: "X-Custom", key: "dpop"},
+					{header: "X-Custom", key: "content-type"},
+					{header: "X-Custom", key: "user-agent"},
+					{header: "X-Custom", key: "te"},
+					{header: "X-Custom", key: "grpc-timeout"},
+					{query: "q", key: "cookie"},
+					{query: "q", key: "host"},
+				},
 			}
-			r := httptest.NewRequest("POST", "http://api.example.com/v1/x", nil)
+			r := httptest.NewRequest("POST", "http://api.example.com/v1/x?q=session%3Dq", nil)
 			r.Header.Set("Authorization", "Bearer t")
 			r.Header.Set("Proxy-Authorization", "Basic cDpx")
 			r.Header.Set("Cookie", "session=s")
@@ -204,7 +218,8 @@ func TestSecurity_MCPForwardsNoCredentialOrTransportKey(t *testing.T) {
 // naming the header — through the propagation list, a rename's source and
 // a header binding; the backend is never called. A list-valued header
 // (Accept-Language, X-Forwarded-For, Baggage, Tracestate) on several lines
-// is read as before.
+// is read as before, and a repeated Traceparent is dropped, not refused
+// (TestREST_RepeatedTraceparentStartsANewTrace).
 func TestREST_RepeatedSingleValuedHeaderRefused(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -212,7 +227,7 @@ func TestREST_RepeatedSingleValuedHeaderRefused(t *testing.T) {
 		header string
 	}{
 		{"propagation", &gateway{propagate: []string{"W17-Org"}}, "W17-Org"},
-		{"default propagation", &gateway{propagate: defaultPropagation}, "Traceparent"},
+		{"default propagation", &gateway{propagate: append([]string{"W17-Org"}, defaultPropagation...)}, "W17-Org"},
 		{"rename source", &gateway{renames: []restgw.HeaderRenameRule{{HTTP: "X-Format-Locale", Metadata: "w17-format-locale"}}}, "X-Format-Locale"},
 		{"header binding", &gateway{bindings: []binding{{header: "X-Org-Header", key: "w17-org"}}}, "X-Org-Header"},
 	}
@@ -270,10 +285,11 @@ func TestREST_RepeatedSingleValuedHeaderRefused(t *testing.T) {
 }
 
 // The rpc surface refuses a single-valued value a client may state (its
-// organization, its traceparent, its request id) sent twice; its language
-// (last wins, as everywhere) and a custom key keep their values.
+// organization, its request id) sent twice; its language (last wins, as
+// everywhere) and a custom key keep their values, and a repeated
+// traceparent is dropped (TestRPC_RepeatedTraceparentStartsANewTrace).
 func TestRPC_RepeatedSingleValuedKeyRefused(t *testing.T) {
-	for _, k := range []string{"w17-org", "traceparent", "x-request-id"} {
+	for _, k := range []string{"w17-org", "x-request-id"} {
 		rec := &recorder{}
 		tr := inproc(t, rec.handle)
 		t.Run(k, func(t *testing.T) {
@@ -298,5 +314,112 @@ func TestRPC_RepeatedSingleValuedKeyRefused(t *testing.T) {
 	o := rec.last(t)
 	if o.r.Locale != "cs" || len(o.in["x-custom"]) != 2 {
 		t.Errorf("locale %q, x-custom %q", o.r.Locale, o.in["x-custom"])
+	}
+}
+
+// W3C Trace Context: a receiver that cannot use the traceparent it got —
+// two are one it cannot use — starts a new trace instead of failing the
+// request, and drops the tracestate that came with it. A repeated
+// Traceparent is not a 400: the backend is called, with no client trace
+// context (no system events: nothing is forwarded) or with the trace the
+// edge started (system events on).
+func TestREST_RepeatedTraceparentStartsANewTrace(t *testing.T) {
+	const tp1, tp2 = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01", "00-0af7651916cd43dd8448eb211c80319c-00f067aa0ba902b7-01"
+	req := func() *http.Request {
+		r := httptest.NewRequest("GET", "http://x/", nil)
+		r.Header.Add("Traceparent", tp1)
+		r.Header.Add("Traceparent", tp2)
+		r.Header.Set("Tracestate", "k=v")
+		r.Header.Set("Baggage", "a=1")
+		r.Header.Set("X-Trace-Bound", tp1)
+		return r
+	}
+	bindings := []binding{{header: "Traceparent", key: "x-bound-trace"}, {header: "Tracestate", key: "x-bound-state"}}
+	for _, b := range both(t) {
+		t.Run(b.tr.name+"/no system events", func(t *testing.T) {
+			g := &gateway{propagate: defaultPropagation, renames: []restgw.HeaderRenameRule{{HTTP: "Traceparent", Metadata: "x-renamed-trace"}}, bindings: bindings}
+			g.serve(t, b.tr.cc, req())
+			in := b.rec.last(t).in
+			for _, k := range []string{"traceparent", "tracestate", "x-renamed-trace", "x-bound-trace", "x-bound-state"} {
+				if v := in[k]; len(v) != 0 {
+					t.Errorf("%s = %q, want none: a repeated traceparent drops the client's trace context", k, v)
+				}
+			}
+			if v := in["baggage"]; len(v) != 1 || v[0] != "a=1" {
+				t.Errorf("baggage = %q, want the client's", v)
+			}
+		})
+		t.Run(b.tr.name+"/system events", func(t *testing.T) {
+			rec, _ := newSysevents(t, sysevents.OriginREST)
+			g := &gateway{propagate: defaultPropagation, sysevents: rec}
+			g.serve(t, b.tr.cc, req())
+			in := b.rec.last(t).in
+			tp := in["traceparent"]
+			if len(tp) != 1 {
+				t.Fatalf("traceparent = %q, want the edge's new trace", tp)
+			}
+			if id, _ := splitTraceparent(t, tp[0]); id == "0af7651916cd43dd8448eb211c80319c" {
+				t.Errorf("traceparent %q continues the client's trace; a repeated traceparent starts a new one", tp[0])
+			}
+			if v := in["tracestate"]; len(v) != 0 {
+				t.Errorf("tracestate = %q, want none", v)
+			}
+		})
+	}
+	// A single traceparent is still the client's trace (the control).
+	g := &gateway{propagate: defaultPropagation}
+	r := httptest.NewRequest("GET", "http://x/", nil)
+	r.Header.Set("Traceparent", tp1)
+	r.Header.Set("Tracestate", "k=v")
+	rec := &recorder{}
+	tr := inproc(t, rec.handle)
+	g.serve(t, tr.cc, r)
+	if in := rec.last(t).in; len(in["traceparent"]) != 1 || in["traceparent"][0] != tp1 || len(in["tracestate"]) != 1 {
+		t.Errorf("single traceparent: traceparent %q tracestate %q", in["traceparent"], in["tracestate"])
+	}
+}
+
+// The rpc surface: a repeated traceparent is dropped with its tracestate,
+// and the edge starts a new trace; the call is served.
+func TestRPC_RepeatedTraceparentStartsANewTrace(t *testing.T) {
+	rec := &recorder{}
+	tr := inproc(t, rec.handle)
+	gw := edgeWire(t, func(ctx context.Context) error { return callEcho(ctx, tr.cc) }, rpcSurface(nil))
+	ctx := metadata.AppendToOutgoingContext(context.Background(),
+		"traceparent", "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01",
+		"traceparent", "00-0af7651916cd43dd8448eb211c80319c-00f067aa0ba902b7-01",
+		"tracestate", "k=v")
+	if err := callEcho(ctx, gw.cc); err != nil {
+		t.Fatalf("a repeated traceparent failed the call: %v", err)
+	}
+	in := rec.last(t).in
+	for _, v := range in["traceparent"] {
+		if id, _ := splitTraceparent(t, v); id == "0af7651916cd43dd8448eb211c80319c" {
+			t.Errorf("traceparent %q continues the client's trace", v)
+		}
+	}
+	if v := in["tracestate"]; len(v) != 0 {
+		t.Errorf("tracestate = %q, want none", v)
+	}
+}
+
+// MCP over HTTP: a forwarded traceparent sent twice is dropped with its
+// tracestate; a forwarded single-valued header sent twice still fails.
+func TestMCP_RepeatedTraceparentDropped(t *testing.T) {
+	h := http.Header{}
+	h.Add("Traceparent", "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01")
+	h.Add("Traceparent", "00-0af7651916cd43dd8448eb211c80319c-00f067aa0ba902b7-01")
+	h.Set("Tracestate", "k=v")
+	h.Set("X-Tenant", "t-1")
+	md, err := mcp.DefaultAuthFunc("traceparent", "tracestate", "X-Tenant")(context.Background(), mcp.ConnectionInfo{HTTPHeaders: h})
+	if err != nil {
+		t.Fatalf("a repeated traceparent failed the request: %v", err)
+	}
+	if len(md["traceparent"]) != 0 || len(md["tracestate"]) != 0 || len(md["x-tenant"]) != 1 {
+		t.Errorf("md = %v, want x-tenant only", md)
+	}
+	h.Add("X-Tenant", "t-2")
+	if _, err := mcp.DefaultAuthFunc("X-Tenant")(context.Background(), mcp.ConnectionInfo{HTTPHeaders: h}); status.Code(err) != codes.InvalidArgument {
+		t.Errorf("repeated X-Tenant: err = %v, want INVALID_ARGUMENT", err)
 	}
 }
