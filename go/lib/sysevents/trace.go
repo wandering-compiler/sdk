@@ -99,6 +99,24 @@ func withEdgeTraceChain(ctx context.Context, t Trace, chain []string) context.Co
 	return withTraceChainMD(ctx, t, chain, true)
 }
 
+// withEdgeTraceChainOn is withEdgeTraceChain that, for a request keeping
+// its metadata in its state (lib/reqmd) whose context carries no trace and
+// no chain yet, puts both on the request's state (reqstate.State answers
+// their keys as the two context nodes would) and returns ctx itself: no
+// context node and no copy of the request. Readers see the same trace and
+// chain either way.
+func withEdgeTraceChainOn(ctx context.Context, t Trace, chain []string) context.Context {
+	if reqmd.On(ctx) {
+		st := reqstate.From(ctx)
+		if _, has := tracectx.FromContext(ctx); !has && !st.EdgeTraceSet && !st.EdgeInState && callchain.From(ctx) == nil {
+			st.EdgeTrace, st.EdgeTraceparent, st.EdgeTraceSet = t, t.Traceparent(), true
+			st.EdgeChain, st.EdgeInState = chain, true
+			return ctx
+		}
+	}
+	return withEdgeTraceChain(ctx, t, chain)
+}
+
 func withTraceChainMD(ctx context.Context, t Trace, chain []string, edge bool) context.Context {
 	ctx = callchain.With(tracectx.NewContext(ctx, t), chain)
 	out, ok := metadata.FromOutgoingContext(ctx)

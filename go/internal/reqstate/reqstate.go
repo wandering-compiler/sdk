@@ -38,6 +38,7 @@ import (
 	"time"
 
 	"github.com/wandering-compiler/sdk/go/core/tracectx"
+	"github.com/wandering-compiler/sdk/go/internal/callchain"
 )
 
 type key struct{}
@@ -139,6 +140,13 @@ type State struct {
 	EdgeTraceSet    bool
 	EdgeTrace       tracectx.Trace
 	EdgeTraceparent string
+	// EdgeInState: the edge put its trace and its chain (EdgeChain) on the
+	// request through this state instead of two context nodes and a copy
+	// of the request — the state answers both keys as those nodes would
+	// (Value). Set by the edge before it calls the next handler, only when
+	// nothing above the state carries either.
+	EdgeInState bool
+	EdgeChain   []string
 
 	// Auth is the request's decoded auth response (restgw.AuthRespOf),
 	// with the bytes it was decoded from.
@@ -361,6 +369,14 @@ func (s *State) Err() error {
 func (s *State) Value(k any) any {
 	if _, ok := k.(key); ok {
 		return s
+	}
+	if s.EdgeInState {
+		if v, ok := tracectx.ValueFor(k, s.EdgeTrace); ok {
+			return v
+		}
+		if v, ok := callchain.ValueFor(k, s.EdgeChain); ok {
+			return v
+		}
 	}
 	if s.parent == nil {
 		return nil

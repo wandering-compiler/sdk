@@ -15,6 +15,15 @@ func With(ctx context.Context, chain []string) context.Context {
 	return context.WithValue(ctx, key{}, chain)
 }
 
+// ValueFor is what a context node carrying chain answers for k ([With]'s
+// node): chain and true for the chain's key, false for any other.
+func ValueFor(k any, chain []string) (any, bool) {
+	if _, ok := k.(key); ok {
+		return chain, true
+	}
+	return nil, false
+}
+
 // From is the chain ctx carries, nil without one.
 func From(ctx context.Context) []string {
 	c, _ := ctx.Value(key{}).([]string)

@@ -436,7 +436,7 @@ func (r *Recorder) HTTPMiddleware(opts HTTPOptions) func(http.Handler) http.Hand
 			sw := &hc.sw
 			sw.ResponseWriter, sw.call = w, c
 			// An edge starts the chain: a client's `w17-origins` is not read.
-			hctx := withEdgeTraceChain(ctx, t, under(nil, reqOrigin))
+			hctx := withEdgeTraceChainOn(ctx, t, under(nil, reqOrigin))
 			// The handler finds the Call in the request's state (restgw's),
 			// without a context value of its own; without the state, or
 			// when an outer recorder's call is in it, as a context value.
@@ -464,7 +464,10 @@ func (r *Recorder) HTTPMiddleware(opts HTTPOptions) func(http.Handler) http.Hand
 				}
 				r.enqueue(q, hc.pending(), slot)
 			}()
-			next.ServeHTTP(sw, req.WithContext(hctx))
+			if hctx != ctx {
+				req = req.WithContext(hctx)
+			}
+			next.ServeHTTP(sw, req)
 			returned = true
 		})
 	}

@@ -145,6 +145,17 @@ func NewContext(ctx context.Context, t Trace) context.Context {
 	return context.WithValue(ctx, key{}, t)
 }
 
+// ValueFor is what a context node carrying t answers for k ([NewContext]'s
+// node): t and true for the trace's key, false for any other. For a
+// context node of the SDK's own that keeps the trace in a field instead
+// of a node per value (the request state of an HTTP edge).
+func ValueFor(k any, t Trace) (any, bool) {
+	if _, ok := k.(key); ok {
+		return t, true
+	}
+	return nil, false
+}
+
 // FromContext is the trace context ctx carries ([NewContext]).
 func FromContext(ctx context.Context) (Trace, bool) {
 	t, ok := ctx.Value(key{}).(Trace)
