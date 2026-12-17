@@ -46,8 +46,10 @@ func TestAllocs_NatsDispatch_Embedded(t *testing.T) {
 // synchronous request–reply) an outcome costs 36; in a batch of 100
 // (DispatchBatch: the batch's buffer, slices and one wait; asynchronous
 // publishes settled through the client's handlers, no future channels) it
-// costs 27.6 — what remains is nats.go's per publish and per acknowledgement,
-// the encoding (the Labels map alone is 4), and the server's: the ceiling.
+// costs 27.6, and 23.5 since the outcome is encoded without reflection
+// (appendWriteOutcome: the Labels map alone cost 4) — what remains is
+// nats.go's per publish and per acknowledgement and the server's: the
+// ceiling.
 func TestAllocs_NatsDispatchBatch_PerRow_Embedded(t *testing.T) {
 	bus, err := NewNatsBus(NatsBusOptions{DSN: embeddedNATS(t), DurablePrefix: "alloc", Domain: "dom-a"})
 	if err != nil {
@@ -78,7 +80,7 @@ func TestAllocs_NatsDispatchBatch_PerRow_Embedded(t *testing.T) {
 		}
 	}) / rows
 	t.Logf("allocations per outcome: %v one at a time, %v in a batch of %d", single, batch, rows)
-	const ceiling = 28
+	const ceiling = 24
 	if batch > ceiling {
 		t.Errorf("DispatchBatch: %v allocations per row, ceiling %d", batch, ceiling)
 	}

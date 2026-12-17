@@ -472,7 +472,7 @@ func (b *NatsBus) dispatch(ctx context.Context, channel, topic string, envelope 
 		// write buffer before it returns (it then waits for the ack, which
 		// does not read it). Nothing of nats.go holds it afterwards.
 		bp := envelopeBufs.Get().(*[]byte)
-		buf, err := proto.MarshalOptions{}.MarshalAppend((*bp)[:0], envelope)
+		buf, err := appendEnvelope((*bp)[:0], envelope)
 		defer putEnvelopeBuf(bp, buf)
 		if err != nil {
 			b.opts.Observer.OnEmitFailure(channel, topic, err)
@@ -555,7 +555,7 @@ func (b *NatsBus) DispatchBatch(ctx context.Context, channel string, errs []erro
 		}
 		start := len(buf)
 		var err error
-		buf, err = proto.MarshalOptions{}.MarshalAppend(buf, envelope)
+		buf, err = appendEnvelope(buf, envelope)
 		if err != nil {
 			buf = buf[:start]
 			errs[i] = err

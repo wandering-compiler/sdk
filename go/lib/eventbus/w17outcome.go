@@ -90,9 +90,10 @@ func (p *WriteOutcomePublisher) PublishOutcomes(ctx context.Context, errs []erro
 	}
 	if bd, ok := p.bus.(BatchDispatcher); ok {
 		out := &w17pb.WriteOutcome{}
+		env := &outcomeWire{out}
 		bd.DispatchBatch(ctx, p.channel, errs, func(i int) (string, proto.Message) {
 			out.Reset()
-			return writeOutcomeTopic(fill(i, out)), out
+			return writeOutcomeTopic(fill(i, out)), env
 		})
 		return
 	}
