@@ -80,11 +80,15 @@ func (s *MDStamp) Device(id string) {
 	s.Set(principal.DeviceMetadataKey, id)
 }
 
-// Scopes appends each of scopes under its [ScopeKey], as
-// metadata.AppendToOutgoingContext(ctx, ScopeKey(name), value) did per
-// entry (an empty value included).
+// Scopes appends each non-empty value of scopes under its [ScopeKey]. An
+// empty value names no scope — every reader reads it as absent and the
+// storage guard refuses it as missing — so it is not sent (report
+// 01a280aa-0c94, item 3; labels have always skipped one).
 func (s *MDStamp) Scopes(scopes map[string]string) {
 	for name, v := range scopes {
+		if v == "" {
+			continue
+		}
 		s.Append(scopeMDKeys.get(name), v)
 	}
 }

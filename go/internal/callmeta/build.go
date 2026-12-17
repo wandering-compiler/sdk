@@ -272,6 +272,10 @@ func (b *Builder) SetScopeOwned(wire string, list []string) *Builder {
 	if !ok || name == "" || len(list) == 0 {
 		panic("callmeta: SetScopeOwned needs a scope key and a value")
 	}
+	if NamedAbsent(list) {
+		b.m.scopes.del(name)
+		return b
+	}
 	b.m.scopes.set(name, wire, capped(list))
 	return b
 }
@@ -283,7 +287,7 @@ func (b *Builder) ClearScopes() *Builder { b.m.scopes = named{}; return b }
 func (b *Builder) ClearLabels() *Builder { b.m.labels = named{}; return b }
 
 func setNamed(v *named, prefix, name string, vals []string) {
-	if len(vals) == 0 {
+	if NamedAbsent(vals) {
 		v.del(name)
 		return
 	}
@@ -439,10 +443,19 @@ func (b *Builder) setWire(k string, vals []string) {
 		return
 	}
 	if n, ok := strings.CutPrefix(k, ScopePrefix); ok && n != "" {
+		// An empty first value names no scope (NamedAbsent): not kept.
+		if NamedAbsent(vals) {
+			b.m.scopes.del(n)
+			return
+		}
 		b.m.scopes.set(n, k, vals)
 		return
 	}
 	if n, ok := strings.CutPrefix(k, LabelPrefix); ok && n != "" {
+		if NamedAbsent(vals) {
+			b.m.labels.del(n)
+			return
+		}
 		b.m.labels.set(n, k, vals)
 		return
 	}

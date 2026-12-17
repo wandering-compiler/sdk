@@ -47,7 +47,7 @@ const MsgidMalformedValue = "This value is not in the expected format."
 // defaults', so these sentences are translatable rather than permanently
 // English. A msgid with no catalog entry falls back to itself.
 func Vocabulary() []string {
-	return []string{MsgidMalformedValue, MsgidUploadMissing, MsgidUploadTooLarge, MsgidUploadBadType,
+	return []string{MsgidMalformedValue, MsgidRepeatedHeader, MsgidUploadMissing, MsgidUploadTooLarge, MsgidUploadBadType,
 		MsgidCaptchaRequired, MsgidCaptchaInvalid, MsgidCaptchaUnavailable,
 		MsgidForbiddenOrigin, MsgidAuthUnavailable}
 }

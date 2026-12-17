@@ -75,3 +75,25 @@ const (
 func hasPrefixFold(s, prefix string) bool {
 	return len(s) >= len(prefix) && strings.EqualFold(s[:len(prefix)], prefix)
 }
+
+// IsCredentialHeader reports whether `key` — an HTTP header or the metadata
+// key it would become — carries a caller's credential by definition:
+// `authorization`, `proxy-authorization`, `cookie`, `set-cookie`, `dpop`.
+// Case-insensitive.
+//
+// A public edge verifies the credential (or a browser carries it) and
+// forwards the verified principal, never the credential itself: no edge
+// forwards one of these to a backend, whatever its configuration names —
+// the REST gateway's propagation, renames, default stamps and
+// metadata_bindings, the MCP transport's forward list, the rpc surface's
+// client metadata (security report 01a280aa-0c17). The gateway's own call
+// to its auth method reads them through its own path (GatewayAuthMD, the
+// REST auth func), which is the only reader they were ever meant for.
+func IsCredentialHeader(key string) bool {
+	switch k := strings.TrimSpace(key); {
+	case strings.EqualFold(k, "authorization"), strings.EqualFold(k, "proxy-authorization"),
+		strings.EqualFold(k, "cookie"), strings.EqualFold(k, "set-cookie"), strings.EqualFold(k, "dpop"):
+		return true
+	}
+	return false
+}

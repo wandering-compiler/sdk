@@ -42,7 +42,6 @@ var fullEventMetadata = map[string]string{
 	"x-w17-paging-total":      "99",
 	"x-w17-principal-kind":    "web",
 	"x-w17-rest-prefix":       "/client/v1",
-	"x-w17-scope-empty":       "",
 	"x-w17-scope-long":        "a,b,c,d,e,f,g,h,i,j,k,l,m,n,o,p",
 	"x-w17-scope-org_id":      "o1",
 	"x-w17-scope-user_id":     "u-1",
@@ -59,10 +58,11 @@ func closeRecorder(t *testing.T, rec *sysevents.Recorder) {
 	}
 }
 
-// A backend's recorded call keeps the filtered metadata it received. Over
-// the wire the event ALSO carries grpc-go's transport keys (:authority,
-// content-type, user-agent) — the event of the same call differs by
-// deployment today.
+// A backend's recorded call keeps the filtered metadata it received, the
+// same whatever the topology. Deliberate change (report 01a280aa-0c94,
+// item 2): over the wire the event used to ALSO carry grpc-go's transport
+// keys (:authority, content-type, user-agent), so the event of one call
+// differed by deployment; the transport's keys are never event metadata.
 func TestSysevents_RecordedCallKeepsFilteredMetadata(t *testing.T) {
 	for _, mk := range []func(*testing.T, echoHandler, ...grpcUnary) transport{inproc, wire} {
 		rec, sink := newSysevents(t, sysevents.OriginStorage)
@@ -78,11 +78,6 @@ func TestSysevents_RecordedCallKeepsFilteredMetadata(t *testing.T) {
 			want := map[string]string{}
 			for k, v := range fullEventMetadata {
 				want[k] = v
-			}
-			if tr.name == "wire" {
-				want[":authority"] = "mdcontract"
-				want["content-type"] = "application/grpc"
-				want["user-agent"] = rc.last(t).in["user-agent"][0]
 			}
 			if got := evs[0].GetMetadata(); !reflect.DeepEqual(got, want) {
 				t.Errorf("event metadata:\n got %v\nwant %v", got, want)

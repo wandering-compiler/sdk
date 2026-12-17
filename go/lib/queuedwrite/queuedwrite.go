@@ -159,17 +159,12 @@ func Handler(method string, newReq func() proto.Message, write func(ctx context.
 // (what the storage handler's scope guard reads) and outgoing alike, minus
 // the transport-internal keys (eventbus.ReservedMetadataKey — `w17-tx-id`
 // above all: the accepted call's transaction, if any, is long over).
+//
+// The page keys are restored on the incoming side only: a delivery's own
+// calls carry them only after paging.Forward, as every other hop's do
+// (callmeta.Delivered).
 func WithMetadata(ctx context.Context, md map[string]string) context.Context {
-	carried := callmeta.ParseEnvelope(md, eventbus.ReservedMetadataKey)
-	if !carried.Empty() {
-		out := callmeta.Outgoing(ctx).Edit()
-		carried.RangeWire(func(k string, vals []string) bool {
-			out.AppendWire(k, vals...)
-			return true
-		})
-		ctx = callmeta.WithOutgoing(ctx, out.Meta())
-	}
-	return callmeta.ReplaceIncoming(ctx, carried)
+	return callmeta.Delivered(ctx, callmeta.ParseEnvelope(md, eventbus.ReservedMetadataKey))
 }
 
 // Retryable reports whether a stored row's error may pass on a later

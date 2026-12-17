@@ -13,10 +13,13 @@ import (
 	"strings"
 	"sync"
 
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 
 	"github.com/wandering-compiler/sdk/go/internal/callmeta"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
+	"github.com/wandering-compiler/sdk/go/lib/restgw"
 )
 
 // ConnectionInfo gives an MCPAuthFunc a unified view of the
@@ -102,13 +105,25 @@ type MCPAuthFunc func(ctx context.Context, conn ConnectionInfo) (metadata.MD, er
 // input, as the rpc surface parses its client's metadata: no other system
 // key (x-w17-*, w17-* but the language, the formatting locale and the
 // organization), no credential (authorization, cookie, dpop), no transport
-// key, and no value with a control byte or over the size bound.
+// key, and no value with a control byte or over the size bound. A
+// credential header (principal.IsCredentialHeader) is never forwarded, even
+// when listed. A forwarded single-valued HTTP header sent more than once
+// fails the request (restgw.ListHeader: the gateway does not choose which
+// value the backend reads).
 func DefaultAuthFunc(forward ...string) MCPAuthFunc {
 	return func(_ context.Context, conn ConnectionInfo) (metadata.MD, error) {
 		md := metadata.MD{}
 		for _, key := range forward {
-			if principal.IsEdgeReservedKey(key) {
+			if principal.IsEdgeReservedKey(key) || principal.IsCredentialHeader(key) {
 				continue
+			}
+			if conn.HTTPHeaders != nil {
+				// A single-valued header sent more than once is refused,
+				// not read for its first value (restgw.SingleHeader's rule).
+				canon := http.CanonicalHeaderKey(key)
+				if len(conn.HTTPHeaders[canon]) > 1 && !restgw.ListHeader(canon) {
+					return nil, status.Errorf(codes.InvalidArgument, "the %s header was sent more than once; it takes one value", canon)
+				}
 			}
 			if v := lookup(conn, key); v != "" {
 				md.Set(strings.ToLower(key), v)

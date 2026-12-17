@@ -13,6 +13,7 @@ import (
 	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/eventbus"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
+	"github.com/wandering-compiler/sdk/go/lib/reqmeta"
 )
 
 // sendRaw calls each backend with pairs appended to its outgoing metadata
@@ -36,10 +37,10 @@ func sendRaw(t *testing.T, pairs []string, read func(t *testing.T, name string, 
 
 // x-w17-data-scope: one known value is the range; several values, an
 // unknown value or an empty one read as "owner" (the narrowest), never as
-// "no audience". The generated storage guard (the platform's storage
-// generator, emitScopeGuardPreamble) applies the same rule to several values (len > 1
-// → "owner") but keeps an unknown single value as it is — which lifts
-// nothing, since only "org" and "all" lift a scope.
+// "no audience". Deliberate change (report 01a280aa-0c94, item 5): the
+// generated storage guard (the platform's storage generator,
+// emitScopeGuardPreamble, reading reqmeta's DataScope) kept an unknown
+// single value as it was; it reads the same rule now.
 func TestMultiValue_DataScope(t *testing.T) {
 	cases := []struct {
 		vals []string
@@ -63,6 +64,9 @@ func TestMultiValue_DataScope(t *testing.T) {
 			sendRaw(t, pairs, func(t *testing.T, name string, ctx context.Context) {
 				if got := principal.DataScope(ctx); got != c.want {
 					t.Errorf("DataScope(%q) = %q, want %q", c.vals, got, c.want)
+				}
+				if got := reqmeta.From(ctx).DataScope(); got != c.want {
+					t.Errorf("reqmeta DataScope(%q) = %q, want %q (the storage guard's reading)", c.vals, got, c.want)
 				}
 			})
 		})
@@ -123,7 +127,10 @@ func TestMultiValue_GatewayOwnedFirstValue(t *testing.T) {
 		}
 		// The event keeps the first value of a gateway-owned key too.
 		snap := eventbus.MetadataFromContext(ctx)
-		for k, want := range map[string]string{"x-w17-scope-org_id": "o-first", "w17-label-org": "l-first", "x-w17-host": "h1", "x-w17-audience": " a1 "} {
+		// Deliberate change (report 01a280aa-0c94, item 6): the event kept
+		// the audience raw (" a1 ") where principal.Audience reads "a1"; it
+		// keeps what the reader reads.
+		for k, want := range map[string]string{"x-w17-scope-org_id": "o-first", "w17-label-org": "l-first", "x-w17-host": "h1", "x-w17-audience": "a1"} {
 			if snap[k] != want {
 				t.Errorf("event %s = %q, want %q", k, snap[k], want)
 			}

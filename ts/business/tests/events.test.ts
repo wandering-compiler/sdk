@@ -49,6 +49,22 @@ describe("credentials and reserved keys", () => {
     expect(events.reservedMetadataKey("W17-Conn-Id")).toBe(true);
   });
 
+  // Report 01a280aa-0c94 (items 2, 3, 6): no transport key, no empty scope
+  // or label, the host and the audience as their readers read them.
+  it("the envelope is the same whatever the transport", () => {
+    const ctx = new Context({
+      incoming: [
+        [":authority", "storage:50051"], ["content-type", "application/grpc"], ["user-agent", "grpc-node-js/1"],
+        ["te", "trailers"], ["grpc-accept-encoding", "gzip"],
+        ["x-w17-user", "u1"], ["x-w17-scope-org_id", ""], ["x-w17-scope-tenant_id", "t1"], ["w17-label-org", ""],
+        ["x-w17-host", " h.example "], ["x-w17-audience", "  "], ["x-forwarded-user-agent", "probe/1"],
+      ],
+    });
+    expect(events.metadataFromContext(ctx)).toEqual({
+      "x-w17-user": "u1", "x-w17-scope-tenant_id": "t1", "x-w17-host": "h.example", "x-forwarded-user-agent": "probe/1",
+    });
+  });
+
   it("the system events' chain never rides an envelope", () => {
     expect(events.reservedMetadataKey("w17-origins")).toBe(true);
     expect(events.reservedMetadataKey("W17-Origins")).toBe(true);

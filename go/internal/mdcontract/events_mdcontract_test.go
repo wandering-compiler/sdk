@@ -17,13 +17,17 @@ import (
 
 	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/eventbus"
+	"github.com/wandering-compiler/sdk/go/lib/paging"
 	"github.com/wandering-compiler/sdk/go/lib/queuedwrite"
+	"github.com/wandering-compiler/sdk/go/lib/reqmeta"
 	queuedwritepb "github.com/wandering-compiler/sdk/go/pb/w17/queuedwrite"
 )
 
 // A server-tier emit (inside the backend handler) snapshots the call's
-// incoming metadata: the event filter over what arrived. Over the wire that
-// includes grpc-go's transport keys, as the system event does.
+// incoming metadata: the event filter over what arrived. Deliberate change
+// (report 01a280aa-0c94, item 2): over the wire that used to include
+// grpc-go's transport keys (:authority, content-type, user-agent); the
+// snapshot is now the same in-process and over the wire.
 func TestEvents_ServerTierSnapshot(t *testing.T) {
 	for _, mk := range transports {
 		var snap, labels map[string]string
@@ -38,11 +42,6 @@ func TestEvents_ServerTierSnapshot(t *testing.T) {
 			want := map[string]string{}
 			for k, v := range fullEventMetadata {
 				want[k] = v
-			}
-			if tr.name == "wire" {
-				want[":authority"] = "mdcontract"
-				want["content-type"] = "application/grpc"
-				want["user-agent"] = rc.last(t).in["user-agent"][0]
 			}
 			if !reflect.DeepEqual(snap, want) {
 				t.Errorf("MetadataFromContext:\n got %v\nwant %v", snap, want)
@@ -92,12 +91,19 @@ func (d *captureDispatcher) Dispatch(_ context.Context, _, _ string, envelope pr
 
 // deliveredWant is what a delivery's call to the next tier carries after
 // queuedwrite.WithMetadata restored an envelope of fullEventMetadata: one
-// value per key, the filtered set — and, restored on the OUTGOING side as
-// well as the incoming one, every key of it (locale, trace, paging, custom
-// headers), not only the relayed principal.
+// value per key, the filtered set — restored on the OUTGOING side as well
+// as the incoming one (locale, trace, custom headers), not only the
+// relayed principal. Deliberate change (report 01a280aa-0c94, item 1): the
+// page keys used to be restored on the outgoing side too, so the
+// delivery's storage calls inherited the emitting request's page; they
+// stay on the incoming side and cross a hop only after paging.Forward.
 func deliveredWant(extra map[string]string) metadata.MD {
 	md := metadata.MD{}
 	for k, v := range fullEventMetadata {
+		switch k {
+		case "x-w17-paging-limit", "x-w17-paging-total", "x-w17-paging-boundaries":
+			continue
+		}
 		md[k] = []string{v}
 	}
 	for k, v := range extra {
@@ -281,5 +287,73 @@ func TestEvents_RestoreMetadataMatchesTheInlineReinjection(t *testing.T) {
 	}
 	if eventbus.RestoreMetadata(base, nil) != base {
 		t.Error("an empty envelope changed the context")
+	}
+}
+
+// Report 01a280aa-0c94, item 1: a delivery's handler that forwards the page
+// (paging.Forward) relays it to the next tier, as any served call does;
+// without it the page stays with the delivery (TestQueuedWrite_AcceptThenDeliver).
+func TestQueuedWrite_DeliveryRelaysThePageOnlyWhenForwarded(t *testing.T) {
+	md := map[string]string{
+		"x-w17-user":         userEnc(authResp("u-1")),
+		"x-w17-paging-limit": "20",
+		"x-w17-paging-total": "99",
+	}
+	for _, fwd := range []bool{false, true} {
+		for _, b := range both(t) {
+			t.Run(b.tr.name, func(t *testing.T) {
+				ctx := queuedwrite.WithMetadata(context.Background(), md)
+				if fwd {
+					ctx = paging.Forward(ctx)
+				}
+				if out, _ := callmetatest.FromOutgoingContext(ctx); !fwd && len(out["x-w17-paging-limit"]) != 0 {
+					t.Errorf("outgoing side carries the page without a forward: %v", out)
+				}
+				if err := callEcho(ctx, b.tr.cc); err != nil {
+					t.Fatal(err)
+				}
+				in := b.rec.last(t).in
+				if got := len(in["x-w17-paging-limit"]) == 1 && len(in["x-w17-paging-total"]) == 1; got != fwd {
+					t.Errorf("forwarded %v: next tier paging keys %v / %v", fwd, in["x-w17-paging-limit"], in["x-w17-paging-total"])
+				}
+				ectx := eventbus.RestoreMetadata(context.Background(), md)
+				if out, _ := callmetatest.FromOutgoingContext(ectx); len(out["x-w17-paging-limit"]) != 0 || len(out["x-w17-user"]) != 1 {
+					t.Errorf("RestoreMetadata outgoing = %v", out)
+				}
+				if v, ok := paging.LimitFromIncomingMD(ectx); !ok || v != 20 {
+					t.Errorf("the page left the delivery's incoming side: %d %v", v, ok)
+				}
+			})
+		}
+	}
+}
+
+// Report 01a280aa-0c94, item 3: an empty scope value is no scope anywhere
+// — dropped on a trusted parse, never relayed, never in an event, and the
+// storage guard's reading (reqmeta ScopeValues) answers none, so a required
+// scope is refused as missing.
+func TestEmptyScopeIsAbsentEverywhere(t *testing.T) {
+	sendRaw(t, []string{"x-w17-scope-org_id", "", "x-w17-scope-tenant_id", "t1", "w17-label-org", "", "x-w17-user", userEnc(authResp("u-1"))},
+		func(t *testing.T, name string, ctx context.Context) {
+			in := observeIncoming(ctx)
+			if _, ok := in["x-w17-scope-org_id"]; ok {
+				t.Errorf("the empty scope was kept: %v", in)
+			}
+			if _, ok := in["w17-label-org"]; ok {
+				t.Errorf("the empty label was kept: %v", in)
+			}
+			if v, n := reqmeta.From(ctx).ScopeValues("org_id"); n != 0 || v != "" {
+				t.Errorf("ScopeValues = %q, %d; want none", v, n)
+			}
+			if v, n := reqmeta.From(ctx).ScopeValues("tenant_id"); n != 1 || v != "t1" {
+				t.Errorf("ScopeValues(tenant_id) = %q, %d", v, n)
+			}
+			if _, ok := eventbus.MetadataFromContext(ctx)["x-w17-scope-org_id"]; ok {
+				t.Error("the empty scope is in the event")
+			}
+		})
+	restored := eventbus.RestoreMetadata(context.Background(), map[string]string{"x-w17-scope-org_id": "", "x-w17-user": userEnc(authResp("u-1"))})
+	if _, n := reqmeta.From(restored).ScopeValues("org_id"); n != 0 {
+		t.Error("a restored envelope's empty scope reads as present")
 	}
 }

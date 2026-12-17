@@ -410,8 +410,14 @@ how the principal and data scopes cross the event hop. It carries the
 gateway-stamped principal and scopes (`x-w17-*`), labels (`w17-label-*`), locale,
 trace and correlation context and custom propagated headers. It drops every key
 `ReservedMetadataKey` reports: the transport-internal `w17-tx-id` and
-`w17-conn-id`, and credential-bearing keys. Generated subscriber dispatch filters
-the replayed map with the same predicate.
+`w17-conn-id`, the hop transport's own keys (`callmeta.TransportKey`: `:`-pseudo-headers,
+`content-type`, `user-agent`, `te`, `host`, `grpc-*` — so an event is the same whether the
+emitter was served in process or over the wire), and credential-bearing keys; an empty scope or
+label is no scope or label and is not carried; `x-w17-host` and `x-w17-audience` are trimmed as
+`principal.Host` / `Audience` read them. Generated subscriber dispatch filters
+the replayed map with the same predicate, and restores it (`RestoreMetadata`, as
+`queuedwrite.WithMetadata` does — `callmeta.Delivered`) as the handler's incoming side and on its
+outgoing side, except the page keys, which a next call carries only after `paging.Forward`.
 
 On delivery the bus itself refuses an envelope whose metadata carries
 `w17-tx-id` or `w17-conn-id`: every transport reads the envelope's metadata map
@@ -448,6 +454,7 @@ receive it (I2.7).
 | I8.4 | `Event.Metadata` MUST NOT carry a key matching the credential rule above, while principal, scope, label, locale, trace and custom keys still travel; a name that holds a flagged word only as letters inside a segment (`x-keyboard-layout`) still travels. | `TestMetadataFromContext_DropsCredentials`, `TestMetadataFromContext_DropsCommonSecretHeaderShapes` |
 | I8.5 | Repeated keys MUST collapse as their subscriber-side readers pick (first for `x-w17-*` / `w17-label-*`, last non-empty otherwise), so a subscriber resolves the same language and format locale as the emitter. | `TestMetadataFromContext_RepeatedKeysMatchTheirReaders`, `TestMetadataFromContext_AnEmptyLastLocaleValueIsSkipped` |
 | I8.6 | A delivery whose envelope metadata carries `w17-tx-id` or `w17-conn-id` (any letter case) MUST be refused on every transport before any handler runs, reported, and dead-lettered through the transport's normal failure path; the key as a value, in labels, or as part of a longer name MUST NOT be refused. | `TestEnvelopeGuard_Memory`, `TestEnvelopeGuard_NATS_Embedded`, `TestEnvelopeGuard_Redis_Embedded`, `TestEnvelopeGuard_RefusedEnvelopeIsDeadLettered_Redis`, `TestEnvelopeGuard_RefusedKeysAreStrippedOnEmit` |
+| I8.8 | An event's and a system event's metadata MUST be the same for a call served in process and over the wire (no transport key); an empty scope or label MUST NOT be carried or restored; the host and the audience MUST be what their readers read; a delivery's own calls MUST NOT carry the page keys unless it forwards them (report 01a280aa-0c94). | `TestEvents_ServerTierSnapshot`, `TestSysevents_RecordedCallKeepsFilteredMetadata`, `TestEmptyScopeIsAbsentEverywhere`, `TestMultiValue_GatewayOwnedFirstValue`, `TestQueuedWrite_AcceptThenDeliver`, `TestQueuedWrite_DeliveryRelaysThePageOnlyWhenForwarded` (`go/internal/mdcontract`) |
 | I8.7 | A DPoP proof (`dpop`, any letter case, also behind `grpcgateway-`) MUST NOT ride `Event.Metadata` and MUST be a reserved key for the subscriber-side filter; a label with an empty value MUST NOT be extracted into `Event.Labels`. | `TestMetadataFromContext_DropsTheDPoPProof`, `TestLabelsFromContext_DropsEmptyValues` |
 
 **Deliberate limits.**
@@ -527,7 +534,7 @@ widened value into every downstream call of the request.
 | I10.4 | `Label` and `LabelKey` MUST report "not present" on absent or empty values. | `TestLabel_AbsentOrEmptyIsNotPresent` |
 | I10.5 | Only incoming metadata MUST be read; the first value of a multi-valued key wins. | `TestUserID_FromScope`, `TestReaders_IgnoreOutgoingMetadata`, `TestReaders_FirstValueWins` |
 | I10.6 | `DeviceID` MUST report a device only for exactly one non-empty incoming `x-w17-device` value; absent, empty, doubled or outgoing-only values MUST read as no device. | `TestDeviceID_ReadsTheStamp` |
-| I10.7 | `DataScope` MUST return `owner`, `org` or `all` for exactly one such value; an unknown value or several values MUST read as `owner`, the narrowest range; no value MUST read as "" (no audience gateway: every data scope applies). | `TestDataScope` |
+| I10.7 | `DataScope` MUST return `owner`, `org` or `all` for exactly one such value; an unknown value or several values MUST read as `owner`, the narrowest range; no value MUST read as "" (no audience gateway: every data scope applies). `reqmeta`'s `DataScope` — the generated storage guard's reading — MUST answer the same (`callmeta.Meta.DataScopeRange`). | `TestDataScope`, `TestMultiValue_DataScope` |
 | I10.8 | `UserID` and `Envelope` MUST fail closed on an empty `x-w17-user` value as on an absent one, and `Envelope` MUST leave `dst` as the caller supplied it. | `TestEnvelope_FailsClosedOnAnEmptyValueAndLeavesDst`, `TestUserID_FailsClosed` |
 
 **Deliberate limits.**

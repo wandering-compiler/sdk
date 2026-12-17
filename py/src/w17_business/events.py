@@ -184,10 +184,37 @@ def _split_any(s: str, seps: str) -> list[str]:
     return out
 
 
+def transport_key(k: str) -> bool:
+    """callmeta.TransportKey: a key of the hop's transport, not of the call
+    (an HTTP/2 pseudo-header, ``content-type``, ``user-agent``, ``te``,
+    ``host``, ``grpc-*``). Each gRPC library hands a server a different
+    set of them, so an envelope that kept them differed by language and
+    topology."""
+    k = k.strip().lower()
+    return k.startswith(":") or k.startswith("grpc-") or k in ("content-type", "user-agent", "te", "host")
+
+
 def reserved_metadata_key(k: str) -> bool:
     """Stripped from an envelope: the transaction keys, the system events'
-    chain (``w17-origins``) and credentials."""
-    return k.lower() in _RESERVED or is_credential_key(k)
+    chain (``w17-origins``), the transport's own keys and credentials."""
+    return k.lower() in _RESERVED or transport_key(k) or is_credential_key(k)
+
+
+def metadata_entry(k: str, vs: list[str]) -> str | None:
+    """eventbus.MetadataEntry: the value key k carries in an envelope, None
+    when it carries none — a reserved key, an empty scope or label (no scope
+    at all), a blank host or audience; a gateway-owned key keeps its first
+    value (the host and the audience trimmed, as their readers read them),
+    any other its last non-blank one."""
+    if not vs or reserved_metadata_key(k):
+        return None
+    if k in (principal.HOST_KEY, principal.AUDIENCE_KEY):
+        return vs[0].strip() or None
+    if principal.is_gateway_owned_key(k):
+        if vs[0] == "" and (k.startswith(principal.SCOPE_KEY_PREFIX) or k.startswith(LABEL_KEY_PREFIX)):
+            return None
+        return vs[0]
+    return _last_non_empty(vs)
 
 
 def _context_md(ctx: Context) -> Metadata | None:
@@ -208,9 +235,9 @@ def metadata_from_context(ctx: Context) -> dict[str, str] | None:
         return None
     flat: dict[str, str] = {}
     for k, vs in md.items():
-        if not vs or reserved_metadata_key(k):
-            continue
-        flat[k] = vs[0] if principal.is_gateway_owned_key(k) else _last_non_empty(vs)
+        v = metadata_entry(k, vs)
+        if v is not None:
+            flat[k] = v
     return flat
 
 

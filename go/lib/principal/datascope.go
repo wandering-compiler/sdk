@@ -3,7 +3,7 @@ package principal
 import (
 	"context"
 
-	"github.com/wandering-compiler/sdk/go/internal/mdview"
+	"github.com/wandering-compiler/sdk/go/internal/callmeta"
 )
 
 // DataScopeMetadataKey carries the range of rows a request may see when it
@@ -38,19 +38,13 @@ const (
 
 // DataScope returns the data range the incoming request carries, "" when it
 // carries none (the request did not come through an audience gateway).
+//
+// An unknown value, an empty one, or several, is read as the narrowest
+// range: the request did come through an audience gateway, and a caller
+// asking which range applies gets the strictest one rather than "no
+// audience". One rule (callmeta's Meta.DataScopeRange) for this reader,
+// reqmeta's, and the generated storage guard, which reads it through
+// reqmeta (report 01a280aa-0c94, item 5).
 func DataScope(ctx context.Context) string {
-	v, n := mdview.Get(ctx, DataScopeMetadataKey)
-	if n == 0 {
-		return ""
-	}
-	if n == 1 {
-		switch v {
-		case DataScopeOwner, DataScopeOrg, DataScopeAll:
-			return v
-		}
-	}
-	// An unknown value, or several, is read as the narrowest range: the
-	// request did come through an audience gateway, and a caller asking which
-	// range applies gets the strictest one rather than "no audience".
-	return DataScopeOwner
+	return callmeta.Incoming(ctx).DataScopeRange()
 }

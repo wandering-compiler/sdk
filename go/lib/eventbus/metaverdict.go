@@ -33,6 +33,11 @@ const (
 	verdictFirst
 	// verdictLast: any other key, its last non-blank value.
 	verdictLast
+	// verdictFirstTrimmed: a gateway-owned key its reader trims
+	// (x-w17-host, x-w17-audience): its first value trimmed, none when
+	// blank — the event keeps what principal.Host / principal.Audience
+	// read (report 01a280aa-0c94, item 6).
+	verdictFirstTrimmed
 )
 
 // maxVerdicts bounds the table.
@@ -58,6 +63,8 @@ func computeVerdict(k string) entryVerdict {
 	switch {
 	case ReservedMetadataKey(k):
 		return verdictDrop
+	case k == principal.HostKey || k == principal.AudienceKey:
+		return verdictFirstTrimmed
 	case principal.IsGatewayOwnedKey(k):
 		return verdictFirst
 	}

@@ -88,7 +88,9 @@ func TestScopeValuesAndTransaction(t *testing.T) {
 	if v, n := in.ScopeValues("org_id"); v != "o1" || n != 2 {
 		t.Errorf("org_id %q %d", v, n)
 	}
-	if v, n := in.ScopeValues("empty"); v != "" || n != 1 {
+	// An empty scope is no scope (report 01a280aa-0c94, item 3): the guard
+	// reading answers none and refuses it as missing.
+	if v, n := in.ScopeValues("empty"); v != "" || n != 0 {
 		t.Errorf("empty %q %d", v, n)
 	}
 	if !in.InTransaction() || (reqmeta.Incoming{}).InTransaction() {

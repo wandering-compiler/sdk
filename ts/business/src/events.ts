@@ -58,7 +58,7 @@ import { isCredentialKey, reservedMetadataKey } from "./credentials.js";
 import type { AnyMessage, Pool } from "./descriptors.js";
 import type { Delivery, Emit, Invalidate } from "./manifest.js";
 import { errorText, reportError } from "./observability.js";
-import { LABEL_KEY_PREFIX, isGatewayOwnedKey } from "./principal.js";
+import { AUDIENCE_KEY, HOST_KEY, LABEL_KEY_PREFIX, SCOPE_KEY_PREFIX, isGatewayOwnedKey } from "./principal.js";
 
 export { isCredentialKey, reservedMetadataKey, LABEL_KEY_PREFIX };
 
@@ -140,10 +140,30 @@ export function metadataFromContext(ctx: Context): Record<string, string> | unde
   if (md === undefined) return undefined;
   const flat: Record<string, string> = {};
   for (const [k, vs] of md) {
-    if (!vs.length || reservedMetadataKey(k)) continue;
-    flat[k] = isGatewayOwnedKey(k) ? vs[0]! : lastNonEmpty(vs);
+    const v = metadataEntry(k, vs);
+    if (v !== undefined) flat[k] = v;
   }
   return flat;
+}
+
+/**
+ * eventbus.MetadataEntry: the value key `k` carries in an envelope,
+ * undefined when none — a reserved key, an empty scope or label (no scope at
+ * all), a blank host or audience; a gateway-owned key keeps its first value
+ * (the host and the audience trimmed, as their readers read them), any other
+ * its last non-blank one.
+ */
+export function metadataEntry(k: string, vs: readonly string[]): string | undefined {
+  if (!vs.length || reservedMetadataKey(k)) return undefined;
+  if (k === HOST_KEY || k === AUDIENCE_KEY) {
+    const v = vs[0]!.trim();
+    return v === "" ? undefined : v;
+  }
+  if (isGatewayOwnedKey(k)) {
+    if (vs[0] === "" && (k.startsWith(SCOPE_KEY_PREFIX) || k.startsWith(LABEL_KEY_PREFIX))) return undefined;
+    return vs[0]!;
+  }
+  return lastNonEmpty(vs);
 }
 
 /** The last value that is not blank, else the last value. */

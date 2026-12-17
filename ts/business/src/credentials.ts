@@ -32,7 +32,18 @@ export function isCredentialKey(key: string): boolean {
   return false;
 }
 
-/** Stripped from an envelope: the transaction keys, the system events' chain (`w17-origins`) and credentials. */
+/**
+ * callmeta.TransportKey: a key of the hop's transport, not of the call (an
+ * HTTP/2 pseudo-header, `content-type`, `user-agent`, `te`, `host`,
+ * `grpc-*`). Each gRPC library hands a server a different set of them, so an
+ * envelope that kept them differed by language and topology.
+ */
+export function transportKey(key: string): boolean {
+  const k = key.trim().toLowerCase();
+  return k.startsWith(":") || k.startsWith("grpc-") || k === "content-type" || k === "user-agent" || k === "te" || k === "host";
+}
+
+/** Stripped from an envelope: the transaction keys, the system events' chain (`w17-origins`), the transport's own keys and credentials. */
 export function reservedMetadataKey(key: string): boolean {
-  return TX_KEYS.has(key.toLowerCase()) || isCredentialKey(key);
+  return TX_KEYS.has(key.toLowerCase()) || transportKey(key) || isCredentialKey(key);
 }

@@ -199,12 +199,12 @@ publish it after success (parked until commit inside a transaction) to the chann
 
 **Deliberate limits.**
 - The envelope's `metadata` is the incoming request's metadata as each gRPC library hands it to
-  the server, so its transport keys differ per language: a Go envelope carries `:authority`,
-  `content-type` and `user-agent`; a Python one none of them (grpclib leaves them out of
-  `stream.metadata`); TypeScript and Rust ones `user-agent` only (Rust also drops `te`,
-  `content-type`, `grpc-*` and `accept-encoding`). The application keys — the principal, the
-  labels, `x-w17-*`, the author's own — are the same in all four. A subscriber MUST NOT read a
-  transport key from an envelope.
+  the server, filtered: no transport key (`:`-pseudo-headers, `content-type`, `user-agent`,
+  `te`, `host`, `grpc-*` — each library hands a server a different set, and an in-process Go
+  call none), no credential, no transaction key, no empty scope or label; `x-w17-host` and
+  `x-w17-audience` trimmed as their readers read them (report 01a280aa-0c94). What a library
+  adds beyond those (Rust's `accept-encoding`) may still differ; the application keys — the
+  principal, the labels, `x-w17-*`, the author's own — are the same in all four.
 
 ## B8. Principal relay and page position
 
@@ -340,7 +340,7 @@ mirrored onto its meter provider.
 | B12.12 | A body MUST be encoded through the process-wide plans the runtime registered from the manifest as Go's `redact.Set.Append` encodes it, and decode to exactly what Go's encoding decodes to for every case of `testdata/redact/vectors.json` (none of a case's `secrets` in it): nothing for a top-level type without a plan or for anything that does not encode; at any depth no skipped field, no `Any`/`Struct`/`Value`/`ListValue`, no nested type without a plan (a list of them left out whole, a map entry keeping its key with an empty value), no unknown field, no extension; the message itself left unchanged. | `test_the_bodies_are_what_go_writes`, `test_encoding_leaves_the_message_alone`, `test_no_plan_no_message_nothing`, `test_bodies_are_redacted_and_an_unplanned_type_is_not_written` | "the bodies are what Go writes", "encoding leaves the message alone", "no plan, nothing; a leading dot is the same name; register replaces a plan", "an unplanned type writes nothing, a skipped field is left out" | `the_bodies_are_what_go_writes`, `encoding_leaves_the_message_alone`, `no_plan_no_bytes_and_register_replaces`, `the_middleware_records_unary_calls_and_streams` | `TestSystemEventUnaryTraced`, `TestSystemEventRoot` (go: `TestVectors`) |
 
 **Deliberate limits.**
-- The metadata's transport keys differ per language exactly as an envelope's do (B7's limit).
+- The metadata is filtered exactly as an envelope's is (B7's limit): no transport key.
 - Only the methods the registry serves are recorded: the health and reflection services are
   not (Go's interceptor sees every method of its server).
 - Every recorder reads the trace context from the `traceparent` header alone (Go's no longer
