@@ -146,6 +146,10 @@ func Reserved(key string) bool {
 	return false
 }
 
+// ValidCustomKey is [validCustomKey], exported for a generator choosing
+// what to declare.
+func ValidCustomKey(key string) bool { return validCustomKey(key) }
+
 // validCustomKey reports whether key is a metadata key a custom value may
 // take: lower-case ASCII letters, digits, '-', '_', '.', and not reserved.
 func validCustomKey(key string) bool {

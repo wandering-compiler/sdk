@@ -249,6 +249,12 @@ func (in Incoming) Header(key string) []string {
 
 func (in Incoming) first(k callmeta.Key) string { v, _ := in.m.First(k); return v }
 
+// Declarable reports whether key may be declared with [DeclareCustom]: a
+// valid custom key (lower-case letters, digits, '-', '_', '.') outside the
+// reserved namespaces. A generator declares exactly these of the keys it
+// knows; the rest (a forwarded traceparent, user-agent) stay what they are.
+func Declarable(key string) bool { return callmeta.ValidCustomKey(key) }
+
 // DeclareCustom registers custom keys a project declares (generated code,
 // at init): each gets an indexed slot, and a public edge accepts it from a
 // client. It panics on a reserved or invalid key.
