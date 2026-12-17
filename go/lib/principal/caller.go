@@ -8,13 +8,6 @@ import (
 	"github.com/wandering-compiler/sdk/go/internal/mdview"
 )
 
-// authRespUserIDField is AuthResp.user_id's field number. Every auth
-// response carries the caller's user id as field 2 by contract — the
-// gateway's per-principal rate limit (restgw.PrincipalOf) and the request
-// records (eventlog) read it the same way — so a tier that does not know
-// the project's generated AuthResp type can still name the caller.
-const authRespUserIDField = 2
-
 // CallerUserID is the user id of the verified caller — field 2 of the
 // gateway-stamped `x-w17-user` envelope — read without the project's
 // AuthResp type. "" when the call carries no envelope (an `exclude_auth`

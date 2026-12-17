@@ -130,7 +130,7 @@ func parseCompact(proof string, h, jwk jsonObject, key *deviceKey, alg jose.Sign
 	// The key: the cached one passed every check below when it was built
 	// from this very jwk text, and they depend on nothing else; alg, which
 	// does, is checked against it on every proof.
-	kind := keyOther
+	var kind keyKind
 	if p.key = key; p.key != nil {
 		kind = p.key.kind
 	} else {

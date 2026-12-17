@@ -220,7 +220,8 @@ func TestBodies_StreamCarriesNone(t *testing.T) {
 // A Method's type id is computed once and is TypeID of its full method.
 func TestMethod_TypeIDCached(t *testing.T) {
 	m := &Method{FullMethod: method}
-	if m.typeID() != TypeID(method) || m.typeID() != TypeID(method) || m.id.Load() != TypeID(method) {
+	first, again := m.typeID(), m.typeID()
+	if first != TypeID(method) || again != TypeID(method) || m.id.Load() != TypeID(method) {
 		t.Fatal("cached type id differs")
 	}
 }

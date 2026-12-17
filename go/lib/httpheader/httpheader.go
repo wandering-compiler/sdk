@@ -90,7 +90,7 @@ const (
 	// W17BasicAuth names the environment gate's credential (envgate).
 	W17BasicAuth = "W17-Basic-Auth"
 	// W17CaptchaToken carries a captcha answer (captcha).
-	W17CaptchaToken = "W17-Captcha-Token"
+	W17CaptchaToken = "W17-Captcha-Token" // #nosec G101 -- a header name, not a credential
 	// W17Client marks a browser web-session client.
 	W17Client = "W17-Client"
 	// W17Org names the organization a caller asks to act in

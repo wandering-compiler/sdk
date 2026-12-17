@@ -468,7 +468,7 @@ func (g *gateway) route(cc grpc.ClientConnInterface, callErr *error) http.Handle
 // generated serve.go mounts it (CORS, the DPoP edge and web sessions
 // left out: they write no metadata but the device the route stamps).
 func (g *gateway) handler(cc grpc.ClientConnInterface, callErr *error) http.Handler {
-	var h http.Handler = g.route(cc, callErr)
+	h := g.route(cc, callErr)
 	if g.sysevents != nil {
 		h = g.sysevents.HTTPMiddleware(sysevents.HTTPOptions{Origin: sysevents.OriginREST, RequestIDFrom: restgw.RequestIDFromContext})(h)
 	}

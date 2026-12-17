@@ -61,7 +61,7 @@ const (
 )
 
 // wireName is each system value's metadata key.
-var wireName = [numKeys]string{
+var wireName = [numKeys]string{ // #nosec G101 -- metadata key names, not credentials
 	User:             "x-w17-user",
 	DataScope:        "x-w17-data-scope",
 	Device:           "x-w17-device",
