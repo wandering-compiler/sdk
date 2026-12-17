@@ -38,6 +38,7 @@ import (
 
 	"github.com/wandering-compiler/sdk/go/core/tracectx"
 	"github.com/wandering-compiler/sdk/go/internal/callchain"
+	"github.com/wandering-compiler/sdk/go/internal/callmeta"
 )
 
 type key struct{}
@@ -248,9 +249,9 @@ type DPoPEdge struct {
 	// of a verified unbound proof.
 	JKT, MintJKT string
 	// Token / Device: the auth method confirmed Token is bound to Device;
-	// Data is that confirmation's principal, handed out once.
+	// Data is that confirmation's principal (immutable), handed out once.
 	Token, Device string
-	Data          []byte
+	Data          callmeta.Principal
 	// HeadersSum is the fingerprint of the headers the binding call asked
 	// with (restgw/dpopgw.HeaderFingerprint); HeadersSet says it was taken.
 	HeadersSum [32]byte
