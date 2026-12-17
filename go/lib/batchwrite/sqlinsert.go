@@ -1,6 +1,7 @@
 package batchwrite
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/wandering-compiler/sdk/go/lib/adaptive"
 	"github.com/wandering-compiler/sdk/go/lib/dqlbind"
@@ -57,8 +59,8 @@ func (s SQLInsert) Flush(ctx context.Context, rows []Row) ([]error, error) {
 	for _, r := range rows {
 		args = append(args, r.Args...)
 	}
-	written, err := s.write(ctx, stmt, args, len(rows))
-	if err != nil {
+	written := newWrittenKeys(rows)
+	if err := s.write(ctx, stmt, args, &written); err != nil {
 		return nil, err
 	}
 	// The statement is committed here (it ran outside a transaction): from
@@ -66,11 +68,9 @@ func (s SQLInsert) Flush(ctx context.Context, rows []Row) ([]error, error) {
 	// batch again.
 	perRow := make([]error, len(rows))
 	for i, r := range rows {
-		k := normKey(r.Key)
-		if written[k] > 0 {
+		if written.take(i) {
 			// Two rows of one batch with one id: the first in VALUES order
 			// is the one the database inserted, the second conflicts with it.
-			written[k]--
 			continue
 		}
 		perRow[i] = s.conflict(ctx, r)
@@ -168,25 +168,139 @@ func (c *stmtCache) put(k stmtKey, stmt string) {
 	c.bytes += len(stmt)
 }
 
-// write runs the batch statement and counts the ids it returned.
-func (s SQLInsert) write(ctx context.Context, stmt string, args []any, n int) (map[string]int, error) {
+// write runs the batch statement and counts the ids it returned into
+// written.
+func (s SQLInsert) write(ctx context.Context, stmt string, args []any, written *writtenKeys) error {
 	res, err := s.DB.QueryContext(ctx, stmt, args...)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer func() { _ = res.Close() }()
-	written := make(map[string]int, n)
+	ks := &keyScan{keys: written}
+	dest := []any{ks}
 	for res.Next() {
-		var k string
-		if err := res.Scan(&k); err != nil {
-			return nil, err
+		if err := res.Scan(dest...); err != nil {
+			return err
 		}
-		written[normKey(k)]++
+		if ks.slow {
+			// Not text: read it as the ids were always read, with the same
+			// conversion and the same errors (NULL is one).
+			var k string
+			if err := res.Scan(&k); err != nil {
+				return err
+			}
+			written.returned(normKey(k))
+		}
 	}
 	if err := res.Err(); err != nil {
-		return nil, err
+		return err
 	}
-	return written, res.Close()
+	return res.Close()
+}
+
+// writtenKeys counts the ids a batch statement returned, per distinct key
+// of the batch. Only the batch's own keys are in it, and it only looks ids
+// up: an id no row of the batch carries is not counted, as it could never
+// have answered a row, and nothing the database returns is ever stored.
+type writtenKeys struct {
+	index map[string]int // the batch's normalized keys → slot
+	slot  []int          // per row: its key's slot
+	count []int          // per slot: ids returned, not taken by a row yet
+}
+
+func newWrittenKeys(rows []Row) writtenKeys {
+	ints := make([]int, 2*len(rows))
+	w := writtenKeys{index: make(map[string]int, len(rows)), slot: ints[:len(rows)]}
+	for i, r := range rows {
+		k := normKey(r.Key)
+		j, ok := w.index[k]
+		if !ok {
+			j = len(w.index)
+			w.index[k] = j
+		}
+		w.slot[i] = j
+	}
+	w.count = ints[len(rows) : len(rows)+len(w.index)]
+	return w
+}
+
+// returned counts an id the statement returned, normalized (normKey).
+func (w *writtenKeys) returned(k string) {
+	if j, ok := w.index[k]; ok {
+		w.count[j]++
+	}
+}
+
+// returnedBytes is returned for an id in bytes, already normalized.
+func (w *writtenKeys) returnedBytes(k []byte) {
+	if j, ok := w.index[string(k)]; ok { // a lookup: no string is made
+		w.count[j]++
+	}
+}
+
+// take reports whether row i was written, and uses up the id that says so.
+func (w *writtenKeys) take(i int) bool {
+	j := w.slot[i]
+	if w.count[j] == 0 {
+		return false
+	}
+	w.count[j]--
+	return true
+}
+
+// keyScan scans a RETURNING id straight into writtenKeys. A driver's text
+// (string or []byte, the driver's own until Scan returns) is normalized as
+// normKey does — ASCII into buf, anything else through normKey itself — and
+// looked up, so no string is made per id. Any other value (NULL, a number,
+// a time) sets slow: the caller then reads it as the ids always were read,
+// so its conversion and its errors stay exactly what they were.
+//
+// It is a Scanner, not a sql.RawBytes: database/sql hands a Scanner the
+// value a *string would get (with drivers that scan columns themselves too),
+// and a RawBytes would hold the rows' close lock and refuse the second Scan
+// the slow path needs.
+type keyScan struct {
+	keys *writtenKeys
+	slow bool
+	buf  [64]byte
+}
+
+func (s *keyScan) Scan(src any) error {
+	s.slow = false
+	switch v := src.(type) {
+	case string:
+		if k, ok := lowerASCII(s.buf[:0], strings.TrimSpace(v)); ok {
+			s.keys.returnedBytes(k)
+		} else {
+			s.keys.returned(normKey(v))
+		}
+	case []byte:
+		if k, ok := lowerASCII(s.buf[:0], bytes.TrimSpace(v)); ok {
+			s.keys.returnedBytes(k)
+		} else {
+			s.keys.returned(normKey(string(v)))
+		}
+	default:
+		s.slow = true
+	}
+	return nil
+}
+
+// lowerASCII appends k to dst in lower case — strings.ToLower's result for
+// ASCII text — and reports false, having appended part of it, when k is not
+// ASCII.
+func lowerASCII[T string | []byte](dst []byte, k T) ([]byte, bool) {
+	for i := 0; i < len(k); i++ {
+		c := k[i]
+		if c >= utf8.RuneSelf {
+			return dst, false
+		}
+		if 'A' <= c && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		dst = append(dst, c)
+	}
+	return dst, true
 }
 
 // conflict answers a row the batch did not write.

@@ -193,13 +193,24 @@ func InCallerTx(ctx context.Context) bool {
 }
 
 type pending struct {
-	ctx   context.Context
+	ctx   context.Context // the caller's; &detached for an accepted row
 	row   Row
 	start time.Time
 	done  chan error // buffered 1; nil for an accepted row
 	// accepted: handed in with Accept — its caller was answered already,
 	// and its result goes to Config.Outcome.
 	accepted bool
+	// detached is an accepted row's ctx: its call's, without the call's
+	// cancellation (the row outlives the call).
+	detached detachedCtx
+}
+
+// acceptedPending is the record of a row handed in with Accept.
+func acceptedPending(ctx context.Context, r Row) *pending {
+	p := &pending{row: r, start: time.Now(), accepted: true}
+	p.detached.parent = ctx
+	p.ctx = &p.detached
+	return p
 }
 
 // outcomeBatch is the results of one written batch's accepted rows on
@@ -405,7 +416,7 @@ func (b *Buffer) Accept(ctx context.Context, r Row) error {
 		return err
 	}
 	// The caller is answered now; the row outlives its call.
-	p := &pending{ctx: context.WithoutCancel(ctx), row: r, start: time.Now(), accepted: true}
+	p := acceptedPending(ctx, r)
 	b.mu.RLock()
 	if b.closed {
 		b.mu.RUnlock()
