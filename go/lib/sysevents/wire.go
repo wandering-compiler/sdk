@@ -173,6 +173,10 @@ func sizeEvent(ev *syseventspb.SystemEvent) int {
 		n += szLen(19, len(s))
 	}
 	n += szVarint(20, uint64(ev.GetWeight()))
+	n += szVarint(21, uint64(ev.GetOmitted()))
+	for _, s := range ev.GetTruncated() {
+		n += szLen(22, len(s))
+	}
 	return n + szUnknown(ev)
 }
 
@@ -339,6 +343,66 @@ func (e *eventEncoder) optStr(b []byte, num protowire.Number, s string) []byte {
 	return e.str(b, num, s)
 }
 
+// originStr appends an origin (SystemEvent.origin, 15, or a chain
+// element, 19): one of the deployment's own (the Origin* constants) as its
+// field bytes encoded once at init — tag, length and the checked text — any
+// other as str writes it. The bytes are the same either way.
+func (e *eventEncoder) originStr(b []byte, num protowire.Number, s string) []byte {
+	if f := originFields(num, s); f != nil {
+		return append(b, f...)
+	}
+	return e.str(b, num, s)
+}
+
+// knownOrigins are the origins whose field bytes are encoded once.
+var knownOrigins = [...]string{OriginREST, OriginAdmin, OriginMCP, OriginRPC, OriginCLI, OriginStorage, OriginBusiness, OriginEventbus}
+
+// originField15 and originField19 are knownOrigins[i] encoded as field 15
+// and as field 19.
+var originField15, originField19 = encodeOrigins(15), encodeOrigins(19)
+
+func encodeOrigins(num protowire.Number) [len(knownOrigins)][]byte {
+	var out [len(knownOrigins)][]byte
+	for i, o := range knownOrigins {
+		b := protowire.AppendTag(nil, num, protowire.BytesType)
+		out[i] = protowire.AppendString(b, o)
+	}
+	return out
+}
+
+// originFields is the encoded field num of a known origin; nil for any
+// other origin or field.
+func originFields(num protowire.Number, s string) []byte {
+	var i int
+	switch s {
+	case OriginREST:
+		i = 0
+	case OriginAdmin:
+		i = 1
+	case OriginMCP:
+		i = 2
+	case OriginRPC:
+		i = 3
+	case OriginCLI:
+		i = 4
+	case OriginStorage:
+		i = 5
+	case OriginBusiness:
+		i = 6
+	case OriginEventbus:
+		i = 7
+	default:
+		return nil
+	}
+	switch num {
+	case 15:
+		return originField15[i]
+	case 19:
+		return originField19[i]
+	}
+	return nil
+}
+
 func apDouble(b []byte, num protowire.Number, v float64) []byte {
 	b = protowire.AppendTag(b, num, protowire.Fixed64Type)
 	return protowire.AppendFixed64(b, math.Float64bits(v))
@@ -391,7 +455,9 @@ func (e *eventEncoder) event(b []byte, ev *syseventspb.SystemEvent) []byte {
 	b = apVarint(b, 12, uint64(ev.GetMessagesIn()))
 	b = apVarint(b, 13, uint64(ev.GetMessagesOut()))
 	b = e.optStr(b, 14, ev.GetError())
-	b = e.optStr(b, 15, ev.GetOrigin())
+	if o := ev.GetOrigin(); o != "" {
+		b = e.originStr(b, 15, o)
+	}
 	if ev.GetEdge() != nil {
 		b = apLen(b, 16, sizeEdge(ev.GetEdge()))
 		b = e.edge(b, ev.GetEdge())
@@ -405,9 +471,13 @@ func (e *eventEncoder) event(b []byte, ev *syseventspb.SystemEvent) []byte {
 		b = e.outbound(b, ev.GetOutbound())
 	}
 	for _, s := range ev.GetChain() {
-		b = e.str(b, 19, s)
+		b = e.originStr(b, 19, s)
 	}
 	b = apVarint(b, 20, uint64(ev.GetWeight()))
+	b = apVarint(b, 21, uint64(ev.GetOmitted()))
+	for _, s := range ev.GetTruncated() {
+		b = e.str(b, 22, s)
+	}
 	return apUnknown(b, ev)
 }
 

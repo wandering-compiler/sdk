@@ -182,13 +182,16 @@ func MetadataIsLower(md metadata.MD) bool {
 // serializer that writes the entries straight from md (the system events'
 // encoder) calls it per key so the two cannot choose differently.
 func MetadataEntry(k string, vs []string) (string, bool) {
-	if len(vs) == 0 || ReservedMetadataKey(k) {
+	if len(vs) == 0 {
 		return "", false
 	}
-	if principal.IsGatewayOwnedKey(k) {
+	switch metadataVerdict(k) {
+	case verdictFirst:
 		return vs[0], true
+	case verdictLast:
+		return lastNonEmpty(vs), true
 	}
-	return lastNonEmpty(vs), true
+	return "", false
 }
 
 func hasUpper(s string) bool {

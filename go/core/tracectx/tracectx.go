@@ -10,6 +10,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"sync"
 )
 
 // Trace is a call's W3C trace context.
@@ -134,15 +135,54 @@ func New(traceparent string) Trace {
 }
 
 // RandomID fills b with random bytes, never all zero (an invalid W3C id).
+// The bytes are crypto/rand's, read ahead in blocks (randomBytes): every
+// byte is handed out once, so ids stay as unique and unpredictable as one
+// read per id made them, at a fraction of the reads.
 func RandomID(b []byte) {
 	for {
-		_, _ = rand.Read(b) // crypto/rand.Read never fails (Go 1.24+)
+		randomBytes(b)
 		for _, c := range b {
 			if c != 0 {
 				return
 			}
 		}
 	}
+}
+
+// randomBlock is how many of crypto/rand's bytes one read fetches ahead:
+// 32 calls' trace and span ids.
+const randomBlock = 512
+
+// randomBuf is one block read ahead and how much of it is used. Each sits
+// in a sync.Pool, so the goroutines of a busy process draw from their own
+// P's block without contending; a block the pool lets go is never read
+// again (its unused bytes are simply not used).
+type randomBuf struct {
+	b   [randomBlock]byte
+	off int
+}
+
+var randomBufs = sync.Pool{New: func() any { return &randomBuf{off: randomBlock} }}
+
+// randomBytes fills b with bytes from crypto/rand, each used once: it
+// copies the next unused bytes of a block read ahead, and zeroes them in
+// the block once copied so no id outlives its use there. A request larger
+// than a quarter block reads crypto/rand directly.
+func randomBytes(b []byte) {
+	if len(b) > randomBlock/4 {
+		_, _ = rand.Read(b) // crypto/rand.Read never fails (Go 1.24+)
+		return
+	}
+	r := randomBufs.Get().(*randomBuf)
+	if r.off+len(b) > randomBlock {
+		_, _ = rand.Read(r.b[:])
+		r.off = 0
+	}
+	used := r.b[r.off : r.off+len(b)]
+	copy(b, used)
+	clear(used)
+	r.off += len(b)
+	randomBufs.Put(r)
 }
 
 type key struct{}

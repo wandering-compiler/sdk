@@ -267,6 +267,30 @@ type Registered struct {
 	// neither the metadata nor the bodies, then costs no decoding of them.
 	// A consumer that omits a part must not read it: it is left empty.
 	Omits Parts
+	// BodySources, when not nil, are the inner calls (storage, business,
+	// … — the calls an edge's request reached) whose bodies this consumer
+	// reads: the recorders in the subscriber's process record an inner
+	// call's bodies only when some consumer reads them ([Serve] declares it,
+	// sysevents.DeclareBodyReads). nil, with Bodies not omitted: every
+	// call's (a consumer that does not say). An edge call's bodies are
+	// recorded by its declared purposes whatever this says. The zero Sources
+	// reads no inner call's.
+	BodySources *Sources
+}
+
+// bodyReads is what the consumers read of the inner calls' bodies.
+func bodyReads(consumers []Registered) sysevents.BodyReads {
+	var out sysevents.BodyReads
+	for _, c := range consumers {
+		switch {
+		case c.Omits&Bodies != 0:
+		case c.BodySources == nil:
+			out.All = true
+		default:
+			out.Calls = append(out.Calls, c.BodySources.bodySelectors()...)
+		}
+	}
+	return out
 }
 
 // Parts are parts of an event, for [Registered.Omits].
@@ -342,6 +366,10 @@ func Run(ctx context.Context, opts Options) error {
 // consumer, or no broker DSN (said in the log), it waits for ctx and
 // returns nil: the binary serves without it.
 func Serve(ctx context.Context, stream sysevents.StreamOptions, opts Options) error {
+	// This process runs the domain's subscriber: what its consumers read
+	// of the inner calls' bodies is all any reader of the stream reads, and
+	// its recorders keep no more than that.
+	sysevents.DeclareBodyReads(stream, bodyReads(opts.Consumers))
 	if len(opts.Consumers) == 0 {
 		<-ctx.Done()
 		return nil
@@ -379,6 +407,8 @@ type runner struct {
 	// abandon ends the Drop consumers' ctx once stop returns: one it gave
 	// up waiting for is told to stop.
 	abandon context.CancelFunc
+	// names interns the batches' header strings (lazy decode).
+	names names
 }
 
 type consumer struct {
@@ -708,14 +738,16 @@ func (s *runner) event(ev *syseventspb.SystemEvent) *Event {
 		return out
 	}
 	m := mt.desc
-	// A gRPC call always carries its request, and its response unless it
-	// failed (an empty message encodes to no bytes); an HTTP edge carries
-	// only what its handler handed over.
+	// A gRPC call carries its request, and its response unless it failed
+	// (an empty message encodes to no bytes), except what the recorder left
+	// out on purpose (omitted); an HTTP edge carries only what its handler
+	// handed over.
 	grpcCall := ev.GetEdge() == nil
-	if len(req) > 0 || grpcCall {
+	omitted := ev.GetOmitted()
+	if omitted&sysevents.OmittedRequest == 0 && (len(req) > 0 || grpcCall) {
 		out.request = s.body(m.Input(), req)
 	}
-	if ev.GetCode() == 0 && (len(resp) > 0 || grpcCall) {
+	if omitted&sysevents.OmittedResponse == 0 && ev.GetCode() == 0 && (len(resp) > 0 || grpcCall) {
 		out.response = s.body(m.Output(), resp)
 	}
 	return out

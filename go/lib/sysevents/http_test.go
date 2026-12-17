@@ -244,7 +244,7 @@ func TestHTTP_HotPathDoesNotMarshal(t *testing.T) {
 	sink := newCollect()
 	g := newGate(sink)
 	r := New(Config{Service: "gw", BatchBytes: 1, Sink: g})
-	mw := r.HTTPMiddleware(HTTPOptions{})
+	mw := r.HTTPMiddleware(HTTPOptions{Purposes: func(*http.Request) []Purpose { return []Purpose{PurposeAudit} }})
 	msg := wrapperspb.String("as called")
 	h := mw(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		c := CallFrom(req.Context())

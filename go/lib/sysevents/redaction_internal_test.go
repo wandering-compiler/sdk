@@ -168,7 +168,7 @@ func TestRecord_NoSecretReachesTheStream(t *testing.T) {
 		func(context.Context, any) (any, error) { return res, nil }); err != nil {
 		t.Fatal(err)
 	}
-	m := &Method{FullMethod: tokenMethod, Route: "/api/tokens", Response: true}
+	m := &Method{FullMethod: tokenMethod, Route: "/api/tokens", Response: true, Purposes: audit}
 	h := r.HTTPMiddleware(HTTPOptions{Origin: OriginREST})(http.HandlerFunc(func(_ http.ResponseWriter, hr *http.Request) {
 		c := CallFrom(hr.Context())
 		c.Describe(m)
@@ -328,7 +328,7 @@ func sentEvent(t *testing.T, m *Method, resp, sent proto.Message, wire []byte, f
 // encoding of the message that was sent.
 func TestSentResponse_Differential(t *testing.T) {
 	d := secretTypes(t)
-	m := &Method{FullMethod: tokenMethod, Response: true}
+	m := &Method{FullMethod: tokenMethod, Response: true, Purposes: audit}
 	plain := msg(d, "Plain", "id", "p-1")
 	plain.Mutable(d["Plain"].Fields().ByName("rows")).List().Append(protoreflect.ValueOfMessage(msg(d, "Row", "name", "r")))
 	plain.Mutable(d["Plain"].Fields().ByName("by_id")).Map().Set(protoreflect.ValueOfString("r").MapKey(), protoreflect.ValueOfMessage(msg(d, "Row", "name", "r")))
@@ -374,7 +374,7 @@ func TestSentResponse_RecordsTheFilteredCopy(t *testing.T) {
 	if bytes.Equal(record(sent), wire) {
 		t.Fatal("the plan's encoding is the body's bytes: reuse cannot be told")
 	}
-	ev := sentEvent(t, &Method{FullMethod: tokenMethod, Response: true}, resp, sent, wire, false)
+	ev := sentEvent(t, &Method{FullMethod: tokenMethod, Response: true, Purposes: audit}, resp, sent, wire, false)
 	if !bytes.Equal(ev.GetResponse(), wire) || bytes.Contains(ev.GetResponse(), []byte("internal-row")) {
 		t.Fatalf("recorded %q, want the filtered body %q", ev.GetResponse(), wire)
 	}
@@ -387,14 +387,14 @@ func TestSentResponse_Ignored(t *testing.T) {
 	d := secretTypes(t)
 	plain := msg(d, "Plain", "id", "p-1")
 	wire, _ := proto.Marshal(plain)
-	if ev := sentEvent(t, &Method{FullMethod: tokenMethod}, plain, plain, wire, false); ev.GetResponse() != nil {
+	if ev := sentEvent(t, &Method{FullMethod: tokenMethod, Purposes: audit}, plain, plain, wire, false); ev.GetResponse() != nil {
 		t.Errorf("a method that does not record its response recorded %q", ev.GetResponse())
 	}
 	res := msg(d, "CreateTokenRes", "id", "tok-1")
-	if ev := sentEvent(t, &Method{FullMethod: tokenMethod, Response: true}, res, plain, wire, false); bytes.Equal(ev.GetResponse(), wire) {
+	if ev := sentEvent(t, &Method{FullMethod: tokenMethod, Response: true, Purposes: audit}, res, plain, wire, false); bytes.Equal(ev.GetResponse(), wire) {
 		t.Error("a body of another type replaced the response")
 	}
-	sync := &Method{FullMethod: tokenMethod, Response: true, Sync: true}
+	sync := &Method{FullMethod: tokenMethod, Response: true, Sync: true, Purposes: audit}
 	res2 := msg(d, "CreateTokenRes", "id", "tok-2")
 	wire2, _ := proto.Marshal(msg(d, "CreateTokenRes", "id", "tok-sent"))
 	ev := sentEvent(t, sync, res2, msg(d, "CreateTokenRes", "id", "tok-sent"), wire2, true)
@@ -402,3 +402,7 @@ func TestSentResponse_Ignored(t *testing.T) {
 		t.Errorf("a call recorded already changed: %v", got)
 	}
 }
+
+// audit is a purpose for the edge calls whose bodies a test reads: an edge
+// call without one records no body.
+var audit = []Purpose{PurposeAudit}

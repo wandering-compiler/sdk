@@ -2,7 +2,9 @@
 // binary serves becomes ONE [syseventspb.SystemEvent] — its request and
 // response, timing, outcome, trace context and the gateway-verified
 // principal — and the events reach one durable stream, where telemetry,
-// marketing and audit subscribe.
+// marketing and audit subscribe. A body is recorded only where a reader of
+// it is declared, and cut to the record's ceiling ([RecordCeiling],
+// [DeclareBodyReads]; SystemEvent.omitted and .truncated).
 //
 // The request path takes one step. The [Recorder]'s interceptors call the
 // handler and put one pending entry into an in-memory queue: the request

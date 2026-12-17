@@ -2,6 +2,7 @@ package sysevents
 
 import (
 	"context"
+	"errors"
 	"log"
 	"math"
 	"sync"
@@ -180,8 +181,7 @@ func (r *Recorder) event(p *pending, withMD bool) *syseventspb.SystemEvent {
 	ev.Kind = p.kind
 	ev.StartUnixNano = p.start.UnixNano()
 	ev.DurationNanos = int64(p.dur)
-	ev.Request = record(p.req)
-	ev.Response = p.response()
+	p.bodies(ev)
 	ev.TraceId = p.trace.TraceID[:]
 	ev.SpanId = p.trace.SpanID[:]
 	ev.MessagesIn = p.in
@@ -221,15 +221,42 @@ func (r *Recorder) sanitize(ev *syseventspb.SystemEvent) *syseventspb.SystemEven
 	return validUTF8(ev)
 }
 
-// response is the call's response as recorded: encoded already on the
-// request path (a unary server call's, redacted there; an HTTP edge's body
-// as it was sent, when nothing in it is left out — Call.SetSentResponse),
-// else encoded now.
-func (p *pending) response() []byte {
-	if p.respWired {
-		return p.respWire
+// bodies sets ev's request and response as recorded, each cut to its
+// share of the ceiling, and what was left out on purpose (p.omit: by the
+// recording rule; or here, a body that does not fit even cut). The
+// response was encoded already on the request path (a unary server call's,
+// redacted and cut there; an HTTP edge's body as it was sent, when nothing
+// in it is left out — Call.SetSentResponse — and it fits its share), else
+// it is encoded now.
+func (p *pending) bodies(ev *syseventspb.SystemEvent) {
+	omit := p.omit
+	cut := p.cut
+	hasResp := p.respWired || p.resp != nil
+	budget := bodyBudget(hasResp && omit&OmittedRequest == 0)
+	if omit&OmittedRequest == 0 {
+		var reqCut []string
+		var left bool
+		ev.Request, reqCut, left = recordCapped(p.req, budget, "request.")
+		if left {
+			omit |= OmittedRequest
+		}
+		cut = append(cut, reqCut...)
 	}
-	return record(p.resp)
+	switch {
+	case omit&OmittedResponse != 0:
+	case p.respWired && (p.resp == nil || len(p.respWire) <= budget):
+		ev.Response = p.respWire
+	case p.resp != nil:
+		var respCut []string
+		var left bool
+		ev.Response, respCut, left = recordCapped(p.resp, budget, "response.")
+		if left {
+			omit |= OmittedResponse
+		}
+		cut = append(cut, respCut...)
+	}
+	ev.Omitted = omit
+	ev.Truncated = cut
 }
 
 // record is a request or response as an event carries it: its redacted
@@ -237,24 +264,37 @@ func (p *pending) response() []byte {
 // there), without the fields that may never leave the request. Anything
 // that is not a protobuf message, a message of a type without a plan, and
 // one that does not encode is carried as no bytes: what is not known to be
-// safe to keep is not written to the stream at all.
+// safe to keep is not written to the stream at all. Uncut: the recorder
+// itself cuts through recordCut.
+func record(m any) []byte {
+	b, _, _ := recordCut(m, 0)
+	return b
+}
+
+// recordCut is record with the encoding bounded by ceiling (> 0): a body
+// above it is cut (redact.Set.Append) and cut names what was; an error
+// when not even emptying every variable-size field fits it.
 //
 // The encoding is made in a pooled scratch buffer and copied out at its
 // size: one allocation of its own. (Sizing it first would walk the message
 // twice, and proto.Size allocates per map.)
-func record(m any) []byte {
+func recordCut(m any, ceiling int) (out []byte, cut []string, err error) {
 	pm, ok := m.(proto.Message)
 	if !ok || pm == nil {
-		return nil
+		return nil, nil, nil
 	}
 	mr := pm.ProtoReflect()
 	if !mr.IsValid() || !redact.Default.Has(mr.Descriptor().FullName()) {
-		return nil
+		return nil, nil, nil
 	}
 	bp := recordBufs.Get().(*[]byte)
-	b, _, err := redact.Default.Append((*bp)[:0], pm, 0)
-	var out []byte
-	if err == nil && len(b) > 0 {
+	b, cut, err := redact.Default.Append((*bp)[:0], pm, ceiling)
+	if errors.Is(err, redact.ErrTooLarge) {
+		err = errTooLarge
+	} else if err != nil {
+		// Not known to be safe: no bytes, as before the ceiling.
+		err = nil
+	} else if len(b) > 0 {
 		out = append([]byte(nil), b...)
 	}
 	// A buffer grown far past a usual body by an outsized one is let go
@@ -263,8 +303,11 @@ func record(m any) []byte {
 		*bp = b
 		recordBufs.Put(bp)
 	}
-	return out
+	return out, cut, err
 }
+
+// errTooLarge: a body does not fit its share of the ceiling even cut.
+var errTooLarge = errors.New("sysevents: the body does not fit the record's ceiling")
 
 // recordBufs are record's scratch buffers; one larger than maxRecordBuf is
 // not kept.

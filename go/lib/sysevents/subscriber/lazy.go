@@ -2,6 +2,7 @@ package subscriber
 
 import (
 	"sync"
+	"sync/atomic"
 	"unicode/utf8"
 
 	"google.golang.org/protobuf/encoding/protowire"
@@ -44,6 +45,7 @@ const (
 	fieldEdge    = 16
 	fieldChain   = 19
 	fieldWeight  = 20
+	fieldOmitted = 21
 )
 
 // lazyEvent is what an Event decodes its parts from.
@@ -133,8 +135,8 @@ func (s *runner) decodeLazy(envelope []byte) *Batch {
 			batch.Dropped = uint32(d) //nolint:gosec // G115: proto truncates a uint32 field so.
 		}
 	}
-	batch.Service, batch.Instance = string(service), string(instance)
-	batch.Environment, batch.ServiceVersion = string(environment), string(version)
+	batch.Service, batch.Instance = s.names.intern(service), s.names.intern(instance)
+	batch.Environment, batch.ServiceVersion = s.names.intern(environment), s.names.intern(version)
 	return batch
 }
 
@@ -147,6 +149,7 @@ func (s *runner) scanEvent(e *Event, ev []byte) {
 	var (
 		typeID   uint64
 		code     uint32
+		omitted  uint32
 		kind     syseventspb.Kind
 		hasEdge  bool
 		originB  []byte
@@ -168,6 +171,8 @@ func (s *runner) scanEvent(e *Event, ev []byte) {
 				kind = syseventspb.Kind(int32(varint)) //nolint:gosec // G115: proto truncates an enum so.
 			case fieldWeight:
 				l.weight = uint32(varint) //nolint:gosec // G115: proto truncates a uint32 field so.
+			case fieldOmitted:
+				omitted = uint32(varint) //nolint:gosec // G115: proto truncates a uint32 field so.
 			}
 		case protowire.Fixed64Type:
 			if num == fieldTypeID {
@@ -199,12 +204,12 @@ func (s *runner) scanEvent(e *Event, ev []byte) {
 		return
 	}
 	l.md = mt.desc
-	// As the eager decode: a gRPC call always carries its request, and its
-	// response unless it failed; an HTTP edge only what its handler handed
-	// over.
+	// As the eager decode: a gRPC call carries its request, and its
+	// response unless it failed, except what the recorder left out on
+	// purpose; an HTTP edge only what its handler handed over.
 	grpcCall := !hasEdge
-	l.wantRequest = len(l.request) > 0 || grpcCall
-	l.wantResponse = code == 0 && (len(l.response) > 0 || grpcCall)
+	l.wantRequest = omitted&sysevents.OmittedRequest == 0 && (len(l.request) > 0 || grpcCall)
+	l.wantResponse = omitted&sysevents.OmittedResponse == 0 && code == 0 && (len(l.response) > 0 || grpcCall)
 }
 
 // origin is b as a string, the recorders' own origins without allocating.
@@ -230,6 +235,47 @@ func origin(b []byte) string {
 		return sysevents.OriginEventbus
 	}
 	return string(b)
+}
+
+// names interns the strings every batch of a writer repeats — its
+// service, instance, environment and version: a handful per deployment,
+// each kept once instead of copied out of every batch. The table is
+// replaced whole on an addition (a lookup takes no lock and, by
+// m[string(b)], allocates nothing) and holds at most maxNames: past that a
+// new string is copied, as it was before.
+type names struct {
+	mu sync.Mutex
+	m  atomic.Pointer[map[string]string]
+}
+
+const maxNames = 64
+
+func (n *names) intern(b []byte) string {
+	if len(b) == 0 {
+		return ""
+	}
+	if m := n.m.Load(); m != nil {
+		if s, ok := (*m)[string(b)]; ok {
+			return s
+		}
+	}
+	s := string(b)
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	var cur map[string]string
+	if m := n.m.Load(); m != nil {
+		cur = *m
+	}
+	if _, ok := cur[s]; ok || len(cur) >= maxNames {
+		return s
+	}
+	next := make(map[string]string, len(cur)+1)
+	for k, v := range cur {
+		next[k] = v
+	}
+	next[s] = s
+	n.m.Store(&next)
+	return s
 }
 
 // decodeRaw is the event's SystemEvent without its bodies: the encoded

@@ -175,7 +175,7 @@ func TestAllocs_HTTPProtobufResponse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := &Method{FullMethod: echoMethod, Route: "/api/rows", Response: true}
+	m := &Method{FullMethod: echoMethod, Route: "/api/rows", Response: true, Purposes: audit}
 	each := func(sent bool) float64 {
 		h := r.HTTPMiddleware(HTTPOptions{Origin: OriginREST})(http.HandlerFunc(func(_ http.ResponseWriter, hr *http.Request) {
 			c := CallFrom(hr.Context())

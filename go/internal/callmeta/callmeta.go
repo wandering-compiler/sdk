@@ -103,6 +103,9 @@ const (
 // WireName is k's metadata key.
 func (k Key) WireName() string { return wireName[k] }
 
+// WireNames are every system value's metadata key, in Key order (a copy).
+func WireNames() []string { return append([]string(nil), wireName[:]...) }
+
 // KeyOf is the system value a (lower-case) metadata key names.
 func KeyOf(name string) (Key, bool) {
 	for k := Key(0); k < numKeys; k++ {

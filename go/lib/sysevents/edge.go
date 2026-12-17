@@ -7,9 +7,11 @@ import (
 	"net/http"
 	"net/netip"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
@@ -48,6 +50,21 @@ type Method struct {
 	// ((w17.request_events).audit_mode = AUDIT_MODE_SYNC) — see
 	// [Call.Finish].
 	Sync bool
+
+	// id is TypeID(FullMethod), computed on the method's first call: a
+	// generated Method is a package-level table entry, and its fields do
+	// not change once it is used. 0: not computed yet.
+	id atomic.Uint64
+}
+
+// typeID is m's type id, computed once.
+func (m *Method) typeID() uint64 {
+	if id := m.id.Load(); id != 0 {
+		return id
+	}
+	id := TypeID(m.FullMethod)
+	m.id.Store(id)
+	return id
 }
 
 // Describe names the method serving the request: its type id, route and
@@ -57,7 +74,7 @@ func (c *Call) Describe(m *Method) {
 	if c == nil || m == nil {
 		return
 	}
-	id := TypeID(m.FullMethod)
+	id := m.typeID()
 	c.mu.Lock()
 	c.method, c.typeID = m.FullMethod, id
 	if m.Route != "" {
@@ -283,21 +300,33 @@ func (c *Call) fill(p *pending, md *callmeta.Meta, start time.Time, t Trace, ori
 	if c.purposesSet {
 		e.purposes = c.purposes
 	}
-	if c.req != nil {
-		p.req = c.req
-	}
-	if c.resp != nil {
-		p.resp = c.resp
-		p.respWire, p.respWired = c.respWire, c.respWired
-	}
 	if c.md != nil {
 		p.md = c.md
 	}
 	p.err = c.err
+	switch {
+	case len(e.purposes) == 0:
+		// An edge call without a purpose is read for nothing but
+		// telemetry, which reads no body: neither is kept.
+		p.omit = OmittedRequest | OmittedResponse
+	default:
+		p.req = c.req
+		if c.resp != nil {
+			p.resp = c.resp
+			p.respWire, p.respWired = c.respWire, c.respWired
+		} else if c.err == nil && c.code == codes.OK && !c.keepResponse {
+			// The method does not record its response
+			// ((w17.request_events).response): left out on purpose.
+			p.omit = OmittedResponse
+		}
+	}
 	c.mu.Unlock()
 	if c.stream.Load() {
 		p.kind = syseventspb.Kind_KIND_STREAM
 		p.in, p.out = c.in.Load(), c.out.Load()
+		// A stream carries no bodies (and no reader decodes one): none is
+		// encoded, and none is "left out".
+		p.req, p.resp, p.respWire, p.respWired, p.omit = nil, nil, nil, false, 0
 	}
 	return p
 }

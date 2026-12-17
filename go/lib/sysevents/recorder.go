@@ -58,6 +58,11 @@ type recorderCore struct {
 	metricsStop, metricsDone chan struct{}
 
 	enqueued, dropped, batches, written, writeFailures, sanitized atomic.Uint64
+
+	// reads is what the stream's consumers read of inner calls' bodies, as
+	// the process running the domain's subscriber declared it
+	// (DeclareBodyReads); empty until then: every inner body is recorded.
+	reads *bodyReadsSlot
 }
 
 // Stats are a Recorder's counters since New.
@@ -99,7 +104,7 @@ func (r *Recorder) Stats() Stats {
 func New(cfg Config) *Recorder {
 	cfg = cfg.withDefaults()
 	abortCtx, abort := context.WithCancel(context.Background())
-	r := &Recorder{recorderCore: &recorderCore{cfg: cfg, in: newInstruments(cfg.Service), done: make(chan struct{}), abortCtx: abortCtx, abort: abort}, origin: cfg.Origin}
+	r := &Recorder{recorderCore: &recorderCore{cfg: cfg, in: newInstruments(cfg.Service), done: make(chan struct{}), abortCtx: abortCtx, abort: abort, reads: new(bodyReadsSlot)}, origin: cfg.Origin}
 	if cfg.Sink == nil {
 		r.closed.Store(true)
 		close(r.done)
@@ -186,13 +191,18 @@ type pending struct {
 	// (Call.SetSentResponse).
 	respWire  []byte
 	respWired bool
-	md        *callmeta.Meta
-	start     time.Time
-	dur       time.Duration
-	err       error
-	trace     Trace
-	in, out   uint32
-	origin    string
+	// omit are the bodies the recording rule leaves out
+	// (SystemEvent.omitted); cut, the paths of a response cut on the
+	// request path (SystemEvent.truncated).
+	omit    uint32
+	cut     []string
+	md      *callmeta.Meta
+	start   time.Time
+	dur     time.Duration
+	err     error
+	trace   Trace
+	in, out uint32
+	origin  string
 	// chain is the origins the call was made under (SystemEvent.chain).
 	chain []string
 	// done, on a sync call, hears whether its batch was stored: the writer
@@ -294,8 +304,14 @@ func (r *Recorder) UnaryServerInterceptor() grpc.UnaryServerInterceptor {
 		t := callTrace(md)
 		chain := incomingChain(md)
 		resp, err := handler(withTraceChain(ctx, t, under(chain, r.origin)), req)
-		p := &pending{typeID: id, kind: syseventspb.Kind_KIND_UNARY, req: req, md: md, start: start, dur: time.Since(start), err: err, trace: t, origin: r.origin, chain: chain}
-		if err == nil {
+		p := &pending{typeID: id, kind: syseventspb.Kind_KIND_UNARY, md: md, start: start, dur: time.Since(start), err: err, trace: t, origin: r.origin, chain: chain}
+		switch {
+		case !r.innerBodies(chain):
+			// No consumer reads this call's bodies (the domain's subscriber
+			// said so): neither is kept nor encoded.
+			p.omit = OmittedRequest | OmittedResponse
+		case err == nil:
+			p.req = req
 			// Encoded HERE, before the response goes back to the caller,
 			// not by the writer later. In a composed binary the caller's
 			// reply is not a copy of resp: inprocgrpc moves resp into it, so
@@ -303,8 +319,16 @@ func (r *Recorder) UnaryServerInterceptor() grpc.UnaryServerInterceptor {
 			// on — a gateway filling in the page's cursors, say — and the
 			// writer reading them on its goroutine would race with that.
 			// The bytes are the same the writer would have made (redacted,
-			// record); only the goroutine that makes them changed.
-			p.respWire, p.respWired = record(resp), true
+			// recordCut, its share of the ceiling beside the request); only
+			// the goroutine that makes them changed.
+			var left bool
+			p.respWire, p.cut, left = recordCapped(resp, bodyBudget(true), "response.")
+			p.respWired = true
+			if left {
+				p.omit |= OmittedResponse
+			}
+		default:
+			p.req = req
 		}
 		r.enqueue(q, p, slot)
 		return resp, err

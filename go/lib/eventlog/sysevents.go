@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -30,9 +31,13 @@ import (
 // the [ConsumedBatch] it always read.
 //
 // What changes underneath: a record is built from a system event, so its
-// meta carries no envelope numbers (request_field, response_field) and is
-// never truncated; its Request and Response are the subscriber's redacted
-// messages, RequestRaw and ResponseRaw their encoding. Its id is derived
+// meta carries no envelope numbers (request_field, response_field); it is
+// truncated (truncated, truncated_paths) when the recorder cut a body to
+// the record's ceiling (sysevents.RecordCeiling); its Request and Response
+// are the subscriber's redacted messages, RequestRaw and ResponseRaw their
+// encoding — nil for a body not recorded (SystemEvent.omitted): an edge
+// call records its request for its purpose, its response only when the
+// method records it. Its id is derived
 // from the event's trace and span ids, so a redelivered batch carries the
 // same ids and a consumer's deduplication on the record id holds.
 
@@ -139,7 +144,11 @@ func (cs *Consumers) SystemEvents(opts SystemEventsOptions) ([]subscriber.Regist
 		if err != nil {
 			return nil, fmt.Errorf("eventlog: consumer %s: %w", r.name, err)
 		}
-		out = append(out, subscriber.Registered{Name: purposeName(r.purpose) + "-" + r.name, Consumer: c})
+		// What it reads of the inner calls' bodies: those its Sources
+		// select — none without Sources, which reads edge calls only (an
+		// edge call's bodies are recorded by its purposes).
+		sources := copts.Sources
+		out = append(out, subscriber.Registered{Name: purposeName(r.purpose) + "-" + r.name, Consumer: c, BodySources: &sources})
 	}
 	return out, nil
 }
@@ -237,6 +246,8 @@ func (c *sysConsumer) record(ev *subscriber.Event) (ConsumedRecord, string, bool
 		RequestId:        edge.GetRequestId(),
 		MessagesSent:     int64(raw.GetMessagesOut()),
 		MessagesReceived: int64(raw.GetMessagesIn()),
+		Truncated:        len(raw.GetTruncated()) > 0,
+		TruncatedPaths:   slices.Clone(raw.GetTruncated()), // the event is shared by every consumer
 	}
 	caller(meta, raw.GetMetadata(), c.opts.Auth)
 	if cl := edge.GetClient(); cl != nil {

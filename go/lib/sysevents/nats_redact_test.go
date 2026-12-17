@@ -83,7 +83,7 @@ func TestStreamSink_EmbeddedNATS_TokenNeverStored(t *testing.T) {
 		func(context.Context, any) (any, error) { return res, nil }); err != nil {
 		t.Fatal(err)
 	}
-	m := &sysevents.Method{FullMethod: method, Route: "/api/v1/tokens", Response: true}
+	m := &sysevents.Method{FullMethod: method, Route: "/api/v1/tokens", Response: true, Purposes: []sysevents.Purpose{sysevents.PurposeAudit}}
 	h := r.HTTPMiddleware(sysevents.HTTPOptions{Origin: sysevents.OriginREST})(http.HandlerFunc(func(w http.ResponseWriter, hr *http.Request) {
 		call := sysevents.CallFrom(hr.Context())
 		call.Describe(m)
