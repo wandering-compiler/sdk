@@ -7,10 +7,10 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta"
 	"github.com/wandering-compiler/sdk/go/lib/eventbus"
 	syseventspb "github.com/wandering-compiler/sdk/go/pb/w17/sysevents"
 )
@@ -66,16 +66,17 @@ func (e *eventEncoder) appendEvent(b []byte, ev *syseventspb.SystemEvent) ([]byt
 // rule (eventbus.MetadataEntry): a reserved key is never written. md's
 // keys must be lower case (eventbus.MetadataIsLower) and ev must carry no
 // metadata of its own.
-func (e *eventEncoder) appendEventMD(b []byte, ev *syseventspb.SystemEvent, md metadata.MD) ([]byte, error) {
+func (e *eventEncoder) appendEventMD(b []byte, ev *syseventspb.SystemEvent, md *callmeta.Meta) ([]byte, error) {
 	if len(ev.GetMetadata()) > 0 {
 		return b, errMetadataTwice
 	}
 	e.pairs = e.pairs[:0]
-	for k, vs := range md {
+	md.RangeWire(func(k string, vs []string) bool {
 		if v, ok := eventbus.MetadataEntry(k, vs); ok {
 			e.pairs = append(e.pairs, mdPair{k, v})
 		}
-	}
+		return true
+	})
 	// In key order, as a deterministic marshal writes a map's entries.
 	slices.SortFunc(e.pairs, func(a, b mdPair) int { return strings.Compare(a.k, b.k) })
 	b, err := e.append(b, ev)

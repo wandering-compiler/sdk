@@ -37,12 +37,14 @@ import (
 	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/test/bufconn"
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	"github.com/wandering-compiler/sdk/go/core/grpcx"
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/i18n"
 	"github.com/wandering-compiler/sdk/go/lib/paging"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
@@ -161,7 +163,7 @@ func readAll(ctx context.Context) readers {
 
 // observeIncoming is the backend's incoming metadata as a handler reads it.
 func observeIncoming(ctx context.Context) metadata.MD {
-	md, _ := metadata.FromIncomingContext(ctx)
+	md, _ := callmetatest.FromIncomingContext(ctx)
 	return md
 }
 
@@ -174,7 +176,7 @@ type recorder struct {
 }
 
 func (rc *recorder) handle(ctx context.Context) error {
-	out, _ := metadata.FromOutgoingContext(ctx)
+	out, _ := callmetatest.FromOutgoingContext(ctx)
 	o := observed{in: observeIncoming(ctx), out: out, r: readAll(ctx)}
 	rc.mu.Lock()
 	rc.seen = append(rc.seen, o)
@@ -219,7 +221,7 @@ func inproc(t *testing.T, h echoHandler, opts ...grpcUnary) transport {
 func wire(t *testing.T, h echoHandler, opts ...grpcUnary) transport {
 	t.Helper()
 	lis := bufconn.Listen(1 << 20)
-	srv := grpc.NewServer(grpc.ChainUnaryInterceptor(opts...))
+	srv := callmetatest.NewServer(grpc.ChainUnaryInterceptor(opts...))
 	srv.RegisterService(echoDesc(), &echoImpl{h: h})
 	go func() { _ = srv.Serve(lis) }()
 	dial := append(grpcx.DialOpts(false), grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) {
@@ -234,6 +236,29 @@ func wire(t *testing.T, h echoHandler, opts ...grpcUnary) transport {
 		srv.Stop()
 	})
 	return transport{name: "wire", cc: cc}
+}
+
+// edgeWire is a public edge's server over a real wire (the rpc surface):
+// it parses nothing as trusted — its interceptors read the client's
+// metadata raw, as untrusted input — and its client is a plain gRPC
+// client, outside any w17 process, sending its own raw metadata.
+func edgeWire(t *testing.T, h echoHandler, opts ...grpcUnary) transport {
+	t.Helper()
+	lis := bufconn.Listen(1 << 20)
+	srv := grpc.NewServer(grpc.ChainUnaryInterceptor(opts...))
+	srv.RegisterService(echoDesc(), &echoImpl{h: h})
+	go func() { _ = srv.Serve(lis) }()
+	cc, err := grpc.NewClient("passthrough:///mdcontract",
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return lis.DialContext(ctx) }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = cc.Close()
+		srv.Stop()
+	})
+	return transport{name: "edge", cc: cc}
 }
 
 // both is the two deliveries of one recording backend each.

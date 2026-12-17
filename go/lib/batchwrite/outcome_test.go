@@ -13,6 +13,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protowire"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 	w17pb "github.com/wandering-compiler/sdk/go/pb/w17"
 )
@@ -265,7 +266,7 @@ func TestCallerReadsTheGatewayStamps(t *testing.T) {
 	env = protowire.AppendTag(env, 2, protowire.BytesType)
 	env = protowire.AppendString(env, "user-9")
 	md := metadata.Pairs("x-w17-user", base64.StdEncoding.EncodeToString(env), "w17-label-org_id", "org-1")
-	user, labels := Caller(metadata.NewIncomingContext(context.Background(), md))
+	user, labels := Caller(callmetatest.NewIncomingContext(context.Background(), md))
 	if user != "user-9" || labels["org_id"] != "org-1" || len(labels) != 1 {
 		t.Fatalf("Caller = %q %v", user, labels)
 	}

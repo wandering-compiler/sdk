@@ -82,9 +82,7 @@ import (
 	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
 	"github.com/wandering-compiler/sdk/go/internal/callmeta"
 	"github.com/wandering-compiler/sdk/go/internal/otelhook"
-	"github.com/wandering-compiler/sdk/go/internal/reqstate"
 	"github.com/wandering-compiler/sdk/go/lib/paging"
-	"github.com/wandering-compiler/sdk/go/lib/principal"
 	"github.com/wandering-compiler/sdk/go/service/tx/txscope"
 )
 
@@ -573,11 +571,11 @@ func serverContext(ctx context.Context) context.Context {
 	return ctx
 }
 
-// serve is [serverContext], also answering the map the callee is handed as
-// its incoming metadata (for the tests: grpc-go answers only copies of it).
-func serve(ctx context.Context) (context.Context, metadata.MD) {
+// serve is [serverContext], also answering the Meta the callee is handed as
+// its incoming metadata.
+func serve(ctx context.Context) (context.Context, *callmeta.Meta) {
 	ctx, in := deliver(ctx)
-	return metadata.NewOutgoingContext(callmeta.InstallMD(ctx, in), nil), in
+	return callmeta.Callee(ctx, in), in
 }
 
 // serveUnary is [serverContext] for a unary call, also answering the call's
@@ -585,24 +583,19 @@ func serve(ctx context.Context) (context.Context, metadata.MD) {
 // carrying the callee's metadata (one allocation per call, not two).
 func serveUnary(ctx context.Context, method string) (context.Context, *inprocServerTransportStream) {
 	ctx, in := deliver(ctx)
-	ctx, sts := callmeta.InstallMDWith[inprocServerTransportStream](ctx, in)
+	ctx, sts := callmeta.CalleeWith[inprocServerTransportStream](ctx, in)
 	sts.method = method
-	return metadata.NewOutgoingContext(ctx, nil), sts
+	return ctx, sts
 }
 
-// deliver is ctx prepared for its callee (steps 1 and the marks) and the
-// incoming metadata the callee is handed (step 2), not yet installed.
-func deliver(ctx context.Context) (context.Context, metadata.MD) {
-	// Read before anything wraps ctx: the gateway build's map, when ctx is
-	// the very context the build returned (see [delivered]).
-	attached := reqstate.AttachedMDAsCopied(ctx)
-	// Step 1 first: it is the one step that may change the outgoing side
-	// (the two marks below change neither side's metadata), and a context
-	// it returns unchanged is still the build's own.
-	ctx = principal.ForwardToOutgoing(ctx)
-	if reqstate.AttachedMD(ctx) == nil {
-		attached = nil
-	}
+// deliver is ctx prepared for its callee (the marks below) and the
+// incoming metadata the callee is handed, not yet installed: the hop's
+// typed metadata (callmeta.ForHop — steps 1 and 2, the rule the wire's
+// serializer follows), the caller's own Meta in place when nothing is
+// relayed or written over it. It is immutable, so handing it over copies
+// nothing and nothing the callee does reaches the caller.
+func deliver(ctx context.Context) (context.Context, *callmeta.Meta) {
+	in := callmeta.ForHop(ctx)
 	// A tier hop is a process boundary in meaning: the callee sees the
 	// caller's transaction through its metadata (w17-tx-id, moved to the
 	// incoming side below), exactly as over the wire — never through the
@@ -612,48 +605,7 @@ func deliver(ctx context.Context) (context.Context, metadata.MD) {
 	// The caller's paging.Forward mark is the caller's: the handler's own
 	// calls relay nothing unless it forwards the page itself.
 	ctx = paging.WithoutForward(ctx)
-	// Steps 2 and 3: the caller's outgoing metadata as the incoming side,
-	// and no outgoing side.
-	// The incoming side as the typed Meta the SDK reads (internal/callmeta)
-	// and, for code not yet moved to it, the same map raw — never written
-	// again: the copy made here, or a build nothing writes into.
-	return ctx, delivered(ctx, attached)
-}
-
-// delivered is the incoming metadata the callee is handed: what
-// metadata.FromOutgoingContext makes of the caller's outgoing side — a
-// copy, every key lower-case — except when that side is a map a gateway
-// build attached (lib/reqmd's Builder.Attach) and is already exactly what
-// the copy would be. Then the callee gets that very map.
-//
-// attached is that map when [serverContext] was handed the very context the
-// build returned (reqstate.AttachedMDAsCopied) and relayed no principal onto it: a
-// context nothing was derived from since, so its outgoing side is the map
-// as stored — not replaced by a later NewOutgoingContext, nothing appended
-// by AppendToOutgoingContext (which keeps the map and adds lists beside it,
-// which a copy would merge). Any context derived from the build's (a
-// hand-written append, ActAs, paging.Forward, a deadline, a value) is
-// copied, whether or not it touched the metadata: the rule is the identity
-// of the context, which this SDK builds, and reads nothing of grpc-go's.
-//
-// Handing the map over is safe because nothing can write into it again:
-//
-//   - the builder copies its map before any later write (reqmd.Builder);
-//   - grpc-go's readers of the callee's incoming side copy
-//     (metadata.FromIncomingContext, ValueFromIncomingContext), no SDK API
-//     returns the map (reqstate is internal), and the callee's own outgoing
-//     side starts empty, so the map never reaches a writer through a nested
-//     call either.
-//
-// The copy also lower-cases every key and gives a key without values an
-// empty list; a map with either is copied as before (AttachedMDAsCopied
-// answers nil for it).
-func delivered(ctx context.Context, attached metadata.MD) metadata.MD {
-	if attached != nil {
-		return attached
-	}
-	md, _ := metadata.FromOutgoingContext(ctx)
-	return md
+	return ctx, in
 }
 
 // NewStream implements grpc.ClientConnInterface for streaming methods. It
@@ -1042,9 +994,8 @@ var (
 // is empty (the callee then reads the caller's own incoming side, as it
 // always did).
 func CalleeContext(ctx context.Context) context.Context {
-	if callmeta.Outgoing(ctx).Empty() {
+	if callmeta.OutgoingEmpty(ctx) {
 		return ctx
 	}
-	in := callmeta.ForHop(ctx)
-	return callmeta.WithOutgoing(callmeta.ReplaceIncoming(ctx, in), nil)
+	return callmeta.Callee(ctx, callmeta.ForHop(ctx))
 }

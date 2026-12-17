@@ -14,6 +14,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/dqlbind"
 )
 
@@ -327,11 +328,11 @@ func TestInCallerTx(t *testing.T) {
 	if InCallerTx(context.Background()) {
 		t.Fatal("no metadata")
 	}
-	ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs("w17-tx-id", "tx-1"))
+	ctx := callmetatest.NewIncomingContext(context.Background(), metadata.Pairs("w17-tx-id", "tx-1"))
 	if !InCallerTx(ctx) {
 		t.Fatal("w17-tx-id not seen")
 	}
-	ctx = metadata.NewIncomingContext(context.Background(), metadata.Pairs("w17-tx-id", ""))
+	ctx = callmetatest.NewIncomingContext(context.Background(), metadata.Pairs("w17-tx-id", ""))
 	if InCallerTx(ctx) {
 		t.Fatal("an empty id is no transaction")
 	}

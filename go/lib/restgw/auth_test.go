@@ -19,6 +19,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 )
 
@@ -266,7 +267,7 @@ func TestAuth_SetGetUserMetadata_RoundTrip(t *testing.T) {
 
 	// Outgoing side (gateway → backend).
 	ctx := restgw.SetUserMetadata(context.Background(), original)
-	md, ok := metadata.FromOutgoingContext(ctx)
+	md, ok := callmetatest.FromOutgoingContext(ctx)
 	if !ok {
 		t.Fatal("outgoing metadata missing after SetUserMetadata")
 	}
@@ -283,7 +284,7 @@ func TestAuth_SetGetUserMetadata_RoundTrip(t *testing.T) {
 	// Incoming side (backend handler) — simulate by building
 	// an incoming metadata context from the encoded value.
 	in := metadata.New(map[string]string{"x-w17-user": vals[0]})
-	got, ok := restgw.GetUserMetadata(metadata.NewIncomingContext(context.Background(), in))
+	got, ok := restgw.GetUserMetadata(callmetatest.NewIncomingContext(context.Background(), in))
 	if !ok {
 		t.Fatal("GetUserMetadata returned ok=false on populated metadata")
 	}
@@ -296,7 +297,7 @@ func TestAuth_SetGetUserMetadata_RoundTrip(t *testing.T) {
 // flows through SetUserMetadata without polluting metadata.
 func TestAuth_SetUserMetadata_NilNoOp(t *testing.T) {
 	ctx := restgw.SetUserMetadata(context.Background(), nil)
-	if md, ok := metadata.FromOutgoingContext(ctx); ok {
+	if md, ok := callmetatest.FromOutgoingContext(ctx); ok {
 		if vals := md.Get("x-w17-user"); len(vals) != 0 {
 			t.Errorf("nil userData populated metadata: %v", vals)
 		}
@@ -310,7 +311,7 @@ func TestAuth_GetUserMetadata_AbsentOrBad(t *testing.T) {
 		t.Error("expected ok=false on no incoming metadata")
 	}
 	in := metadata.New(map[string]string{"x-w17-user": "not-base64-!!!"})
-	if _, ok := restgw.GetUserMetadata(metadata.NewIncomingContext(context.Background(), in)); ok {
+	if _, ok := restgw.GetUserMetadata(callmetatest.NewIncomingContext(context.Background(), in)); ok {
 		t.Error("expected ok=false on undecodable base64")
 	}
 }

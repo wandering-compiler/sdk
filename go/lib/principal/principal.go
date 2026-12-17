@@ -51,9 +51,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"strings"
 
-	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/wandering-compiler/sdk/go/internal/callmeta"
@@ -294,48 +292,12 @@ func ScopeKey(name string) string {
 // tiers are reachable only from trusted tiers. Any peer that can open a gRPC
 // connection to a backend can stamp them itself; see the package doc.
 func ForwardToOutgoing(ctx context.Context) context.Context {
-	var relayed metadata.MD
-	// The call's typed metadata, in place: its lists are capped and never
-	// written, so they go onto the outgoing side as they are.
-	callmeta.Incoming(ctx).RangeWire(func(key string, vals []string) bool {
-		if isRelayedKey(key) {
-			if relayed == nil {
-				relayed = metadata.MD{}
-			}
-			relayed[key] = vals
-		}
-		return true
-	})
-	if len(relayed) == 0 {
+	// The relay over the typed sides (callmeta.RelayPrincipal): the
+	// incoming Meta's relayed values, scopes and labels, which are capped
+	// and never written, replace the outgoing side's.
+	out, relayed := callmeta.RelayPrincipal(ctx)
+	if !relayed {
 		return ctx
 	}
-	out, _ := metadata.FromOutgoingContext(ctx)
-	next := metadata.MD{}
-	for key, vals := range out {
-		if isRelayedKey(strings.ToLower(key)) {
-			continue
-		}
-		next[key] = append([]string(nil), vals...)
-	}
-	for key, vals := range relayed {
-		next[key] = vals
-	}
-	return metadata.NewOutgoingContext(ctx, next)
-}
-
-// isRelayedKey reports whether a (lowercase) metadata key is one of the
-// gateway stamps [ForwardToOutgoing] relays.
-func isRelayedKey(key string) bool {
-	return key == userMetadataKey ||
-		key == DataScopeMetadataKey ||
-		key == DeviceMetadataKey ||
-		key == MintKeyMetadataKey ||
-		key == AudienceKey ||
-		key == MembershipKindsKey ||
-		key == OrgFromKey ||
-		key == HostKey ||
-		key == RestPrefixKey ||
-		key == KindKey ||
-		strings.HasPrefix(key, scopeKeyPrefix) ||
-		strings.HasPrefix(key, LabelKeyPrefix)
+	return callmeta.WithOutgoing(ctx, out)
 }

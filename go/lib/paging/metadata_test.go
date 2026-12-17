@@ -5,10 +5,12 @@ import (
 	"encoding/base64"
 	"testing"
 
-	"github.com/wandering-compiler/sdk/go/lib/paging"
-	w17pb "github.com/wandering-compiler/sdk/go/pb/w17"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/proto"
+
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
+	"github.com/wandering-compiler/sdk/go/lib/paging"
+	w17pb "github.com/wandering-compiler/sdk/go/pb/w17"
 )
 
 func TestEncodeDecodeBoundariesMD_Roundtrip(t *testing.T) {
@@ -93,7 +95,7 @@ func TestBoundariesFromIncomingMD(t *testing.T) {
 	md := metadata.New(map[string]string{
 		paging.BoundariesMDKey: enc,
 	})
-	ctx := metadata.NewIncomingContext(context.Background(), md)
+	ctx := callmetatest.NewIncomingContext(context.Background(), md)
 
 	got, ok := paging.BoundariesFromIncomingMD(ctx)
 	if !ok {
@@ -118,7 +120,7 @@ func TestFromContext_FallsBackToMD(t *testing.T) {
 	bs := []*w17pb.KeysetValue{paging.FromInt64(7)}
 	enc, _ := paging.EncodeBoundariesMD(bs, w17pb.Direction_DIRECTION_FORWARD)
 	md := metadata.New(map[string]string{paging.BoundariesMDKey: enc})
-	ctx := metadata.NewIncomingContext(context.Background(), md)
+	ctx := callmetatest.NewIncomingContext(context.Background(), md)
 
 	got, ok := paging.FromContext(ctx)
 	if !ok {
@@ -138,7 +140,7 @@ func TestEncodeLimitMD_AndDecodeRoundtrip(t *testing.T) {
 	}
 
 	md := metadata.New(map[string]string{paging.LimitMDKey: paging.EncodeLimitMD(123)})
-	ctx := metadata.NewIncomingContext(context.Background(), md)
+	ctx := callmetatest.NewIncomingContext(context.Background(), md)
 	got, ok := paging.LimitFromIncomingMD(ctx)
 	if !ok {
 		t.Fatal("LimitFromIncomingMD: ok=false, want true")
@@ -156,7 +158,7 @@ func TestLimitFromIncomingMD_Absent(t *testing.T) {
 
 func TestLimitFromIncomingMD_Malformed(t *testing.T) {
 	md := metadata.New(map[string]string{paging.LimitMDKey: "not-a-number"})
-	ctx := metadata.NewIncomingContext(context.Background(), md)
+	ctx := callmetatest.NewIncomingContext(context.Background(), md)
 	if _, ok := paging.LimitFromIncomingMD(ctx); ok {
 		t.Error("malformed MD: want ok=false")
 	}
@@ -171,7 +173,7 @@ func TestEncodeTotalMD_AndDecodeRoundtrip(t *testing.T) {
 	}
 
 	md := metadata.New(map[string]string{paging.TotalMDKey: paging.EncodeTotalMD(99999)})
-	ctx := metadata.NewIncomingContext(context.Background(), md)
+	ctx := callmetatest.NewIncomingContext(context.Background(), md)
 	got, ok := paging.TotalFromIncomingMD(ctx)
 	if !ok {
 		t.Fatal("TotalFromIncomingMD: ok=false, want true")
@@ -189,7 +191,7 @@ func TestTotalFromIncomingMD_Absent(t *testing.T) {
 
 func TestTotalFromIncomingMD_Malformed(t *testing.T) {
 	md := metadata.New(map[string]string{paging.TotalMDKey: "garbage"})
-	ctx := metadata.NewIncomingContext(context.Background(), md)
+	ctx := callmetatest.NewIncomingContext(context.Background(), md)
 	if _, ok := paging.TotalFromIncomingMD(ctx); ok {
 		t.Error("malformed MD: want ok=false")
 	}
@@ -200,7 +202,7 @@ func TestFromContext_CtxValueWinsOverMD(t *testing.T) {
 	mdBs := []*w17pb.KeysetValue{paging.FromInt64(7)}
 	enc, _ := paging.EncodeBoundariesMD(mdBs, w17pb.Direction_DIRECTION_FORWARD)
 	md := metadata.New(map[string]string{paging.BoundariesMDKey: enc})
-	ctx := metadata.NewIncomingContext(context.Background(), md)
+	ctx := callmetatest.NewIncomingContext(context.Background(), md)
 	ctxBs := &paging.Boundaries{
 		Values:    []*w17pb.KeysetValue{paging.FromInt64(99)},
 		Direction: w17pb.Direction_DIRECTION_BACKWARD,

@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"google.golang.org/grpc/metadata"
+
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 )
 
 // formatVector is one row of testdata/format_vectors.json — the file the TS
@@ -272,7 +274,7 @@ func TestFormatLocaleFromContext(t *testing.T) {
 	t.Cleanup(Reset)
 
 	ctxWith := func(kv ...string) context.Context {
-		return metadata.NewIncomingContext(context.Background(), metadata.Pairs(kv...))
+		return callmetatest.NewIncomingContext(context.Background(), metadata.Pairs(kv...))
 	}
 
 	if got := FormatLocaleFromContext(ctxWith(FormatLocaleMetadataKey, "cs")); got != "cs" {
@@ -288,7 +290,7 @@ func TestFormatLocaleFromContext(t *testing.T) {
 		t.Errorf("format locale should win over the UI language, got %q", got)
 	}
 	// Last write wins, matching w17-language's precedence model.
-	multi := metadata.NewIncomingContext(context.Background(),
+	multi := callmetatest.NewIncomingContext(context.Background(),
 		metadata.MD{FormatLocaleMetadataKey: []string{"de", "cs"}})
 	if got := FormatLocaleFromContext(multi); got != "cs" {
 		t.Errorf("last value should win, got %q", got)
@@ -307,14 +309,14 @@ func TestFormatLocaleFromContext(t *testing.T) {
 // header rename passes through verbatim — is negotiated down to one tag the
 // table knows, instead of missing every row and formatting as en.
 func TestFormatLocaleFromContextNegotiatesAcceptLanguage(t *testing.T) {
-	ctx := metadata.NewIncomingContext(context.Background(),
+	ctx := callmetatest.NewIncomingContext(context.Background(),
 		metadata.Pairs(LanguageMetadataKey, "fr-FR,fr;q=0.9,cs;q=0.8"))
 	got := FormatLocaleFromContext(ctx)
 	if ResolveFormats(got).ThousandSeparator != " " || ResolveFormats(got).DecimalSeparator != "," {
 		t.Errorf("negotiated locale %q does not format as French", got)
 	}
 	// A list whose every tag is unknown still resolves (to en, via the chain).
-	unknown := metadata.NewIncomingContext(context.Background(),
+	unknown := callmetatest.NewIncomingContext(context.Background(),
 		metadata.Pairs(LanguageMetadataKey, "zz-ZZ;q=0.9,qq;q=0.8"))
 	if got := ResolveFormats(FormatLocaleFromContext(unknown)).DecimalSeparator; got != "." {
 		t.Errorf("unknown list should fall back to en, got separator %q", got)

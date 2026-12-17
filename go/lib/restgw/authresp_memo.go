@@ -8,6 +8,8 @@ import (
 
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/proto"
+
+	"github.com/wandering-compiler/sdk/go/internal/callmeta"
 )
 
 // The auth cache answers the same marshaled AuthResp, byte for byte, to
@@ -51,6 +53,21 @@ func (b *bytesMemo[V]) put(data []byte, v V) {
 
 // userB64 memoizes the x-w17-user value of an encoding.
 var userB64 bytesMemo[string]
+
+// userPrincipals memoizes the parsed principal of an auth response (the
+// typed, immutable value the call's metadata carries), so a request whose
+// auth answer was seen before parses nothing.
+var userPrincipals bytesMemo[callmeta.Principal]
+
+// userPrincipal is userData's parsed principal, memoized.
+func userPrincipal(userData []byte) callmeta.Principal {
+	if p, ok := userPrincipals.get(userData); ok {
+		return p
+	}
+	p := callmeta.PrincipalFromBytes(userData)
+	userPrincipals.put(userData, p)
+	return p
+}
 
 // userMetadataValue is the x-w17-user value of userData: its standard
 // base64.

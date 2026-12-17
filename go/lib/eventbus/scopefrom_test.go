@@ -7,13 +7,14 @@ import (
 
 	"google.golang.org/grpc/metadata"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/eventbus"
 )
 
 func deliveryCtx(kv ...string) context.Context {
 	md := metadata.Pairs(kv...)
-	ctx := metadata.NewIncomingContext(context.Background(), md)
-	return metadata.NewOutgoingContext(ctx, md.Copy())
+	ctx := callmetatest.NewIncomingContext(context.Background(), md)
+	return callmetatest.NewOutgoingContext(ctx, md.Copy())
 }
 
 func TestScopeFrom(t *testing.T) {
@@ -24,8 +25,8 @@ func TestScopeFrom(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		in, _ := metadata.FromIncomingContext(ctx)
-		out, _ := metadata.FromOutgoingContext(ctx)
+		in, _ := callmetatest.FromIncomingContext(ctx)
+		out, _ := callmetatest.FromOutgoingContext(ctx)
 		for _, md := range []metadata.MD{in, out} {
 			for _, s := range scopes {
 				if v := md.Get("x-w17-scope-" + s); len(v) != 1 || v[0] != "org-b" {

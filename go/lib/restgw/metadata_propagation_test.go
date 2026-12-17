@@ -8,13 +8,14 @@ import (
 
 	"google.golang.org/grpc/metadata"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 )
 
 func TestMetadataPropagationMiddleware_ForwardsConfiguredHeaders(t *testing.T) {
 	var captured metadata.MD
 	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		md, _ := metadata.FromOutgoingContext(r.Context())
+		md, _ := callmetatest.FromOutgoingContext(r.Context())
 		captured = md
 	})
 	mw := restgw.MetadataPropagationMiddleware([]string{"X-Request-Id", "Traceparent", "Baggage"}, inner)
@@ -40,7 +41,7 @@ func TestMetadataPropagationMiddleware_EmptyHeaders_IsPassthrough(t *testing.T) 
 	var saw bool
 	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		saw = true
-		if _, ok := metadata.FromOutgoingContext(r.Context()); ok {
+		if _, ok := callmetatest.FromOutgoingContext(r.Context()); ok {
 			t.Error("pass-through wrap should not seed outgoing metadata")
 		}
 	})
@@ -53,7 +54,7 @@ func TestMetadataPropagationMiddleware_EmptyHeaders_IsPassthrough(t *testing.T) 
 
 func TestMetadataPropagationMiddleware_NoHeadersPresent_NoMetadataAttached(t *testing.T) {
 	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		md, ok := metadata.FromOutgoingContext(r.Context())
+		md, ok := callmetatest.FromOutgoingContext(r.Context())
 		if ok && md.Len() > 0 {
 			t.Errorf("no headers present → no outgoing metadata; got %v", md)
 		}
@@ -67,7 +68,7 @@ func TestMetadataPropagationMiddleware_PreservesIncomingMetadata(t *testing.T) {
 	// outgoing metadata via context — propagation must
 	// append on top, not overwrite.
 	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		md, _ := metadata.FromOutgoingContext(r.Context())
+		md, _ := callmetatest.FromOutgoingContext(r.Context())
 		if got := md.Get("upstream-key"); len(got) != 1 || got[0] != "upstream-val" {
 			t.Errorf("upstream-key: want [upstream-val], got %v", got)
 		}
@@ -79,7 +80,7 @@ func TestMetadataPropagationMiddleware_PreservesIncomingMetadata(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodGet, "/x", nil)
 	req.Header.Set("X-Request-Id", "rid-99")
-	ctx := metadata.AppendToOutgoingContext(context.Background(), "upstream-key", "upstream-val")
+	ctx := callmetatest.AppendToOutgoingContext(context.Background(), "upstream-key", "upstream-val")
 	mw.ServeHTTP(httptest.NewRecorder(), req.WithContext(ctx))
 }
 
@@ -91,7 +92,7 @@ func TestMetadataPropagationMiddleware_PreservesIncomingMetadata(t *testing.T) {
 func TestMetadataPropagationMiddleware_HostAndUserAgentTravelForwarded(t *testing.T) {
 	var got metadata.MD
 	inner := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		got, _ = metadata.FromOutgoingContext(r.Context())
+		got, _ = callmetatest.FromOutgoingContext(r.Context())
 	})
 	mw := restgw.MetadataPropagationMiddleware([]string{"Host", "User-Agent", "X-Device-Id"}, inner)
 	req := httptest.NewRequest(http.MethodGet, "http://alpha.example:8443/x", nil)

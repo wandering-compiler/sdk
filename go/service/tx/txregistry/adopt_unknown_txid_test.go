@@ -5,8 +5,10 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/wandering-compiler/sdk/go/service/tx/txregistry"
 	"google.golang.org/grpc/metadata"
+
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
+	"github.com/wandering-compiler/sdk/go/service/tx/txregistry"
 )
 
 // TestAdoptTx_UnknownIDIsLoud: an unknown tx id is an error, never a
@@ -28,7 +30,7 @@ import (
 // The generated call site already surfaces the error as
 // `codes.InvalidArgument` ("tx adoption: …"), so no template changes.
 func TestAdoptTx_UnknownIDIsLoud(t *testing.T) {
-	ctx := metadata.NewIncomingContext(context.Background(),
+	ctx := callmetatest.NewIncomingContext(context.Background(),
 		metadata.Pairs(txregistry.HeaderName, "tx-minted-by-another-bundle"))
 	tx, ok, release, err := txregistry.AdoptTx(ctx, fakeRegistry{}, "main")
 	defer release()
@@ -48,7 +50,7 @@ func TestAdoptTx_UnknownIDIsLoud(t *testing.T) {
 // transaction is the correct, non-surprising answer. Only an id that was
 // asserted and cannot be honoured is an error.
 func TestAdoptTx_NoHeaderStaysSilent(t *testing.T) {
-	ctx := metadata.NewIncomingContext(context.Background(), metadata.MD{})
+	ctx := callmetatest.NewIncomingContext(context.Background(), metadata.MD{})
 	tx, ok, release, err := txregistry.AdoptTx(ctx, fakeRegistry{}, "main")
 	defer release()
 	if tx != nil || ok || err != nil {

@@ -12,6 +12,8 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/emptypb"
+
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 )
 
 // Over MCP HTTP a client must not put a value in a key the gateway reserves,
@@ -39,7 +41,7 @@ func TestServeStreamableHTTP_ClientCannotSetReservedMetadata(t *testing.T) {
 	s.AddTool("t", "d", json.RawMessage(`{"type":"object"}`), func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		return s.CallUnary(ctx, req, &emptypb.Empty{}, func(ctx context.Context, _ proto.Message) (proto.Message, error) {
 			mu.Lock()
-			sent, _ = metadata.FromOutgoingContext(ctx)
+			sent, _ = callmetatest.FromOutgoingContext(ctx)
 			mu.Unlock()
 			return &emptypb.Empty{}, nil
 		})

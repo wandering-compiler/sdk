@@ -24,6 +24,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/test/bufconn"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/kvfs/memory"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 )
@@ -109,7 +110,7 @@ type recordingBackend struct {
 }
 
 func (b *recordingBackend) record(ctx context.Context) {
-	md, _ := metadata.FromIncomingContext(ctx)
+	md, _ := callmetatest.FromIncomingContext(ctx)
 	b.mu.Lock()
 	b.seen = append(b.seen, md.Copy())
 	b.mu.Unlock()
@@ -145,12 +146,12 @@ func startRecordingBackend(t *testing.T) *recordingBackend {
 	t.Helper()
 	b := &recordingBackend{}
 	lis := bufconn.Listen(1 << 20)
-	srv := grpc.NewServer(
-		grpc.UnaryInterceptor(func(ctx context.Context, req any, _ *grpc.UnaryServerInfo, h grpc.UnaryHandler) (any, error) {
+	srv := callmetatest.NewServer(
+		grpc.ChainUnaryInterceptor(func(ctx context.Context, req any, _ *grpc.UnaryServerInfo, h grpc.UnaryHandler) (any, error) {
 			b.record(ctx)
 			return h(ctx, req)
 		}),
-		grpc.StreamInterceptor(func(srv any, ss grpc.ServerStream, _ *grpc.StreamServerInfo, h grpc.StreamHandler) error {
+		grpc.ChainStreamInterceptor(func(srv any, ss grpc.ServerStream, _ *grpc.StreamServerInfo, h grpc.StreamHandler) error {
 			b.record(ss.Context())
 			return h(srv, ss)
 		}),
@@ -159,7 +160,7 @@ func startRecordingBackend(t *testing.T) *recordingBackend {
 	hs.SetServingStatus("", grpc_health_v1.HealthCheckResponse_SERVING)
 	grpc_health_v1.RegisterHealthServer(srv, hs)
 	go func() { _ = srv.Serve(lis) }()
-	conn, err := grpc.NewClient("passthrough:///bufnet",
+	conn, err := callmetatest.NewClient("passthrough:///bufnet",
 		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return lis.DialContext(ctx) }),
 		grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
@@ -232,7 +233,7 @@ func edgeRouter(t *testing.T, b *recordingBackend, handlerHeaders chan<- http.He
 			return
 		}
 		ctx := restgw.SetUserMetadata(r.Context(), data)
-		ctx = metadata.AppendToOutgoingContext(ctx, restgw.ScopeKey("org_id"), "verified-org")
+		ctx = callmetatest.AppendToOutgoingContext(ctx, restgw.ScopeKey("org_id"), "verified-org")
 		if err := b.unary(ctx); err != nil {
 			fail(w, err)
 		}
@@ -429,7 +430,7 @@ func TestEdge_ClientCannotSetReservedMetadataOnAnySurface(t *testing.T) {
 func TestMetadataMiddlewares_RefuseReservedKeysWithoutTheScrub(t *testing.T) {
 	var got metadata.MD
 	sink := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		got, _ = metadata.FromOutgoingContext(r.Context())
+		got, _ = callmetatest.FromOutgoingContext(r.Context())
 	})
 	h := restgw.MetadataPropagationMiddleware([]string{"X-W17-User", "W17-Tx-Id", "X-Org-Hint"},
 		restgw.MetadataRenameMiddleware([]restgw.HeaderRenameRule{{HTTP: "X-Org", Metadata: "x-w17-scope-org_id"}},

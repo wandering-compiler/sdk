@@ -3,8 +3,7 @@ package restgw
 import (
 	"net/http"
 
-	"google.golang.org/grpc/metadata"
-
+	"github.com/wandering-compiler/sdk/go/internal/callmeta"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 	"github.com/wandering-compiler/sdk/go/lib/reqmd"
 )
@@ -55,15 +54,12 @@ func GatewayStampMiddleware(stamps []GatewayStamp, next http.Handler) http.Handl
 			next.ServeHTTP(w, r)
 			return
 		}
-		// FromOutgoingContext already returns a fresh copy the caller owns;
-		// copying it again cost a map and one slice per key on every request.
-		md, ok := metadata.FromOutgoingContext(ctx)
-		if !ok {
-			md = make(metadata.MD, len(kept))
-		}
-		for _, s := range kept {
-			md.Set(s.Key, s.Value)
-		}
-		next.ServeHTTP(w, r.WithContext(metadata.NewOutgoingContext(ctx, md)))
+		ctx, _ = callmeta.EditOutgoing(ctx, func(b *callmeta.Builder) error {
+			for _, s := range kept {
+				b.SetWire(s.Key, s.Value)
+			}
+			return nil
+		})
+		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }

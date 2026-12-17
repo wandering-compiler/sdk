@@ -9,6 +9,7 @@ import (
 
 	"google.golang.org/grpc/metadata"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/paging"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 )
@@ -63,7 +64,7 @@ func twoHops(t *testing.T, first metadata.MD, nested func(ctx context.Context) c
 			}}
 			trA := mkA(t, recA.handle)
 			t.Run(trA.name+"->"+trB.name, func(t *testing.T) {
-				ctx := metadata.NewOutgoingContext(context.Background(), first.Copy())
+				ctx := callmetatest.NewOutgoingContext(context.Background(), first.Copy())
 				if err := callEcho(ctx, trA.cc); err != nil {
 					t.Fatal(err)
 				}
@@ -94,7 +95,7 @@ func TestHops_NestedCallRelaysThePrincipalOnly(t *testing.T) {
 // carry) is dropped.
 func TestHops_IncomingPrincipalReplacesOutgoingCopies(t *testing.T) {
 	twoHops(t, gatewayBuilt(), func(ctx context.Context) context.Context {
-		return metadata.AppendToOutgoingContext(ctx,
+		return callmetatest.AppendToOutgoingContext(ctx,
 			"x-custom", "1",
 			"x-w17-scope-org_id", "stale",
 			"x-w17-scope-extra", "stale",
@@ -112,7 +113,7 @@ func TestHops_IncomingPrincipalReplacesOutgoingCopies(t *testing.T) {
 // principal.Without drops the relayed set: tier B sees no principal.
 func TestHops_WithoutDropsThePrincipal(t *testing.T) {
 	twoHops(t, gatewayBuilt(), func(ctx context.Context) context.Context {
-		return metadata.AppendToOutgoingContext(principal.Without(ctx), "x-custom", "1")
+		return callmetatest.AppendToOutgoingContext(principal.Without(ctx), "x-custom", "1")
 	}, func(t *testing.T, an, bn string, a, b observed) {
 		assertMD(t, "tier B incoming", withoutWireKeys(t, bn, b.in), metadata.MD{"x-custom": {"1"}})
 		if b.r.CallerUserID != "" || len(b.r.Scopes) != 0 || b.r.DataScope != "" {
@@ -154,7 +155,7 @@ func TestHops_ForwardMarkDoesNotCrossAHop(t *testing.T) {
 		}}
 		trA := mk(t, recA.handle)
 		t.Run(trA.name, func(t *testing.T) {
-			ctx := metadata.NewOutgoingContext(context.Background(), gatewayBuilt())
+			ctx := callmetatest.NewOutgoingContext(context.Background(), gatewayBuilt())
 			if err := callEcho(ctx, trA.cc); err != nil {
 				t.Fatal(err)
 			}
@@ -168,7 +169,7 @@ func TestHops_ForwardMarkDoesNotCrossAHop(t *testing.T) {
 func TestHops_NoIncomingPrincipalLeavesOutgoingAlone(t *testing.T) {
 	for _, b := range both(t) {
 		t.Run(b.tr.name, func(t *testing.T) {
-			ctx := metadata.AppendToOutgoingContext(context.Background(),
+			ctx := callmetatest.AppendToOutgoingContext(context.Background(),
 				"x-w17-scope-org_id", "job-org", "x-w17-scope-org_id", "second", "x-custom", "1")
 			if err := callEcho(ctx, b.tr.cc); err != nil {
 				t.Fatal(err)

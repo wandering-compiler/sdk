@@ -14,6 +14,7 @@ import (
 	"google.golang.org/protobuf/types/descriptorpb"
 	"google.golang.org/protobuf/types/dynamicpb"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/eventbus"
 )
 
@@ -245,7 +246,7 @@ func TestEnvelopeGuard_RefusedEnvelopeIsDeadLettered_Redis(t *testing.T) {
 // An SDK publisher never produces a refused envelope: the emit side drops
 // every key the delivery side refuses.
 func TestEnvelopeGuard_RefusedKeysAreStrippedOnEmit(t *testing.T) {
-	ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs(
+	ctx := callmetatest.NewIncomingContext(context.Background(), metadata.Pairs(
 		"w17-tx-id", "a", "w17-conn-id", "b", "traceparent", "00-x"))
 	md := eventbus.MetadataFromContext(ctx)
 	for _, k := range []string{"w17-tx-id", "w17-conn-id"} {

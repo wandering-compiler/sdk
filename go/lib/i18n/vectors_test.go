@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"google.golang.org/grpc/metadata"
+
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 )
 
 // The translation vectors at the root of the SDK repository hold the four
@@ -41,7 +43,7 @@ func TestSharedVectors(t *testing.T) {
 	for _, c := range v.Cases {
 		ctx := context.Background()
 		if c.Language != "" {
-			ctx = metadata.NewIncomingContext(ctx, metadata.Pairs(LanguageMetadataKey, c.Language))
+			ctx = callmetatest.NewIncomingContext(ctx, metadata.Pairs(LanguageMetadataKey, c.Language))
 		}
 		if got := T(ctx, c.Msgid, c.Params); got != c.Want {
 			t.Errorf("%s: T(%q, %q) = %q, want %q", c.Name, c.Language, c.Msgid, got, c.Want)

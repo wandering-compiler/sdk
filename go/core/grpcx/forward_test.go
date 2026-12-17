@@ -6,6 +6,9 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
+
+	"github.com/wandering-compiler/sdk/go/internal/callmeta"
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 )
 
 // TestForwardPrincipalUnaryInterceptor confirms the interceptor DialOpts
@@ -13,7 +16,7 @@ import (
 // storage tier sees the scope over the wire) while leaving non-principal
 // metadata alone.
 func TestForwardPrincipalUnaryInterceptor(t *testing.T) {
-	ctx := metadata.NewIncomingContext(context.Background(),
+	ctx := callmetatest.NewIncomingContext(context.Background(),
 		metadata.Pairs("x-w17-scope-org_id", "org-7", "x-w17-paging-limit", "10"))
 
 	var seen context.Context
@@ -21,7 +24,7 @@ func TestForwardPrincipalUnaryInterceptor(t *testing.T) {
 		seen = ctx
 		return nil
 	}
-	if err := forwardPrincipalUnaryInterceptor(ctx, "/svc/M", nil, nil, nil, invoker); err != nil {
+	if err := callmeta.UnaryClientInterceptor(ctx, "/svc/M", nil, nil, nil, invoker); err != nil {
 		t.Fatalf("interceptor returned error: %v", err)
 	}
 

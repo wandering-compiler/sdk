@@ -15,6 +15,8 @@ import (
 
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/peer"
+
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 )
 
 func prefixes(t *testing.T, ss ...string) []netip.Prefix {
@@ -48,7 +50,7 @@ func ctxFrom(peerAddr string, xff ...string) context.Context {
 		})
 	}
 	if len(xff) > 0 {
-		ctx = metadata.NewIncomingContext(ctx, metadata.Pairs("x-forwarded-for", xff[0]))
+		ctx = callmetatest.NewIncomingContext(ctx, metadata.Pairs("x-forwarded-for", xff[0]))
 	}
 	return ctx
 }
@@ -216,7 +218,7 @@ func newTestCtx(peerAddr string, xff ...string) context.Context {
 		Addr: &net.TCPAddr{IP: net.ParseIP(peerAddr), Port: 40000},
 	})
 	if len(xff) > 0 {
-		ctx = metadata.NewIncomingContext(ctx, metadata.Pairs("x-forwarded-for", strings.Join(xff, ", ")))
+		ctx = callmetatest.NewIncomingContext(ctx, metadata.Pairs("x-forwarded-for", strings.Join(xff, ", ")))
 	}
 	return ctx
 }

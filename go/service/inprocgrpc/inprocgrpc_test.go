@@ -7,12 +7,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/wandering-compiler/sdk/go/service/inprocgrpc"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/wrapperspb"
+
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
+	"github.com/wandering-compiler/sdk/go/service/inprocgrpc"
 )
 
 const echoMethod = "/test.Echo/Echo"
@@ -28,7 +30,7 @@ func (s *echoServer) Echo(ctx context.Context, in *wrapperspb.StringValue) (*wra
 	if in.GetValue() == "panic" {
 		panic("echo handler blew up: secret-internal-state")
 	}
-	if md, ok := metadata.FromIncomingContext(ctx); ok {
+	if md, ok := callmetatest.FromIncomingContext(ctx); ok {
 		if v := md.Get("x-w17-user"); len(v) > 0 {
 			s.sawIncoming = v[0]
 		}
@@ -80,7 +82,7 @@ func TestConn_DirectDispatch_MetadataAndInterceptor(t *testing.T) {
 
 	// Caller sets metadata as OUTGOING (the wire convention); the bridge
 	// must flip it to INCOMING for the handler.
-	ctx := metadata.NewOutgoingContext(context.Background(),
+	ctx := callmetatest.NewOutgoingContext(context.Background(),
 		metadata.Pairs("x-w17-user", "alice"))
 
 	in := wrapperspb.String("hi")
@@ -155,7 +157,7 @@ func countServiceDesc() *grpc.ServiceDesc {
 				if err := stream.RecvMsg(req); err != nil {
 					return err
 				}
-				if md, ok := metadata.FromIncomingContext(stream.Context()); ok {
+				if md, ok := callmetatest.FromIncomingContext(stream.Context()); ok {
 					if v := md.Get("x-w17-user"); len(v) > 0 {
 						impl.sawIncoming = v[0]
 					}
@@ -203,7 +205,7 @@ func TestConn_ServerStreaming_HappyPath(t *testing.T) {
 	conn := inprocgrpc.New()
 	conn.RegisterService(countServiceDesc(), srv)
 
-	ctx := metadata.NewOutgoingContext(context.Background(),
+	ctx := callmetatest.NewOutgoingContext(context.Background(),
 		metadata.Pairs("x-w17-user", "alice"))
 	cs, err := conn.NewStream(ctx, &grpc.StreamDesc{StreamName: "Count", ServerStreams: true}, countMethod)
 	if err != nil {

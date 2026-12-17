@@ -20,6 +20,7 @@ import (
 	"google.golang.org/grpc/metadata"
 
 	"github.com/wandering-compiler/sdk/go/core/tracectx"
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/reqmd"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 	"github.com/wandering-compiler/sdk/go/lib/sysevents"
@@ -42,7 +43,7 @@ func adminChain(rec *sysevents.Recorder, deferred bool, c *adminCalls, handler f
 		ctx := r.Context()
 		if deferred {
 			reqmd.Append(ctx, "authorization", header)
-			lookup, _ := metadata.FromOutgoingContext(reqmd.Outgoing(ctx))
+			lookup, _ := callmetatest.Sent(reqmd.Outgoing(ctx))
 			if c != nil {
 				c.lookup = lookup
 			}
@@ -54,12 +55,12 @@ func adminChain(rec *sysevents.Recorder, deferred bool, c *adminCalls, handler f
 			reqmd.Set(ctx, "x-w17-device", "dev")
 			reqmd.Delete(ctx, "x-w17-dpop-jkt")
 		} else {
-			ctx = metadata.AppendToOutgoingContext(ctx, "authorization", header)
+			ctx = callmetatest.AppendToOutgoingContext(ctx, "authorization", header)
 			if c != nil {
-				c.lookup, _ = metadata.FromOutgoingContext(ctx)
+				c.lookup, _ = callmetatest.Sent(ctx)
 			}
 			for n, v := range adminScopes {
-				ctx = metadata.AppendToOutgoingContext(ctx, "x-w17-scope-"+n, v)
+				ctx = callmetatest.AppendToOutgoingContext(ctx, "x-w17-scope-"+n, v)
 			}
 			ctx = restgw.SetUserMetadata(ctx, []byte("abc"))
 			// dpopEdgeOutgoing.
@@ -95,20 +96,20 @@ func adminList(c *adminCalls) func(*http.Request, bool) {
 			call = st.Attach(r.Context())
 		} else {
 			call = r.Context()
-			call = metadata.AppendToOutgoingContext(call, "x-w17-sort-by", "2")
-			call = metadata.AppendToOutgoingContext(call, "x-w17-paging-boundaries", "b")
-			call = metadata.AppendToOutgoingContext(call, "x-w17-paging-limit", "20")
-			call = metadata.AppendToOutgoingContext(call, "x-w17-paging-total", "7")
+			call = callmetatest.AppendToOutgoingContext(call, "x-w17-sort-by", "2")
+			call = callmetatest.AppendToOutgoingContext(call, "x-w17-paging-boundaries", "b")
+			call = callmetatest.AppendToOutgoingContext(call, "x-w17-paging-limit", "20")
+			call = callmetatest.AppendToOutgoingContext(call, "x-w17-paging-total", "7")
 		}
 		if c != nil {
-			c.list, _ = metadata.FromOutgoingContext(call)
+			c.list, _ = callmetatest.Sent(call)
 			c.trace, _ = tracectx.FromContext(call)
 			// A detail read: the request's metadata as it is.
 			detail := r.Context()
 			if deferred {
 				detail = reqmd.Outgoing(detail)
 			}
-			c.detail, _ = metadata.FromOutgoingContext(detail)
+			c.detail, _ = callmetatest.Sent(detail)
 		} else {
 			mdCtxSink = call
 		}

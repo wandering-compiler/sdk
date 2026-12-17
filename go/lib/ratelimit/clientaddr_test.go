@@ -9,6 +9,8 @@ import (
 
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/peer"
+
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 )
 
 // Behind a trusted proxy the caller is the right-most untrusted hop; without
@@ -42,7 +44,7 @@ func TestClientAddr_HTTPAndGRPC(t *testing.T) {
 	}
 
 	ctx := peer.NewContext(context.Background(), &peer.Peer{Addr: &net.TCPAddr{IP: net.ParseIP("10.0.0.1"), Port: 1}})
-	ctx = metadata.NewIncomingContext(ctx, metadata.Pairs("x-forwarded-for", "203.0.113.7"))
+	ctx = callmetatest.NewIncomingContext(ctx, metadata.Pairs("x-forwarded-for", "203.0.113.7"))
 	if got := GRPCClientAddr(ctx, trusted); got != "203.0.113.7" {
 		t.Errorf("grpc behind the proxy = %q", got)
 	}

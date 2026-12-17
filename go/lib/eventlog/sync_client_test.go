@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/types/descriptorpb"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/ratelimit"
 	w17pb "github.com/wandering-compiler/sdk/go/pb/w17"
 )
@@ -34,7 +34,7 @@ func TestHTTPMiddleware_SyncAuditThroughConnKeepsTheClient(t *testing.T) {
 	req.Header.Set("X-Forwarded-For", "198.51.100.7")
 	req.Header.Set("User-Agent", "sync-agent")
 	mw(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		ctx := metadata.NewOutgoingContext(req.Context(), authMD("staff-1", false, "org-1"))
+		ctx := callmetatest.NewOutgoingContext(req.Context(), authMD("staff-1", false, "org-1"))
 		_ = cc.Invoke(ctx, testMethod.FullName, sampleReq(), &descriptorpb.EnumValueDescriptorProto{})
 		w.WriteHeader(http.StatusOK)
 	})).ServeHTTP(httptest.NewRecorder(), req)
@@ -62,7 +62,7 @@ func TestHTTPMiddleware_SyncAuditFinishedInTheHandlerKeepsTheClient(t *testing.T
 	mw(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		rec := Begin(req.Context(), s, &sync)
 		rec.SetRequest(sampleReq())
-		rec.SetCallerOutgoing(metadata.NewOutgoingContext(req.Context(), authMD("u-1", false, "org-1")))
+		rec.SetCallerOutgoing(callmetatest.NewOutgoingContext(req.Context(), authMD("u-1", false, "org-1")))
 		rec.SetResult(nil, nil)
 		rec.Finish(req.Context(), http.StatusOK) // the generated sync REST handler's order
 		w.WriteHeader(http.StatusOK)

@@ -7,11 +7,11 @@ import (
 	"sync"
 	"time"
 
-	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta"
 	"github.com/wandering-compiler/sdk/go/lib/eventbus"
 	"github.com/wandering-compiler/sdk/go/lib/redact"
 	syseventspb "github.com/wandering-compiler/sdk/go/pb/w17/sysevents"
@@ -44,7 +44,7 @@ func (r *Recorder) write(q *queue) {
 		rawsOK     = true
 		// mds[i] is the md batch[i]'s metadata was encoded from directly
 		// (encode); nil when the event carries its metadata itself.
-		mds []metadata.MD
+		mds []*callmeta.Meta
 		// enc hand-encodes the events (wire.go) into arena, which the next
 		// batch reuses: raws are views into it, read only while the batch
 		// is written.
@@ -63,7 +63,7 @@ func (r *Recorder) write(q *queue) {
 				// from its call's md gets it as a map now.
 				for i, md := range mds {
 					if md != nil {
-						batch[i].Metadata = eventbus.MetadataFromMD(md)
+						batch[i].Metadata = eventbus.MetadataFromMeta(md)
 					}
 				}
 			}
@@ -136,8 +136,8 @@ func (r *Recorder) write(q *queue) {
 // md and the event carries no metadata of its own — the writer sets it
 // should the batch be written as messages after all. Otherwise, and when
 // md's keys are not lower case, the event carries the map.
-func (r *Recorder) encode(enc *eventEncoder, arena []byte, p *pending, direct bool) (ev *syseventspb.SystemEvent, out []byte, md metadata.MD, ok bool) {
-	if direct && p.ev == nil && len(p.md) > 0 && eventbus.MetadataIsLower(p.md) {
+func (r *Recorder) encode(enc *eventEncoder, arena []byte, p *pending, direct bool) (ev *syseventspb.SystemEvent, out []byte, md *callmeta.Meta, ok bool) {
+	if direct && p.ev == nil && !p.md.Empty() {
 		md = p.md
 	}
 	ev = r.event(p, md == nil)
@@ -152,7 +152,7 @@ func (r *Recorder) encode(enc *eventEncoder, arena []byte, p *pending, direct bo
 		return ev, out, md, true
 	}
 	if md != nil {
-		ev.Metadata = eventbus.MetadataFromMD(md)
+		ev.Metadata = eventbus.MetadataFromMeta(md)
 	}
 	ev = r.sanitize(ev)
 	out, err = enc.appendEvent(out[:start], ev)
@@ -202,11 +202,11 @@ func (r *Recorder) event(p *pending, withMD bool) *syseventspb.SystemEvent {
 	if p.edge != nil && (p.err == nil || p.edge.code != 0) {
 		ev.Code = uint32(p.edge.code)
 	}
-	if withMD && len(p.md) > 0 {
+	if withMD && !p.md.Empty() {
 		// The very filter an event envelope passes: the verified principal,
 		// scopes, labels, locale and trace keys; never a credential or a
 		// transport-internal key (eventbus.ReservedMetadataKey).
-		ev.Metadata = eventbus.MetadataFromMD(p.md)
+		ev.Metadata = eventbus.MetadataFromMeta(p.md)
 	}
 	return ev
 }

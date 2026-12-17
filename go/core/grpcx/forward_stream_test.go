@@ -9,6 +9,8 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/types/known/emptypb"
+
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 )
 
 // A streaming call opened through DialOpts relays the principal stamps —
@@ -45,7 +47,7 @@ func TestDialOpts_StreamRelaysThePrincipalOnly(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	ctx = metadata.NewIncomingContext(ctx, metadata.Pairs("x-w17-scope-org_id", "org-7", "w17-label-org", "acme", "x-w17-paging-limit", "10"))
+	ctx = callmetatest.NewIncomingContext(ctx, metadata.Pairs("x-w17-scope-org_id", "org-7", "w17-label-org", "acme", "x-w17-paging-limit", "10"))
 	cs, err := conn.NewStream(ctx, &grpc.StreamDesc{StreamName: "Watch", ServerStreams: true}, "/test.Watch/Watch")
 	if err != nil {
 		t.Fatal(err)

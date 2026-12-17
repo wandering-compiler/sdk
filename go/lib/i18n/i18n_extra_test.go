@@ -10,6 +10,7 @@ import (
 
 	"google.golang.org/grpc/metadata"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/i18n"
 )
 
@@ -20,7 +21,7 @@ func TestRegister_EmptyLangNoOp(t *testing.T) {
 	t.Cleanup(i18n.Reset)
 	i18n.Register("", []byte("anything"))
 	// The empty-tag locale resolves to nothing; T falls back to msgid.
-	ctx := metadata.NewIncomingContext(context.Background(),
+	ctx := callmetatest.NewIncomingContext(context.Background(),
 		metadata.Pairs(i18n.LanguageMetadataKey, ""))
 	if got := i18n.T(ctx, "bare", nil); got != "bare" {
 		t.Errorf("T after empty Register = %q, want bare", got)
@@ -57,7 +58,7 @@ func TestRegisterFS_NestedWalk(t *testing.T) {
 		t.Errorf("registered %d langs, want exactly 2 (non-.po ignored): %v", len(langs), langs)
 	}
 	// Confirm the cs catalog is live.
-	ctx := metadata.NewIncomingContext(context.Background(),
+	ctx := callmetatest.NewIncomingContext(context.Background(),
 		metadata.Pairs(i18n.LanguageMetadataKey, "cs"))
 	if got := i18n.T(ctx, "hi", nil); got != "ahoj" {
 		t.Errorf("T(cs, hi) = %q, want ahoj", got)

@@ -10,6 +10,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/types/known/emptypb"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 )
 
@@ -59,13 +60,13 @@ func TestDialOpts_RelaysTheDeviceID(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	ctx = metadata.NewIncomingContext(ctx, metadata.Pairs("x-w17-user", "env", principal.DeviceMetadataKey, "jkt-1"))
+	ctx = callmetatest.NewIncomingContext(ctx, metadata.Pairs("x-w17-user", "env", principal.DeviceMetadataKey, "jkt-1"))
 
 	check := func(kind string) {
 		t.Helper()
 		select {
 		case md := <-seen:
-			dev, ok := principal.DeviceID(metadata.NewIncomingContext(context.Background(), md))
+			dev, ok := principal.DeviceID(callmetatest.NewIncomingContext(context.Background(), md))
 			if !ok || dev != "jkt-1" {
 				t.Errorf("%s hop: device = (%q, %v), want jkt-1", kind, dev, ok)
 			}

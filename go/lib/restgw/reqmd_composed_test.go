@@ -17,6 +17,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/listsort"
 	"github.com/wandering-compiler/sdk/go/lib/paging"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
@@ -46,7 +47,7 @@ func composedConn(list bool, seen *metadata.MD, recorder ...grpc.UnaryServerInte
 		_, _, release, _ := txregistry.AdoptTx(ctx, reg, "app-postgres")
 		release()
 		if seen != nil {
-			*seen, _ = metadata.FromIncomingContext(ctx)
+			*seen, _ = callmetatest.FromIncomingContext(ctx)
 		}
 	}
 	desc := &grpc.ServiceDesc{

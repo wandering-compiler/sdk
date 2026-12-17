@@ -32,8 +32,6 @@ import (
 	"net/http"
 	"strings"
 
-	"google.golang.org/grpc/metadata"
-
 	"github.com/wandering-compiler/sdk/go/internal/reqstate"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 	"github.com/wandering-compiler/sdk/go/lib/reqmd"
@@ -182,7 +180,7 @@ func (p *propagation) read(r *http.Request, buf []string) []string {
 // attach returns r with the request's pairs appended to its outgoing
 // metadata (r itself when there are none).
 func (p *propagation) attach(r *http.Request) *http.Request {
-	// The pairs on the stack: AppendToOutgoingContext copies them.
+	// The pairs on the stack: the append copies them.
 	var stack [12]string
 	buf := stack[:0]
 	if 2*len(p.headers) > len(stack) {
@@ -192,7 +190,7 @@ func (p *propagation) attach(r *http.Request) *http.Request {
 	if len(pairs) == 0 {
 		return r
 	}
-	return r.WithContext(metadata.AppendToOutgoingContext(r.Context(), pairs...))
+	return r.WithContext(appendOutgoing(r.Context(), pairs...))
 }
 
 // value reads header i to forward: Host and X-Forwarded-For as

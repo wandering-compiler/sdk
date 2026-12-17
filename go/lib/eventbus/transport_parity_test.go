@@ -12,6 +12,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/eventbus"
 )
 
@@ -143,8 +144,8 @@ func TestMemoryBus_HandlerContextIsNotTheEmitters(t *testing.T) {
 	}
 
 	emitCtx := context.WithValue(context.Background(), ctxKey{}, "emitter")
-	emitCtx = metadata.NewIncomingContext(emitCtx, metadata.Pairs("w17-tx-id", "tx-1", "x-w17-scope-org_id", "org-1"))
-	emitCtx = metadata.AppendToOutgoingContext(emitCtx, "w17-tx-id", "tx-1")
+	emitCtx = callmetatest.NewIncomingContext(emitCtx, metadata.Pairs("w17-tx-id", "tx-1", "x-w17-scope-org_id", "org-1"))
+	emitCtx = callmetatest.AppendToOutgoingContext(emitCtx, "w17-tx-id", "tx-1")
 	if err := bus.Dispatch(emitCtx, "default", "t", wrapperspb.String("x")); err != nil {
 		t.Fatal(err)
 	}
@@ -157,10 +158,10 @@ func TestMemoryBus_HandlerContextIsNotTheEmitters(t *testing.T) {
 	if v := ctx.Value(ctxKey{}); v != "subscriber" {
 		t.Errorf("handler ctx value = %v, want the subscription's (not the emitter's)", v)
 	}
-	if md, ok := metadata.FromIncomingContext(ctx); ok && len(md) > 0 {
+	if md, ok := callmetatest.FromIncomingContext(ctx); ok && len(md) > 0 {
 		t.Errorf("handler sees the emitter's incoming metadata: %v", md)
 	}
-	if md, ok := metadata.FromOutgoingContext(ctx); ok && len(md) > 0 {
+	if md, ok := callmetatest.FromOutgoingContext(ctx); ok && len(md) > 0 {
 		t.Errorf("handler sees the emitter's outgoing metadata: %v", md)
 	}
 }

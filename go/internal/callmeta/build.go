@@ -142,10 +142,66 @@ func (m *Meta) Edit() *Builder {
 	return b
 }
 
-// Meta is the Meta built: the builder must not be used after.
+// EditValue is [Meta.Edit] as a value, for a caller that keeps the
+// builder inside a value of its own (one allocation fewer).
+func (m *Meta) EditValue() Builder {
+	if m == nil {
+		return Builder{}
+	}
+	return Builder{m: *m}
+}
+
+// Meta is a snapshot of the Meta built so far. The builder may go on:
+// nothing it writes later reaches a Meta it made (every list is capped and
+// replaced, never written into; a shared spill or slot list is copied
+// before a write).
 func (b *Builder) Meta() *Meta {
 	m := b.m
 	return &m
+}
+
+// Empty reports whether the builder holds nothing.
+func (b *Builder) Empty() bool { return b.m.Empty() }
+
+// Lookup is the values the builder holds under the (lower-case) wire key,
+// read-only.
+func (b *Builder) Lookup(key string) []string { return b.m.Lookup(key) }
+
+// SetWireOwned makes list the (any case) wire key's only values, taking the
+// list as it is: it is never written again by anyone (capped, so an append
+// copies), the builder's from here on. The key is classified as [Parse]
+// classifies it. For an SDK writer that carves a call's values out of one
+// backing array (lib/reqmd); trusted to write any key, never client input.
+func (b *Builder) SetWireOwned(key string, list []string) *Builder {
+	if len(list) == 0 {
+		return b.DeleteWire(key)
+	}
+	k := lowerKey(key)
+	b.setWire(k, capped(list))
+	if k == wireName[User] {
+		b.m.principal = principalFromEnvelope(first(b.m.sys[User]))
+	}
+	return b
+}
+
+// DeleteWire removes the (any case) wire key.
+func (b *Builder) DeleteWire(key string) *Builder {
+	k := lowerKey(key)
+	b.deleteWire(k)
+	if k == wireName[User] {
+		b.m.principal = Principal{}
+	}
+	return b
+}
+
+// lowerKey is key lower-cased, without a copy when it is already.
+func lowerKey(key string) string {
+	for i := 0; i < len(key); i++ {
+		if c := key[i]; 'A' <= c && c <= 'Z' {
+			return strings.ToLower(key)
+		}
+	}
+	return key
 }
 
 // Set makes vals k's only values (none deletes it).
@@ -179,6 +235,18 @@ func (b *Builder) SetPrincipal(p Principal) *Builder {
 	}
 	b.m.sys[User] = []string{base64.StdEncoding.EncodeToString([]byte(p.raw))}
 	b.m.principal = p
+	return b
+}
+
+// SetPrincipalEnvelopeOwned stamps the verified principal p with env, its
+// x-w17-user envelope (base64 of p's bytes) the caller already holds,
+// taking the list as it is (capped, never written again): no encode and
+// no decode. env must be p's envelope — a gateway's memo of both.
+func (b *Builder) SetPrincipalEnvelopeOwned(list []string, p Principal) *Builder {
+	if len(list) != 1 || !p.ok {
+		panic("callmeta: SetPrincipalEnvelopeOwned needs one envelope and a principal")
+	}
+	b.m.sys[User], b.m.principal = capped(list), p
 	return b
 }
 
@@ -298,6 +366,25 @@ func printable(v string) bool {
 		}
 	}
 	return true
+}
+
+// AuthorizationKey is the metadata key of a caller's credential.
+const AuthorizationKey = "authorization"
+
+// SetCredential makes v the `authorization` the next call presents ("":
+// none) — a credential for another surface's gateway (reqmeta.
+// WithCredential). A value with a control byte, or longer than a declared
+// value may be, is refused and nothing is written.
+func (b *Builder) SetCredential(v string) error {
+	if v == "" {
+		b.m.other.del(AuthorizationKey)
+		return nil
+	}
+	if len(v) > MaxDeclaredValueLen || !printable(v) {
+		return fmt.Errorf("%w: value of %q", ErrInvalid, AuthorizationKey)
+	}
+	b.m.other.set(AuthorizationKey, AuthorizationKey, []string{v})
+	return nil
 }
 
 // DropOther drops every key that is neither system nor custom.

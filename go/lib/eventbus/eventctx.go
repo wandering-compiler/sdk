@@ -7,7 +7,6 @@ import (
 	"google.golang.org/grpc/metadata"
 
 	"github.com/wandering-compiler/sdk/go/internal/callmeta"
-	"github.com/wandering-compiler/sdk/go/internal/reqstate"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 )
 
@@ -50,24 +49,16 @@ const LabelKeyPrefix = principal.LabelKeyPrefix
 // this reason — see principal.WithGatewayMD). Merging would let whichever
 // side is not that copy contribute keys.
 //
-// fn only reads what it is handed. On the outgoing side, a context that is the
-// very one a gateway build attached (lib/reqmd) is answered with the build's
-// map in place when it is exactly what the copy would be
-// (reqstate.AttachedMDAsCopied); any other context is copied.
+// fn only reads what it is handed: the side's typed Meta, in place. The
+// outgoing side is read as a call made with ctx carries it
+// (callmeta.ForHop: with the trace context and chain of that call).
 func rangeContext(ctx context.Context, fn func(key string, vals []string) bool) bool {
-	if m := callmeta.Incoming(ctx); !m.Empty() {
-		m.RangeWire(fn)
-		return true
+	m := contextMeta(ctx)
+	if m.Empty() {
+		return false
 	}
-	if md := reqstate.AttachedMDAsCopied(ctx); len(md) > 0 {
-		for k, vs := range md {
-			if !fn(k, vs) {
-				break
-			}
-		}
-		return true
-	}
-	return callmeta.RangeOutgoing(ctx, fn)
+	m.RangeWire(fn)
+	return true
 }
 
 // contextMeta is the side [rangeContext] reads, as a Meta (nil when none).
@@ -75,10 +66,7 @@ func contextMeta(ctx context.Context) *callmeta.Meta {
 	if m := callmeta.Incoming(ctx); !m.Empty() {
 		return m
 	}
-	if md := reqstate.AttachedMDAsCopied(ctx); len(md) > 0 {
-		return callmeta.ParseShared(md)
-	}
-	return callmeta.Outgoing(ctx)
+	return callmeta.ForHop(ctx)
 }
 
 // MetadataFromContext snapshots the originating RPC's gRPC metadata into a
@@ -153,6 +141,23 @@ func MetadataFromMD(md metadata.MD) map[string]string {
 		return MetadataFromContext(callmeta.WithIncoming(context.Background(), callmeta.Parse(md)))
 	}
 	return flattenMD(md)
+}
+
+// MetadataFromMeta is [MetadataFromContext] for a call's typed metadata
+// already in hand (the SDK's records keep it): the same filter and the same
+// choice of value per key. nil when m is empty.
+func MetadataFromMeta(m *callmeta.Meta) map[string]string {
+	if m.Empty() {
+		return nil
+	}
+	flat := make(map[string]string, 8)
+	m.RangeWire(func(k string, vs []string) bool {
+		if v, ok := MetadataEntry(k, vs); ok {
+			flat[k] = v
+		}
+		return true
+	})
+	return flat
 }
 
 // MetadataIsLower reports whether every key of md is lower case: md is
@@ -454,7 +459,7 @@ func RestoreMetadata(ctx context.Context, md map[string]string) context.Context 
 			out.AppendWire(k, vals...)
 			return true
 		})
-		ctx = callmeta.WithOutgoing(ctx, out.Meta())
+		return callmeta.WithSides(ctx, carried, out.Meta())
 	}
 	return callmeta.ReplaceIncoming(ctx, carried)
 }

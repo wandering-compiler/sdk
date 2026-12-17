@@ -7,6 +7,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/eventbus"
 	w17pb "github.com/wandering-compiler/sdk/go/pb/w17"
 )
@@ -72,7 +73,7 @@ func TestHub_RowScopes(t *testing.T) {
 		}
 	}
 	req := func(kv ...string) context.Context {
-		return metadata.NewIncomingContext(context.Background(), metadata.Pairs(kv...))
+		return callmetatest.NewIncomingContext(context.Background(), metadata.Pairs(kv...))
 	}
 	staff := req("x-w17-scope-org_id", "x", "x-w17-scope-user_id", "staff-1", "x-w17-data-scope", "org", "w17-label-org", "x")
 	alice := req("x-w17-scope-org_id", "x", "x-w17-scope-user_id", "alice", "x-w17-data-scope", "owner", "w17-label-org", "x")

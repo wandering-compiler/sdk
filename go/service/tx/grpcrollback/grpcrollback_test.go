@@ -6,11 +6,11 @@ import (
 	"errors"
 	"testing"
 
-	_ "modernc.org/sqlite"
-
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
+	_ "modernc.org/sqlite"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/service/tx/grpcrollback"
 	"github.com/wandering-compiler/sdk/go/service/tx/txregistry"
 )
@@ -28,7 +28,7 @@ func (f *fakeRoller) Rollback(_ context.Context, txID string) error {
 }
 
 func ctxWithTxID(id string) context.Context {
-	return metadata.NewIncomingContext(context.Background(), metadata.Pairs("w17-tx-id", id))
+	return callmetatest.NewIncomingContext(context.Background(), metadata.Pairs("w17-tx-id", id))
 }
 
 // Handler error + tx_id metadata → Rollback called with the

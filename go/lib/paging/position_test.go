@@ -8,6 +8,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	w17pb "github.com/wandering-compiler/sdk/go/pb/w17"
 )
 
@@ -77,7 +78,7 @@ func TestRelayPositionUnaryInterceptor(t *testing.T) {
 	incoming := metadata.Pairs(LimitMDKey, "2")
 
 	sts := &fakeSTS{}
-	base := grpc.NewContextWithServerTransportStream(metadata.NewIncomingContext(context.Background(), incoming), sts)
+	base := grpc.NewContextWithServerTransportStream(callmetatest.NewIncomingContext(context.Background(), incoming), sts)
 	if err := RelayPositionUnaryInterceptor(base, "/x.Q/List", nil, nil, nil, invoker); err != nil {
 		t.Fatal(err)
 	}

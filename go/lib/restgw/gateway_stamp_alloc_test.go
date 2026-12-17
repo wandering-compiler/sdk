@@ -5,8 +5,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"google.golang.org/grpc/metadata"
-
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 )
 
@@ -18,7 +17,7 @@ func TestGatewayStampMiddlewareAllocs(t *testing.T) {
 		{Key: principal.RestPrefixKey, Value: "/api/v1"},
 	}, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/things", nil)
-	req = req.WithContext(metadata.AppendToOutgoingContext(req.Context(),
+	req = req.WithContext(callmetatest.AppendToOutgoingContext(req.Context(),
 		"traceparent", "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01",
 		"w17-origins", "gateway",
 		"w17-language", "cs",

@@ -9,6 +9,7 @@ import (
 
 	"google.golang.org/grpc/metadata"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/service/tx/sqltx"
 	"github.com/wandering-compiler/sdk/go/service/tx/txregistry"
 )
@@ -283,7 +284,7 @@ func adoptedCtx(t *testing.T, db *sql.DB) (*txregistry.Memory, string, context.C
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs(txregistry.HeaderName, id))
+	ctx := callmetatest.NewIncomingContext(context.Background(), metadata.Pairs(txregistry.HeaderName, id))
 	return reg, id, ctx
 }
 
@@ -377,7 +378,7 @@ func TestAdopted_SingleStillRefusesASecondStatement(t *testing.T) {
 func TestAdoption_UnknownIDRunsNothing(t *testing.T) {
 	db, r := openRecorder(t)
 	reg := txregistry.NewMemory(map[string]*sql.DB{"main": db})
-	ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs(txregistry.HeaderName, "no-such-tx"))
+	ctx := callmetatest.NewIncomingContext(context.Background(), metadata.Pairs(txregistry.HeaderName, "no-such-tx"))
 	err := method(ctx, reg, db, sql.LevelDefault, sqltx.Single, func(conn *sqltx.Tx) error {
 		t.Error("the body ran after a failed adoption")
 		return nil

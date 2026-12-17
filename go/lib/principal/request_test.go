@@ -9,11 +9,12 @@ import (
 
 	"google.golang.org/grpc/metadata"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 )
 
 func incoming(kv ...string) context.Context {
-	return metadata.NewIncomingContext(context.Background(), metadata.Pairs(kv...))
+	return callmetatest.NewIncomingContext(context.Background(), metadata.Pairs(kv...))
 }
 
 func TestProofThumbprint_DeviceOnABoundRequestMintKeyOnAMint(t *testing.T) {
@@ -102,17 +103,17 @@ func TestWithout_DropsThePrincipalOnBothSidesAndKeepsTheRest(t *testing.T) {
 		principal.HostKey, "h", principal.DataScopeMetadataKey, "org",
 		"w17-tx-id", "tx1", "traceparent", "tp", "accept-language", "cs",
 	)
-	ctx := metadata.NewIncomingContext(context.Background(), in)
-	ctx = metadata.NewOutgoingContext(ctx, metadata.Pairs("x-w17-user", "stale", "x-w17-scope-org_id", "o0", "x-request-id", "r1"))
+	ctx := callmetatest.NewIncomingContext(context.Background(), in)
+	ctx = callmetatest.NewOutgoingContext(ctx, metadata.Pairs("x-w17-user", "stale", "x-w17-scope-org_id", "o0", "x-request-id", "r1"))
 
 	ctx = principal.Without(ctx)
 
-	gotIn, _ := metadata.FromIncomingContext(ctx)
+	gotIn, _ := callmetatest.FromIncomingContext(ctx)
 	wantIn := metadata.Pairs("w17-tx-id", "tx1", "traceparent", "tp", "accept-language", "cs")
 	if !reflect.DeepEqual(gotIn, wantIn) {
 		t.Errorf("incoming after Without = %v, want %v", gotIn, wantIn)
 	}
-	gotOut, _ := metadata.FromOutgoingContext(ctx)
+	gotOut, _ := callmetatest.FromOutgoingContext(ctx)
 	if !reflect.DeepEqual(gotOut, metadata.Pairs("x-request-id", "r1")) {
 		t.Errorf("outgoing after Without = %v", gotOut)
 	}
@@ -121,7 +122,7 @@ func TestWithout_DropsThePrincipalOnBothSidesAndKeepsTheRest(t *testing.T) {
 	}
 	// The relay then has nothing to forward.
 	fwd := principal.ForwardToOutgoing(ctx)
-	if out, _ := metadata.FromOutgoingContext(fwd); len(out.Get("x-w17-user")) != 0 {
+	if out, _ := callmetatest.FromOutgoingContext(fwd); len(out.Get("x-w17-user")) != 0 {
 		t.Errorf("ForwardToOutgoing after Without relayed %v", out)
 	}
 	// The caller's own metadata is untouched.

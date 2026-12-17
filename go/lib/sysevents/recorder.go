@@ -10,7 +10,6 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
 	"github.com/wandering-compiler/sdk/go/internal/callmeta"
@@ -187,7 +186,7 @@ type pending struct {
 	// (Call.SetSentResponse).
 	respWire  []byte
 	respWired bool
-	md        metadata.MD
+	md        *callmeta.Meta
 	start     time.Time
 	dur       time.Duration
 	err       error
@@ -288,12 +287,10 @@ func (r *Recorder) UnaryServerInterceptor() grpc.UnaryServerInterceptor {
 		if err != nil {
 			return nil, err
 		}
-		// The call's one copy of its incoming metadata: the event keeps the
-		// whole filtered set, read on the writer's goroutine after the call
-		// returned, so it is taken here (grpc-go's public API has no
-		// narrower read of every key); the trace and the chain are read
-		// from it.
-		md, _ := incomingMD(ctx)
+		// The call's incoming metadata, the typed immutable Meta: the event
+		// keeps it whole, read on the writer's goroutine after the call
+		// returned, with no copy; the trace and the chain are read from it.
+		md := callmeta.Incoming(ctx)
 		t := callTrace(md)
 		chain := incomingChain(md)
 		resp, err := handler(withTraceChain(ctx, t, under(chain, r.origin)), req)
@@ -331,8 +328,8 @@ func (r *Recorder) StreamServerInterceptor() grpc.StreamServerInterceptor {
 		if err != nil {
 			return err
 		}
-		// The call's one copy, as the unary interceptor's.
-		md, _ := incomingMD(ctx)
+		// The call's Meta, as the unary interceptor's.
+		md := callmeta.Incoming(ctx)
 		t := callTrace(md)
 		chain := incomingChain(md)
 		ws := &countingStream{ServerStream: ss, ctx: withTraceChain(ctx, t, under(chain, r.origin))}
@@ -343,14 +340,6 @@ func (r *Recorder) StreamServerInterceptor() grpc.StreamServerInterceptor {
 		}, slot)
 		return err
 	}
-}
-
-// incomingMD is ctx's incoming metadata as a record keeps it: the raw map
-// the call's typed metadata was parsed from, read in place (never written
-// by anyone; the record only reads it), else the copy
-// metadata.FromIncomingContext makes.
-func incomingMD(ctx context.Context) (metadata.MD, bool) {
-	return callmeta.IncomingMD(ctx)
 }
 
 // countingStream counts a stream's messages and hands the handler the

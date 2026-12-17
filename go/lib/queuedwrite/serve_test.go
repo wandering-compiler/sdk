@@ -16,6 +16,7 @@ import (
 	"google.golang.org/protobuf/types/known/structpb"
 	_ "modernc.org/sqlite"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/batchwrite"
 	"github.com/wandering-compiler/sdk/go/lib/dqlbind"
 	"github.com/wandering-compiler/sdk/go/lib/eventbus"
@@ -77,7 +78,7 @@ func TestOpen_StoresAcceptedRowsInBatches(t *testing.T) {
 		atomic.AddInt64(n.(*int64), 1)
 		// The generated store function reads the caller's scope from the
 		// restored metadata, as the scope guard does.
-		md, _ := metadata.FromIncomingContext(ctx)
+		md, _ := callmetatest.FromIncomingContext(ctx)
 		org := md.Get("x-w17-scope-org_id")
 		if len(org) != 1 {
 			return fmt.Errorf("no scope on the delivery")
@@ -110,7 +111,7 @@ func TestOpen_StoresAcceptedRowsInBatches(t *testing.T) {
 		}
 	})
 
-	caller := metadata.NewIncomingContext(ctx, metadata.Pairs("x-w17-scope-org_id", "org-1"))
+	caller := callmetatest.NewIncomingContext(ctx, metadata.Pairs("x-w17-scope-org_id", "org-1"))
 	accept := func(id, parent string, value int) error {
 		req, err := structpb.NewStruct(map[string]any{"id": id, "parent_id": parent, "value": value})
 		if err != nil {

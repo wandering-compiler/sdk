@@ -9,9 +9,9 @@ import (
 	"time"
 
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/metrics"
 	syseventspb "github.com/wandering-compiler/sdk/go/pb/w17/sysevents"
 )
@@ -157,7 +157,7 @@ func TestOutbound_ChildOfTheCall(t *testing.T) {
 			t.Error("the ctx does not carry the outbound call")
 		}
 		inner, _ = TraceFromContext(octx)
-		md, _ := metadata.FromOutgoingContext(octx)
+		md, _ := callmetatest.Sent(octx)
 		outgoing = md.Get(TraceparentKey)[0]
 		ob.SetAttempts(1)
 		ob.Note("egress.retry", Int("attempt", 1), String("cause", "HTTP 503"))

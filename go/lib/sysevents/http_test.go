@@ -17,6 +17,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	syseventspb "github.com/wandering-compiler/sdk/go/pb/w17/sysevents"
 )
 
@@ -215,7 +216,7 @@ func TestHTTP_TraceparentRootAndParent(t *testing.T) {
 	req.Header.Set("traceparent", parent)
 	ev, _ := serveOne(t, Config{Service: "gw"}, HTTPOptions{}, req, func(w http.ResponseWriter, r *http.Request) {
 		handler, _ = TraceFromContext(r.Context())
-		md, _ := metadata.FromOutgoingContext(r.Context())
+		md, _ := callmetatest.Sent(r.Context())
 		outgoing = md.Get("traceparent")
 		CallFrom(r.Context()).SetMethod(method)
 	})
@@ -357,7 +358,7 @@ func TestOrigin_OnEveryEvent(t *testing.T) {
 // stamps reaches the event through SetMetadata, not the request's arrival
 // metadata; SetError carries the error text.
 func TestHTTP_SetMetadataAndError(t *testing.T) {
-	ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs("x-w17-user", "anonymous-at-arrival"))
+	ctx := callmetatest.NewIncomingContext(context.Background(), metadata.Pairs("x-w17-user", "anonymous-at-arrival"))
 	req := httptest.NewRequest(http.MethodGet, "/x", nil).WithContext(ctx)
 	ev, _ := serveOne(t, Config{Service: "gw"}, HTTPOptions{Origin: OriginREST}, req,
 		func(w http.ResponseWriter, r *http.Request) {

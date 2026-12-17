@@ -18,6 +18,7 @@ import (
 	"google.golang.org/grpc/metadata"
 
 	"github.com/wandering-compiler/sdk/go/core/tracectx"
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 	"github.com/wandering-compiler/sdk/go/lib/reqmd"
 	"github.com/wandering-compiler/sdk/go/lib/sysevents"
@@ -33,7 +34,7 @@ const clientTraceparent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-
 // rpcIncoming is what a client sends: a credential, a request id, its
 // trace context, and gateway-owned keys it must not get through.
 func rpcIncoming() context.Context {
-	return metadata.NewIncomingContext(context.Background(), metadata.Pairs(
+	return callmetatest.ClientContext(context.Background(), metadata.Pairs(
 		"authorization", "Bearer tok",
 		"x-request-id", "rid-1",
 		"traceparent", clientTraceparent,
@@ -66,14 +67,14 @@ func rpcAugment(t testing.TB, rec *sysevents.Recorder, deferred bool, call func(
 	if deferred {
 		authCtx = reqmd.Outgoing(ctx)
 	}
-	c.auth, _ = metadata.FromOutgoingContext(authCtx)
+	c.auth, _ = callmetatest.Sent(authCtx)
 	md.Set("x-w17-user", "YWJj")
 	md.Set("x-w17-scope-org_id", "o1")
 	md.Set("x-w17-data-scope", "owner")
 	md.Set("w17-label-org", "o1")
 	ctx = principal.WithGatewayMD(ctx, md)
-	c.backend, _ = metadata.FromOutgoingContext(ctx)
-	c.incoming, _ = metadata.FromIncomingContext(ctx)
+	c.backend, _ = callmetatest.Sent(ctx)
+	c.incoming, _ = callmetatest.FromIncomingContext(ctx)
 	c.trace, _ = tracectx.FromContext(ctx)
 	if call != nil {
 		call(ctx)

@@ -6,6 +6,7 @@ import (
 
 	"google.golang.org/grpc/metadata"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 )
 
@@ -20,9 +21,9 @@ func TestForwardToOutgoing_RelaysPrincipal(t *testing.T) {
 		"x-w17-scope-org_id", "org-1",
 		"x-w17-scope-user_id", "u-9",
 	)
-	ctx := principal.ForwardToOutgoing(metadata.NewIncomingContext(context.Background(), in))
+	ctx := principal.ForwardToOutgoing(callmetatest.NewIncomingContext(context.Background(), in))
 
-	out, ok := metadata.FromOutgoingContext(ctx)
+	out, ok := callmetatest.FromOutgoingContext(ctx)
 	if !ok {
 		t.Fatal("no outgoing metadata produced")
 	}
@@ -51,8 +52,8 @@ func TestForwardToOutgoing_ExcludesNonPrincipal(t *testing.T) {
 		"w17-tx-id", "tx-1",
 		"authorization", "bearer zzz",
 	)
-	ctx := principal.ForwardToOutgoing(metadata.NewIncomingContext(context.Background(), in))
-	out, _ := metadata.FromOutgoingContext(ctx)
+	ctx := principal.ForwardToOutgoing(callmetatest.NewIncomingContext(context.Background(), in))
+	out, _ := callmetatest.FromOutgoingContext(ctx)
 
 	if got := out.Get("x-w17-user"); len(got) != 1 || got[0] != "env" {
 		t.Errorf("x-w17-user should be forwarded, got %v", got)
@@ -75,12 +76,12 @@ func TestForwardToOutgoing_ExcludesNonPrincipal(t *testing.T) {
 // dropped. Non-relayed outgoing keys stay, nothing is duplicated, and a
 // second forward changes nothing.
 func TestForwardToOutgoing_VerifiedPrincipalWins(t *testing.T) {
-	ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs(
+	ctx := callmetatest.NewIncomingContext(context.Background(), metadata.Pairs(
 		"x-w17-user", "verified-env",
 		"x-w17-scope-org_id", "org-verified",
 		"w17-label-org_id", "org-verified",
 	))
-	ctx = metadata.AppendToOutgoingContext(ctx,
+	ctx = callmetatest.AppendToOutgoingContext(ctx,
 		"x-w17-user", "stale-env",
 		"x-w17-scope-org_id", "org-stale",
 		"x-w17-scope-team_id", "org-stale",
@@ -92,7 +93,7 @@ func TestForwardToOutgoing_VerifiedPrincipalWins(t *testing.T) {
 	ctx = principal.ForwardToOutgoing(ctx)
 	ctx = principal.ForwardToOutgoing(ctx) // idempotent
 
-	out, _ := metadata.FromOutgoingContext(ctx)
+	out, _ := callmetatest.FromOutgoingContext(ctx)
 	for k, want := range map[string]string{
 		"x-w17-user":         "verified-env",
 		"x-w17-scope-org_id": "org-verified",
@@ -116,11 +117,11 @@ func TestForwardToOutgoing_VerifiedPrincipalWins(t *testing.T) {
 // principal (the client's copy was stripped), so the relay must leave those
 // stamps exactly as written.
 func TestForwardToOutgoing_GatewayStampsUntouched(t *testing.T) {
-	ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs("w17-language", "cs"))
-	ctx = metadata.AppendToOutgoingContext(ctx,
+	ctx := callmetatest.NewIncomingContext(context.Background(), metadata.Pairs("w17-language", "cs"))
+	ctx = callmetatest.AppendToOutgoingContext(ctx,
 		"x-w17-user", "env", "x-w17-scope-org_id", "org-1", "w17-label-org_id", "org-1")
 	ctx = principal.ForwardToOutgoing(ctx)
-	out, _ := metadata.FromOutgoingContext(ctx)
+	out, _ := callmetatest.FromOutgoingContext(ctx)
 	for k, want := range map[string]string{"x-w17-user": "env", "x-w17-scope-org_id": "org-1", "w17-label-org_id": "org-1"} {
 		if got := out.Get(k); len(got) != 1 || got[0] != want {
 			t.Errorf("outgoing[%q] = %v, want single [%q]", k, got, want)
@@ -149,9 +150,9 @@ func TestForwardToOutgoing_RelaysBroadcastLabels(t *testing.T) {
 		"w17-label-org_id", "org-1",
 		"w17-label-region", "eu",
 	)
-	ctx := principal.ForwardToOutgoing(metadata.NewIncomingContext(context.Background(), in))
+	ctx := principal.ForwardToOutgoing(callmetatest.NewIncomingContext(context.Background(), in))
 
-	out, ok := metadata.FromOutgoingContext(ctx)
+	out, ok := callmetatest.FromOutgoingContext(ctx)
 	if !ok {
 		t.Fatal("no outgoing metadata produced")
 	}
@@ -180,12 +181,12 @@ func TestForwardToOutgoing_RelaysBroadcastLabels(t *testing.T) {
 func TestForwardToOutgoing_SecondHopKeepsTheLabel(t *testing.T) {
 	hop := func(ctx context.Context) context.Context {
 		ctx = principal.ForwardToOutgoing(ctx)
-		md, _ := metadata.FromOutgoingContext(ctx)
-		return metadata.NewOutgoingContext(metadata.NewIncomingContext(ctx, md), nil)
+		md, _ := callmetatest.FromOutgoingContext(ctx)
+		return callmetatest.NewOutgoingContext(callmetatest.NewIncomingContext(ctx, md), nil)
 	}
 
 	// The gateway's first call: stamps sit on the OUTGOING side.
-	ctx := metadata.NewOutgoingContext(context.Background(), metadata.Pairs(
+	ctx := callmetatest.NewOutgoingContext(context.Background(), metadata.Pairs(
 		"x-w17-user", "envelope-bytes",
 		"x-w17-scope-org_id", "org-1",
 		"w17-label-org_id", "org-1",
@@ -193,7 +194,7 @@ func TestForwardToOutgoing_SecondHopKeepsTheLabel(t *testing.T) {
 
 	for hopN := 1; hopN <= 3; hopN++ {
 		ctx = hop(ctx)
-		md, _ := metadata.FromIncomingContext(ctx)
+		md, _ := callmetatest.FromIncomingContext(ctx)
 		for _, k := range []string{"x-w17-user", "x-w17-scope-org_id", "w17-label-org_id"} {
 			if got := md.Get(k); len(got) != 1 {
 				t.Fatalf("hop %d: %q = %v, want it still relayed. An emit fires from whichever tier "+
@@ -210,7 +211,7 @@ func TestForwardToOutgoing_SecondHopKeepsTheLabel(t *testing.T) {
 // or empty scope.
 func TestForwardToOutgoing_NoIncomingIsNoop(t *testing.T) {
 	ctx := principal.ForwardToOutgoing(context.Background())
-	if md, ok := metadata.FromOutgoingContext(ctx); ok {
+	if md, ok := callmetatest.FromOutgoingContext(ctx); ok {
 		t.Errorf("expected no outgoing metadata without an incoming principal, got %v", md)
 	}
 }
@@ -231,8 +232,8 @@ func TestForwardToOutgoing_RelaysTheAudienceContext(t *testing.T) {
 	for k, v := range want {
 		in.Set(k, v)
 	}
-	ctx := principal.ForwardToOutgoing(metadata.NewIncomingContext(context.Background(), in))
-	out, _ := metadata.FromOutgoingContext(ctx)
+	ctx := principal.ForwardToOutgoing(callmetatest.NewIncomingContext(context.Background(), in))
+	out, _ := callmetatest.FromOutgoingContext(ctx)
 	for k, v := range want {
 		if got := out.Get(k); len(got) != 1 || got[0] != v {
 			t.Errorf("outgoing[%q] = %v, want [%q]", k, got, v)
@@ -240,8 +241,8 @@ func TestForwardToOutgoing_RelaysTheAudienceContext(t *testing.T) {
 	}
 	// The product a product's gateway names is said to its identity
 	// directly and is no part of a request's context downstream.
-	ctx = principal.ForwardToOutgoing(metadata.NewIncomingContext(context.Background(), metadata.Pairs(principal.ProductKey, "alpha", "x-w17-user", "env")))
-	out, _ = metadata.FromOutgoingContext(ctx)
+	ctx = principal.ForwardToOutgoing(callmetatest.NewIncomingContext(context.Background(), metadata.Pairs(principal.ProductKey, "alpha", "x-w17-user", "env")))
+	out, _ = callmetatest.FromOutgoingContext(ctx)
 	if got := out.Get(principal.ProductKey); len(got) != 0 {
 		t.Errorf("outgoing[%q] = %v, want it left out", principal.ProductKey, got)
 	}

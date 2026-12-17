@@ -8,6 +8,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/paging"
 	w17pb "github.com/wandering-compiler/sdk/go/pb/w17"
 	"github.com/wandering-compiler/sdk/go/service/inprocgrpc"
@@ -47,7 +48,7 @@ func TestConn_Invoke_RelaysThePagePositionOfAForwardedCall(t *testing.T) {
 	}), nil)
 
 	var header metadata.MD
-	ctx := metadata.AppendToOutgoingContext(context.Background(), paging.LimitMDKey, "2")
+	ctx := callmetatest.AppendToOutgoingContext(context.Background(), paging.LimitMDKey, "2")
 	if err := business.Invoke(ctx, "/test.Facade/Browse", wrapperspb.String(""), new(wrapperspb.StringValue), grpc.Header(&header)); err != nil {
 		t.Fatalf("Invoke: %v", err)
 	}
@@ -80,7 +81,7 @@ func TestConn_Invoke_AForwardedCallersMarkDoesNotReachTheHandler(t *testing.T) {
 		return wrapperspb.String("page"), nil
 	}), nil)
 
-	caller := metadata.NewIncomingContext(context.Background(), metadata.Pairs(paging.LimitMDKey, "2"))
+	caller := callmetatest.NewIncomingContext(context.Background(), metadata.Pairs(paging.LimitMDKey, "2"))
 	var header metadata.MD
 	if err := business.Invoke(paging.Forward(caller), "/test.Facade/Browse", wrapperspb.String(""), new(wrapperspb.StringValue), grpc.Header(&header)); err != nil {
 		t.Fatalf("Invoke: %v", err)

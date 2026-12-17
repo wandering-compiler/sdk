@@ -9,6 +9,7 @@ import (
 	"google.golang.org/protobuf/encoding/protowire"
 
 	"github.com/wandering-compiler/sdk/go/internal/callmeta"
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/reqmeta"
 	"github.com/wandering-compiler/sdk/go/lib/reqmeta/authority"
 )
@@ -22,7 +23,7 @@ func TestReplaceAndDrop(t *testing.T) {
 		"x-w17-user": {base64.StdEncoding.EncodeToString(resp("old"))}, "x-w17-scope-org_id": {"o1"},
 		"w17-label-org": {"o1"}, "x-w17-data-scope": {"all"}, "x-w17-device": {"d"}, "w17-language": {"cs"}, "x-custom": {"c"},
 	}
-	ctx := callmeta.InstallMD(context.Background(), md)
+	ctx := callmeta.WithIncoming(context.Background(), callmeta.Parse(md))
 	r, err := authority.ReplacePrincipal(ctx, resp("new"), map[string]string{"org_id": "o9"})
 	if err != nil {
 		t.Fatal(err)
@@ -35,7 +36,7 @@ func TestReplaceAndDrop(t *testing.T) {
 		t.Errorf("scope %q", v)
 	}
 	// Raw readers (until phase C) read the same replaced principal.
-	raw, _ := metadata.FromIncomingContext(r)
+	raw, _ := callmetatest.FromIncomingContext(r)
 	if got := raw.Get("x-w17-scope-org_id"); len(got) != 1 || got[0] != "o9" || len(raw.Get("x-w17-data-scope")) != 0 {
 		t.Errorf("raw view %v", raw)
 	}
@@ -58,7 +59,7 @@ func TestRelayCustomNeverSystem(t *testing.T) {
 	callmeta.DeclarePluginCustom("cluster", true, "w17-cluster-ticket")
 	md := metadata.MD{"x-w17-user": {"ZW52"}, "x-w17-scope-org_id": {"o1"}, "w17-tx-id": {"t"}, "traceparent": {"tp"},
 		"w17-cluster-ticket": {"tk"}, "x-custom": {"c"}, "w17-undeclared": {"u"}}
-	src := reqmeta.From(callmeta.InstallMD(context.Background(), md))
+	src := reqmeta.From(callmeta.WithIncoming(context.Background(), callmeta.Parse(md)))
 	got := callmeta.Outgoing(reqmeta.RelayCustom(context.Background(), src)).MD()
 	want := metadata.MD{"w17-cluster-ticket": {"tk"}, "x-custom": {"c"}}
 	if len(got) != len(want) || got["w17-cluster-ticket"][0] != "tk" || got["x-custom"][0] != "c" {
@@ -72,7 +73,7 @@ func TestWithoutOrgSelector(t *testing.T) {
 	if reqmeta.From(got).OrgSelector() != "" || reqmeta.From(got).Language() != "cs" || reqmeta.From(ctx).OrgSelector() != "acme" {
 		t.Error("WithoutOrgSelector")
 	}
-	if md, _ := metadata.FromIncomingContext(got); len(md["w17-org"]) != 0 {
+	if md, _ := callmetatest.FromIncomingContext(got); len(md["w17-org"]) != 0 {
 		t.Error("the raw form still names the organization")
 	}
 }

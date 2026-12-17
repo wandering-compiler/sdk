@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"google.golang.org/grpc/metadata"
+
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 )
 
 var columns = []string{"name", "email", "created_at"}
@@ -33,7 +35,7 @@ func TestIndexForField_UnknownFieldIsTheDefaultOrder(t *testing.T) {
 // A header that is not a non-negative integer reads as no sort at all.
 func TestSortByFromIncomingMD_MalformedOrNegativeIsTheDefault(t *testing.T) {
 	read := func(v string) (int64, bool) {
-		ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs(SortByMDKey, v))
+		ctx := callmetatest.NewIncomingContext(context.Background(), metadata.Pairs(SortByMDKey, v))
 		return SortByFromIncomingMD(ctx)
 	}
 	for _, v := range []string{"", "abc", "-3", "2; DROP TABLE users", "email", "9999999999999999999999"} {
@@ -60,7 +62,7 @@ func TestEncodeSortByMD_OnlyAnIndexTravels(t *testing.T) {
 				t.Fatalf("header for %s %s = %q, want a bare integer", field, dir, v)
 			}
 			want := IndexFor(i, dir == "desc")
-			ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs(SortByMDKey, v))
+			ctx := callmetatest.NewIncomingContext(context.Background(), metadata.Pairs(SortByMDKey, v))
 			if got, ok := SortByFromIncomingMD(ctx); !ok || got != want || n != want {
 				t.Errorf("%s %s: sent %q, read (%d, %v), want %d", field, dir, v, got, ok, want)
 			}
@@ -76,7 +78,7 @@ func TestEncodeSortByMD_OnlyAnIndexTravels(t *testing.T) {
 // sortByViaCopy is the reading SortByFromIncomingMD did before it stopped
 // copying the incoming metadata: the reference its answers are held to.
 func sortByViaCopy(ctx context.Context) (int64, bool) {
-	md, ok := metadata.FromIncomingContext(ctx)
+	md, ok := callmetatest.FromIncomingContext(ctx)
 	if !ok {
 		return 0, false
 	}
@@ -94,14 +96,14 @@ func sortByViaCopy(ctx context.Context) (int64, bool) {
 func TestSortByFromIncomingMD_AnswersAsTheCopyingRead(t *testing.T) {
 	ctxs := map[string]context.Context{
 		"no metadata":     context.Background(),
-		"empty metadata":  metadata.NewIncomingContext(context.Background(), metadata.MD{}),
-		"other keys only": metadata.NewIncomingContext(context.Background(), metadata.Pairs("x-w17-user", "u", "traceparent", "t")),
-		"set":             metadata.NewIncomingContext(context.Background(), metadata.Pairs(SortByMDKey, "7", "x-w17-user", "u")),
-		"two values":      metadata.NewIncomingContext(context.Background(), metadata.Pairs(SortByMDKey, "4", SortByMDKey, "9")),
+		"empty metadata":  callmetatest.NewIncomingContext(context.Background(), metadata.MD{}),
+		"other keys only": callmetatest.NewIncomingContext(context.Background(), metadata.Pairs("x-w17-user", "u", "traceparent", "t")),
+		"set":             callmetatest.NewIncomingContext(context.Background(), metadata.Pairs(SortByMDKey, "7", "x-w17-user", "u")),
+		"two values":      callmetatest.NewIncomingContext(context.Background(), metadata.Pairs(SortByMDKey, "4", SortByMDKey, "9")),
 		// A hand-built MD keeps its key's case; the copying read lowercased it.
-		"mixed-case key": metadata.NewIncomingContext(context.Background(), metadata.MD{"X-W17-Sort-By": {"5"}}),
-		"malformed":      metadata.NewIncomingContext(context.Background(), metadata.Pairs(SortByMDKey, "x")),
-		"empty value":    metadata.NewIncomingContext(context.Background(), metadata.MD{SortByMDKey: {}}),
+		"mixed-case key": callmetatest.NewIncomingContext(context.Background(), metadata.MD{"X-W17-Sort-By": {"5"}}),
+		"malformed":      callmetatest.NewIncomingContext(context.Background(), metadata.Pairs(SortByMDKey, "x")),
+		"empty value":    callmetatest.NewIncomingContext(context.Background(), metadata.MD{SortByMDKey: {}}),
 	}
 	for name, ctx := range ctxs {
 		gotN, gotOK := SortByFromIncomingMD(ctx)
@@ -114,7 +116,7 @@ func TestSortByFromIncomingMD_AnswersAsTheCopyingRead(t *testing.T) {
 
 func TestSortByFromIncomingMD_CopiesNoMetadata(t *testing.T) {
 	md := metadata.Pairs("x-w17-user", "u", "traceparent", "t", "x-w17-device", "d", "x-w17-principal-kind", "user")
-	ctx := metadata.NewIncomingContext(context.Background(), md)
+	ctx := callmetatest.NewIncomingContext(context.Background(), md)
 	if n := testing.AllocsPerRun(100, func() { _, _ = SortByFromIncomingMD(ctx) }); n != 0 {
 		t.Errorf("no sort header: %v allocations, want 0", n)
 	}

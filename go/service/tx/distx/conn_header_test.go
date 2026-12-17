@@ -6,6 +6,7 @@ import (
 
 	"google.golang.org/grpc/metadata"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 	"github.com/wandering-compiler/sdk/go/service/tx/distx"
 )
@@ -19,7 +20,7 @@ func TestConnIDHeader_IsGatewayOwned(t *testing.T) {
 		t.Fatalf("principal does not treat %q as gateway-owned — update gatewayOwnedKeys in lib/principal/gateway.go",
 			distx.ConnIDHeader)
 	}
-	ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs(distx.ConnIDHeader, "forged"))
+	ctx := callmetatest.NewIncomingContext(context.Background(), metadata.Pairs(distx.ConnIDHeader, "forged"))
 	if v := principal.SanitizeGatewayMD(ctx).Get(distx.ConnIDHeader); len(v) != 0 {
 		t.Fatalf("SanitizeGatewayMD kept %s = %v", distx.ConnIDHeader, v)
 	}

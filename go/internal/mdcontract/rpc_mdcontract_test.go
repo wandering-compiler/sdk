@@ -7,6 +7,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 	"github.com/wandering-compiler/sdk/go/lib/reqmd"
 )
@@ -106,7 +107,7 @@ func TestRPC_ClientMetadataSanitizedThenStamped(t *testing.T) {
 	}
 	for _, b := range both(t) {
 		t.Run(b.tr.name, func(t *testing.T) {
-			gw := wire(t, func(ctx context.Context) error { return callEcho(ctx, b.tr.cc) }, rpcSurface(auth))
+			gw := edgeWire(t, func(ctx context.Context) error { return callEcho(ctx, b.tr.cc) }, rpcSurface(auth))
 			if err := callEcho(rpcClientMD(), gw.cc); err != nil {
 				t.Fatal(err)
 			}
@@ -139,7 +140,7 @@ func TestRPC_ClientMetadataSanitizedThenStamped(t *testing.T) {
 func TestRPC_ExcludeAuthForwardsNoGatewayKey(t *testing.T) {
 	for _, b := range both(t) {
 		t.Run(b.tr.name, func(t *testing.T) {
-			gw := wire(t, func(ctx context.Context) error { return callEcho(ctx, b.tr.cc) }, rpcSurface(nil))
+			gw := edgeWire(t, func(ctx context.Context) error { return callEcho(ctx, b.tr.cc) }, rpcSurface(nil))
 			if err := callEcho(rpcClientMD(), gw.cc); err != nil {
 				t.Fatal(err)
 			}
@@ -180,7 +181,7 @@ func TestRPC_SanitizeAndInstall(t *testing.T) {
 		"x-custom":                  {"1", "2"},
 		"w17-labelled":              {"kept"},
 	}
-	ctx := metadata.NewIncomingContext(context.Background(), in)
+	ctx := callmetatest.ClientContext(context.Background(), in)
 	md := principal.SanitizeGatewayMD(ctx)
 	assertMD(t, "sanitized", md, metadata.MD{
 		"w17-org":  {"kept"},
@@ -189,8 +190,8 @@ func TestRPC_SanitizeAndInstall(t *testing.T) {
 	md.Set("x-w17-user", "verified")
 	out := principal.WithGatewayMD(ctx, md)
 	md.Set("x-custom", "changed after install")
-	gotIn, _ := metadata.FromIncomingContext(out)
-	gotOut, _ := metadata.FromOutgoingContext(out)
+	gotIn, _ := callmetatest.FromIncomingContext(out)
+	gotOut, _ := callmetatest.FromOutgoingContext(out)
 	want := metadata.MD{
 		"w17-org":    {"kept"},
 		"x-custom":   {"1", "2"},

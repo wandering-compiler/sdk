@@ -88,7 +88,7 @@ type Call struct {
 	code      codes.Code
 	consent   *bool
 	refused   bool
-	md        metadata.MD
+	md        *callmeta.Meta
 	err       error
 	stream    atomic.Bool
 	in, out   atomic.Uint32
@@ -171,11 +171,16 @@ type httpCall struct {
 // it arrived: an edge node authenticates inside its handler, after this
 // middleware, so only the handler knows who the caller is.
 func (c *Call) SetMetadata(md metadata.MD) {
-	if c == nil {
+	if c == nil || md == nil {
 		return
 	}
+	c.setMeta(callmeta.ParseShared(md))
+}
+
+// setMeta is [Call.SetMetadata] of the typed, immutable Meta.
+func (c *Call) setMeta(m *callmeta.Meta) {
 	c.mu.Lock()
-	c.md = md
+	c.md = m
 	c.mu.Unlock()
 }
 
@@ -427,7 +432,7 @@ func (r *Recorder) HTTPMiddleware(opts HTTPOptions) func(http.Handler) http.Hand
 					reqOrigin = o
 				}
 			}
-			md, _ := callmeta.IncomingMD(ctx)
+			md := callmeta.Incoming(ctx)
 			t := newTrace(traceparentHeader(req.Header))
 			hc.r, hc.q, hc.slot, hc.md, hc.start, hc.t, hc.origin = r, q, slot, md, start, t, reqOrigin
 			c := &hc.call

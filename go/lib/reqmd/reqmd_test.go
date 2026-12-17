@@ -11,6 +11,7 @@ import (
 
 	"github.com/wandering-compiler/sdk/go/core/tracectx"
 	"github.com/wandering-compiler/sdk/go/internal/callchain"
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/internal/reqstate"
 )
 
@@ -62,7 +63,7 @@ func TestWritesAndView(t *testing.T) {
 		t.Fatalf("Get: %q", got)
 	}
 	// The context's own outgoing metadata comes after the request's.
-	ctx2 := metadata.AppendToOutgoingContext(ctx, "x-a", "9", "e", "6")
+	ctx2 := callmetatest.AppendToOutgoingContext(ctx, "x-a", "9", "e", "6")
 	if got := Get(ctx2, "x-a"); !reflect.DeepEqual(got, []string{"1", "3", "9"}) || Last(ctx2, "x-a") != "9" || !Has(ctx2, "e") {
 		t.Fatalf("Get over the context: %q", got)
 	}
@@ -85,7 +86,7 @@ func TestBuild(t *testing.T) {
 	AppendPairs(ctx, "a", "1", "b", "2", "a", "3", "traceparent", "00-client")
 	parent := tracectx.New("")
 	ctx = callchain.With(tracectx.NewContext(ctx, parent), []string{"rest"})
-	ctx = metadata.AppendToOutgoingContext(ctx, "a", "x", "z", "y")
+	ctx = callmetatest.AppendToOutgoingContext(ctx, "a", "x", "z", "y")
 	b := NewBuilder(ctx, 2)
 	b.Set("u", "1")
 	b.Append("a", "4")
@@ -97,15 +98,15 @@ func TestBuild(t *testing.T) {
 		"w17-origins": {"rest"},
 		"u":           {"1"},
 	}
-	if !reflect.DeepEqual(b.MD, want) {
-		t.Fatalf("built %v, want %v", b.MD, want)
+	if !reflect.DeepEqual(b.MD(), want) {
+		t.Fatalf("built %v, want %v", b.MD(), want)
 	}
-	if md, _ := metadata.FromOutgoingContext(ctx); !reflect.DeepEqual(md, metadata.MD{"a": {"x"}, "z": {"y"}}) {
+	if md, _ := callmetatest.FromOutgoingContext(ctx); !reflect.DeepEqual(md, metadata.MD{"a": {"x"}, "z": {"y"}}) {
 		t.Fatalf("the build changed the context's metadata: %v", md)
 	}
 	// Every slice carved from the backing array is capped: appending to one
 	// never writes another's ("a" was appended to: its own copy).
-	for k, v := range b.MD {
+	for k, v := range b.MD() {
 		if k != "a" && cap(v) != len(v) {
 			t.Fatalf("%s: uncapped %d/%d", k, len(v), cap(v))
 		}
@@ -165,7 +166,7 @@ func TestBuildWithoutTheMiddleware(t *testing.T) {
 	st.MDAppendPairs("x-request-id", "r1")
 	ctx := reqstate.With(context.Background(), st)
 	ctx = tracectx.NewContext(ctx, tracectx.New(""))
-	ctx = metadata.AppendToOutgoingContext(ctx, "x-request-id", "r2")
+	ctx = callmetatest.AppendToOutgoingContext(ctx, "x-request-id", "r2")
 	md, ok := Metadata(ctx)
 	if !ok || !reflect.DeepEqual(md, metadata.MD{"x-request-id": {"r1", "r2"}}) {
 		t.Fatalf("built %v", md)
@@ -197,72 +198,51 @@ func TestAttachCopy(t *testing.T) {
 	b.Delete("a")
 	b.Append("a", "3")
 	call := b.Attach(early)
-	got, _ := metadata.FromOutgoingContext(early)
+	got, _ := callmetatest.FromOutgoingContext(early)
 	if want := (metadata.MD{"a": {"1"}, "id": {"u"}}); !reflect.DeepEqual(got, want) {
 		t.Fatalf("copy: %v", got)
 	}
 	if On(early) || On(call) {
 		t.Fatal("a context carrying a build still writes the state")
 	}
-	got, _ = metadata.FromOutgoingContext(call)
+	got, _ = callmetatest.FromOutgoingContext(call)
 	if want := (metadata.MD{"a": {"3"}, "id": {"v"}, "s": {"x"}}); !reflect.DeepEqual(got, want) {
 		t.Fatalf("call: %v", got)
 	}
 }
 
-// Attach names the map it attaches in its mark — the context it returns, and
-// no context derived from it — and the map is final: the
-// builder's writes after it — Set, Append, Delete — go to a copy, so a
-// callee reading it by reference (service/inprocgrpc) never sees one. A
-// copy attached (AttachCopy) is named by no mark.
-func TestAttach_NamesItsMapAndKeepsIt(t *testing.T) {
+// What Attach attaches is final: the builder's writes after it — Set,
+// Append, Delete — never reach it, so a callee reading it by reference
+// (service/inprocgrpc) never sees one; the builder keeps its writes and a
+// second attach carries them.
+func TestAttach_KeepsWhatItAttached(t *testing.T) {
 	ctx, _ := onCtx(t)
 	Set(ctx, "w17-language", "cs")
 	b := NewBuilder(ctx, 4)
 	b.Set("x-w17-user", "u")
 	b.Append("w17-language", "de")
-	probe := b.AttachCopy(ctx)
-	if reqstate.AttachedMD(probe) != nil {
-		t.Error("AttachCopy's mark names a map")
-	}
 	call := b.Attach(ctx)
-	attached := reqstate.AttachedMD(call)
-	if attached == nil || reflect.ValueOf(attached).Pointer() != reflect.ValueOf(b.MD).Pointer() {
-		t.Fatal("Attach's mark does not name the map it attached")
-	}
 	type below struct{}
-	for name, c := range map[string]context.Context{
-		"a value":   context.WithValue(call, below{}, 1),
-		"an append": metadata.AppendToOutgoingContext(call, "x", "1"),
-		"a replace": metadata.NewOutgoingContext(call, b.MD),
-	} {
-		if reqstate.AttachedMD(c) != nil {
-			t.Errorf("a context derived from Attach's (%s) names its map", name)
-		}
-	}
 	if !reqstate.Built(context.WithValue(call, below{}, 1), b.st) {
 		t.Error("a context derived from Attach's lost the mark")
 	}
-	before := attached.Copy()
+	before, _ := callmetatest.FromOutgoingContext(call)
 	b.Set("x-w17-user", "other")
 	b.Append("w17-language", "en")
 	b.Delete("w17-language")
 	b.Append("x-new", "1")
-	if !reflect.DeepEqual(attached, before) {
-		t.Errorf("a write after Attach changed the attached map: %v, was %v", attached, before)
+	if got, _ := callmetatest.FromOutgoingContext(call); !reflect.DeepEqual(got, before) {
+		t.Errorf("the call's metadata changed: %v, was %v", got, before)
 	}
-	if got, _ := metadata.FromOutgoingContext(call); !reflect.DeepEqual(got, before) {
-		t.Errorf("the call's metadata changed: %v", got)
+	md := b.MD()
+	if md.Get("x-w17-user")[0] != "other" || len(md.Get("w17-language")) != 0 || len(md.Get("x-new")) != 1 {
+		t.Errorf("the builder lost its writes: %v", md)
 	}
-	if b.MD.Get("x-w17-user")[0] != "other" || len(b.MD.Get("w17-language")) != 0 || len(b.MD.Get("x-new")) != 1 {
-		t.Errorf("the builder lost its writes: %v", b.MD)
-	}
-	// Attaching again attaches the builder's copy; the first stays as it was.
 	again := b.Attach(context.Background())
-	if got, _ := metadata.FromOutgoingContext(again); !reflect.DeepEqual(got, b.MD) {
+	if got, _ := callmetatest.FromOutgoingContext(again); !reflect.DeepEqual(got, md) {
 		t.Errorf("the second attach: %v", got)
 	}
-	if !reflect.DeepEqual(attached, before) {
+	if got, _ := callmetatest.FromOutgoingContext(call); !reflect.DeepEqual(got, before) {
 		t.Error("the second attach changed the first")
 	}
 }

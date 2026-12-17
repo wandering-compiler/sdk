@@ -21,24 +21,13 @@ var forbiddenMD = map[string]bool{
 	"AppendToOutgoingContext": true, "NewOutgoingContext": true, "FromOutgoingContext": true,
 }
 
-// mdAllowed are the files that may call them: the codec packages
-// (internal/callmeta, internal/mdview), the e2e runner (a client of a real
-// wire), and — until phase C of TODO #1 moves them onto the typed outgoing
-// side — the transitional hot-path writers listed one by one. The list
-// only shrinks: a new file never joins it.
+// mdAllowed are the files that may call them: the codec package
+// (internal/callmeta — the wire's serializer and server-side parse) and
+// the e2e runner (a client of a real wire, outside any w17 process). The
+// list only shrinks: a new file never joins it.
 var mdAllowed = map[string]bool{
-	"internal/callmeta/":                 true,
-	"internal/mdview/":                   true,
-	"tooling/e2e/runner/":                true,
-	"internal/reqstate/md.go":            true, // phase C
-	"lib/reqmd/reqmd.go":                 true, // phase C
-	"lib/principal/principal.go":         true, // phase C: ForwardToOutgoing's outgoing write
-	"lib/restgw/gateway_stamp.go":        true, // phase C
-	"lib/restgw/metadata_propagation.go": true, // phase C
-	"lib/restgw/metadata_rename.go":      true, // phase C
-	"lib/sysevents/chain.go":             true, // phase C
-	"lib/sysevents/trace.go":             true, // phase C
-	"service/inprocgrpc/inprocgrpc.go":   true, // phase C: the hop's delivery
+	"internal/callmeta/":  true,
+	"tooling/e2e/runner/": true,
 }
 
 func allowedMD(rel string) bool {

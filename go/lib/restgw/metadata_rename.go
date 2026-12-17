@@ -48,9 +48,9 @@ package restgw
 
 import (
 	"net/http"
+	"strings"
 
-	"google.golang.org/grpc/metadata"
-
+	"github.com/wandering-compiler/sdk/go/internal/callmeta"
 	"github.com/wandering-compiler/sdk/go/internal/reqstate"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 	"github.com/wandering-compiler/sdk/go/lib/reqmd"
@@ -113,8 +113,7 @@ func MetadataRenameMiddleware(rules []HeaderRenameRule, next http.Handler) http.
 			pairs = append(pairs, rule.Metadata, v)
 		}
 		if len(pairs) > 0 {
-			ctx := metadata.AppendToOutgoingContext(r.Context(), pairs...)
-			r = r.WithContext(ctx)
+			r = r.WithContext(appendOutgoing(r.Context(), pairs...))
 		}
 		next.ServeHTTP(w, r)
 	})
@@ -181,7 +180,7 @@ func MetadataDefaultStampMiddleware(stamps []DefaultMetadataStamp, next http.Han
 			next.ServeHTTP(w, r)
 			return
 		}
-		md, _ := metadata.FromOutgoingContext(ctx)
+		out := callmeta.Outgoing(ctx)
 		// The headers a deferred propagation layer kept in the request's
 		// state are written too, as if they were on the context.
 		var propagated []string
@@ -190,13 +189,12 @@ func MetadataDefaultStampMiddleware(stamps []DefaultMetadataStamp, next http.Han
 		}
 		var pairs []string
 		for _, s := range stamps {
-			if len(md.Get(s.Key)) == 0 && !reqstate.HasKey(propagated, s.Key) {
+			if len(out.Lookup(strings.ToLower(s.Key))) == 0 && !reqstate.HasKey(propagated, s.Key) {
 				pairs = append(pairs, s.Key, s.Value)
 			}
 		}
 		if len(pairs) > 0 {
-			ctx = metadata.AppendToOutgoingContext(ctx, pairs...)
-			r = r.WithContext(ctx)
+			r = r.WithContext(appendOutgoing(ctx, pairs...))
 		}
 		next.ServeHTTP(w, r)
 	})

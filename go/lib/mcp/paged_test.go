@@ -19,6 +19,7 @@ import (
 	"google.golang.org/protobuf/types/descriptorpb"
 	"google.golang.org/protobuf/types/dynamicpb"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/paging"
 	w17pb "github.com/wandering-compiler/sdk/go/pb/w17"
 )
@@ -130,8 +131,8 @@ func (f *pagedFixture) callArgs(user string, args any) (map[string]any, error) {
 // (id < boundary forward, id > boundary backward, rows then reversed back by
 // the gateway), total 10.
 func (f *pagedFixture) serve(ctx context.Context, reqMsg proto.Message) proto.Message {
-	md, _ := metadata.FromOutgoingContext(ctx)
-	in := metadata.NewIncomingContext(ctx, md)
+	md, _ := callmetatest.FromOutgoingContext(ctx)
+	in := callmetatest.NewIncomingContext(ctx, md)
 	limit, _ := paging.LimitFromIncomingMD(in)
 	f.lastLimit = md.Get(paging.LimitMDKey)[0]
 	f.lastQuery = reqMsg.ProtoReflect().Get(f.reqD.Fields().ByName("q")).String()

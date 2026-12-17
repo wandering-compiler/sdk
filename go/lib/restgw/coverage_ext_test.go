@@ -19,6 +19,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/eventbus"
 	"github.com/wandering-compiler/sdk/go/lib/httproute"
 	"github.com/wandering-compiler/sdk/go/lib/kvfs"
@@ -117,9 +118,9 @@ func TestWriteAuthError_MapsStatusAndPlain(t *testing.T) {
 // SetUserMetadata copies + extends pre-existing outgoing metadata
 // rather than dropping it (the md.Copy arm).
 func TestSetUserMetadata_PreservesExistingOutgoing(t *testing.T) {
-	seed := metadata.NewOutgoingContext(context.Background(), metadata.Pairs("x-trace", "abc"))
+	seed := callmetatest.NewOutgoingContext(context.Background(), metadata.Pairs("x-trace", "abc"))
 	ctx := restgw.SetUserMetadata(seed, []byte{0x09})
-	md, ok := metadata.FromOutgoingContext(ctx)
+	md, ok := callmetatest.FromOutgoingContext(ctx)
 	if !ok {
 		t.Fatal("outgoing metadata missing")
 	}
@@ -134,7 +135,7 @@ func TestSetUserMetadata_PreservesExistingOutgoing(t *testing.T) {
 // GetUserMetadata treats an empty value the same as absent.
 func TestGetUserMetadata_EmptyValueIsAbsent(t *testing.T) {
 	in := metadata.New(map[string]string{"x-w17-user": ""})
-	ctx := metadata.NewIncomingContext(context.Background(), in)
+	ctx := callmetatest.NewIncomingContext(context.Background(), in)
 	if _, ok := restgw.GetUserMetadata(ctx); ok {
 		t.Error("empty metadata value should report ok=false")
 	}

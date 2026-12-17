@@ -10,8 +10,7 @@ import (
 	"reflect"
 	"testing"
 
-	"google.golang.org/grpc/metadata"
-
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/eventbus"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 )
@@ -27,7 +26,7 @@ func sendRaw(t *testing.T, pairs []string, read func(t *testing.T, name string, 
 			return nil
 		})
 		t.Run(tr.name, func(t *testing.T) {
-			if err := callEcho(metadata.AppendToOutgoingContext(context.Background(), pairs...), tr.cc); err != nil {
+			if err := callEcho(callmetatest.AppendToOutgoingContext(context.Background(), pairs...), tr.cc); err != nil {
 				t.Fatal(err)
 			}
 			read(t, tr.name, served)

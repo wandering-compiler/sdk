@@ -7,8 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"google.golang.org/grpc/metadata"
-
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	distxpb "github.com/wandering-compiler/sdk/go/pb/common/distx"
 	"github.com/wandering-compiler/sdk/go/service/tx/distx"
 	"github.com/wandering-compiler/sdk/go/service/tx/txregistry"
@@ -62,7 +61,7 @@ func TestNested_FlatRunCommitsAndRoutesEveryCall(t *testing.T) {
 
 func outgoingTxID(t *testing.T, ctx context.Context) string {
 	t.Helper()
-	md, _ := metadata.FromOutgoingContext(ctx)
+	md, _ := callmetatest.FromOutgoingContext(ctx)
 	ids := md.Get(txregistry.HeaderName)
 	if len(ids) != 1 {
 		t.Fatalf("tx ctx carries %d w17-tx-id values: %v", len(ids), ids)

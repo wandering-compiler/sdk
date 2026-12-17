@@ -7,6 +7,7 @@ import (
 
 	"google.golang.org/grpc/metadata"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 )
 
@@ -18,7 +19,7 @@ func TestMetadataRenameMiddleware_AppendsRenamedKey(t *testing.T) {
 	}
 	var captured metadata.MD
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		captured, _ = metadata.FromOutgoingContext(r.Context())
+		captured, _ = callmetatest.FromOutgoingContext(r.Context())
 	})
 	srv := httptest.NewServer(restgw.MetadataRenameMiddleware(rules, next))
 	defer srv.Close()
@@ -43,7 +44,7 @@ func TestMetadataRenameMiddleware_SkipsAbsentHeader(t *testing.T) {
 	}
 	var captured metadata.MD
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		captured, _ = metadata.FromOutgoingContext(r.Context())
+		captured, _ = callmetatest.FromOutgoingContext(r.Context())
 	})
 	srv := httptest.NewServer(restgw.MetadataRenameMiddleware(rules, next))
 	defer srv.Close()
@@ -81,7 +82,7 @@ func TestMetadataDefaultStampMiddleware_FillsAbsentKey(t *testing.T) {
 	}
 	var captured metadata.MD
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		captured, _ = metadata.FromOutgoingContext(r.Context())
+		captured, _ = callmetatest.FromOutgoingContext(r.Context())
 	})
 	srv := httptest.NewServer(restgw.MetadataDefaultStampMiddleware(stamps, next))
 	defer srv.Close()
@@ -106,7 +107,7 @@ func TestMetadataDefaultStampMiddleware_SkipsAlreadySetKey(t *testing.T) {
 	}
 	var captured metadata.MD
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		captured, _ = metadata.FromOutgoingContext(r.Context())
+		captured, _ = callmetatest.FromOutgoingContext(r.Context())
 	})
 	chain := restgw.MetadataRenameMiddleware(
 		[]restgw.HeaderRenameRule{{HTTP: "Accept-Language", Metadata: "w17-language"}},

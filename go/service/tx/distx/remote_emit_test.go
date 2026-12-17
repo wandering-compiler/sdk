@@ -11,6 +11,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	distxpb "github.com/wandering-compiler/sdk/go/pb/common/distx"
 	"github.com/wandering-compiler/sdk/go/service/tx/distx"
 	"github.com/wandering-compiler/sdk/go/service/tx/txregistry"
@@ -37,12 +38,12 @@ import (
 func remoteCallee(h *harness) {
 	hook := distx.NewRemoteCommits(h.outcome)
 	h.bizFn = func(ctx context.Context, value string) error {
-		in, _ := metadata.FromIncomingContext(ctx)
+		in, _ := callmetatest.FromIncomingContext(ctx)
 		out := metadata.Pairs(txregistry.HeaderName, firstOf(in.Get(txregistry.HeaderName)))
 		if c := firstOf(in.Get(distx.ConnIDHeader)); c != "" {
 			out.Set(distx.ConnIDHeader, c)
 		}
-		if err := h.write(metadata.NewOutgoingContext(ctx, out), connMain, value); err != nil {
+		if err := h.write(callmetatest.NewOutgoingContext(ctx, out), connMain, value); err != nil {
 			return err
 		}
 		emit := func() { h.emit("remote:" + value) }
@@ -210,7 +211,7 @@ func TestOutcomeServer_AnEndedAndAnUnknownTransaction(t *testing.T) {
 		t.Errorf("unknown transaction: %v, want NotFound", err)
 	}
 	// And the hook drops the work it cannot tie to a transaction, saying so.
-	ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs(txregistry.HeaderName, "never"))
+	ctx := callmetatest.NewIncomingContext(context.Background(), metadata.Pairs(txregistry.HeaderName, "never"))
 	if got := txregistry.DeferUntilCommit(ctx, distx.NewRemoteCommits(h.outcome), func() { t.Error("ran") }); got != txregistry.EmitDropped {
 		t.Errorf("unknown transaction outcome %v, want dropped", got)
 	}

@@ -21,6 +21,7 @@ import (
 	"google.golang.org/protobuf/types/known/emptypb"
 
 	"github.com/wandering-compiler/sdk/go/core/healthz"
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 	w17pb "github.com/wandering-compiler/sdk/go/pb/w17"
 )
@@ -116,7 +117,7 @@ func TestServeStreamableHTTP_AnonymousCallerGetsNoEnvIdentity(t *testing.T) {
 	s.AddTool("t", "d", json.RawMessage(`{"type":"object"}`), func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		return s.CallUnary(ctx, req, &emptypb.Empty{}, func(ctx context.Context, m proto.Message) (proto.Message, error) {
 			mu.Lock()
-			sentMD, _ = metadata.FromOutgoingContext(ctx)
+			sentMD, _ = callmetatest.FromOutgoingContext(ctx)
 			mu.Unlock()
 			return &emptypb.Empty{}, nil
 		})

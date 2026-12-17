@@ -67,8 +67,28 @@ var gatewayOwnedKeys = []string{"w17-tx-id", "w17-conn-id", "w17-origins"}
 // Never returns nil: a request with no metadata yields an empty MD the
 // caller can Set into.
 func SanitizeGatewayMD(ctx context.Context) metadata.MD {
-	in, _ := callmeta.IncomingMD(ctx)
+	in, _ := callmeta.ClientMD(ctx)
 	return callmeta.ParseUntrusted(in).MD()
+}
+
+// GatewayAuthMD is what a public edge hands its OWN auth method of ctx's
+// incoming metadata — a client's: every key the client sent except the
+// gateway-owned ones and their edge spellings ([IsEdgeReservedKey]), its
+// credentials included (authorization, dpop, a cookie, an API key header).
+// It is the gateway's input to verify, never forwarded: the backend gets
+// [SanitizeGatewayMD]'s allow-list and the principal the auth method
+// answered. A copy the caller owns; never nil.
+func GatewayAuthMD(ctx context.Context) metadata.MD {
+	in, _ := callmeta.ClientMD(ctx)
+	if in == nil {
+		return metadata.MD{}
+	}
+	for k := range in {
+		if IsEdgeReservedKey(k) {
+			delete(in, k)
+		}
+	}
+	return in
 }
 
 // WithGatewayMD installs the gateway's sanitized, principal-stamped

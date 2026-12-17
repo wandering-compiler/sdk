@@ -7,6 +7,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 	authpb "github.com/wandering-compiler/sdk/go/pb/consoleapi/auth"
 )
@@ -17,8 +18,8 @@ func TestWithGatewayMD_TheCallersMapDoesNotAliasEitherSide(t *testing.T) {
 	md := metadata.Pairs("x-w17-user", "verified")
 	ctx := principal.WithGatewayMD(context.Background(), md)
 	md.Set("x-w17-user", "mutated-through-the-callers-map")
-	in, _ := metadata.FromIncomingContext(ctx)
-	out, _ := metadata.FromOutgoingContext(ctx)
+	in, _ := callmetatest.FromIncomingContext(ctx)
+	out, _ := callmetatest.FromOutgoingContext(ctx)
 	if v := in.Get("x-w17-user"); len(v) != 1 || v[0] != "verified" {
 		t.Errorf("mutating the caller's map changed the incoming side: %v", v)
 	}
@@ -33,9 +34,9 @@ func TestWithGatewayMD_TheCallersMapDoesNotAliasEitherSide(t *testing.T) {
 // incoming relayed key are dropped. A context with no incoming relayed key
 // is returned unchanged.
 func TestForwardToOutgoing_AnyIncomingRelayedKeyTriggersTheReplacement(t *testing.T) {
-	ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs("x-w17-host", "app.example"))
-	ctx = metadata.AppendToOutgoingContext(ctx, "x-w17-user", "stale-envelope", "x-w17-scope-org_id", "org-stale", "x-trace", "t-1")
-	out, _ := metadata.FromOutgoingContext(principal.ForwardToOutgoing(ctx))
+	ctx := callmetatest.NewIncomingContext(context.Background(), metadata.Pairs("x-w17-host", "app.example"))
+	ctx = callmetatest.AppendToOutgoingContext(ctx, "x-w17-user", "stale-envelope", "x-w17-scope-org_id", "org-stale", "x-trace", "t-1")
+	out, _ := callmetatest.FromOutgoingContext(principal.ForwardToOutgoing(ctx))
 	if v := out.Get("x-w17-host"); len(v) != 1 || v[0] != "app.example" {
 		t.Errorf("x-w17-host = %v, want the incoming value relayed", v)
 	}
@@ -49,8 +50,8 @@ func TestForwardToOutgoing_AnyIncomingRelayedKeyTriggersTheReplacement(t *testin
 		t.Errorf("x-trace = %v; a key outside the relayed set is kept", v)
 	}
 
-	plain := metadata.NewIncomingContext(context.Background(), metadata.Pairs("x-trace", "t-1"))
-	plain = metadata.AppendToOutgoingContext(plain, "x-w17-user", "gateway-stamp")
+	plain := callmetatest.NewIncomingContext(context.Background(), metadata.Pairs("x-trace", "t-1"))
+	plain = callmetatest.AppendToOutgoingContext(plain, "x-w17-user", "gateway-stamp")
 	if got := principal.ForwardToOutgoing(plain); got != plain {
 		t.Error("a context with no incoming relayed key must be returned unchanged")
 	}
@@ -61,7 +62,7 @@ func TestForwardToOutgoing_AnyIncomingRelayedKeyTriggersTheReplacement(t *testin
 // relayed like its lowercase spelling, as the outgoing side already was.
 func TestForwardToOutgoing_FoldsTheIncomingKey(t *testing.T) {
 	in := metadata.MD{"X-W17-User": {"envelope"}, "X-W17-Scope-Org_id": {"org-1"}}
-	out, _ := metadata.FromOutgoingContext(principal.ForwardToOutgoing(metadata.NewIncomingContext(context.Background(), in)))
+	out, _ := callmetatest.FromOutgoingContext(principal.ForwardToOutgoing(callmetatest.NewIncomingContext(context.Background(), in)))
 	if v := out.Get("x-w17-user"); len(v) != 1 || v[0] != "envelope" {
 		t.Errorf("x-w17-user = %v, want the mixed-case incoming key relayed", v)
 	}
@@ -75,7 +76,7 @@ func TestForwardToOutgoing_FoldsTheIncomingKey(t *testing.T) {
 func TestEnvelope_FailsClosedOnAnEmptyValueAndLeavesDst(t *testing.T) {
 	for name, ctx := range map[string]context.Context{
 		"no metadata": context.Background(),
-		"empty value": metadata.NewIncomingContext(context.Background(), metadata.Pairs("x-w17-user", "")),
+		"empty value": callmetatest.NewIncomingContext(context.Background(), metadata.Pairs("x-w17-user", "")),
 	} {
 		t.Run(name, func(t *testing.T) {
 			dst := &authpb.SignInResp{UserId: "untouched"}

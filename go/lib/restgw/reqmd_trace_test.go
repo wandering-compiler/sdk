@@ -24,6 +24,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/wandering-compiler/sdk/go/core/tracectx"
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	mcpserver "github.com/wandering-compiler/sdk/go/lib/mcp"
 	"github.com/wandering-compiler/sdk/go/lib/reqmd"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
@@ -45,7 +46,7 @@ type traceLog struct {
 }
 
 func (l *traceLog) put(name string, ctx context.Context) {
-	in, _ := metadata.FromIncomingContext(ctx)
+	in, _ := callmetatest.FromIncomingContext(ctx)
 	t, _ := tracectx.FromContext(ctx)
 	s := seen{span: t}
 	if v := in.Get("traceparent"); len(v) > 0 {
@@ -99,11 +100,11 @@ func dial(t *testing.T, composed bool, rec *sysevents.Recorder, impl grpc_health
 		return c
 	}
 	lis := bufconn.Listen(1 << 20)
-	srv := grpc.NewServer(grpc.UnaryInterceptor(rec.UnaryServerInterceptor()))
+	srv := callmetatest.NewServer(grpc.ChainUnaryInterceptor(rec.UnaryServerInterceptor()))
 	grpc_health_v1.RegisterHealthServer(srv, impl)
 	go func() { _ = srv.Serve(lis) }()
 	t.Cleanup(srv.Stop)
-	cc, err := grpc.NewClient("passthrough:///bufnet",
+	cc, err := callmetatest.NewClient("passthrough:///bufnet",
 		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return lis.DialContext(ctx) }),
 		grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {

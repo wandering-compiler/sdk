@@ -40,7 +40,7 @@ func FormatLocaleFromContext(ctx context.Context) string {
 	if v := lastIncoming(ctx, FormatLocaleMetadataKey); v != "" {
 		return negotiateFormatLocale(strings.TrimSpace(v))
 	}
-	vals := callmeta.OutgoingValues(ctx, callmeta.FormatLocale)
+	vals := callmeta.Outgoing(ctx).Values(callmeta.FormatLocale)
 	for i := len(vals) - 1; i >= 0; i-- {
 		if v := strings.TrimSpace(vals[i]); v != "" {
 			return negotiateFormatLocale(v)

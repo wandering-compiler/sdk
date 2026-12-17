@@ -14,11 +14,11 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
-	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
 
 	"github.com/wandering-compiler/sdk/go/core/grpcerr"
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	distxpb "github.com/wandering-compiler/sdk/go/pb/common/distx"
 	w17pb "github.com/wandering-compiler/sdk/go/pb/w17"
 	"github.com/wandering-compiler/sdk/go/service/tx/distx"
@@ -60,12 +60,12 @@ func init() { sql.Register("distx-commit-fail", commitFailDriver{}) }
 func newServerOn(t *testing.T, db *sql.DB) (distxpb.W17DistributedTransactionClient, *txregistry.Memory) {
 	t.Helper()
 	reg := txregistry.NewMemory(map[string]*sql.DB{"main": db})
-	srv := grpc.NewServer()
+	srv := callmetatest.NewServer()
 	distxpb.RegisterW17DistributedTransactionServer(srv, distx.NewServer(reg))
 	lis := bufconn.Listen(1 << 20)
 	go func() { _ = srv.Serve(lis) }()
 	t.Cleanup(srv.Stop)
-	conn, err := grpc.NewClient("passthrough://bufconn",
+	conn, err := callmetatest.NewClient("passthrough://bufconn",
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
 		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return lis.DialContext(ctx) }))
 	if err != nil {
@@ -176,7 +176,7 @@ func TestServer_Commit_ASlowAfterCommitHookDoesNotDelayTheReply(t *testing.T) {
 	defer cancel()
 	start := time.Now()
 	err = distx.Run(ctx, cl, &distxpb.BeginRequest{ConnectionName: "main"}, func(txCtx context.Context) error {
-		md, _ := metadata.FromOutgoingContext(txCtx)
+		md, _ := callmetatest.FromOutgoingContext(txCtx)
 		id := ""
 		if v := md.Get(txregistry.HeaderName); len(v) > 0 {
 			id = v[0]

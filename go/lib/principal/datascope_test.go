@@ -6,12 +6,13 @@ import (
 
 	"google.golang.org/grpc/metadata"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 )
 
 func TestDataScope(t *testing.T) {
 	in := func(kv ...string) context.Context {
-		return metadata.NewIncomingContext(context.Background(), metadata.Pairs(kv...))
+		return callmetatest.NewIncomingContext(context.Background(), metadata.Pairs(kv...))
 	}
 	for _, tc := range []struct {
 		name string
@@ -38,15 +39,15 @@ func TestDataScope(t *testing.T) {
 // A facade's calls into storage carry the range of the request that made
 // them, and a client cannot choose one.
 func TestDataScope_RelayedAndGatewayOwned(t *testing.T) {
-	ctx := principal.ForwardToOutgoing(metadata.NewIncomingContext(context.Background(), metadata.Pairs(
+	ctx := principal.ForwardToOutgoing(callmetatest.NewIncomingContext(context.Background(), metadata.Pairs(
 		"x-w17-user", "u1", principal.DataScopeMetadataKey, principal.DataScopeOwner,
 	)))
-	out, _ := metadata.FromOutgoingContext(ctx)
+	out, _ := callmetatest.FromOutgoingContext(ctx)
 	if got := out.Get(principal.DataScopeMetadataKey); len(got) != 1 || got[0] != principal.DataScopeOwner {
 		t.Errorf("outgoing data scope = %v, want [owner]", got)
 	}
 
-	md := principal.SanitizeGatewayMD(metadata.NewIncomingContext(context.Background(), metadata.Pairs(
+	md := principal.SanitizeGatewayMD(callmetatest.NewIncomingContext(context.Background(), metadata.Pairs(
 		principal.DataScopeMetadataKey, principal.DataScopeAll,
 	)))
 	if got := md.Get(principal.DataScopeMetadataKey); len(got) != 0 {

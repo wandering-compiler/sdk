@@ -28,6 +28,7 @@ import (
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	"github.com/wandering-compiler/sdk/go/core/tracectx"
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/sysevents"
 	w17pb "github.com/wandering-compiler/sdk/go/pb/w17"
 	syseventspb "github.com/wandering-compiler/sdk/go/pb/w17/sysevents"
@@ -68,7 +69,7 @@ func wireServer(t testing.TB, rec *sysevents.Recorder, w *wire) *Server {
 	forward := DefaultAuthFunc("X-Tenant")
 	s := NewServer("t", "1", func(ctx context.Context, c ConnectionInfo) (metadata.MD, error) {
 		if w != nil {
-			w.auth, _ = metadata.FromOutgoingContext(ctx)
+			w.auth, _ = callmetatest.FromOutgoingContext(ctx)
 		}
 		md, err := forward(ctx, c)
 		if err != nil {
@@ -82,7 +83,7 @@ func wireServer(t testing.TB, rec *sysevents.Recorder, w *wire) *Server {
 	})
 	s.SetPermScopesResolver(func(ctx context.Context, _ ConnectionInfo) ([]int32, map[string]string, error) {
 		if w != nil {
-			w.perms, _ = metadata.FromOutgoingContext(ctx)
+			w.perms, _ = callmetatest.FromOutgoingContext(ctx)
 		}
 		return []int32{1}, map[string]string{"org_id": "o1"}, nil
 	})
@@ -124,7 +125,7 @@ func callWire(t testing.TB, s *Server, paged bool, w *wire) {
 			&PagedTool{CursorParam: "cursor", LimitParam: "limit", DefaultLimit: 20, MaxLimit: 100, SchemaVersion: 1, PagingField: "paging", ItemsField: "items"},
 			func(ctx context.Context, _ proto.Message, _ ...grpc.CallOption) (proto.Message, PageBounds, error) {
 				if w != nil {
-					w.backend, _ = metadata.FromOutgoingContext(ctx)
+					w.backend, _ = callmetatest.FromOutgoingContext(ctx)
 					w.trace, _ = tracectx.FromContext(ctx)
 				}
 				return dynamicpb.NewMessage(respD), func(int) []*w17pb.KeysetValue { return nil }, nil
@@ -133,7 +134,7 @@ func callWire(t testing.TB, s *Server, paged bool, w *wire) {
 		_, err = s.CallUnary(ctx, toolRequest("echo", map[string]any{"name": "hi"}), &descriptorpb.FieldDescriptorProto{},
 			func(ctx context.Context, _ proto.Message) (proto.Message, error) {
 				if w != nil {
-					w.backend, _ = metadata.FromOutgoingContext(ctx)
+					w.backend, _ = callmetatest.FromOutgoingContext(ctx)
 					w.trace, _ = tracectx.FromContext(ctx)
 				}
 				return &wrapperspb.StringValue{Value: "ok"}, nil

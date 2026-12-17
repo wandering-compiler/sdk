@@ -4,9 +4,8 @@ import (
 	"context"
 	"strings"
 
-	"google.golang.org/grpc/metadata"
-
 	"github.com/wandering-compiler/sdk/go/internal/callchain"
+	"github.com/wandering-compiler/sdk/go/internal/callmeta"
 )
 
 // OriginsKey is the metadata a node passes its chain on in: the origins of
@@ -26,14 +25,13 @@ const MaxChain = 16
 // incomingChain is the chain md names: its `w17-origins`, each origin a
 // lower-case token ([validOrigin]); an origin that is not one ends the
 // chain there. Nil when there is none.
-func incomingChain(md metadata.MD) []string {
-	vs := md.Get(OriginsKey)
-	if len(vs) == 0 || vs[0] == "" {
-		return nil
-	}
+func incomingChain(m *callmeta.Meta) []string {
 	// The first value: one a node set, never one appended after it. Its
 	// origins are read in place, into one list sized for them.
-	v := vs[0]
+	v, _ := m.First(callmeta.Origins)
+	if v == "" {
+		return nil
+	}
 	out := make([]string, 0, min(strings.Count(v, ",")+1, MaxChain))
 	for o := range strings.SplitSeq(v, ",") {
 		if len(out) == MaxChain || !validOrigin(o) {
@@ -73,22 +71,13 @@ func under(chain []string, origin string) []string {
 	return append(append(out, chain...), origin)
 }
 
-// withChain puts the chain the handler's calls are made under on ctx and
-// on its outgoing metadata (`w17-origins`), replacing any value there.
+// withChain puts the chain the handler's calls are made under on ctx
+// (internal/callchain), replacing any there: the calls the handler makes,
+// and its outbound calls, are made under it, and each carries it as
+// `w17-origins` (written from the context a call is made with,
+// callmeta.ForHop).
 func withChain(ctx context.Context, chain []string) context.Context {
-	// The chain of the call being served — its incoming chain and its own
-	// origin — on the handler's ctx (internal/callchain): what the calls
-	// the handler makes, and its outbound calls, are made under.
-	ctx = callchain.With(ctx, chain)
-	if len(chain) == 0 {
-		return ctx
-	}
-	v := strings.Join(chain, ",")
-	if out, ok := metadata.FromOutgoingContext(ctx); ok {
-		out.Set(OriginsKey, v)
-		return metadata.NewOutgoingContext(ctx, out)
-	}
-	return metadata.NewOutgoingContext(ctx, metadata.MD{OriginsKey: []string{v}})
+	return callchain.With(ctx, chain)
 }
 
 // ChainFromContext is the chain the calls made from ctx are made under:

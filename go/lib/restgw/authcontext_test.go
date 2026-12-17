@@ -11,6 +11,7 @@ import (
 
 	"google.golang.org/grpc/metadata"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 	w17pb "github.com/wandering-compiler/sdk/go/pb/w17"
@@ -215,7 +216,7 @@ func TestAudienceContextMiddleware(t *testing.T) {
 		principal.MembershipKindsKey: "client",
 		principal.OrgFromKey:         "host,default",
 	}, true)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		got, _ = metadata.FromOutgoingContext(r.Context())
+		got, _ = callmetatest.FromOutgoingContext(r.Context())
 	})))
 	r := httptest.NewRequest(http.MethodPost, "/auth/register", nil)
 	r.Host = "Acme.Example.com"
@@ -231,7 +232,7 @@ func TestAudienceContextMiddleware(t *testing.T) {
 
 	got = nil
 	restgw.AudienceContextMiddleware(map[string]string{principal.AudienceKey: "staff"}, false)(
-		http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { got, _ = metadata.FromOutgoingContext(r.Context()) }),
+		http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { got, _ = callmetatest.FromOutgoingContext(r.Context()) }),
 	).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/x", nil))
 	if v := got.Get(principal.HostKey); len(v) != 0 {
 		t.Errorf("a gateway that does not read the host stamped one: %v", v)

@@ -6,6 +6,7 @@ import (
 
 	"google.golang.org/grpc/metadata"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 )
 
@@ -59,7 +60,7 @@ func TestIsGatewayOwnedKey(t *testing.T) {
 // (TODO #1): a w17-* key that names no value a client may state
 // (w17-tx-id-hint) is dropped too — the namespace is the system's.
 func TestSanitizeGatewayMD_StripsTransactionKeys(t *testing.T) {
-	ctx := metadata.NewIncomingContext(context.Background(), metadata.MD{
+	ctx := callmetatest.ClientContext(context.Background(), metadata.MD{
 		"w17-tx-id":      {"forged-tx"},
 		"W17-Conn-Id":    {"forged-conn"},
 		"x-w17-user":     {"forged"},
@@ -83,7 +84,7 @@ func TestSanitizeGatewayMD_StripsTransactionKeys(t *testing.T) {
 // contains the words stays. Deliberate change (TODO #1): the client's
 // credential (authorization) is no longer forwarded to the backend.
 func TestSanitizeGatewayMD_StripsEdgeReservedKeys(t *testing.T) {
-	ctx := metadata.NewIncomingContext(context.Background(), metadata.MD{
+	ctx := callmetatest.ClientContext(context.Background(), metadata.MD{
 		"grpcgateway-authorization": {"forged"},
 		"GrpcGateway-Origin":        {"forged"},
 		"grpc-metadata-x-w17-user":  {"forged"},

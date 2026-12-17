@@ -5,10 +5,12 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/wandering-compiler/sdk/go/lib/i18n"
-	w17pb "github.com/wandering-compiler/sdk/go/pb/w17"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
+
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
+	"github.com/wandering-compiler/sdk/go/lib/i18n"
+	w17pb "github.com/wandering-compiler/sdk/go/pb/w17"
 )
 
 // TestWrap_LocalizesTheConstraintMessage — one declaration, one catalog,
@@ -36,7 +38,7 @@ func TestWrap_LocalizesTheConstraintMessage(t *testing.T) {
 	}
 	pgErr := &pgconn.PgError{Code: "23502", ColumnName: "email", TableName: "users", ConstraintName: "users_email_not_null"}
 
-	ctx := metadata.NewIncomingContext(context.Background(),
+	ctx := callmetatest.NewIncomingContext(context.Background(),
 		metadata.Pairs("w17-language", "cs"))
 	st, _ := status.FromError(Wrap(ctx, "UserMutation.CreateUser", pgErr, registry, DialectPostgres))
 
@@ -71,7 +73,7 @@ func TestWrap_FallsBackToTheMsgidWithNoCatalog(t *testing.T) {
 	}
 	pgErr := &pgconn.PgError{Code: "23502", ColumnName: "email", TableName: "users", ConstraintName: "users_email_not_null"}
 
-	ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs("w17-language", "cs"))
+	ctx := callmetatest.NewIncomingContext(context.Background(), metadata.Pairs("w17-language", "cs"))
 	st, _ := status.FromError(Wrap(ctx, "UserMutation.CreateUser", pgErr, registry, DialectPostgres))
 	if want := "UserMutation.CreateUser: email is required"; st.Message() != want {
 		t.Errorf("status message = %q, want %q", st.Message(), want)

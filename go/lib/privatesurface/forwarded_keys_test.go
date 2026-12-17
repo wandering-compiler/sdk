@@ -7,6 +7,7 @@ import (
 
 	"google.golang.org/grpc/metadata"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 	"github.com/wandering-compiler/sdk/go/lib/privatesurface"
 )
@@ -35,7 +36,7 @@ func TestForwardedKeys_IsExactlyTheStatedFacts(t *testing.T) {
 	}
 
 	alpha := privatesurface.Identity{Domain: "alpha", Bundle: "alpha-admin"}
-	ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs(
+	ctx := callmetatest.ClientContext(context.Background(), metadata.Pairs(
 		principal.DeviceMetadataKey, "device-forged",
 		principal.DataScopeMetadataKey, "all",
 		"x-w17-host", "app.example",
@@ -73,7 +74,7 @@ func TestForwarded_DeviceCrossesAsTheProofKey(t *testing.T) {
 		{"no proof", metadata.Pairs("x-w17-host", "app.example"), ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			md, err := privatesurface.Forwarded(metadata.NewIncomingContext(context.Background(), tc.in), alpha)
+			md, err := privatesurface.Forwarded(callmetatest.ClientContext(context.Background(), tc.in), alpha)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -89,8 +90,8 @@ func TestForwarded_DeviceCrossesAsTheProofKey(t *testing.T) {
 			}
 			// What the backend reads behind the private gateway.
 			out := privatesurface.ToBackend(context.Background(), alpha, md)
-			omd, _ := metadata.FromOutgoingContext(out)
-			backend := metadata.NewIncomingContext(context.Background(), omd)
+			omd, _ := callmetatest.FromOutgoingContext(out)
+			backend := callmetatest.NewIncomingContext(context.Background(), omd)
 			if got := principal.ProofThumbprint(backend); got != tc.wantJKT {
 				t.Errorf("backend ProofThumbprint %q, want %q", got, tc.wantJKT)
 			}

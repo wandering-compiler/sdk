@@ -10,6 +10,8 @@ import (
 
 	"google.golang.org/grpc/metadata"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta"
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	syseventspb "github.com/wandering-compiler/sdk/go/pb/w17/sysevents"
 )
 
@@ -20,9 +22,9 @@ func TestChain_EdgeStartsIt(t *testing.T) {
 	var fromCtx []string
 	req := httptest.NewRequest(http.MethodGet, "/x", nil)
 	req.Header.Set(OriginsKey, "storage")
-	ctx := metadata.NewIncomingContext(req.Context(), metadata.MD{OriginsKey: {"cli"}})
+	ctx := callmetatest.NewIncomingContext(req.Context(), metadata.MD{OriginsKey: {"cli"}})
 	ev, _ := serveOne(t, Config{Service: "gw"}, HTTPOptions{Origin: OriginREST}, req.WithContext(ctx), func(w http.ResponseWriter, r *http.Request) {
-		md, _ := metadata.FromOutgoingContext(r.Context())
+		md, _ := callmetatest.Sent(r.Context())
 		outgoing = md.Get(OriginsKey)
 		fromCtx = ChainFromContext(r.Context())
 		CallFrom(r.Context()).SetMethod(method)
@@ -37,11 +39,11 @@ func TestChain_EdgeStartsIt(t *testing.T) {
 	// The gRPC edge (rpc, cli) the same.
 	sink := newCollect()
 	r := New(Config{Service: "gw", Origin: OriginRPC, Sink: sink})
-	ectx, end, err := r.StartEdge(metadata.NewIncomingContext(context.Background(), metadata.MD{OriginsKey: {"storage"}}), EdgeStart{Origin: OriginCLI})
+	ectx, end, err := r.StartEdge(callmetatest.NewIncomingContext(context.Background(), metadata.MD{OriginsKey: {"storage"}}), EdgeStart{Origin: OriginCLI})
 	if err != nil {
 		t.Fatal(err)
 	}
-	md, _ := metadata.FromOutgoingContext(ectx)
+	md, _ := callmetatest.Sent(ectx)
 	CallFrom(ectx).SetMethod(method)
 	end()
 	closeOK(t, r)
@@ -59,10 +61,10 @@ func TestChain_InnerNodeRecordsAndExtends(t *testing.T) {
 	sink := newCollect()
 	r := New(Config{Service: "orders", Origin: OriginBusiness, Sink: sink})
 	defer SetProcess(r)()
-	ctx := metadata.NewIncomingContext(context.Background(), metadata.MD{OriginsKey: {"rest"}})
+	ctx := callmetatest.NewIncomingContext(context.Background(), metadata.MD{OriginsKey: {"rest"}})
 	var outgoing []string
 	_, _ = call(t, r, ctx, "x", func(ctx context.Context, req any) (any, error) {
-		md, _ := metadata.FromOutgoingContext(ctx)
+		md, _ := callmetatest.Sent(ctx)
 		outgoing = md.Get(OriginsKey)
 		_, ob := StartOutbound(ctx, "payments", OutboundOptions{Method: "POST"})
 		ob.End(nil)
@@ -102,13 +104,13 @@ func TestChain_IncomingIsBounded(t *testing.T) {
 		strings.Repeat("a,", 40):      strings.Split(strings.Repeat("a,", MaxChain-1)+"a", ","),
 		"r" + strings.Repeat("x", 32): nil,
 	} {
-		got := incomingChain(metadata.MD{OriginsKey: {in}})
+		got := incomingChain(callmeta.Parse(metadata.MD{OriginsKey: {in}}))
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("%q: %v, want %v", in, got, want)
 		}
 	}
 	// The first value is the one a node set.
-	if got := incomingChain(metadata.MD{OriginsKey: {"rest", "storage"}}); !reflect.DeepEqual(got, []string{"rest"}) {
+	if got := incomingChain(callmeta.Parse(metadata.MD{OriginsKey: {"rest", "storage"}})); !reflect.DeepEqual(got, []string{"rest"}) {
 		t.Errorf("two values: %v", got)
 	}
 	long := make([]string, MaxChain)

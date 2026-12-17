@@ -6,6 +6,9 @@
 // needs to call on behalf of a user uses principal.ActAs (outgoing side)
 // instead.
 //
+// It also holds the one other trust decision about request metadata: a
+// server that believes its callers' system values (UnaryServerInterceptor).
+//
 // Nothing is mutated: each function returns a derived context carrying a
 // new Meta built from the old one (copy-on-write); the parent context still
 // reads what it read.
@@ -14,6 +17,9 @@ package authority
 import (
 	"context"
 	"errors"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/metadata"
 
 	"github.com/wandering-compiler/sdk/go/internal/callmeta"
 )
@@ -49,11 +55,9 @@ func DropPrincipal(ctx context.Context) context.Context {
 	return install(ctx, callmeta.Incoming(ctx).WithoutPrincipal())
 }
 
-// install puts m on as the incoming metadata, with its raw form derived
-// for readers not yet moved to the typed interface (until phase C): both
-// read the same replaced principal.
+// install puts m on as the incoming metadata.
 func install(ctx context.Context, m *callmeta.Meta) context.Context {
-	return callmeta.Install(ctx, m, m.MD())
+	return callmeta.WithIncoming(ctx, m)
 }
 
 func scopeName(n string) bool {
@@ -77,4 +81,41 @@ func WithoutOrgSelector(ctx context.Context) context.Context {
 		return ctx
 	}
 	return install(ctx, in.Edit().Set(callmeta.Org).Meta())
+}
+
+// UnaryServerInterceptor is what every server the SDK builds does first
+// with a call's metadata (service/runtime), for a gRPC server built without
+// it — a plugin's own management server, a tunnel relay: the metadata the
+// transport received parsed into the typed request metadata lib/reqmeta
+// reads, and grpc-go's raw incoming side emptied. Install it first in the
+// chain. It is a trust decision: the server believes its callers' system
+// values as a tier believes its gateway's, so install it only on a server
+// that trusted peers alone reach. A public surface installs nothing of the
+// kind — it reads its client's metadata as untrusted input.
+func UnaryServerInterceptor(ctx context.Context, req any, _ *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+	return handler(callmeta.AdoptWire(ctx), req)
+}
+
+// StreamServerInterceptor is [UnaryServerInterceptor] for a stream.
+func StreamServerInterceptor(srv any, ss grpc.ServerStream, _ *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
+	if ctx := callmeta.AdoptWire(ss.Context()); ctx != ss.Context() {
+		ss = adoptedStream{ServerStream: ss, ctx: ctx}
+	}
+	return handler(srv, ss)
+}
+
+type adoptedStream struct {
+	grpc.ServerStream
+	ctx context.Context
+}
+
+func (s adoptedStream) Context() context.Context { return s.ctx }
+
+// FromWire is the context a trusted server ([UnaryServerInterceptor])
+// serves a call carrying md under: md parsed as a trusted tier's metadata
+// into the incoming side. The same trust decision, for a server that
+// receives metadata by other means than grpc-go's transport (and for a
+// test standing in for one).
+func FromWire(ctx context.Context, md metadata.MD) context.Context {
+	return callmeta.WithIncoming(ctx, callmeta.Parse(md))
 }

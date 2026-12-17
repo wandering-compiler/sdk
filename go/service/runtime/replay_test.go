@@ -14,6 +14,7 @@ import (
 
 	"github.com/wandering-compiler/sdk/go/core/grpcerr"
 	"github.com/wandering-compiler/sdk/go/core/grpcx"
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/grpcclient"
 )
 
@@ -120,7 +121,7 @@ func TestGRPCComponent_AHandlersUnavailableIsNotReplayed(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = viaGrpcclient.Close() })
-	viaGrpcx, err := grpc.NewClient(addr, grpcx.DialOpts(false)...)
+	viaGrpcx, err := callmetatest.NewClient(addr, grpcx.DialOpts(false)...)
 	if err != nil {
 		t.Fatal(err)
 	}

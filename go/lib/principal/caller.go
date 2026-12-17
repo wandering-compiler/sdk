@@ -2,11 +2,7 @@ package principal
 
 import (
 	"context"
-	"encoding/base64"
 	"strings"
-	"unsafe"
-
-	"google.golang.org/protobuf/encoding/protowire"
 
 	"github.com/wandering-compiler/sdk/go/internal/callmeta"
 	"github.com/wandering-compiler/sdk/go/internal/mdview"
@@ -30,69 +26,7 @@ const authRespUserIDField = 2
 // accepted row's outcome is published to.
 func CallerUserID(ctx context.Context) string {
 	// The call's typed metadata holds the principal parsed once.
-	if m := callmeta.Bound(ctx); m != nil {
-		return m.Principal().UserID()
-	}
-	env, _ := mdview.Get(ctx, userMetadataKey)
-	if env == "" {
-		return ""
-	}
-	return userIDFromEnvelope(env)
-}
-
-// envelopeStackBuf is how many decoded envelope bytes [userIDFromEnvelope]
-// scans on the stack. A stamped AuthResp — packed permission ids, two
-// UUIDs, a device id, a few scope and label entries — is a few hundred
-// bytes; a larger one is decoded on the heap exactly as before.
-const envelopeStackBuf = 512
-
-// userIDFromEnvelope is field 2 of the base64 (StdEncoding) envelope s, ""
-// when s does not decode or the field is absent. It is
-// base64.StdEncoding.DecodeString followed by [userIDField], without the
-// decoded buffer's heap allocation: the bytes are only scanned, never
-// retained (the returned id is a copy), so they live on the stack.
-func userIDFromEnvelope(s string) string {
-	var stack [envelopeStackBuf]byte
-	var dst []byte
-	if n := base64.StdEncoding.DecodedLen(len(s)); n <= len(stack) {
-		dst = stack[:n]
-	} else {
-		dst = make([]byte, n)
-	}
-	// src is a read-only view of s's bytes instead of the []byte(s) copy
-	// DecodeString makes: Decode only reads src and keeps no reference to
-	// it, and nothing else holds this slice, so s is never written.
-	src := unsafe.Slice(unsafe.StringData(s), len(s)) //nolint:gosec // G103: a read-only view of an immutable string (see above)
-	n, err := base64.StdEncoding.Decode(dst, src)
-	if err != nil {
-		return ""
-	}
-	return userIDField(dst[:n])
-}
-
-// userIDField is field 2 of a marshalled auth response, "" when absent or
-// unparsable.
-func userIDField(b []byte) string {
-	for len(b) > 0 {
-		num, typ, n := protowire.ConsumeTag(b)
-		if n < 0 {
-			return ""
-		}
-		b = b[n:]
-		if num == authRespUserIDField && typ == protowire.BytesType {
-			v, m := protowire.ConsumeBytes(b)
-			if m < 0 {
-				return ""
-			}
-			return string(v)
-		}
-		m := protowire.ConsumeFieldValue(num, typ, b)
-		if m < 0 {
-			return ""
-		}
-		b = b[m:]
-	}
-	return ""
+	return callmeta.Incoming(ctx).Principal().UserID()
 }
 
 // CallerLabels are the verified caller's broadcast labels — the gateway's

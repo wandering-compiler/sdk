@@ -32,11 +32,11 @@ const (
 )
 
 func TestAllocs_ScopeFrom(t *testing.T) {
-	ctx := metadata.NewOutgoingContext(
-		callmeta.InstallMD(context.Background(), metadata.MD{
+	ctx := callmeta.WithSides(context.Background(),
+		callmeta.ParseShared(metadata.MD{
 			"x-w17-user": {"dXNlcg=="}, "x-w17-scope-org_id": {"org-1"}, "w17-language": {"de"}, "traceparent": {"tp"},
 		}),
-		metadata.MD{"x-w17-scope-org_id": {"org-1"}, "x-request-id": {"r"}})
+		callmeta.ParseShared(metadata.MD{"x-w17-scope-org_id": {"org-1"}, "x-request-id": {"r"}}))
 	scopes := []string{"org_id", "tenant_id"}
 	n := testing.AllocsPerRun(200, func() {
 		if _, err := ScopeFrom(ctx, "org-1", scopes); err != nil {

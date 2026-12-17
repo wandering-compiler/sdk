@@ -54,12 +54,13 @@ import (
 	"sync"
 
 	"github.com/leonelquinteros/gotext"
+	"golang.org/x/text/language"
+
 	"github.com/wandering-compiler/sdk/go/internal/callmeta"
 	"github.com/wandering-compiler/sdk/go/internal/mdview"
 	"github.com/wandering-compiler/sdk/go/internal/placeholder"
 	"github.com/wandering-compiler/sdk/go/internal/reqstate"
 	"github.com/wandering-compiler/sdk/go/lib/mf2"
-	"golang.org/x/text/language"
 )
 
 // LanguageMetadataKey is the gRPC metadata key carrying the
@@ -672,7 +673,7 @@ func LocaleFromContext(ctx context.Context) string {
 	if v := lastIncoming(ctx, LanguageMetadataKey); v != "" {
 		return v
 	}
-	vals := callmeta.OutgoingValues(ctx, callmeta.Language)
+	vals := callmeta.Outgoing(ctx).Values(callmeta.Language)
 	for i := len(vals) - 1; i >= 0; i-- {
 		if strings.TrimSpace(vals[i]) != "" {
 			return vals[i]

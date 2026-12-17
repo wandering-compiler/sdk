@@ -6,6 +6,7 @@ import (
 
 	"google.golang.org/grpc/metadata"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/service/tx/txregistry"
 )
 
@@ -31,7 +32,7 @@ import (
 // time will ever see it.
 func TestDeferUntilCommit_DropsTheEmitWhenTheTxWasDrainedUnderIt(t *testing.T) {
 	reg, id := openReg(t)
-	ctx := metadata.NewIncomingContext(context.Background(),
+	ctx := callmetatest.NewIncomingContext(context.Background(),
 		metadata.Pairs(txregistry.HeaderName, id))
 
 	// The drainer wins: the transaction this request adopted is rolled back

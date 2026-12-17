@@ -8,6 +8,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/eventbus"
 	w17pb "github.com/wandering-compiler/sdk/go/pb/w17"
 )
@@ -127,7 +128,7 @@ func (c *capturingDispatcher) Dispatch(_ context.Context, channel, topic string,
 func TestEmitInvalidate_LabelsFromRequestContext(t *testing.T) {
 	// A storage handler's ctx: the gateway's stamps arrived as INCOMING
 	// metadata on the call it is serving.
-	ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs(
+	ctx := callmetatest.NewIncomingContext(context.Background(), metadata.Pairs(
 		"w17-label-org_id", "alpha",
 		"x-w17-scope-org_id", "alpha",
 	))
@@ -156,7 +157,7 @@ func TestEmitInvalidate_LabelsFromRequestContext(t *testing.T) {
 // received) must label the event too. This is the tier the sibling
 // readers used to disagree about.
 func TestEmitInvalidate_GatewayTierContextLabels(t *testing.T) {
-	ctx := metadata.AppendToOutgoingContext(context.Background(), "w17-label-org_id", "beta")
+	ctx := callmetatest.AppendToOutgoingContext(context.Background(), "w17-label-org_id", "beta")
 	bus := &capturingDispatcher{}
 	if err := eventbus.EmitInvalidate(ctx, bus, "default", "accounts", "Account", nil); err != nil {
 		t.Fatalf("EmitInvalidate: %v", err)

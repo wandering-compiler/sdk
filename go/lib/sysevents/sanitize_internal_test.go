@@ -12,6 +12,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	syseventspb "github.com/wandering-compiler/sdk/go/pb/w17/sysevents"
 )
 
@@ -105,7 +106,7 @@ func TestWriter_InvalidUTF8EventDoesNotBlockItsBatch(t *testing.T) {
 func TestWriter_InvalidUTF8MetadataMemorySink(t *testing.T) {
 	sink := newCollect()
 	r := New(Config{Service: "orders", Sink: sink})
-	ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs("x-w17-label-src", "v"+badUTF8))
+	ctx := callmetatest.NewIncomingContext(context.Background(), metadata.Pairs("x-w17-label-src", "v"+badUTF8))
 	_, _ = call(t, r, ctx, "a", echo)
 	_, _ = call(t, r, context.Background(), "b", echo)
 	closeOK(t, r)

@@ -10,6 +10,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/structpb"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 )
 
@@ -62,14 +63,14 @@ func TestDecodeAuthResp_PerEncoding(t *testing.T) {
 // SetUserMetadata leaves the caller's metadata as it was.
 func TestUserMetadata_StampAndSet(t *testing.T) {
 	data := []byte{1, 2, 3, 250}
-	base := metadata.NewOutgoingContext(context.Background(), metadata.Pairs("k", "v"))
+	base := callmetatest.NewOutgoingContext(context.Background(), metadata.Pairs("k", "v"))
 	ctx := restgw.SetUserMetadata(base, data)
-	md, _ := metadata.FromOutgoingContext(ctx)
+	md, _ := callmetatest.FromOutgoingContext(ctx)
 	want := base64.StdEncoding.EncodeToString(data)
 	if got := md.Get("x-w17-user"); len(got) != 1 || got[0] != want {
 		t.Fatalf("x-w17-user = %q, want %q", got, want)
 	}
-	if orig, _ := metadata.FromOutgoingContext(base); len(orig.Get("x-w17-user")) != 0 {
+	if orig, _ := callmetatest.FromOutgoingContext(base); len(orig.Get("x-w17-user")) != 0 {
 		t.Fatal("the caller's metadata changed")
 	}
 	stamped := metadata.MD{}

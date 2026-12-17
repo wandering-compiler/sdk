@@ -9,6 +9,7 @@ import (
 	"google.golang.org/grpc/metadata"
 
 	"github.com/wandering-compiler/sdk/go/core/grpcerr"
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/i18n"
 	"github.com/wandering-compiler/sdk/go/lib/mf2"
 )
@@ -30,7 +31,7 @@ func TestUser_WithArgs(t *testing.T) {
 	if err := i18n.RegisterCatalog("cs", i18n.WithTranslationsHeader(po, true)); err != nil {
 		t.Fatal(err)
 	}
-	ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs(i18n.LanguageMetadataKey, "cs"))
+	ctx := callmetatest.NewIncomingContext(context.Background(), metadata.Pairs(i18n.LanguageMetadataKey, "cs"))
 	due := time.Date(2027, 3, 31, 10, 0, 0, 0, time.UTC)
 	e := grpcerr.User(ctx, codes.FailedPrecondition, "QUOTA", "You have {count} files left, {price} due by {due}.",
 		grpcerr.WithArgs(map[string]any{"count": 3, "price": mf2.Money{Units: "125000", Scale: 2, Currency: "CZK"}, "due": due}),

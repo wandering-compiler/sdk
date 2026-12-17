@@ -8,6 +8,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/paging"
 	w17pb "github.com/wandering-compiler/sdk/go/pb/w17"
 )
@@ -78,7 +79,7 @@ func TestLimitFromIncomingMD_ClampsToMaxLimit(t *testing.T) {
 		"25":         {25, true},
 		"0":          {0, false},
 	} {
-		ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs(paging.LimitMDKey, raw))
+		ctx := callmetatest.NewIncomingContext(context.Background(), metadata.Pairs(paging.LimitMDKey, raw))
 		n, ok := paging.LimitFromIncomingMD(ctx)
 		if n != want.n || ok != want.ok {
 			t.Errorf("header %s → (%d, %v), want (%d, %v)", raw, n, ok, want.n, want.ok)

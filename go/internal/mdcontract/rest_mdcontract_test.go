@@ -16,6 +16,7 @@ import (
 
 	"google.golang.org/grpc/metadata"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/i18n"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
@@ -427,7 +428,7 @@ func TestREST_ContextDerivedFromTheBuild(t *testing.T) {
 		t.Run(b.tr.name+"/append", func(t *testing.T) {
 			g := fullGateway()
 			g.derive = func(ctx context.Context) context.Context {
-				return metadata.AppendToOutgoingContext(ctx, "W17-Language", "sk", "x-extra", "1")
+				return callmetatest.AppendToOutgoingContext(ctx, "W17-Language", "sk", "x-extra", "1")
 			}
 			g.serve(t, b.tr.cc, fullRequest())
 			want := fullWant.Copy()

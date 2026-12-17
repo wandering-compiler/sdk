@@ -18,6 +18,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	syseventspb "github.com/wandering-compiler/sdk/go/pb/w17/sysevents"
 )
 
@@ -185,7 +186,7 @@ func TestUnary_Event(t *testing.T) {
 	sink := newCollect()
 	r := New(Config{Service: "orders", Instance: "host-1", Sink: sink})
 	const parent = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
-	ctx := metadata.NewIncomingContext(context.Background(), metadata.MD{
+	ctx := callmetatest.NewIncomingContext(context.Background(), metadata.MD{
 		"traceparent":      {parent},
 		"x-w17-user":       {"u-1"},
 		"x-w17-scope-org":  {"o-1"},
@@ -200,7 +201,7 @@ func TestUnary_Event(t *testing.T) {
 	var outgoing []string
 	resp, err := call(t, r, ctx, "hi", func(ctx context.Context, req any) (any, error) {
 		handlerTrace, _ = TraceFromContext(ctx)
-		md, _ := metadata.FromOutgoingContext(ctx)
+		md, _ := callmetatest.Sent(ctx)
 		outgoing = md.Get("traceparent")
 		return echo(ctx, req)
 	})
@@ -283,7 +284,7 @@ func TestTrace_RootAndNoOTelFallback(t *testing.T) {
 	r := New(Config{Service: "orders", Sink: sink})
 	var outgoing []string
 	_, _ = call(t, r, context.Background(), "root", func(ctx context.Context, req any) (any, error) {
-		md, _ := metadata.FromOutgoingContext(ctx)
+		md, _ := callmetatest.Sent(ctx)
 		outgoing = md.Get("traceparent")
 		return echo(ctx, req)
 	})
@@ -577,7 +578,7 @@ func TestStream_CountsOnly(t *testing.T) {
 	ss := &fakeStream{ctx: context.Background(), recv: 3}
 	var outgoing []string
 	err := r.StreamServerInterceptor()(nil, ss, &grpc.StreamServerInfo{FullMethod: "/acme.v1.Orders/Watch"}, func(_ any, s grpc.ServerStream) error {
-		md, _ := metadata.FromOutgoingContext(s.Context())
+		md, _ := callmetatest.Sent(s.Context())
 		outgoing = md.Get("traceparent")
 		for s.RecvMsg(nil) == nil {
 		}

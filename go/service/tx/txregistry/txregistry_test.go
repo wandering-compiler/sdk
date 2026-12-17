@@ -9,6 +9,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	_ "modernc.org/sqlite"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/service/tx/txregistry"
 )
 
@@ -39,7 +40,7 @@ func (f fakeRegistry) LookupTx(_ context.Context, id, connName string) (*sql.Tx,
 // passes s.txRegistry which is nil by default; we must
 // not panic on the metadata read.
 func TestAdoptTx_NilRegistry(t *testing.T) {
-	ctx := metadata.NewIncomingContext(context.Background(),
+	ctx := callmetatest.NewIncomingContext(context.Background(),
 		metadata.Pairs(txregistry.HeaderName, "tx-1"))
 	tx, ok, release, err := txregistry.AdoptTx(ctx, nil, "main")
 	defer release()
@@ -62,7 +63,7 @@ func TestAdoptTx_NoMetadata(t *testing.T) {
 // TestAdoptTx_HeaderAbsent — metadata present but no
 // `w17-tx-id` key. Fresh-tx path.
 func TestAdoptTx_HeaderAbsent(t *testing.T) {
-	ctx := metadata.NewIncomingContext(context.Background(),
+	ctx := callmetatest.NewIncomingContext(context.Background(),
 		metadata.Pairs("unrelated-header", "x"))
 	reg := fakeRegistry{}
 	tx, ok, release, err := txregistry.AdoptTx(ctx, reg, "main")
@@ -76,7 +77,7 @@ func TestAdoptTx_HeaderAbsent(t *testing.T) {
 // value is the empty string. Defensive: caller-mistake path
 // shouldn't hit the registry with "".
 func TestAdoptTx_HeaderEmpty(t *testing.T) {
-	ctx := metadata.NewIncomingContext(context.Background(),
+	ctx := callmetatest.NewIncomingContext(context.Background(),
 		metadata.Pairs(txregistry.HeaderName, ""))
 	reg := fakeRegistry{}
 	tx, ok, release, err := txregistry.AdoptTx(ctx, reg, "main")
@@ -95,7 +96,7 @@ func TestAdoptTx_HeaderEmpty(t *testing.T) {
 // transaction under a caller who believes it is inside one
 // (see adopt_unknown_txid_test.go).
 func TestAdoptTx_UnknownID(t *testing.T) {
-	ctx := metadata.NewIncomingContext(context.Background(),
+	ctx := callmetatest.NewIncomingContext(context.Background(),
 		metadata.Pairs(txregistry.HeaderName, "tx-unknown"))
 	reg := fakeRegistry{}
 	tx, ok, release, err := txregistry.AdoptTx(ctx, reg, "main")
@@ -123,7 +124,7 @@ func TestAdoptTx_ConnectionMismatch(t *testing.T) {
 	defer func() { _ = openTx.Rollback() }()
 
 	reg := fakeRegistry{"tx-42": {tx: openTx, connName: "audit"}}
-	ctx := metadata.NewIncomingContext(context.Background(),
+	ctx := callmetatest.NewIncomingContext(context.Background(),
 		metadata.Pairs(txregistry.HeaderName, "tx-42"))
 	tx, ok, release, err := txregistry.AdoptTx(ctx, reg, "main")
 	defer release()
@@ -153,7 +154,7 @@ func TestAdoptTx_HappyPath(t *testing.T) {
 	defer func() { _ = openTx.Rollback() }()
 
 	reg := fakeRegistry{"tx-42": {tx: openTx, connName: "main"}}
-	ctx := metadata.NewIncomingContext(context.Background(),
+	ctx := callmetatest.NewIncomingContext(context.Background(),
 		metadata.Pairs(txregistry.HeaderName, "tx-42"))
 	got, ok, release, err := txregistry.AdoptTx(ctx, reg, "main")
 	defer release()

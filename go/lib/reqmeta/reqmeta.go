@@ -21,6 +21,8 @@ package reqmeta
 import (
 	"context"
 
+	"google.golang.org/grpc/metadata"
+
 	"github.com/wandering-compiler/sdk/go/internal/callmeta"
 )
 
@@ -130,6 +132,30 @@ func (in Incoming) CustomFirst(key string) string {
 // with an error and ctx is returned as it was.
 func WithCustom(ctx context.Context, key string, vals ...string) (context.Context, error) {
 	return callmeta.EditOutgoing(ctx, func(b *callmeta.Builder) error { return b.SetCustom(key, vals...) })
+}
+
+// WithCredential is ctx presenting authorization (the whole header value:
+// "Bearer <token>", "DPoP <token>") as its calls' credential to ANOTHER
+// surface's gateway — a service account calling a public surface with its
+// own token (a generated client package's WithBearer). It rides on the
+// next call's metadata as `authorization` and on that hop only: a callee
+// never relays it. "" stops presenting one. A value with a control byte is
+// refused (ctx returned as it was).
+//
+// Never for a call between the tiers of one deployment: they carry the
+// verified principal the gateway stamped, never a credential.
+func WithCredential(ctx context.Context, authorization string) (context.Context, error) {
+	return callmeta.EditOutgoing(ctx, func(b *callmeta.Builder) error { return b.SetCredential(authorization) })
+}
+
+// WireMetadata is what a call made with ctx sends to another party's
+// surface, as wire metadata: the values this call set on its next calls
+// (custom values, a credential) and its trace context — never the
+// principal of a call being served (grpcclient.ExternalDialOptions'
+// serialization). A new map the caller owns; nil when it sends nothing.
+// For code that hands metadata to a transport the SDK did not dial.
+func WireMetadata(ctx context.Context) metadata.MD {
+	return callmeta.External(ctx)
 }
 
 // Reserved reports whether key belongs to the system (WithCustom refuses

@@ -40,7 +40,6 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/wandering-compiler/sdk/go/internal/callmeta"
-	"github.com/wandering-compiler/sdk/go/internal/mdview"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 )
 
@@ -231,11 +230,13 @@ func Caller(ctx context.Context, proxyID string) (Identity, error) {
 	if !hasURI(info.State.PeerCertificates[0], proxyID) {
 		return Identity{}, status.Error(codes.Unauthenticated, ErrNotProxy.Error())
 	}
-	v, n := mdview.Get(ctx, CallerMetadataKey)
-	if n != 1 {
+	// The private gateway's server parses nothing as trusted: the proxy's
+	// stamp is read off what the verified proxy sent (callmeta.ClientValues).
+	vals := callmeta.ClientValues(ctx, CallerMetadataKey)
+	if len(vals) != 1 {
 		return Identity{}, status.Error(codes.Unauthenticated, "private surface: the proxy forwarded no caller identity")
 	}
-	id, err := ParseIdentity(v)
+	id, err := ParseIdentity(vals[0])
 	if err != nil {
 		return Identity{}, status.Error(codes.Unauthenticated, "private surface: "+err.Error())
 	}
@@ -290,7 +291,11 @@ func (f Facts) String() string { return fmt.Sprint(f.m.MD()) }
 // another domain than the caller's is PERMISSION_DENIED — a product asks for
 // itself.
 func Forwarded(ctx context.Context, caller Identity) (Facts, error) {
-	in := callmeta.Incoming(ctx)
+	// What the admitted caller sent, as the private gateway's server
+	// received it (it parses nothing as trusted: callmeta.ClientMD), read
+	// by name for the ForwardedKeys alone.
+	cmd, _ := callmeta.ClientMD(ctx)
+	in := callmeta.ParseShared(cmd)
 	var out callmeta.Builder
 	for _, k := range ForwardedKeys {
 		vals := in.Lookup(k)
@@ -359,7 +364,7 @@ func sortedCopy(s []string) []string {
 // the private proxy): mutual TLS with this bundle's identity, the server
 // verified against the private CA under the address's host name. Like every
 // inter-tier dial it relays the gateway's stamps from the handler's incoming
-// call onto the outgoing one (principal.ForwardToOutgoing): a business tier
+// call onto the outgoing one (callmeta.ForHop, the SDK's serializer): a business tier
 // serving a person's request passes on what its gateway stated — the private
 // gateway keeps only the ForwardedKeys of it.
 func Dial(addr string, lookup LookupFunc) (*grpc.ClientConn, error) {
@@ -372,15 +377,11 @@ func Dial(addr string, lookup LookupFunc) (*grpc.ClientConn, error) {
 		return nil, err
 	}
 	go warnUnresolvable(host, addr)
-	return grpc.NewClient(addr,
+	// The SDK's one client-side serializer (internal/callmeta): the hop's
+	// typed metadata, the verified principal relayed, and nothing else.
+	return grpc.NewClient(addr, append([]grpc.DialOption{
 		grpc.WithTransportCredentials(credentials.NewTLS(cfg)),
-		grpc.WithChainUnaryInterceptor(func(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn, invoker grpc.UnaryInvoker, opts ...grpc.CallOption) error {
-			return invoker(principal.ForwardToOutgoing(ctx), method, req, reply, cc, opts...)
-		}),
-		grpc.WithChainStreamInterceptor(func(ctx context.Context, desc *grpc.StreamDesc, cc *grpc.ClientConn, method string, streamer grpc.Streamer, opts ...grpc.CallOption) (grpc.ClientStream, error) {
-			return streamer(principal.ForwardToOutgoing(ctx), desc, cc, method, opts...)
-		}),
-	)
+	}, callmeta.DialOptions()...)...)
 }
 
 // resolveHost is the lookup warnUnresolvable makes; tests stub it.

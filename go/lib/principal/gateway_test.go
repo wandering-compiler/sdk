@@ -6,6 +6,7 @@ import (
 
 	"google.golang.org/grpc/metadata"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 )
 
@@ -13,7 +14,7 @@ import (
 // rpc gateway: two reserved keys the client must never be able to set, and
 // two ordinary headers it may.
 func forgedIncoming() context.Context {
-	return metadata.NewIncomingContext(context.Background(), metadata.Pairs(
+	return callmetatest.ClientContext(context.Background(), metadata.Pairs(
 		"x-w17-scope-org_id", "victim-org",
 		"x-w17-user", "forged-envelope",
 		"w17-label-org_id", "victim-org",
@@ -48,8 +49,8 @@ func TestWithGatewayMD_SanitizesBothSides(t *testing.T) {
 		name string
 		md   func() (metadata.MD, bool)
 	}{
-		{"outgoing", func() (metadata.MD, bool) { return metadata.FromOutgoingContext(ctx) }},
-		{"incoming", func() (metadata.MD, bool) { return metadata.FromIncomingContext(ctx) }},
+		{"outgoing", func() (metadata.MD, bool) { return callmetatest.FromOutgoingContext(ctx) }},
+		{"incoming", func() (metadata.MD, bool) { return callmetatest.FromIncomingContext(ctx) }},
 	} {
 		got, ok := side.md()
 		if !ok {
@@ -86,8 +87,8 @@ func TestWithGatewayMD_SanitizesBothSides(t *testing.T) {
 func TestWithGatewayMD_UnauthenticatedPathAlsoSanitized(t *testing.T) {
 	ctx := principal.WithGatewayMD(forgedIncoming(), principal.SanitizeGatewayMD(forgedIncoming()))
 
-	in, _ := metadata.FromIncomingContext(ctx)
-	out, _ := metadata.FromOutgoingContext(ctx)
+	in, _ := callmetatest.FromIncomingContext(ctx)
+	out, _ := callmetatest.FromOutgoingContext(ctx)
 	for _, key := range []string{"x-w17-scope-org_id", "x-w17-user", "w17-label-org_id"} {
 		if v := in.Get(key); len(v) != 0 {
 			t.Errorf("unauthenticated path left %q = %v on the INCOMING side", key, v)
@@ -102,9 +103,9 @@ func TestWithGatewayMD_UnauthenticatedPathAlsoSanitized(t *testing.T) {
 // or a later Set on either silently rewrites the other.
 func TestWithGatewayMD_SidesDoNotAlias(t *testing.T) {
 	ctx := principal.WithGatewayMD(context.Background(), metadata.Pairs("x-w17-user", "verified"))
-	in, _ := metadata.FromIncomingContext(ctx)
+	in, _ := callmetatest.FromIncomingContext(ctx)
 	in.Set("x-w17-user", "mutated-through-the-incoming-handle")
-	out, _ := metadata.FromOutgoingContext(ctx)
+	out, _ := callmetatest.FromOutgoingContext(ctx)
 	if v := out.Get("x-w17-user"); len(v) != 1 || v[0] != "verified" {
 		t.Errorf("mutating the incoming side changed the outgoing side: %v", v)
 	}
@@ -115,17 +116,17 @@ func TestWithGatewayMD_SidesDoNotAlias(t *testing.T) {
 // the stamp, and a client's copies of them do not.
 func TestWithGatewayMD_KeepsTheRuntimeOutgoingKeys(t *testing.T) {
 	const edgeSpan = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
-	ctx := metadata.NewIncomingContext(context.Background(), metadata.MD{
+	ctx := callmetatest.ClientContext(context.Background(), metadata.MD{
 		"traceparent": {"00-0af7651916cd43dd8448eb211c80319c-1111111111111111-01"},
 		"w17-origins": {"storage"},
 	})
-	ctx = metadata.NewOutgoingContext(ctx, metadata.MD{"traceparent": {edgeSpan}, "w17-origins": {"rpc"}})
+	ctx = callmetatest.NewOutgoingContext(ctx, metadata.MD{"traceparent": {edgeSpan}, "w17-origins": {"rpc"}})
 	md := principal.SanitizeGatewayMD(ctx)
 	if v := md.Get("w17-origins"); len(v) != 0 {
 		t.Fatalf("a client's w17-origins survived the sanitize: %v", v)
 	}
 	md.Set("x-w17-user", "verified")
-	out, _ := metadata.FromOutgoingContext(principal.WithGatewayMD(ctx, md))
+	out, _ := callmetatest.FromOutgoingContext(principal.WithGatewayMD(ctx, md))
 	if v := out.Get("traceparent"); len(v) != 1 || v[0] != edgeSpan {
 		t.Errorf("traceparent %v, want the edge's", v)
 	}

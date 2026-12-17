@@ -23,6 +23,7 @@ import (
 	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/privatesurface"
 	"github.com/wandering-compiler/sdk/go/tooling/certgen"
 )
@@ -57,12 +58,12 @@ func servePrivate(t *testing.T, look privatesurface.LookupFunc, check func(conte
 // check calls the health service at addr over cfg with md.
 func check(t *testing.T, addr string, cfg *tls.Config, md metadata.MD) error {
 	t.Helper()
-	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(credentials.NewTLS(cfg)))
+	conn, err := callmetatest.NewClient(addr, grpc.WithTransportCredentials(credentials.NewTLS(cfg)))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = conn.Close() }()
-	ctx, cancel := context.WithTimeout(metadata.NewOutgoingContext(context.Background(), md), 3*time.Second)
+	ctx, cancel := context.WithTimeout(callmetatest.NewOutgoingContext(context.Background(), md), 3*time.Second)
 	defer cancel()
 	_, err = healthpb.NewHealthClient(conn).Check(ctx, &healthpb.HealthCheckRequest{})
 	return err
@@ -127,10 +128,10 @@ func (plainAuth) AuthType() string { return "insecure" }
 func TestCaller_RefusesACallWithoutAVerifiedTLSPeer(t *testing.T) {
 	md := metadata.Pairs(privatesurface.CallerMetadataKey, "spiffe://w17/alpha/alpha-gateway")
 	for name, ctx := range map[string]context.Context{
-		"no peer":     metadata.NewIncomingContext(context.Background(), md),
-		"plaintext":   peer.NewContext(metadata.NewIncomingContext(context.Background(), md), &peer.Peer{AuthInfo: plainAuth{}}),
-		"unverified":  peer.NewContext(metadata.NewIncomingContext(context.Background(), md), &peer.Peer{AuthInfo: credentials.TLSInfo{}}),
-		"nil authinf": peer.NewContext(metadata.NewIncomingContext(context.Background(), md), &peer.Peer{}),
+		"no peer":     callmetatest.NewIncomingContext(context.Background(), md),
+		"plaintext":   peer.NewContext(callmetatest.NewIncomingContext(context.Background(), md), &peer.Peer{AuthInfo: plainAuth{}}),
+		"unverified":  peer.NewContext(callmetatest.NewIncomingContext(context.Background(), md), &peer.Peer{AuthInfo: credentials.TLSInfo{}}),
+		"nil authinf": peer.NewContext(callmetatest.NewIncomingContext(context.Background(), md), &peer.Peer{}),
 	} {
 		if _, err := privatesurface.Caller(ctx, privatesurface.DefaultProxyID); status.Code(err) != codes.Unauthenticated {
 			t.Errorf("%s: %v, want Unauthenticated", name, err)
@@ -312,12 +313,12 @@ func TestDial_RefusesAServerOutsideThePrivateCA(t *testing.T) {
 // among several is refused, and keys outside ForwardedKeys never pass.
 func TestForwarded_RefusesAnyForeignProductValue(t *testing.T) {
 	alpha := privatesurface.Identity{Domain: "alpha", Bundle: "alpha-admin"}
-	ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs(
+	ctx := callmetatest.ClientContext(context.Background(), metadata.Pairs(
 		"x-w17-product", "alpha", "x-w17-product", "beta"))
 	if _, err := privatesurface.Forwarded(ctx, alpha); status.Code(err) != codes.PermissionDenied {
 		t.Errorf("alpha and beta as products: %v, want PermissionDenied", err)
 	}
-	ctx = metadata.NewIncomingContext(context.Background(), metadata.Pairs("x-w17-unlisted", "v"))
+	ctx = callmetatest.NewIncomingContext(context.Background(), metadata.Pairs("x-w17-unlisted", "v"))
 	md, err := privatesurface.Forwarded(ctx, alpha)
 	if err != nil || !md.Empty() {
 		t.Errorf("an unlisted key: %v %v, want nothing forwarded", md, err)

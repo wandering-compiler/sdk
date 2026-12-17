@@ -7,6 +7,7 @@ import (
 
 	"google.golang.org/grpc/metadata"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/service/tx/txregistry"
 )
 
@@ -73,7 +74,7 @@ func TestOnCommit_DroppedOnRollback(t *testing.T) {
 
 	t.Run("rollback lands before the emit registered", func(t *testing.T) {
 		reg, id := openReg(t)
-		ctx := metadata.NewIncomingContext(context.Background(),
+		ctx := callmetatest.NewIncomingContext(context.Background(),
 			metadata.Pairs(txregistry.HeaderName, id))
 		dispatched := 0
 
@@ -120,7 +121,7 @@ func TestOnCommit_UnknownTxID(t *testing.T) {
 
 func TestDeferUntilCommit(t *testing.T) {
 	reg, id := openReg(t)
-	ctxWith := metadata.NewIncomingContext(context.Background(),
+	ctxWith := callmetatest.NewIncomingContext(context.Background(),
 		metadata.Pairs(txregistry.HeaderName, id))
 
 	fired := false
@@ -147,7 +148,7 @@ func TestDeferUntilCommit(t *testing.T) {
 	// request asserted a transaction; the handler could only have got this
 	// far by adopting it, so the entry was drained under it. Running the
 	// work would announce a write a concurrent rollback discarded.
-	ctxStale := metadata.NewIncomingContext(context.Background(),
+	ctxStale := callmetatest.NewIncomingContext(context.Background(),
 		metadata.Pairs(txregistry.HeaderName, "stale"))
 	if got := txregistry.DeferUntilCommit(ctxStale, reg, func() {}); got != txregistry.EmitDropped {
 		t.Errorf("a tx id the registry no longer holds must drop the work; got %v", got)

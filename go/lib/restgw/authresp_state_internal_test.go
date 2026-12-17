@@ -2,7 +2,6 @@ package restgw
 
 import (
 	"context"
-	"github.com/wandering-compiler/sdk/go/lib/reqmd"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -13,8 +12,10 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/structpb"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/internal/reqstate"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
+	"github.com/wandering-compiler/sdk/go/lib/reqmd"
 )
 
 func newStruct() *structpb.Struct { return &structpb.Struct{} }
@@ -163,16 +164,16 @@ func TestMDStamp_SameMetadataAsSetAndAppend(t *testing.T) {
 	principal.SetDeviceID(old, "jkt")
 	old.Set(principal.KindKey, principal.KindBearer)
 	StampUserMetadata(old, user)
-	ctx := metadata.NewOutgoingContext(context.Background(), old)
+	ctx := callmetatest.NewOutgoingContext(context.Background(), old)
 	for k, v := range scopes {
-		ctx = metadata.AppendToOutgoingContext(ctx, scopeKeyPrefix+k, v)
+		ctx = callmetatest.AppendToOutgoingContext(ctx, scopeKeyPrefix+k, v)
 	}
 	for k, v := range labels {
 		if v != "" {
-			ctx = metadata.AppendToOutgoingContext(ctx, principal.LabelKeyPrefix+k, v)
+			ctx = callmetatest.AppendToOutgoingContext(ctx, principal.LabelKeyPrefix+k, v)
 		}
 	}
-	want, _ := metadata.FromOutgoingContext(ctx)
+	want, _ := callmetatest.FromOutgoingContext(ctx)
 
 	s := MDStamp{reqmd.NewBuilderOn(base(), 3+len(scopes))}
 	s.Device("jkt")
@@ -180,7 +181,7 @@ func TestMDStamp_SameMetadataAsSetAndAppend(t *testing.T) {
 	s.User(user)
 	s.Scopes(scopes)
 	s.Labels(labels)
-	got, _ := metadata.FromOutgoingContext(metadata.NewOutgoingContext(context.Background(), s.MD))
+	got, _ := callmetatest.FromOutgoingContext(callmetatest.NewOutgoingContext(context.Background(), s.MD()))
 	if len(got) != len(want) {
 		t.Fatalf("keys: got %v, want %v", got, want)
 	}
@@ -192,7 +193,7 @@ func TestMDStamp_SameMetadataAsSetAndAppend(t *testing.T) {
 	}
 	// An empty device removes the key, as SetDeviceID does.
 	s.Device("")
-	if _, ok := s.MD[principal.DeviceMetadataKey]; ok {
+	if _, ok := s.MD()[principal.DeviceMetadataKey]; ok {
 		t.Fatal("an empty device left the key")
 	}
 }
@@ -203,20 +204,20 @@ func TestMDStamp_ListsDoNotAlias(t *testing.T) {
 	s.Set("a", "1")
 	s.Set("b", "2")
 	s.Set("c", "3")
-	s.MD["a"] = append(s.MD["a"], "x")
-	if s.MD["b"][0] != "2" || len(s.MD["b"]) != 1 {
-		t.Fatalf("b = %q", s.MD["b"])
+	s.MD()["a"] = append(s.MD()["a"], "x")
+	if s.MD()["b"][0] != "2" || len(s.MD()["b"]) != 1 {
+		t.Fatalf("b = %q", s.MD()["b"])
 	}
 	s.Append("b", "y")
-	if s.MD["c"][0] != "3" || strings.Join(s.MD["b"], ",") != "2,y" {
-		t.Fatalf("b = %q, c = %q", s.MD["b"], s.MD["c"])
+	if s.MD()["c"][0] != "3" || strings.Join(s.MD()["b"], ",") != "2,y" {
+		t.Fatalf("b = %q, c = %q", s.MD()["b"], s.MD()["c"])
 	}
 	// Past the backing, a further one is carved.
 	for i := 0; i < 10; i++ {
 		s.Set("k"+strconv.Itoa(i), strconv.Itoa(i))
 	}
 	for i := 0; i < 10; i++ {
-		if v := s.MD["k"+strconv.Itoa(i)]; len(v) != 1 || v[0] != strconv.Itoa(i) {
+		if v := s.MD()["k"+strconv.Itoa(i)]; len(v) != 1 || v[0] != strconv.Itoa(i) {
 			t.Fatalf("k%d = %q", i, v)
 		}
 	}

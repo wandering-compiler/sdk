@@ -40,13 +40,20 @@ func (t Trace) SpanIDString() string { return hex.EncodeToString(t.SpanID[:]) }
 // parent: `00-<trace id>-<span id>-<flags>`.
 func (t Trace) Traceparent() string {
 	var b [55]byte
+	return string(t.AppendTraceparent(b[:0]))
+}
+
+// AppendTraceparent appends [Trace.Traceparent] to dst (55 bytes): for a
+// caller that compares or writes it without making a string.
+func (t Trace) AppendTraceparent(dst []byte) []byte {
+	var b [55]byte
 	b[0], b[1], b[2] = '0', '0', '-'
 	hex.Encode(b[3:35], t.TraceID[:])
 	b[35] = '-'
 	hex.Encode(b[36:52], t.SpanID[:])
 	b[52] = '-'
 	hex.Encode(b[53:55], []byte{t.Flags})
-	return string(b[:])
+	return append(dst, b[:]...)
 }
 
 // Child is a new span of t's trace whose parent is t's span.

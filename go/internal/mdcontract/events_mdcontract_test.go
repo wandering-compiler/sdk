@@ -15,6 +15,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/eventbus"
 	"github.com/wandering-compiler/sdk/go/lib/queuedwrite"
 	queuedwritepb "github.com/wandering-compiler/sdk/go/pb/w17/queuedwrite"
@@ -191,8 +192,8 @@ func TestQueuedWrite_GoldenRowDelivers(t *testing.T) {
 						t.Errorf("request = %q", v)
 					}
 					r = readAll(ctx)
-					in, _ = metadata.FromIncomingContext(ctx)
-					out, _ = metadata.FromOutgoingContext(ctx)
+					in, _ = callmetatest.FromIncomingContext(ctx)
+					out, _ = callmetatest.FromOutgoingContext(ctx)
 					return callEcho(ctx, b.tr.cc)
 				})
 			if err := h(context.Background(), "queued./acme.Notes/Create", raw); err != nil {
@@ -239,8 +240,8 @@ func subscriberReinject(ctx context.Context, md map[string]string) context.Conte
 			pairs = append(pairs, k, v)
 			carried[k] = v
 		}
-		ctx = metadata.AppendToOutgoingContext(ctx, pairs...)
-		ctx = metadata.NewIncomingContext(ctx, metadata.New(carried))
+		ctx = callmetatest.AppendToOutgoingContext(ctx, pairs...)
+		ctx = callmetatest.NewIncomingContext(ctx, metadata.New(carried))
 	}
 	return ctx
 }
@@ -249,10 +250,10 @@ func TestEvents_SubscriberReinjectionMatchesQueuedWrite(t *testing.T) {
 	md := goldenRowMessage().GetMetadata()
 	a := subscriberReinject(context.Background(), md)
 	b := queuedwrite.WithMetadata(context.Background(), md)
-	ai, _ := metadata.FromIncomingContext(a)
-	bi, _ := metadata.FromIncomingContext(b)
-	ao, _ := metadata.FromOutgoingContext(a)
-	bo, _ := metadata.FromOutgoingContext(b)
+	ai, _ := callmetatest.FromIncomingContext(a)
+	bi, _ := callmetatest.FromIncomingContext(b)
+	ao, _ := callmetatest.FromOutgoingContext(a)
+	bo, _ := callmetatest.FromOutgoingContext(b)
 	assertMD(t, "incoming", ai, bi)
 	assertMD(t, "outgoing", ao, bo)
 	if !reflect.DeepEqual(readAll(a), readAll(b)) {
@@ -266,13 +267,13 @@ func TestEvents_SubscriberReinjectionMatchesQueuedWrite(t *testing.T) {
 // envelope.
 func TestEvents_RestoreMetadataMatchesTheInlineReinjection(t *testing.T) {
 	md := goldenRowMessage().GetMetadata()
-	base := metadata.AppendToOutgoingContext(context.Background(), "x-pre", "1")
+	base := callmetatest.AppendToOutgoingContext(context.Background(), "x-pre", "1")
 	a := subscriberReinject(base, md)
 	b := eventbus.RestoreMetadata(base, md)
-	ai, _ := metadata.FromIncomingContext(a)
-	bi, _ := metadata.FromIncomingContext(b)
-	ao, _ := metadata.FromOutgoingContext(a)
-	bo, _ := metadata.FromOutgoingContext(b)
+	ai, _ := callmetatest.FromIncomingContext(a)
+	bi, _ := callmetatest.FromIncomingContext(b)
+	ao, _ := callmetatest.FromOutgoingContext(a)
+	bo, _ := callmetatest.FromOutgoingContext(b)
 	assertMD(t, "incoming", ai, bi)
 	assertMD(t, "outgoing", ao, bo)
 	if !reflect.DeepEqual(readAll(a), readAll(b)) {

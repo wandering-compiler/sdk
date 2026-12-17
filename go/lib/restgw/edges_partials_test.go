@@ -10,6 +10,7 @@ import (
 	"github.com/coder/websocket"
 	"google.golang.org/grpc/metadata"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 )
 
@@ -17,9 +18,9 @@ import (
 // x-w17-user already on the outgoing context cannot ride along next to the
 // verified one.
 func TestSetUserMetadata_ReplacesAPreexistingValue(t *testing.T) {
-	seed := metadata.NewOutgoingContext(context.Background(), metadata.Pairs("x-w17-user", "forged", "x-trace", "abc"))
+	seed := callmetatest.NewOutgoingContext(context.Background(), metadata.Pairs("x-w17-user", "forged", "x-trace", "abc"))
 	ctx := restgw.SetUserMetadata(seed, []byte("verified"))
-	md, _ := metadata.FromOutgoingContext(ctx)
+	md, _ := callmetatest.FromOutgoingContext(ctx)
 	got := md.Get("x-w17-user")
 	if len(got) != 1 || got[0] != base64.StdEncoding.EncodeToString([]byte("verified")) {
 		t.Fatalf("x-w17-user = %v, want exactly the verified value", got)
@@ -27,7 +28,7 @@ func TestSetUserMetadata_ReplacesAPreexistingValue(t *testing.T) {
 	if v := md.Get("x-trace"); len(v) != 1 || v[0] != "abc" {
 		t.Errorf("other outgoing metadata lost: %v", v)
 	}
-	if orig, _ := metadata.FromOutgoingContext(seed); orig.Get("x-w17-user")[0] != "forged" {
+	if orig, _ := callmetatest.FromOutgoingContext(seed); orig.Get("x-w17-user")[0] != "forged" {
 		t.Error("the caller's metadata was mutated in place")
 	}
 }

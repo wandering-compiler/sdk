@@ -10,6 +10,7 @@ import (
 
 	"google.golang.org/grpc/metadata"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/i18n"
 )
 
@@ -18,11 +19,11 @@ func langCtx(vals ...string) context.Context {
 	for _, v := range vals {
 		md.Append(i18n.LanguageMetadataKey, v)
 	}
-	return metadata.NewIncomingContext(context.Background(), md)
+	return callmetatest.NewIncomingContext(context.Background(), md)
 }
 
 func formatCtx(v string) context.Context {
-	return metadata.NewIncomingContext(context.Background(), metadata.Pairs(i18n.FormatLocaleMetadataKey, v))
+	return callmetatest.NewIncomingContext(context.Background(), metadata.Pairs(i18n.FormatLocaleMetadataKey, v))
 }
 
 // One bad member does not void a whole Accept-Language list: the members

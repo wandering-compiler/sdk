@@ -41,6 +41,7 @@ import (
 	"google.golang.org/protobuf/types/known/wrapperspb"
 	_ "modernc.org/sqlite"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	distxpb "github.com/wandering-compiler/sdk/go/pb/common/distx"
 	"github.com/wandering-compiler/sdk/go/service/inprocgrpc"
 	"github.com/wandering-compiler/sdk/go/service/tx/distx"
@@ -115,13 +116,13 @@ func newHarness(t *testing.T, transport string, opts ...txregistry.MemoryOption)
 
 	switch transport {
 	case "grpc":
-		gs := grpc.NewServer(grpc.UnaryInterceptor(icpt), grpc.StreamInterceptor(h.streamInterceptor))
+		gs := callmetatest.NewServer(grpc.ChainUnaryInterceptor(icpt), grpc.ChainStreamInterceptor(h.streamInterceptor))
 		distxpb.RegisterW17DistributedTransactionServer(gs, srv)
 		distxpb.RegisterW17TransactionOutcomeServer(gs, outcomeSrv)
 		gs.RegisterService(&storageDesc, h)
 		h.storage = serveBufconn(t, gs)
 		h.client = distxpb.NewW17DistributedTransactionClient(h.storage)
-		bs := grpc.NewServer()
+		bs := callmetatest.NewServer()
 		bs.RegisterService(&bizDesc, h)
 		h.biz = serveBufconn(t, bs)
 	case "inproc":
@@ -147,7 +148,7 @@ func serveBufconn(t *testing.T, gs *grpc.Server) *grpc.ClientConn {
 	lis := bufconn.Listen(1 << 20)
 	go func() { _ = gs.Serve(lis) }()
 	t.Cleanup(gs.Stop)
-	cc, err := grpc.NewClient("passthrough://bufconn",
+	cc, err := callmetatest.NewClient("passthrough://bufconn",
 		grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) { return lis.Dial() }),
 		grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
@@ -160,7 +161,7 @@ func serveBufconn(t *testing.T, gs *grpc.Server) *grpc.ClientConn {
 // streamInterceptor records the routing headers of every stream the storage
 // side serves (the coordinator's Await).
 func (h *harness) streamInterceptor(srv any, ss grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
-	md, _ := metadata.FromIncomingContext(ss.Context())
+	md, _ := callmetatest.FromIncomingContext(ss.Context())
 	h.mu.Lock()
 	h.awaits = append(h.awaits, call{method: info.FullMethod, txIDs: md.Get(txregistry.HeaderName), connIDs: md.Get(distx.ConnIDHeader)})
 	h.mu.Unlock()
@@ -169,7 +170,7 @@ func (h *harness) streamInterceptor(srv any, ss grpc.ServerStream, info *grpc.St
 
 // interceptor stands in for the storage proxy and records every call.
 func (h *harness) interceptor(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
-	md, _ := metadata.FromIncomingContext(ctx)
+	md, _ := callmetatest.FromIncomingContext(ctx)
 	c := call{method: info.FullMethod, txIDs: md.Get(txregistry.HeaderName), connIDs: md.Get(distx.ConnIDHeader)}
 	if sv, ok := req.(*wrapperspb.StringValue); ok {
 		c.value = sv.GetValue()
