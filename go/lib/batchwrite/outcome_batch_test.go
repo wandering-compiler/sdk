@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/wandering-compiler/sdk/go/lib/eventbus"
 	w17pb "github.com/wandering-compiler/sdk/go/pb/w17"
 )
 
@@ -43,7 +44,7 @@ func TestOutcomesShareOneContextPerBatch(t *testing.T) {
 				}
 				return make([]error, len(rs)), nil
 			}
-			b := New(Config{Method: "S.M", MaxRows: rows, MaxWait: time.Hour, Writers: 1, Flush: flush, Outcome: log.outcome})
+			b := New(Config{Method: "S.M", MaxRows: rows, MaxWait: time.Hour, Writers: 1, Flush: flush, Outcome: OutcomeFunc(log.outcome)})
 			defer func() { _ = b.Close(context.Background()) }()
 			start := time.Now()
 			for i := range rows {
@@ -105,7 +106,7 @@ func TestOutcomesAFailedPublishDoesNotDropTheRest(t *testing.T) {
 	}
 	flush := func(_ context.Context, rs []Row) ([]error, error) { return make([]error, len(rs)), nil }
 	b := New(Config{Method: "S.M", MaxRows: rows, MaxWait: time.Hour, Writers: 1, OutcomeWorkers: 1, Flush: flush,
-		Outcome: Outcomes("S.M", publish, func(_ context.Context, err error) error { return err })})
+		Outcome: Outcomes("S.M", Publish(publish), func(_ context.Context, err error) error { return err })})
 	for i := range rows {
 		if err := b.Accept(context.Background(), Row{Key: fmt.Sprint("r", i)}); err != nil {
 			t.Fatal(err)
@@ -123,3 +124,51 @@ func TestOutcomesAFailedPublishDoesNotDropTheRest(t *testing.T) {
 		t.Errorf("Stats.Outcomes = %d, want %d", st.Outcomes, rows)
 	}
 }
+
+// The generated handler hands Outcomes eventbus.PublishWriteOutcome's
+// publisher: it must stay a BatchPublisher, or every batch silently falls
+// back to one publish at a time.
+var _ BatchPublisher = (*eventbus.WriteOutcomePublisher)(nil)
+
+// Config.Outcome gets the accepted rows of one written batch together, in
+// the batch's order — a split batch included, once both halves answered.
+func TestOutcomesArriveAsOneBatchInOrder(t *testing.T) {
+	const rows = 6
+	type call struct{ keys []string }
+	calls := make(chan call, rows)
+	flush := func(_ context.Context, rs []Row) ([]error, error) {
+		if len(rs) > 1 {
+			return nil, errors.New("split me")
+		}
+		return make([]error, len(rs)), nil
+	}
+	sink := sinkFunc(func(_ context.Context, rs []RowOutcome) {
+		c := call{}
+		for _, r := range rs {
+			c.keys = append(c.keys, r.Row.Key)
+		}
+		calls <- c
+	})
+	b := New(Config{Method: "S.M", MaxRows: rows, MaxWait: time.Hour, Writers: 1, Flush: flush, Outcome: sink})
+	defer func() { _ = b.Close(context.Background()) }()
+	for i := range rows {
+		if err := b.Accept(context.Background(), Row{Key: fmt.Sprint("r", i)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	select {
+	case c := <-calls:
+		if fmt.Sprint(c.keys) != "[r0 r1 r2 r3 r4 r5]" {
+			t.Fatalf("one call with %v", c.keys)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no outcomes")
+	}
+	if st := b.Stats(); st.Splits == 0 {
+		t.Fatalf("the batch was not split: %+v", st)
+	}
+}
+
+type sinkFunc func(context.Context, []RowOutcome)
+
+func (f sinkFunc) Outcomes(ctx context.Context, rs []RowOutcome) { f(ctx, rs) }

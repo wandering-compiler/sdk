@@ -24,13 +24,13 @@ func TestPublishWriteOutcomeTopics(t *testing.T) {
 	bus := &captureBus{}
 	pub := PublishWriteOutcome(bus, "hub")
 	out := &w17pb.WriteOutcome{Method: "S.M", Id: "1"}
-	if err := pub(context.Background(), true, out); err != nil || bus.channel != "hub" || bus.topic != W17WrittenTopic || bus.msg != out {
+	if err := pub.PublishOutcome(context.Background(), true, out); err != nil || bus.channel != "hub" || bus.topic != W17WrittenTopic || bus.msg != out {
 		t.Fatalf("written: %v %+v", err, bus)
 	}
-	if err := pub(context.Background(), false, out); err != nil || bus.topic != W17FailedTopic {
+	if err := pub.PublishOutcome(context.Background(), false, out); err != nil || bus.topic != W17FailedTopic {
 		t.Fatalf("failed: %v %+v", err, bus)
 	}
-	if err := PublishWriteOutcome(nil, "hub")(context.Background(), true, out); !errors.Is(err, ErrNoBus) {
+	if err := PublishWriteOutcome(nil, "hub").PublishOutcome(context.Background(), true, out); !errors.Is(err, ErrNoBus) {
 		t.Fatalf("nil bus: %v", err)
 	}
 	// Reserved: a domain subscriber's wildcard never decodes them as its

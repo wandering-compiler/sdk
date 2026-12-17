@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"runtime/debug"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -15,11 +16,75 @@ import (
 	w17pb "github.com/wandering-compiler/sdk/go/pb/w17"
 )
 
-// Publish sends one accepted row's outcome: written true → the
+// Publisher publishes one accepted row's outcome: written true → the
 // `w17.written` event, false → `w17.failed`. The generated handler passes
 // eventbus.PublishWriteOutcome over the storage bundle's dispatcher and the
 // domain's events hub channel.
+type Publisher interface {
+	PublishOutcome(ctx context.Context, written bool, out *w17pb.WriteOutcome) error
+}
+
+// BatchPublisher is a Publisher that also publishes the outcomes of one
+// written batch together (eventbus.WriteOutcomePublisher does):
+// PublishOutcomes publishes len(errs) outcomes in order under ctx, asks
+// fill(i, out) to write the i-th into out (reset; the publisher's, which it
+// may refill for the next once it encoded this one) and to report whether
+// the row was written, and sets errs[i] to that outcome's publish error.
+//
+// Optional: [Outcomes] asks for it with a type assertion and otherwise
+// publishes one outcome at a time.
+type BatchPublisher interface {
+	Publisher
+	PublishOutcomes(ctx context.Context, errs []error, fill func(i int, out *w17pb.WriteOutcome) (written bool))
+}
+
+// Publish is a Publisher that is a function.
 type Publish func(ctx context.Context, written bool, out *w17pb.WriteOutcome) error
+
+// PublishOutcome calls p.
+func (p Publish) PublishOutcome(ctx context.Context, written bool, out *w17pb.WriteOutcome) error {
+	return p(ctx, written, out)
+}
+
+// RowOutcome is one accepted row's result on its way to [Config.Outcome]:
+// the row, nil when it is written or else its own error, and Ctx — the
+// accepting call's context, detached from its cancellation: its metadata
+// (the caller's language, trace) without its deadline.
+type RowOutcome struct {
+	Ctx context.Context
+	Row Row
+	Err error
+}
+
+// OutcomeSink receives the results of the rows handed in with
+// [Buffer.Accept] ([Config.Outcome]).
+type OutcomeSink interface {
+	// Outcomes receives the results of one written batch's accepted rows,
+	// in the batch's order. publishCtx bounds their delivery (see
+	// [Config.Outcome]); rows is the sink's only until Outcomes returns.
+	Outcomes(publishCtx context.Context, rows []RowOutcome)
+}
+
+// OutcomeFunc is an OutcomeSink that takes one row at a time: f is called
+// for each row of the batch, in order. A panic in one call is logged, and
+// the next row is delivered regardless.
+type OutcomeFunc func(ctx, publishCtx context.Context, r Row, err error)
+
+// Outcomes calls f for each row.
+func (f OutcomeFunc) Outcomes(publishCtx context.Context, rows []RowOutcome) {
+	for i := range rows {
+		f.one(publishCtx, &rows[i])
+	}
+}
+
+func (f OutcomeFunc) one(publishCtx context.Context, o *RowOutcome) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("batchwrite: the outcome of row %s panicked: %v\n%s", o.Row.Key, r, debug.Stack())
+		}
+	}()
+	f(o.Ctx, publishCtx, o.Row, o.Err)
+}
 
 // OutcomePublishTimeout is one outcome's share of its batch's publish
 // budget ([Config.Outcome]'s publishCtx).
@@ -45,33 +110,78 @@ func Caller(ctx context.Context) (user string, labels map[string]string) {
 // outcome it never received by sending the same row again: an identical
 // row is answered written.
 //
-// Each row's publish is its own: one that fails is counted and logged, and
-// the next row is published regardless. They share publishCtx, the batch's
-// deadline ([Config.Outcome]).
-func Outcomes(method string, publish Publish, wrap func(ctx context.Context, err error) error) func(callCtx, publishCtx context.Context, r Row, err error) {
-	inst := newOutcomeInstruments(method)
-	var lost atomic.Int64
-	return func(callCtx, publishCtx context.Context, r Row, err error) {
-		out := &w17pb.WriteOutcome{Method: method, Id: r.Key, User: r.User, Labels: r.Labels}
-		if err != nil {
-			st := status.Convert(outcomeStatus(callCtx, method, err, wrap))
-			out.Code = codeName(st.Code())
-			out.Message = st.Message()
-			for _, d := range st.Details() {
-				if ed, ok := d.(*w17pb.ErrorDetail); ok && ed.GetCode() != "" {
-					out.Reason = ed.GetCode()
-					break
-				}
-			}
+// Each row's outcome is its own event: one that fails is counted and
+// logged, and the others are published regardless. The outcomes of one
+// batch share publishCtx, the batch's deadline ([Config.Outcome]), and a
+// [BatchPublisher] gets them in one batch — sent one after another, their
+// acknowledgements awaited together — encoding each into one reused
+// message.
+func Outcomes(method string, publish Publisher, wrap func(ctx context.Context, err error) error) OutcomeSink {
+	o := &outcomes{method: method, publish: publish, wrap: wrap, inst: newOutcomeInstruments(method)}
+	o.batch, _ = publish.(BatchPublisher)
+	return o
+}
+
+type outcomes struct {
+	method  string
+	publish Publisher
+	batch   BatchPublisher // publish, when it publishes batches
+	wrap    func(ctx context.Context, err error) error
+	inst    *outcomeInstruments
+	lost    atomic.Int64
+}
+
+func (o *outcomes) Outcomes(publishCtx context.Context, rows []RowOutcome) {
+	errs := make([]error, len(rows))
+	if o.batch != nil {
+		o.batch.PublishOutcomes(publishCtx, errs, func(i int, out *w17pb.WriteOutcome) bool {
+			o.fill(&rows[i], out)
+			return rows[i].Err == nil
+		})
+	} else {
+		for i := range rows {
+			out := &w17pb.WriteOutcome{}
+			o.fill(&rows[i], out)
+			errs[i] = o.publish.PublishOutcome(publishCtx, rows[i].Err == nil, out)
 		}
-		perr := publish(publishCtx, err == nil, out)
-		inst.add(err == nil, perr == nil)
+	}
+	for i, perr := range errs {
+		o.inst.add(rows[i].Err == nil, perr == nil)
 		if perr != nil {
 			// One line for the first loss, then one per power of two: an
 			// outage loses every outcome alike.
-			if n := lost.Add(1); n&(n-1) == 0 {
-				log.Printf("batchwrite %s: the outcome of row %s was not published (%d lost so far): %v", method, r.Key, n, perr)
+			if n := o.lost.Add(1); n&(n-1) == 0 {
+				log.Printf("batchwrite %s: the outcome of row %s was not published (%d lost so far): %v", o.method, rows[i].Row.Key, n, perr)
 			}
+		}
+	}
+}
+
+// fill writes r's outcome into out.
+func (o *outcomes) fill(r *RowOutcome, out *w17pb.WriteOutcome) {
+	out.Method, out.Id, out.User, out.Labels = o.method, r.Row.Key, r.Row.User, r.Row.Labels
+	if r.Err != nil {
+		o.failure(r, out)
+	}
+}
+
+// failure writes the error r's caller would have been answered into out. A
+// panic while mapping it (in wrap) is logged and the row is reported
+// INTERNAL: it was not written either way, and its caller still learns so.
+func (o *outcomes) failure(r *RowOutcome, out *w17pb.WriteOutcome) {
+	defer func() {
+		if p := recover(); p != nil {
+			log.Printf("batchwrite %s: mapping the error of row %s panicked: %v\n%s", o.method, r.Row.Key, p, debug.Stack())
+			out.Code, out.Message, out.Reason = codeName(codes.Internal), o.method+": the row was not written, and its error could not be reported", ""
+		}
+	}()
+	st := status.Convert(outcomeStatus(r.Ctx, o.method, r.Err, o.wrap))
+	out.Code = codeName(st.Code())
+	out.Message = st.Message()
+	for _, d := range st.Details() {
+		if ed, ok := d.(*w17pb.ErrorDetail); ok && ed.GetCode() != "" {
+			out.Reason = ed.GetCode()
+			break
 		}
 	}
 }
