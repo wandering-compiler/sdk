@@ -56,6 +56,7 @@ import (
 
 	"github.com/wandering-compiler/sdk/go/lib/eventbus"
 	"github.com/wandering-compiler/sdk/go/lib/paging"
+	"github.com/wandering-compiler/sdk/go/lib/reqmeta/authority"
 	distxpb "github.com/wandering-compiler/sdk/go/pb/common/distx"
 	w17pb "github.com/wandering-compiler/sdk/go/pb/w17"
 	bizcompanion "github.com/wandering-compiler/sdk/go/service/companion"
@@ -219,7 +220,12 @@ func start(businessAddr string) (*harness, func(), error) {
 		return nil, cleanup, err
 	}
 
-	gs := grpc.NewServer(grpc.UnaryInterceptor(h.interceptor))
+	// A generated storage tier parses its callers' metadata first
+	// (service/runtime); a hand-built server does it with authority's
+	// interceptor, or AdoptTx and paging read no transaction or page.
+	// The parse empties grpc-go's raw incoming side, so what the tier
+	// under test put on the wire is kept before it (wireMD).
+	gs := grpc.NewServer(grpc.ChainUnaryInterceptor(keepWire, authority.UnaryServerInterceptor, h.interceptor))
 	distxpb.RegisterW17DistributedTransactionServer(gs, distx.NewServer(h.reg))
 	distxpb.RegisterW17TransactionOutcomeServer(gs, distx.NewOutcomeServer(h.reg))
 	gs.RegisterService(h.storageDesc(), h)
@@ -417,6 +423,21 @@ func (h *harness) interceptor(ctx context.Context, req any, info *grpc.UnaryServ
 	return resp, err
 }
 
+type wireKey struct{}
+
+// keepWire keeps a copy of the metadata the call arrived with, as the
+// transport received it, for the storage handlers that report it.
+func keepWire(ctx context.Context, req any, _ *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+	md, _ := metadata.FromIncomingContext(ctx)
+	return handler(context.WithValue(ctx, wireKey{}, md.Copy()), req)
+}
+
+// wireMD is the metadata the call arrived with (keepWire).
+func wireMD(ctx context.Context) metadata.MD {
+	md, _ := ctx.Value(wireKey{}).(metadata.MD)
+	return md
+}
+
 // --- messages ----------------------------------------------------------------
 
 func (h *harness) desc(name string) protoreflect.MessageDescriptor {
@@ -520,7 +541,7 @@ func (h *harness) insertNote(ctx context.Context, req *dynamicpb.Message) (proto
 // row's id, and the total. Storage mints no cursor; the gateway does, from the
 // position the business method relays.
 func (h *harness) listNotes(ctx context.Context, _ *dynamicpb.Message) (proto.Message, error) {
-	md, _ := metadata.FromIncomingContext(ctx)
+	md := wireMD(ctx)
 	h.mu.Lock()
 	h.listed = append(h.listed, md.Copy())
 	h.mu.Unlock()
@@ -585,7 +606,7 @@ func (h *harness) inspect(ctx context.Context, _ *dynamicpb.Message) (proto.Mess
 	// A sibling call reporting a position of its own: a business tier that
 	// relays it instead of the forwarded call's would move the page.
 	paging.SetPosition(ctx, []*w17pb.KeysetValue{paging.FromInt64(999)}, nil, 999)
-	md, _ := metadata.FromIncomingContext(ctx)
+	md := wireMD(ctx)
 	h.mu.Lock()
 	h.inspected = append(h.inspected, md.Copy())
 	h.mu.Unlock()
