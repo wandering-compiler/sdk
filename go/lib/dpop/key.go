@@ -37,9 +37,13 @@ type Signer interface {
 type KeyType string
 
 const (
-	// KeyP256 is ECDSA on P-256, signing with ES256. The default.
+	// KeyP256 is ECDSA on P-256, signing with ES256. Every verifier still
+	// accepts it, and a key already made on it keeps signing with it.
 	KeyP256 KeyType = "P-256"
-	// KeyEd25519 is Ed25519, signing with EdDSA.
+	// KeyEd25519 is Ed25519, signing with EdDSA. The default since 0.4: the
+	// same strength as P-256 (RFC 9449 allows it, FIPS 186-5 approves it),
+	// deterministic signatures, and signing and verifying without the heap
+	// allocations crypto/ecdsa makes per call.
 	KeyEd25519 KeyType = "Ed25519"
 )
 
@@ -51,16 +55,20 @@ type Key struct {
 	priv crypto.Signer // *ecdsa.PrivateKey or ed25519.PrivateKey
 }
 
-// GenerateKey creates a new device key. An empty type means [KeyP256].
+// GenerateKey creates a new device key. An empty type means [KeyEd25519].
+//
+// Only NEW keys take the default: a key loaded from a file ([LoadKeyFile],
+// [ParseKeyPEM]) signs with the algorithm of the key it holds, P-256 or
+// Ed25519, since a token is bound to that key's thumbprint.
 func GenerateKey(kt KeyType) (*Key, error) {
 	switch kt {
-	case "", KeyP256:
+	case KeyP256:
 		k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 		if err != nil {
 			return nil, fmt.Errorf("dpop: generate P-256 key: %w", err)
 		}
 		return &Key{priv: k}, nil
-	case KeyEd25519:
+	case "", KeyEd25519:
 		_, k, err := ed25519.GenerateKey(rand.Reader)
 		if err != nil {
 			return nil, fmt.Errorf("dpop: generate Ed25519 key: %w", err)

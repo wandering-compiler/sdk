@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import { base64urlEncode, utf8 } from "../src/base64url";
-import { dpopKey, generateKeyPair, type DpopKey } from "../src/key";
+import { dpopKey, generateKeyPair, type DpopAlg, type DpopKey } from "../src/key";
 import { accessTokenHash, createProof, newJTI, normalizeHTU, signClaims } from "../src/proof";
-import { decodeProof, verifyProof } from "./helpers";
+import { decodeProof, sigParams, verifyProof } from "./helpers";
 
 const key = (): Promise<DpopKey> => generateKeyPair().then(dpopKey);
+const keyOf = (alg: DpopAlg): Promise<DpopKey> => generateKeyPair(false, alg).then(dpopKey);
 
 // RFC 9449 Figure 2 and Figure 13: proofs signed by the RFC's example key. The
 // same strings are verified by go/lib/dpop (TestVerify_RFC9449Examples). They
@@ -50,8 +51,17 @@ describe("RFC 9449 vectors", () => {
 });
 
 describe("createProof", () => {
-  it("has the RFC 9449 header: typ, ES256, the public jwk and nothing else", async () => {
+  it("has the RFC 9449 header: typ, EdDSA for a new key, the public jwk and nothing else", async () => {
     const k = await key();
+    expect(k.alg).toBe("EdDSA");
+    const d = decodeProof(await createProof(k, { htm: "GET", htu: "https://api.example.com/r" }));
+    expect(d.header).toEqual({ typ: "dpop+jwt", alg: "EdDSA", jwk: k.jwk });
+    expect(d.header.jwk).toEqual({ kty: "OKP", crv: "Ed25519", x: k.jwk.x });
+  });
+
+  it("has the RFC 9449 header with ES256 for a P-256 key", async () => {
+    const k = await keyOf("ES256");
+    expect(k.alg).toBe("ES256");
     const d = decodeProof(await createProof(k, { htm: "GET", htu: "https://api.example.com/r" }));
     expect(d.header).toEqual({ typ: "dpop+jwt", alg: "ES256", jwk: k.jwk });
     expect(Object.keys(d.header.jwk as object).sort()).toEqual(["crv", "kty", "x", "y"]);
@@ -105,43 +115,62 @@ describe("createProof", () => {
     expect(newJTI()).toMatch(/^[A-Za-z0-9_-]{22}$/);
   });
 
-  it("is signed with a raw 64-byte r||s that WebCrypto verifies against the embedded key", async () => {
-    const k = await key();
-    const proof = await createProof(k, { htm: "GET", htu: "https://a.example/p?q=1" });
-    const d = decodeProof(proof);
-    expect(d.signature.length).toBe(64);
-    expect(await verifyProof(proof)).toBe(true);
-    // And with the key itself, not just the copy in the header.
-    expect(
-      await crypto.subtle.verify(
-        { name: "ECDSA", hash: "SHA-256" },
-        k.keyPair.publicKey,
-        d.signature,
-        utf8(d.signingInput),
-      ),
-    ).toBe(true);
-  });
+  it.each(["EdDSA", "ES256"] as const)(
+    "%s: is signed with a 64-byte signature WebCrypto verifies against the embedded key",
+    async (alg) => {
+      const k = await keyOf(alg);
+      const proof = await createProof(k, { htm: "GET", htu: "https://a.example/p?q=1" });
+      const d = decodeProof(proof);
+      expect(d.header.alg).toBe(alg);
+      expect(d.signature.length).toBe(64);
+      expect(await verifyProof(proof)).toBe(true);
+      // And with the key itself, not just the copy in the header.
+      expect(
+        await crypto.subtle.verify(
+          sigParams(alg),
+          k.keyPair.publicKey,
+          d.signature,
+          utf8(d.signingInput),
+        ),
+      ).toBe(true);
+    },
+  );
 
-  it("does not verify once a claim is changed", async () => {
-    const k = await key();
-    const d = decodeProof(await createProof(k, { htm: "GET", htu: "https://a.example/" }));
-    const forged = `${d.signingInput.split(".")[0]}.${base64urlEncode(utf8(JSON.stringify({ ...d.claims, htm: "POST" })))}`;
-    expect(await verifyProof(`${forged}.${base64urlEncode(d.signature)}`)).toBe(false);
-  });
+  it.each(["EdDSA", "ES256"] as const)(
+    "%s: does not verify once a claim is changed",
+    async (alg) => {
+      const k = await keyOf(alg);
+      const d = decodeProof(await createProof(k, { htm: "GET", htu: "https://a.example/" }));
+      const forged = `${d.signingInput.split(".")[0]}.${base64urlEncode(utf8(JSON.stringify({ ...d.claims, htm: "POST" })))}`;
+      expect(await verifyProof(`${forged}.${base64urlEncode(d.signature)}`)).toBe(false);
+    },
+  );
 
-  it("does not verify under another key", async () => {
-    const [a, b] = await Promise.all([key(), key()]);
+  it.each(["EdDSA", "ES256"] as const)("%s: does not verify under another key", async (alg) => {
+    const [a, b] = await Promise.all([keyOf(alg), keyOf(alg)]);
     const d = decodeProof(
       await signClaims(a, { jti: "j", htm: "GET", htu: "https://a.example/", iat: 1 }),
     );
     expect(
       await crypto.subtle.verify(
-        { name: "ECDSA", hash: "SHA-256" },
+        sigParams(alg),
         b.keyPair.publicKey,
         d.signature,
         utf8(d.signingInput),
       ),
     ).toBe(false);
+  });
+
+  it("does not pass an EdDSA signature off as ES256 or the reverse", async () => {
+    for (const alg of ["EdDSA", "ES256"] as const) {
+      const d = decodeProof(
+        await createProof(await keyOf(alg), { htm: "GET", htu: "https://a.example/" }),
+      );
+      const other = alg === "EdDSA" ? "ES256" : "EdDSA";
+      const h = base64urlEncode(utf8(JSON.stringify({ ...d.header, alg: other })));
+      const swapped = `${h}.${d.signingInput.split(".")[1]}.${base64urlEncode(d.signature)}`;
+      expect(await verifyProof(swapped)).toBe(false);
+    }
   });
 
   it("refuses an empty method or a bad htu", async () => {
