@@ -9,6 +9,7 @@ import (
 
 	"github.com/wandering-compiler/sdk/go/internal/reqstate"
 	"github.com/wandering-compiler/sdk/go/lib/captcha"
+	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 )
 
@@ -94,7 +95,7 @@ func defaultCORSAllowedHeaders() []string {
 	// captcha.Header is there for the same reason: an endpoint that requires
 	// a captcha (RestEndpoint.captcha) is called from a browser by design,
 	// and a preflight that leaves the header out fails the same silent way.
-	return []string{"Content-Type", "Authorization", principal.OrgScopeHeader, captcha.Header}
+	return []string{httpheader.ContentType, httpheader.Authorization, principal.OrgScopeHeader, captcha.Header}
 }
 
 // WithDPoPCORS returns cfg opened for DPoP (RFC 9449) browser clients: the
@@ -202,31 +203,31 @@ func CORSMiddleware(cfg CORSConfig, next http.Handler) http.Handler {
 				r = r.WithContext(context.WithValue(r.Context(), wsOriginsKey{}, wsOrigins))
 			}
 		}
-		origin := r.Header.Get("Origin")
+		origin := httpheader.First(r.Header, httpheader.Origin)
 		// Every response this middleware sees depends on Origin, including
 		// the ones that carry no CORS headers: without Vary on those, a
 		// shared cache can store the no-CORS variant (a request with no or
 		// a disallowed Origin) and hand it to an allowed origin, whose
 		// browser then refuses it.
-		addVary(w.Header(), "Origin")
+		addVary(w.Header(), httpheader.Origin)
 		allow := matchOrigin(origin, cfg.AllowedOrigins, allowCredentials)
 		if allow != "" {
-			w.Header().Set("Access-Control-Allow-Origin", allow)
+			w.Header()[httpheader.AccessControlAllowOrigin] = []string{allow}
 			if allowCredentials {
-				w.Header().Set("Access-Control-Allow-Credentials", "true")
+				w.Header()[httpheader.AccessControlAllowCredentials] = []string{"true"}
 			}
 		}
-		if r.Method == http.MethodOptions && r.Header.Get("Access-Control-Request-Method") != "" {
-			w.Header().Set("Access-Control-Allow-Methods", methodsHdr)
-			w.Header().Set("Access-Control-Allow-Headers", headersHdr)
+		if r.Method == http.MethodOptions && httpheader.First(r.Header, httpheader.AccessControlRequestMethod) != "" {
+			w.Header()[httpheader.AccessControlAllowMethods] = []string{methodsHdr}
+			w.Header()[httpheader.AccessControlAllowHeaders] = []string{headersHdr}
 			if maxAgeHdr != "" {
-				w.Header().Set("Access-Control-Max-Age", maxAgeHdr)
+				w.Header()[httpheader.AccessControlMaxAge] = []string{maxAgeHdr}
 			}
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
 		if exposeHdr != "" && allow != "" {
-			w.Header().Set("Access-Control-Expose-Headers", exposeHdr)
+			w.Header()[httpheader.AccessControlExposeHeaders] = []string{exposeHdr}
 		}
 		next.ServeHTTP(w, r)
 	})

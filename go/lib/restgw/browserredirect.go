@@ -9,6 +9,7 @@ import (
 	"google.golang.org/grpc/codes"
 
 	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
+	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 )
 
 // WriteBrowserRedirect answers a request the BROWSER is walking with a
@@ -84,8 +85,8 @@ func writeBrowserRedirect(w http.ResponseWriter, r *http.Request, target, fallba
 	// A redirect carrying a credential must not be stored by anything.
 	// Without this a shared cache can serve one user's fragment to the
 	// next request for the same URL.
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Pragma", "no-cache")
+	w.Header()[httpheader.CacheControl] = []string{"no-store"}
+	w.Header()[httpheader.Pragma] = []string{"no-cache"}
 	http.Redirect(w, r, dest, http.StatusFound)
 }
 

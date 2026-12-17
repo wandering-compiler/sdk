@@ -22,6 +22,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 	"github.com/wandering-compiler/sdk/go/lib/ratelimit"
 )
 
@@ -159,12 +160,6 @@ var (
 	ErrDPoPSlowDown = errors.New("oauthas: too many DPoP proofs from this address")
 )
 
-// The DPoP headers (RFC 9449).
-const (
-	headerDPoP      = "DPoP"
-	headerDPoPNonce = "DPoP-Nonce"
-)
-
 // Config configures Mount.
 type Config struct {
 	// Issuer is the server's issuer identifier: an https URL with no query,
@@ -282,22 +277,22 @@ const maxBody = 64 << 10
 // travel by cookie here, so a wildcard origin grants nothing.
 func cors(w http.ResponseWriter, r *http.Request, methods string) (preflight bool) {
 	h := w.Header()
-	h.Set("Access-Control-Allow-Origin", "*")
+	h[httpheader.AccessControlAllowOrigin] = []string{"*"}
 	if r.Method == http.MethodOptions {
-		h.Set("Access-Control-Allow-Methods", methods)
-		h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type, DPoP")
-		h.Set("Access-Control-Max-Age", "600")
+		h[httpheader.AccessControlAllowMethods] = []string{methods}
+		h[httpheader.AccessControlAllowHeaders] = []string{"Authorization, Content-Type, DPoP"}
+		h[httpheader.AccessControlMaxAge] = []string{"600"}
 		w.WriteHeader(http.StatusNoContent)
 		return true
 	}
-	h.Set("Access-Control-Expose-Headers", "DPoP-Nonce, WWW-Authenticate")
+	h[httpheader.AccessControlExposeHeaders] = []string{"DPoP-Nonce, WWW-Authenticate"}
 	return false
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Pragma", "no-cache")
+	w.Header()[httpheader.ContentType] = []string{"application/json"}
+	w.Header()[httpheader.CacheControl] = []string{"no-store"}
+	w.Header()[httpheader.Pragma] = []string{"no-cache"}
 	w.WriteHeader(code)
 	_ = json.NewEncoder(w).Encode(v)
 }
@@ -357,7 +352,7 @@ func (s *server) metadata(w http.ResponseWriter, r *http.Request) {
 	if s.cfg.DPoP != nil {
 		doc["dpop_signing_alg_values_supported"] = []string{"ES256", "EdDSA"}
 	}
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "max-age=300")
+	w.Header()[httpheader.ContentType] = []string{"application/json"}
+	w.Header()[httpheader.CacheControl] = []string{"max-age=300"}
 	_ = json.NewEncoder(w).Encode(doc)
 }

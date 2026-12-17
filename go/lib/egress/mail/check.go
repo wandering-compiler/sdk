@@ -19,6 +19,8 @@ import (
 	"time"
 
 	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
+
+	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 )
 
 // CheckError is a mail client's check that did not pass. Unavailable: the
@@ -194,12 +196,12 @@ func (a *apiSender) check(ctx context.Context) ([]string, error) {
 	if err != nil {
 		return nil, checkFailed("the API's URL: %v", err)
 	}
-	req.Header.Set("Accept", "application/json")
+	req.Header.Set(httpheader.Accept, "application/json")
 	switch a.dsn.Provider {
 	case Postmark:
 		req.Header.Set("X-Postmark-Server-Token", a.dsn.Password)
 	case SendGrid, Resend:
-		req.Header.Set("Authorization", "Bearer "+a.dsn.Password)
+		req.Header.Set(httpheader.Authorization, "Bearer "+a.dsn.Password)
 	case Mailgun:
 		req.SetBasicAuth("api", a.dsn.Password)
 	case Brevo:

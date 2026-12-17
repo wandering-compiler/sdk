@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/wandering-compiler/sdk/go/lib/dpop"
+	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 	"github.com/wandering-compiler/sdk/go/lib/reqmeta"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 	"github.com/wandering-compiler/sdk/go/lib/restgw/dpopgw"
@@ -103,3 +104,62 @@ func TestGateVerify_BoundAllocs(t *testing.T) {
 }
 
 const gateVerifyBoundAllocsWant = 7
+
+// headerWriter is a ResponseWriter whose header map is reused: the
+// middleware's header writes are measured, not the map's growth.
+type headerWriter struct{ h http.Header }
+
+func (w *headerWriter) Header() http.Header         { return w.h }
+func (w *headerWriter) Write(b []byte) (int, error) { return len(b), nil }
+func (w *headerWriter) WriteHeader(int)             {}
+
+// rotatedNonces is a nonce source just after a rotation: the client's
+// nonce ("prev") is still valid, and every response hands out the current
+// one ("next") until the client switches — a steady state for up to a
+// bucket of HMACNonces.
+type rotatedNonces struct{}
+
+func (rotatedNonces) Issue(string) (string, error) { return "next", nil }
+func (rotatedNonces) Valid(nonce, _ string) bool   { return nonce == "prev" }
+func (rotatedNonces) Lifetime() time.Duration      { return 10 * time.Minute }
+
+// The gate's middleware on a bound request whose proof carries the previous
+// nonce: the proof is verified (reused inside its window, as in
+// TestGateVerify_BoundAllocs) and the current nonce is handed out in
+// DPoP-Nonce. The header is written under its canonical name
+// (httpheader.DPoPNonce, "Dpop-Nonce"), so naming it costs nothing and the
+// write only its value slice: 6 allocations in all.
+// Header().Set("DPoP-Nonce", …) canonicalised the name into a new string on
+// every such response: 7.
+func TestGateMiddleware_NonceHeaderAllocs(t *testing.T) {
+	if raceEnabled {
+		t.Skip("the race detector's instrumentation allocates")
+	}
+	k, err := dpop.GenerateKey(dpop.KeyEd25519)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := dpop.NewVerifier(dpop.Config{Origin: dpOrigin, Nonces: rotatedNonces{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := &bindings{}
+	b.set("tok", k.Thumbprint())
+	h := dpGate(t, v, b).Middleware(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	r := dpReq(t, k, http.MethodGet, "/r", "tok", "prev")
+	w := &headerWriter{h: http.Header{}}
+	h.ServeHTTP(w, r)
+	if got := w.h[httpheader.DPoPNonce]; len(got) != 1 || got[0] != "next" || len(w.h) != 1 {
+		t.Fatalf("the middleware wrote %v, want only DPoP-Nonce: next", w.h)
+	}
+	allocs := testing.AllocsPerRun(500, func() {
+		delete(w.h, httpheader.DPoPNonce)
+		h.ServeHTTP(w, r)
+	})
+	t.Logf("gate middleware (bound, reused proof, nonce handed out) allocs: %v", allocs)
+	if allocs > gateMiddlewareNonceAllocsWant {
+		t.Errorf("the gate's middleware costs %v allocations, want <= %d", allocs, gateMiddlewareNonceAllocsWant)
+	}
+}
+
+const gateMiddlewareNonceAllocsWant = 6

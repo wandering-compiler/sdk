@@ -11,7 +11,11 @@
 // and a generated admin can all mount it without pulling each other in.
 package healthz
 
-import "net/http"
+import (
+	"net/http"
+
+	"github.com/wandering-compiler/sdk/go/lib/httpheader"
+)
 
 // Path is where the endpoint lives on every HTTP listener.
 const Path = "/healthz"
@@ -28,7 +32,7 @@ var body = []byte(`{"status":"ok"}`)
 // replica of every service at once, over an outage none of them can fix.
 func Handler() http.HandlerFunc {
 	return func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
+		w.Header()[httpheader.ContentType] = []string{"application/json"}
 		w.WriteHeader(http.StatusOK)
 		// A probe hanging up mid-write is normal — drop the error.
 		_, _ = w.Write(body)

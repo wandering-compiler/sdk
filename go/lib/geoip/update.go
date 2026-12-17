@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 	"github.com/wandering-compiler/sdk/go/lib/kvfs"
 )
 
@@ -102,7 +103,7 @@ func (s *MaxMind) Fetch(ctx context.Context, have string) ([]byte, string, error
 	url := strings.TrimRight(base, "/") + "/geoip/databases/GeoLite2-Country/download?suffix=tar.gz"
 	hdr := http.Header{}
 	if have != "" {
-		hdr.Set("If-Modified-Since", have)
+		hdr.Set(httpheader.IfModifiedSince, have)
 	}
 	req := func(r *http.Request) { r.SetBasicAuth(s.AccountID, s.LicenseKey) }
 	b, status, lastMod, err := getWith(ctx, s.Client, url, hdr, req)
@@ -358,7 +359,7 @@ func getWith(ctx context.Context, c *http.Client, url string, hdr http.Header, e
 	for k, v := range hdr {
 		req.Header[k] = v
 	}
-	req.Header.Set("User-Agent", "w17-geoip")
+	req.Header.Set(httpheader.UserAgent, "w17-geoip")
 	if edit != nil {
 		edit(req)
 	}
@@ -380,7 +381,7 @@ func getWith(ctx context.Context, c *http.Client, url string, hdr http.Header, e
 	if len(b) > maxDatabase {
 		return nil, resp.StatusCode, "", errors.New("geoip: download: larger than a country database can be")
 	}
-	return b, resp.StatusCode, resp.Header.Get("Last-Modified"), nil
+	return b, resp.StatusCode, resp.Header.Get(httpheader.LastModified), nil
 }
 
 func gunzip(b []byte) ([]byte, error) {

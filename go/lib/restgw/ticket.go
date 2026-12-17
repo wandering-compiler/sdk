@@ -41,6 +41,7 @@ import (
 
 	"google.golang.org/grpc/codes"
 
+	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 	"github.com/wandering-compiler/sdk/go/lib/httproute"
 	"github.com/wandering-compiler/sdk/go/lib/ratelimit"
 	"github.com/wandering-compiler/sdk/go/lib/secheaders"
@@ -410,7 +411,7 @@ func NewTicketIssuer(cfg TicketIssuerConfig) http.Handler {
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
-			w.Header().Set("Allow", http.MethodPost)
+			w.Header()[httpheader.Allow] = []string{http.MethodPost}
 			writeRefusalStatus(r.Context(), w, http.StatusMethodNotAllowed, codes.Unimplemented, "")
 			return
 		}
@@ -432,12 +433,12 @@ func NewTicketIssuer(cfg TicketIssuerConfig) http.Handler {
 		ticket, err := cfg.Store.Issue(r.Context(), labels, cfg.TTL)
 		if err != nil {
 			if errors.Is(err, ErrTicketAddressFull) {
-				w.Header().Set("Retry-After", "1")
+				w.Header()[httpheader.RetryAfter] = []string{"1"}
 				WriteRefusal(r.Context(), w, codes.ResourceExhausted, "ticket issuer: "+err.Error())
 				return
 			}
 			if errors.Is(err, ErrTicketStoreFull) {
-				w.Header().Set("Retry-After", "1")
+				w.Header()[httpheader.RetryAfter] = []string{"1"}
 				WriteRefusal(r.Context(), w, codes.Unavailable, "ticket issuer: "+err.Error())
 				return
 			}
@@ -445,11 +446,11 @@ func NewTicketIssuer(cfg TicketIssuerConfig) http.Handler {
 			return
 		}
 		secheaders.ForAPIBody(w.Header())
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("Cache-Control", "no-store")
+		w.Header()[httpheader.ContentType] = []string{"application/json"}
+		w.Header()[httpheader.CacheControl] = []string{"no-store"}
 		// Vary on what we keyed the ticket on — defense in
 		// depth if an upstream ever overrides Cache-Control.
-		w.Header().Set("Vary", "Authorization, Cookie")
+		w.Header()[httpheader.Vary] = []string{"Authorization, Cookie"}
 		_ = json.NewEncoder(w).Encode(struct {
 			Ticket    string `json:"ticket"`
 			ExpiresIn int    `json:"expires_in"`

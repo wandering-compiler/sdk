@@ -36,6 +36,7 @@ import (
 	"strings"
 
 	"github.com/wandering-compiler/sdk/go/core/healthz"
+	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 )
 
 // The environment the gate reads.
@@ -56,7 +57,7 @@ const (
 	DefaultUser = "w17"
 	// Header carries the credentials for a client whose Authorization header
 	// is taken.
-	Header = "W17-Basic-Auth"
+	Header = httpheader.W17BasicAuth
 	// CookieName is the cookie a passed browser keeps.
 	CookieName = "w17_basic_auth"
 )
@@ -116,13 +117,13 @@ func (c Config) Wrap(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if v := r.Header.Get(Header); v != "" && c.matches(strings.TrimPrefix(strings.TrimSpace(v), "Basic ")) {
-			r.Header.Del(Header)
+		if v := httpheader.First(r.Header, Header); v != "" && c.matches(strings.TrimPrefix(strings.TrimSpace(v), "Basic ")) {
+			delete(r.Header, Header)
 			next.ServeHTTP(w, r)
 			return
 		}
-		if v, ok := basicPayload(r.Header.Get("Authorization")); ok && c.matches(v) {
-			r.Header.Del("Authorization")
+		if v, ok := basicPayload(httpheader.First(r.Header, httpheader.Authorization)); ok && c.matches(v) {
+			delete(r.Header, httpheader.Authorization)
 			http.SetCookie(w, &http.Cookie{
 				Name: CookieName, Value: token, Path: "/",
 				HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode,
@@ -130,9 +131,9 @@ func (c Config) Wrap(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		w.Header().Set("WWW-Authenticate", challenge)
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		w.Header().Set("Cache-Control", "no-store")
+		w.Header()[httpheader.WWWAuthenticate] = []string{challenge}
+		w.Header()[httpheader.ContentType] = []string{"text/plain; charset=utf-8"}
+		w.Header()[httpheader.CacheControl] = []string{"no-store"}
 		w.WriteHeader(http.StatusUnauthorized)
 		_, _ = w.Write([]byte("this environment is closed: sign in with its basic auth credentials\n"))
 	})
@@ -140,7 +141,7 @@ func (c Config) Wrap(next http.Handler) http.Handler {
 
 func (c Config) open(r *http.Request) bool {
 	// A CORS preflight never carries credentials; the request it announces does.
-	if r.Method == http.MethodOptions && r.Header.Get("Origin") != "" && r.Header.Get("Access-Control-Request-Method") != "" {
+	if r.Method == http.MethodOptions && httpheader.First(r.Header, httpheader.Origin) != "" && httpheader.First(r.Header, httpheader.AccessControlRequestMethod) != "" {
 		return true
 	}
 	// Only a clean path opens: `/healthz/../api/…` or an escaped slash must

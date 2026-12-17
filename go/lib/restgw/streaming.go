@@ -13,6 +13,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
+	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 )
@@ -62,9 +63,9 @@ func WriteSSEHeaders(w http.ResponseWriter) (http.Flusher, bool) {
 	if !ok {
 		return nil, false
 	}
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("Connection", "keep-alive")
+	w.Header()[httpheader.ContentType] = []string{"text/event-stream"}
+	w.Header()[httpheader.CacheControl] = []string{"no-cache"}
+	w.Header()[httpheader.Connection] = []string{"keep-alive"}
 	w.WriteHeader(http.StatusOK)
 	flusher.Flush()
 	return flusher, true

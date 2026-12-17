@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 )
 
@@ -143,5 +144,20 @@ func TestRequestIDFromContext_NilCtxReturnsEmpty(t *testing.T) {
 	// instead of panicking on a nil ctx.
 	if got := restgw.RequestIDFromContext(context.TODO()); got != "" {
 		t.Errorf("nil ctx: got %q, want empty", got)
+	}
+}
+
+// A config with no header name keys the default by httpheader.XRequestID:
+// the canonical form of DefaultRequestIDHeader, the key a configured
+// "X-Request-ID" is canonicalised to.
+func TestRequestIDDefaultKeyIsCanonicalDefault(t *testing.T) {
+	if got := http.CanonicalHeaderKey(restgw.DefaultRequestIDHeader); got != httpheader.XRequestID {
+		t.Fatalf("canonical default %q, httpheader.XRequestID %q", got, httpheader.XRequestID)
+	}
+	rec := httptest.NewRecorder()
+	restgw.RequestIDMiddleware(restgw.RequestIDConfig{}, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})).
+		ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	if len(rec.Header()[httpheader.XRequestID]) != 1 {
+		t.Fatalf("no id echoed under %q: %v", httpheader.XRequestID, rec.Header())
 	}
 }

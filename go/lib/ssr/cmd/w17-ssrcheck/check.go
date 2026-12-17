@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 	"github.com/wandering-compiler/sdk/go/lib/ssr"
 	"github.com/wandering-compiler/sdk/go/lib/ssr/procengine"
 )
@@ -129,7 +130,7 @@ func (a *recorded) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		a.mu.Lock()
 		a.missing = append(a.missing, k)
 		a.mu.Unlock()
-		w.Header().Set("Content-Type", "application/json")
+		w.Header()[httpheader.ContentType] = []string{"application/json"}
 		w.WriteHeader(http.StatusNotFound)
 		_, _ = io.WriteString(w, `{"code":"NOT_FOUND","message":"w17-ssrcheck: no recorded answer"}`)
 		return

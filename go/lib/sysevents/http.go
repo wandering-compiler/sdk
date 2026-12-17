@@ -19,6 +19,7 @@ import (
 
 	"github.com/wandering-compiler/sdk/go/internal/callmeta"
 	"github.com/wandering-compiler/sdk/go/internal/reqstate"
+	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 	"github.com/wandering-compiler/sdk/go/lib/ratelimit"
 	"github.com/wandering-compiler/sdk/go/lib/redact"
 	syseventspb "github.com/wandering-compiler/sdk/go/pb/w17/sysevents"
@@ -393,6 +394,10 @@ func (r *Recorder) HTTPMiddleware(opts HTTPOptions) func(http.Handler) http.Hand
 		if origin == "" {
 			origin = r.origin
 		}
+		// The configured name, canonicalised once: the per-request read
+		// indexes the header map (what Header.Get finds) without
+		// canonicalising, and allocating for, "X-Request-ID" each time.
+		requestIDHeader := http.CanonicalHeaderKey(opts.RequestIDHeader)
 		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 			if r.closed.Load() {
 				next.ServeHTTP(w, req)
@@ -420,8 +425,8 @@ func (r *Recorder) HTTPMiddleware(opts HTTPOptions) func(http.Handler) http.Hand
 			if opts.RequestIDFrom != nil {
 				e.requestID = opts.RequestIDFrom(ctx)
 			}
-			if e.requestID == "" && opts.RequestIDHeader != "" {
-				e.requestID = req.Header.Get(opts.RequestIDHeader)
+			if e.requestID == "" && requestIDHeader != "" {
+				e.requestID = httpheader.First(req.Header, requestIDHeader)
 			}
 			if opts.Purposes != nil {
 				e.purposes = opts.Purposes(req)
@@ -482,7 +487,7 @@ func (r *Recorder) HTTPMiddleware(opts HTTPOptions) func(http.Handler) http.Hand
 // header (textproto.CanonicalMIMEHeaderKey): the header is read by that key
 // directly, so the lower-case key is not canonicalised again per request as
 // Header.Get does — the same entry Get finds.
-const canonicalTraceparent = "Traceparent"
+const canonicalTraceparent = httpheader.Traceparent
 
 // traceparentHeader is the request's `traceparent` header (Header.Get's
 // answer): its first value, "" when there is none.
@@ -531,7 +536,7 @@ func clientIP(r *http.Request, trusted []netip.Prefix) string {
 	if err != nil {
 		return ""
 	}
-	ip := ratelimit.ClientIP(peer, r.Header.Values("X-Forwarded-For"), trusted)
+	ip := ratelimit.ClientIP(peer, r.Header[httpheader.XForwardedFor], trusted)
 	if !ip.IsValid() {
 		return ""
 	}

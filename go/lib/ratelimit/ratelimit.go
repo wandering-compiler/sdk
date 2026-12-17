@@ -45,6 +45,7 @@ import (
 	"google.golang.org/grpc/peer"
 
 	"github.com/wandering-compiler/sdk/go/internal/callmeta"
+	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 )
 
 // Defaults. Generous on purpose: this guards a human action (signing in),
@@ -939,7 +940,7 @@ func (l *Limiter) requestKey(r *http.Request) (string, keyState) {
 	if err != nil {
 		ip = netip.Addr{}
 	}
-	return l.keyFor(ip, r.Header.Values("X-Forwarded-For"))
+	return l.keyFor(ip, r.Header[httpheader.XForwardedFor])
 }
 
 func peerIP(ctx context.Context) netip.Addr {

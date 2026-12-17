@@ -29,6 +29,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/wandering-compiler/sdk/go/internal/reqstate"
+	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 )
 
 // DefaultRequestIDHeader is the standard header name; matches
@@ -116,7 +117,8 @@ func RequestIDMiddleware(cfg RequestIDConfig, next http.Handler) http.Handler {
 // costs an allocation each time.
 func requestIDHeaderKey(header string) string {
 	if header == "" {
-		header = DefaultRequestIDHeader
+		// DefaultRequestIDHeader, canonical.
+		return httpheader.XRequestID
 	}
 	return http.CanonicalHeaderKey(header)
 }

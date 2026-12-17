@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/wandering-compiler/sdk/go/internal/reqstate"
+	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 )
 
 // EdgeRequest is what a generated DPoP edge (dpop_edge.go) established for
@@ -91,7 +92,7 @@ func HeaderFingerprint(h http.Header) [sha256.Size]byte {
 	var stack [fingerprintNames]string
 	names := stack[:0]
 	for k := range h {
-		if k != "Authorization" {
+		if k != httpheader.Authorization {
 			names = append(names, k)
 		}
 	}

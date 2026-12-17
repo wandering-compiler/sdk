@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"strings"
 
+	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 	"github.com/wandering-compiler/sdk/go/lib/ratelimit"
 )
 
@@ -123,7 +124,7 @@ func clientIP(r *http.Request, trusted []netip.Prefix) string {
 	if err != nil {
 		return ""
 	}
-	return ratelimit.ClientIP(peer, r.Header.Values("X-Forwarded-For"), trusted).Unmap().String()
+	return ratelimit.ClientIP(peer, r.Header[httpheader.XForwardedFor], trusted).Unmap().String()
 }
 
 func utmOf(r *http.Request) map[string]string {

@@ -5,6 +5,8 @@ import (
 	"encoding/base64"
 	"html"
 	"net/http"
+
+	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 )
 
 // pageStyle is the look of the pages this server shows a person: the code
@@ -72,12 +74,12 @@ func writePage(w http.ResponseWriter, status int, title, body string, withCopy b
 		csp = "default-src 'none'; style-src 'nonce-" + nonce + "'; script-src 'nonce-" + nonce + "'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 		script = `<script nonce="` + nonce + `">` + copyScript + `</script>`
 	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Content-Security-Policy", csp)
-	w.Header().Set("Referrer-Policy", "no-referrer")
-	w.Header().Set("X-Frame-Options", "DENY")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header()[httpheader.ContentType] = []string{"text/html; charset=utf-8"}
+	w.Header()[httpheader.CacheControl] = []string{"no-store"}
+	w.Header()[httpheader.ContentSecurityPolicy] = []string{csp}
+	w.Header()[httpheader.ReferrerPolicy] = []string{"no-referrer"}
+	w.Header()[httpheader.XFrameOptions] = []string{"DENY"}
+	w.Header()[httpheader.XContentTypeOptions] = []string{"nosniff"}
 	w.WriteHeader(status)
 	_, _ = w.Write([]byte(`<!doctype html><html lang="en"><meta charset="utf-8">` +
 		`<meta name="viewport" content="width=device-width,initial-scale=1">` +

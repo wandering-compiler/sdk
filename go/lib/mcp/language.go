@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/wandering-compiler/sdk/go/internal/callmeta"
+	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 	"github.com/wandering-compiler/sdk/go/lib/i18n"
 )
 
@@ -32,7 +33,7 @@ func requestLanguageFromHeaders(h http.Header) string {
 	if h == nil {
 		return ""
 	}
-	return strings.TrimSpace(h.Get("Accept-Language"))
+	return strings.TrimSpace(httpheader.First(h, httpheader.AcceptLanguage))
 }
 
 // withLanguage carries lang where i18n.T reads it, for a sentence written

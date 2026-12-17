@@ -50,6 +50,7 @@ import (
 
 	"github.com/wandering-compiler/sdk/go/internal/otelhook"
 	"github.com/wandering-compiler/sdk/go/internal/reqstate"
+	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 	"github.com/wandering-compiler/sdk/go/lib/httproute"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 )
@@ -62,7 +63,7 @@ import (
 // name would mean the scrub list and the injection could disagree,
 // and a scrub that misses is indistinguishable from one that works
 // until someone forges the header.
-const CredentialHeader = "X-W17-Credential" // #nosec G101 -- the NAME of a header slot, not a credential value; the secret is what the gateway puts in it
+const CredentialHeader = httpheader.XW17Credential
 
 // CredentialMetadataKey is the lower-cased form of
 // [CredentialHeader] — the key the auth backend actually looks up
@@ -184,7 +185,7 @@ func WithURLCredential(r *http.Request, value string) *http.Request {
 		}
 	}
 	cloned := r.Clone(r.Context())
-	cloned.Header.Set(CredentialHeader, value)
+	cloned.Header[CredentialHeader] = []string{value}
 	return cloned
 }
 
@@ -239,7 +240,7 @@ func redactValues(p string, values []string) string {
 // Trustworthy only because [StripReservedHeadersMiddleware] runs
 // first: a true answer means the gateway put it there.
 func HasURLCredential(r *http.Request) bool {
-	return r != nil && r.Header.Get(CredentialHeader) != ""
+	return r != nil && httpheader.First(r.Header, CredentialHeader) != ""
 }
 
 // IsMissingURLCredential reports whether err is the sentinel from

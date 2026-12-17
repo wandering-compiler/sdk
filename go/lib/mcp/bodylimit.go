@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+
+	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 )
 
 // DefaultMaxRequestBodyBytes is the POST body cap on the HTTP transport when
@@ -45,8 +47,8 @@ func limitBody(next http.Handler, limit int64) http.Handler {
 			return
 		}
 		if r.ContentLength > limit {
-			w.Header().Set("Content-Type", "application/json")
-			w.Header().Set("Connection", "close")
+			w.Header()[httpheader.ContentType] = []string{"application/json"}
+			w.Header()[httpheader.Connection] = []string{"close"}
 			w.WriteHeader(http.StatusRequestEntityTooLarge)
 			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"request body too large"}}`))
 			return

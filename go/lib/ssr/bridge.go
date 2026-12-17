@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+
+	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 )
 
 // BridgeAddr is the RemoteAddr of every in-process API call a render makes
@@ -32,7 +34,7 @@ const (
 )
 
 // bridgeHeaders are the only request headers a render's call carries.
-var bridgeHeaders = []string{"Accept", "Content-Type", "Accept-Language"}
+var bridgeHeaders = []string{httpheader.Accept, httpheader.ContentType, httpheader.AcceptLanguage}
 
 // DefaultStreamPaths are API paths a render never calls: the events stream.
 // The versioned stream a pre-0.3 gateway serves (`/api/v<N>/w17-events`) is
@@ -157,7 +159,7 @@ func (b *Bridge) Fetch(ctx context.Context, req HostRequest) (HostResponse, erro
 			}
 		}
 	}
-	if strings.Contains(strings.ToLower(hdr.Get("Accept")), "text/event-stream") {
+	if strings.Contains(strings.ToLower(httpheader.First(hdr, httpheader.Accept)), "text/event-stream") {
 		return refuse("a stream")
 	}
 

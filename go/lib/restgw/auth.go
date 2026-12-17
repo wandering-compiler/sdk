@@ -47,6 +47,7 @@ import (
 
 	"github.com/wandering-compiler/sdk/go/internal/callmeta"
 	"github.com/wandering-compiler/sdk/go/internal/mdview"
+	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 	"github.com/wandering-compiler/sdk/go/lib/reqmd"
 	"github.com/wandering-compiler/sdk/go/lib/reqmeta"
@@ -164,7 +165,7 @@ func ClassifyAuthScheme(r *http.Request) string {
 	if r == nil {
 		return AuthSchemeNone
 	}
-	auth := r.Header.Get("Authorization")
+	auth := httpheader.First(r.Header, httpheader.Authorization)
 	if auth == "" {
 		return AuthSchemeNone
 	}
@@ -674,7 +675,7 @@ func (c *authCache) evict() {
 // one cache entry. It is safe to key on despite being client-settable
 // in principle, because [StripReservedHeadersMiddleware] removes any
 // inbound copy: at auth time the value is always the gateway's own.
-var defaultAuthCacheKeyHeaders = []string{"Authorization", "Cookie", "X-Api-Key", CredentialHeader}
+var defaultAuthCacheKeyHeaders = []string{httpheader.Authorization, httpheader.Cookie, "X-Api-Key", CredentialHeader}
 
 // authCacheKnownNonCredHeaders is the curated allowlist of request
 // headers KNOWN not to carry a credential — standard representation /

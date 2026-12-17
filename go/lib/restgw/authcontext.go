@@ -9,6 +9,7 @@ import (
 
 	"github.com/wandering-compiler/sdk/go/internal/callmeta"
 	"github.com/wandering-compiler/sdk/go/internal/reqstate"
+	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 	"github.com/wandering-compiler/sdk/go/lib/ratelimit"
 	"github.com/wandering-compiler/sdk/go/lib/reqmd"
@@ -65,7 +66,7 @@ func resolveClientAddr(r *http.Request, trusted []netip.Prefix) (netip.Addr, boo
 	if err != nil {
 		return netip.Addr{}, false
 	}
-	return ratelimit.ClientIP(peer, r.Header.Values("X-Forwarded-For"), trusted), true
+	return ratelimit.ClientIP(peer, r.Header[httpheader.XForwardedFor], trusted), true
 }
 
 // AudienceContextMiddleware puts an audience gateway's own context on every
@@ -135,7 +136,7 @@ func RequestHostFrom(ctx context.Context) string {
 // the membership), the same choice W17-Org gives it.
 func requestHost(r *http.Request, trusted []netip.Prefix) string {
 	h := r.Host
-	if fwd := r.Header.Get("X-Forwarded-Host"); fwd != "" && peerTrusted(r, trusted) {
+	if fwd := httpheader.First(r.Header, httpheader.XForwardedHost); fwd != "" && peerTrusted(r, trusted) {
 		h, _, _ = strings.Cut(fwd, ",")
 	}
 	h = strings.TrimSpace(h)

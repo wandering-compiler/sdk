@@ -10,6 +10,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/encoding/protowire"
 
+	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 	"github.com/wandering-compiler/sdk/go/lib/ratelimit"
 	"github.com/wandering-compiler/sdk/go/lib/reqmeta"
 )
@@ -68,7 +69,7 @@ func WriteTooManyRequestsAfter(ctx context.Context, w http.ResponseWriter, wait 
 	if secs < 1 {
 		secs = 1
 	}
-	w.Header().Set("Retry-After", strconv.Itoa(secs))
+	w.Header()[httpheader.RetryAfter] = []string{strconv.Itoa(secs)}
 	WriteError(w, http.StatusTooManyRequests, GRPCCodeName(codes.ResourceExhausted),
 		ClientSentence(ctx, codes.ResourceExhausted))
 }

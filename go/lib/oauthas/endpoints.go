@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+
+	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 )
 
 // singleValued are the parameters that may appear once (RFC 6749 §3.1,
@@ -34,7 +36,7 @@ func readForm(w http.ResponseWriter, r *http.Request) (url.Values, error) {
 	if r.Method != http.MethodPost {
 		return nil, &Error{Code: "invalid_request", Description: "use POST"}
 	}
-	if mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mt != "application/x-www-form-urlencoded" {
+	if mt, _, _ := mime.ParseMediaType(httpheader.First(r.Header, httpheader.ContentType)); mt != "application/x-www-form-urlencoded" {
 		return nil, &Error{Code: "invalid_request", Description: "the body must be application/x-www-form-urlencoded"}
 	}
 	if r.URL.RawQuery != "" {
@@ -75,7 +77,7 @@ func (s *server) authorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.authLimit.AllowRequest(r) {
-		w.Header().Set("Retry-After", "60")
+		w.Header()[httpheader.RetryAfter] = []string{"60"}
 		errorPage(w, &Error{Code: "temporarily_unavailable", Description: "too many sign-in requests from this address; wait a minute"})
 		return
 	}
@@ -109,8 +111,8 @@ func (s *server) authorize(w http.ResponseWriter, r *http.Request) {
 	cq := to.Query()
 	cq.Set("request", res.RequestID)
 	to.RawQuery = cq.Encode()
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header()[httpheader.CacheControl] = []string{"no-store"}
+	w.Header()[httpheader.ReferrerPolicy] = []string{"no-referrer"}
 	http.Redirect(w, r, to.String(), http.StatusFound)
 }
 
@@ -133,7 +135,7 @@ func (s *server) redirectError(w http.ResponseWriter, r *http.Request, req Autho
 	}
 	q.Set("iss", s.cfg.Issuer)
 	u.RawQuery = q.Encode()
-	w.Header().Set("Cache-Control", "no-store")
+	w.Header()[httpheader.CacheControl] = []string{"no-store"}
 	http.Redirect(w, r, u.String(), http.StatusFound)
 }
 
@@ -150,7 +152,7 @@ func (s *server) token(w http.ResponseWriter, r *http.Request) {
 	}
 	ok, done := s.tokLimit.ReserveRequest(r)
 	if !ok {
-		w.Header().Set("Retry-After", "60")
+		w.Header()[httpheader.RetryAfter] = []string{"60"}
 		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "slow_down"})
 		return
 	}
@@ -178,24 +180,24 @@ func (s *server) token(w http.ResponseWriter, r *http.Request) {
 		writeError(w, &Error{Code: "invalid_client", Description: "client_id is required"})
 		return
 	}
-	if len(r.Header.Values(headerDPoP)) > 0 {
+	if len(r.Header[httpheader.DPoP]) > 0 {
 		if s.cfg.DPoP == nil {
 			writeError(w, &Error{Code: "invalid_dpop_proof", Description: "this server does not take DPoP proofs"})
 			return
 		}
 		thumb, nonce, err := s.cfg.DPoP(r)
 		if nonce != "" {
-			w.Header().Set(headerDPoPNonce, nonce)
+			w.Header()[httpheader.DPoPNonce] = []string{nonce}
 		}
 		if err != nil {
 			switch {
 			case errors.Is(err, ErrDPoPUseNonce):
 				writeError(w, &Error{Code: "use_dpop_nonce", Description: "a fresh DPoP nonce is required"})
 			case errors.Is(err, ErrDPoPUnavailable):
-				w.Header().Set("Retry-After", "1")
+				w.Header()[httpheader.RetryAfter] = []string{"1"}
 				writeError(w, err)
 			case errors.Is(err, ErrDPoPSlowDown):
-				w.Header().Set("Retry-After", "60")
+				w.Header()[httpheader.RetryAfter] = []string{"60"}
 				writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "slow_down"})
 			default:
 				writeError(w, &Error{Code: "invalid_dpop_proof", Description: "the DPoP proof was refused"})
@@ -244,11 +246,11 @@ func (s *server) register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.regLimit.AllowRequest(r) {
-		w.Header().Set("Retry-After", "3600")
+		w.Header()[httpheader.RetryAfter] = []string{"3600"}
 		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "slow_down"})
 		return
 	}
-	if mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mt != "application/json" {
+	if mt, _, _ := mime.ParseMediaType(httpheader.First(r.Header, httpheader.ContentType)); mt != "application/json" {
 		writeError(w, &Error{Code: "invalid_client_metadata", Description: "the body must be application/json"})
 		return
 	}
@@ -296,7 +298,7 @@ func (s *server) revoke(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.tokLimit.AllowRequest(r) {
-		w.Header().Set("Retry-After", "60")
+		w.Header()[httpheader.RetryAfter] = []string{"60"}
 		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "slow_down"})
 		return
 	}
@@ -314,6 +316,6 @@ func (s *server) revoke(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	w.Header().Set("Cache-Control", "no-store")
+	w.Header()[httpheader.CacheControl] = []string{"no-store"}
 	w.WriteHeader(http.StatusOK)
 }

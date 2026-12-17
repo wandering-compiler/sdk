@@ -39,6 +39,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
+	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 	"github.com/wandering-compiler/sdk/go/lib/protojsonx"
 	"github.com/wandering-compiler/sdk/go/lib/secheaders"
 	"github.com/wandering-compiler/sdk/go/lib/sysevents"
@@ -199,7 +200,7 @@ func DecodeRequestRewrite(r *http.Request, msg proto.Message, rewriteJSON func([
 		}
 		return nil
 	}
-	form := isFormMedia(mediaType(r.Header.Get("Content-Type")))
+	form := isFormMedia(mediaType(httpheader.First(r.Header, httpheader.ContentType)))
 	if form {
 		if body, err = formToJSON(body); err != nil {
 			return err
@@ -525,7 +526,7 @@ func WriteJSON(w http.ResponseWriter, status int, data []byte) {
 	h := w.Header()
 	// An API body is never framed: no X-Frame-Options (secheaders.ForAPIBody).
 	secheaders.ForAPIBody(h)
-	h["Content-Type"] = ctJSON // shared slice — see ctJSON
+	h[httpheader.ContentType] = ctJSON // shared slice — see ctJSON
 	w.WriteHeader(status)
 	_, _ = w.Write(data) // client disconnects mid-write are normal — drop the error.
 }
@@ -563,7 +564,7 @@ func requestContext(rOpt []*http.Request) context.Context {
 // request for the same URL.
 func responseFormatOpt(w http.ResponseWriter, rOpt []*http.Request) WireFormat {
 	if len(rOpt) > 0 && rOpt[0] != nil {
-		addVary(w.Header(), "Accept")
+		addVary(w.Header(), httpheader.Accept)
 		return ResponseFormat(rOpt[0])
 	}
 	return WireJSON
@@ -572,22 +573,22 @@ func responseFormatOpt(w http.ResponseWriter, rOpt []*http.Request) WireFormat {
 // varyAccept / varyOrigin are shared, never-mutated header values for the
 // common case of a response with no Vary yet (see ctJSON for the pattern).
 var (
-	varyAccept = []string{"Accept"}
-	varyOrigin = []string{"Origin"}
+	varyAccept = []string{httpheader.Accept}
+	varyOrigin = []string{httpheader.Origin}
 )
 
 // addVary adds token to the response's Vary header unless it (or `*`) is
 // already listed, so stacked writers never repeat a token.
 func addVary(h http.Header, token string) {
-	vals := h["Vary"]
+	vals := h[httpheader.Vary]
 	if len(vals) == 0 {
 		switch token {
-		case "Accept":
-			h["Vary"] = varyAccept
-		case "Origin":
-			h["Vary"] = varyOrigin
+		case httpheader.Accept:
+			h[httpheader.Vary] = varyAccept
+		case httpheader.Origin:
+			h[httpheader.Vary] = varyOrigin
 		default:
-			h["Vary"] = []string{token}
+			h[httpheader.Vary] = []string{token}
 		}
 		return
 	}
@@ -599,7 +600,7 @@ func addVary(h http.Header, token string) {
 		}
 	}
 	// A fresh slice: the existing one may be a shared value above.
-	h["Vary"] = append(append(make([]string, 0, len(vals)+1), vals...), token)
+	h[httpheader.Vary] = append(append(make([]string, 0, len(vals)+1), vals...), token)
 }
 
 // writeNegotiated encodes msg in the chosen WireFormat and writes
@@ -620,7 +621,7 @@ func writeNegotiated(ctx context.Context, w http.ResponseWriter, format WireForm
 		}
 		h := w.Header()
 		secheaders.ForAPIBody(h)
-		h["Content-Type"] = ctProtobuf // shared slice — see ctProtobuf
+		h[httpheader.ContentType] = ctProtobuf // shared slice — see ctProtobuf
 		w.WriteHeader(status)
 		_, _ = w.Write(data) // client disconnects mid-write are normal — drop the error.
 		// The request's system event records the body as it was sent (it
@@ -644,7 +645,7 @@ func writeNegotiated(ctx context.Context, w http.ResponseWriter, format WireForm
 	}
 	h := w.Header()
 	secheaders.ForAPIBody(h)
-	h["Content-Type"] = ctJSON // shared slice — see ctJSON
+	h[httpheader.ContentType] = ctJSON // shared slice — see ctJSON
 	w.WriteHeader(status)
 	_, _ = w.Write(data) // client disconnects mid-write are normal — drop the error.
 	*bp = data

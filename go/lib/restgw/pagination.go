@@ -3,6 +3,8 @@ package restgw
 import (
 	"net/http"
 	"strings"
+
+	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 )
 
 // SetNextPageLink writes a `Link: <url>; rel="next"`
@@ -47,7 +49,7 @@ func SetNextPageLink(w http.ResponseWriter, r *http.Request, cursor string) {
 		return
 	}
 	u := nextPageURL(r, cursor)
-	w.Header().Set("Link", `<`+u+`>; rel="next"`)
+	w.Header()[httpheader.Link] = []string{`<` + u + `>; rel="next"`}
 }
 
 // SetPrevPageLink writes the `rel="prev"` companion when the
@@ -62,10 +64,10 @@ func SetPrevPageLink(w http.ResponseWriter, r *http.Request, cursor string) {
 	}
 	u := nextPageURL(r, cursor)
 	link := `<` + u + `>; rel="prev"`
-	if existing := w.Header().Get("Link"); existing != "" {
+	if existing := httpheader.First(w.Header(), httpheader.Link); existing != "" {
 		link = existing + ", " + link
 	}
-	w.Header().Set("Link", link)
+	w.Header()[httpheader.Link] = []string{link}
 }
 
 // nextPageURL rebuilds the request URL, origin-relative, with the cursor

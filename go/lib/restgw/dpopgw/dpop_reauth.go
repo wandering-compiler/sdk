@@ -10,6 +10,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/wandering-compiler/sdk/go/lib/dpop"
+	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 	"github.com/wandering-compiler/sdk/go/lib/reqmeta"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 )
@@ -42,7 +43,7 @@ func WatchStreamBinding(ctx context.Context, check BindingCheck, r *http.Request
 		return ctx, func() {}
 	}
 	token, ok := "", false
-	if vals := r.Header.Values("Authorization"); len(vals) == 1 {
+	if vals := r.Header[httpheader.Authorization]; len(vals) == 1 {
 		token, ok = dpop.AccessToken(vals[0])
 	}
 	if !ok || thumbprint == "" {

@@ -99,6 +99,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 )
 
 // The variables [FromEnv] reads, after the gateway's env prefix.
@@ -333,9 +335,9 @@ func HostOnlyHSTS(next http.Handler, prefix string, getenv func(string) string) 
 		return nil, fmt.Errorf("frontendserve: %s%s: %w", prefix, HSTSHostsVar, err)
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fwd, _, _ := strings.Cut(r.Header.Get("X-Forwarded-Host"), ",")
+		fwd, _, _ := strings.Cut(httpheader.First(r.Header, httpheader.XForwardedHost), ",")
 		if matchHost(hosts, r.Host) || (fwd != "" && matchHost(hosts, strings.TrimSpace(fwd))) {
-			w.Header().Set("Strict-Transport-Security", HSTS)
+			w.Header()[httpheader.StrictTransportSecurity] = []string{HSTS}
 		}
 		next.ServeHTTP(w, r)
 	}), nil
@@ -484,7 +486,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if h.hsts != "" {
-		w.Header().Set("Strict-Transport-Security", h.hsts)
+		w.Header()[httpheader.StrictTransportSecurity] = []string{h.hsts}
 	}
 	if h.gatewayPath(r.URL.Path) {
 		h.next.ServeHTTP(w, r)
@@ -496,15 +498,15 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // serveApp answers one of the app's paths on one of the frontend's hosts.
 func (h *handler) serveApp(w http.ResponseWriter, r *http.Request) {
 	if h.csp != "" {
-		w.Header().Set("Content-Security-Policy", h.csp)
+		w.Header()[httpheader.ContentSecurityPolicy] = []string{h.csp}
 		if h.xfo == "-" {
-			w.Header().Del("X-Frame-Options")
+			delete(w.Header(), httpheader.XFrameOptions)
 		} else {
-			w.Header().Set("X-Frame-Options", h.xfo)
+			w.Header()[httpheader.XFrameOptions] = []string{h.xfo}
 		}
 	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		w.Header().Set("Allow", "GET, HEAD")
+		w.Header()[httpheader.Allow] = []string{"GET, HEAD"}
 		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
 		return
 	}
@@ -544,7 +546,7 @@ func (h *handler) renderPage(w http.ResponseWriter, r *http.Request, f fs.File) 
 	if h.pages == nil {
 		return false
 	}
-	addVary(w.Header(), "User-Agent")
+	addVary(w.Header(), httpheader.UserAgent)
 	shell, err := fs.ReadFile(h.files, "index.html")
 	if err != nil {
 		return false
@@ -558,14 +560,14 @@ func (h *handler) renderPage(w http.ResponseWriter, r *http.Request, f fs.File) 
 
 // addVary adds a field name to Vary unless it is there.
 func addVary(hd http.Header, name string) {
-	for _, v := range hd.Values("Vary") {
+	for _, v := range hd[httpheader.Vary] {
 		for _, f := range strings.Split(v, ",") {
 			if strings.EqualFold(strings.TrimSpace(f), name) {
 				return
 			}
 		}
 	}
-	hd.Add("Vary", name)
+	hd.Add(httpheader.Vary, name)
 }
 
 // WriteCompressed writes body as a complete response with status: gzipped
@@ -574,20 +576,20 @@ func addVary(hd http.Header, name string) {
 // page that is not a bundle file (a rendered page).
 func WriteCompressed(w http.ResponseWriter, r *http.Request, status int, contentType string, body []byte) {
 	hd := w.Header()
-	hd.Set("Content-Type", contentType)
-	addVary(hd, "Accept-Encoding")
+	hd[httpheader.ContentType] = []string{contentType}
+	addVary(hd, httpheader.AcceptEncoding)
 	if len(body) >= gzipMin && accepts(r, "gzip") {
 		var buf bytes.Buffer
 		zw, err := gzip.NewWriterLevel(&buf, gzip.DefaultCompression)
 		if err == nil {
 			_, werr := zw.Write(body)
 			if cerr := zw.Close(); werr == nil && cerr == nil {
-				hd.Set("Content-Encoding", "gzip")
+				hd[httpheader.ContentEncoding] = []string{"gzip"}
 				body = buf.Bytes()
 			}
 		}
 	}
-	hd.Set("Content-Length", strconv.Itoa(len(body)))
+	hd[httpheader.ContentLength] = []string{strconv.Itoa(len(body))}
 	w.WriteHeader(status)
 	if r.Method != http.MethodHead {
 		_, _ = w.Write(body)
@@ -644,7 +646,7 @@ func spaFallback(r *http.Request, name string) bool {
 	if path.Ext(path.Base(name)) == "" {
 		return true
 	}
-	return strings.Contains(r.Header.Get("Accept"), "text/html")
+	return strings.Contains(httpheader.First(r.Header, httpheader.Accept), "text/html")
 }
 
 // gzipMin is the smallest file the handler gzips: below it the coding's
@@ -664,20 +666,20 @@ func (h *handler) serve(w http.ResponseWriter, r *http.Request, f fs.File, name 
 	}
 	hd := w.Header()
 	ct := ContentType(name)
-	hd.Set("Content-Type", ct)
+	hd[httpheader.ContentType] = []string{ct}
 	if h.immutable(name) {
-		hd.Set("Cache-Control", "public, max-age=31536000, immutable")
+		hd[httpheader.CacheControl] = []string{"public, max-age=31536000, immutable"}
 	} else {
-		hd.Set("Cache-Control", "no-cache")
+		hd[httpheader.CacheControl] = []string{"no-cache"}
 	}
 	if compressible(ct) {
-		hd.Add("Vary", "Accept-Encoding")
+		hd.Add(httpheader.Vary, httpheader.AcceptEncoding)
 		for _, v := range precompressed {
 			if !accepts(r, v.coding) {
 				continue
 			}
 			if vf, vn, ok := h.open(name + v.ext); ok {
-				hd.Set("Content-Encoding", v.coding)
+				hd[httpheader.ContentEncoding] = []string{v.coding}
 				if vst, err := vf.Stat(); err == nil {
 					w = &fullLength{ResponseWriter: w, size: vst.Size()}
 				}
@@ -688,9 +690,9 @@ func (h *handler) serve(w http.ResponseWriter, r *http.Request, f fs.File, name 
 		}
 		if st.Size() >= gzipMin && accepts(r, "gzip") {
 			if b, err := h.gzipped(name, st, f); err == nil {
-				hd.Set("Content-Encoding", "gzip")
+				hd[httpheader.ContentEncoding] = []string{"gzip"}
 				if tag, err := h.etag(name, st, f); err == nil && tag != "" {
-					hd.Set("ETag", variantTag(tag, "gzip"))
+					hd[httpheader.ETag] = []string{variantTag(tag, "gzip")}
 				}
 				http.ServeContent(&fullLength{ResponseWriter: w, size: int64(len(b))}, r, name, st.ModTime(), bytes.NewReader(b))
 				return
@@ -717,7 +719,7 @@ func (h *handler) send(w http.ResponseWriter, r *http.Request, f fs.File, name s
 		rs = bytes.NewReader(b)
 	}
 	if tag, err := h.etag(name, st, rs); err == nil && tag != "" {
-		w.Header().Set("ETag", tag)
+		w.Header()[httpheader.ETag] = []string{tag}
 	}
 	http.ServeContent(w, r, name, st.ModTime(), rs)
 }
@@ -733,8 +735,8 @@ type fullLength struct {
 }
 
 func (w *fullLength) WriteHeader(code int) {
-	if code == http.StatusOK && w.Header().Get("Content-Length") == "" {
-		w.Header().Set("Content-Length", strconv.FormatInt(w.size, 10))
+	if code == http.StatusOK && httpheader.First(w.Header(), httpheader.ContentLength) == "" {
+		w.Header()[httpheader.ContentLength] = []string{strconv.FormatInt(w.size, 10)}
 	}
 	w.ResponseWriter.WriteHeader(code)
 }
@@ -803,7 +805,7 @@ func compressible(ct string) bool {
 // with a q above 0, or `*` with one when it is not named.
 func accepts(r *http.Request, coding string) bool {
 	star := false
-	for _, part := range strings.Split(r.Header.Get("Accept-Encoding"), ",") {
+	for _, part := range strings.Split(httpheader.First(r.Header, httpheader.AcceptEncoding), ",") {
 		tok, params, _ := strings.Cut(part, ";")
 		tok = strings.ToLower(strings.TrimSpace(tok))
 		q := 1.0

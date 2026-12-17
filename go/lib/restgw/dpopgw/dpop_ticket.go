@@ -9,6 +9,7 @@ import (
 
 	"github.com/wandering-compiler/sdk/go/internal/reqstate"
 	"github.com/wandering-compiler/sdk/go/lib/dpop"
+	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 	"github.com/wandering-compiler/sdk/go/lib/reqmeta"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 )
@@ -77,8 +78,8 @@ type WSAuth struct {
 // copy is still removed on entry, so nothing behind the wrapper (Inner, a
 // handler) ever sees one.
 const (
-	thumbprintHeader = "X-W17-Dpop-Jkt"
-	promotedHeader   = "X-W17-Dpop-Promoted"
+	thumbprintHeader = httpheader.XW17DPoPJKT
+	promotedHeader   = httpheader.XW17DPoPPromoted
 )
 
 // NewWSAuth is [restgw.NewWSAuth] for a DPoP surface. Modes, the ticket store
@@ -139,7 +140,7 @@ func (a *WSAuth) Verified(r *http.Request) (Verified, bool) {
 	if !ok {
 		return Verified{}, false
 	}
-	token, ok := dpop.AccessToken(r.Header.Get("Authorization"))
+	token, ok := dpop.AccessToken(httpheader.First(r.Header, httpheader.Authorization))
 	if !ok {
 		return Verified{}, false
 	}
@@ -159,7 +160,7 @@ func (a *WSAuth) AuthFunc() restgw.AuthFunc {
 		delete(r.Header, promotedHeader)
 		delete(r.Header, thumbprintHeader)
 
-		headerCred := r.Header.Get("Authorization") != "" || len(r.Header[dpop.HeaderProofKey]) > 0
+		headerCred := httpheader.First(r.Header, httpheader.Authorization) != "" || len(r.Header[dpop.HeaderProofKey]) > 0
 		if a.acceptHeader && headerCred {
 			return a.viaHeader(ctx, r)
 		}
@@ -214,7 +215,7 @@ func (a *WSAuth) viaTicket(ctx context.Context, r *http.Request, ticket string) 
 		if a.cfg.Gate.required || isDPoPScheme(auth) {
 			return reqmeta.Principal{}, restgw.ErrTicketInvalid
 		}
-		r.Header.Set("Authorization", auth)
+		r.Header[httpheader.Authorization] = []string{auth}
 		return a.innerThenMark(ctx, r, "")
 	}
 	token, ok := dpop.AccessToken(auth)
@@ -230,7 +231,7 @@ func (a *WSAuth) viaTicket(ctx context.Context, r *http.Request, ticket string) 
 	case subtle.ConstantTimeCompare([]byte(bound), []byte(thumb)) != 1:
 		return reqmeta.Principal{}, restgw.ErrTicketInvalid
 	}
-	r.Header.Set("Authorization", auth)
+	r.Header[httpheader.Authorization] = []string{auth}
 	return a.innerThenMark(ctx, r, thumb)
 }
 

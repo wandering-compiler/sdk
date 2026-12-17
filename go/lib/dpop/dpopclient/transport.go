@@ -30,6 +30,7 @@ import (
 	"sync"
 
 	"github.com/wandering-compiler/sdk/go/lib/dpop"
+	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 )
 
 // TokenFunc returns the access token for a request, or "" for a request that
@@ -225,10 +226,10 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if err != nil {
 		return nil, err
 	}
-	fresh := resp.Header.Get(dpop.HeaderNonce)
+	fresh := resp.Header.Get(httpheader.DPoPNonce)
 	t.learn(origin, fresh)
 	if resp.StatusCode != http.StatusUnauthorized || fresh == "" || fresh == used ||
-		!dpop.IsUseNonceChallenge(resp.Header.Values(dpop.HeaderWWWAuthenticate)) {
+		!dpop.IsUseNonceChallenge(resp.Header.Values(httpheader.WWWAuthenticate)) {
 		return resp, nil
 	}
 	// Retry once with the new nonce, if the body can be sent again.
@@ -254,7 +255,7 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if err != nil {
 		return nil, err
 	}
-	t.learn(origin, resp.Header.Get(dpop.HeaderNonce))
+	t.learn(origin, resp.Header.Get(httpheader.DPoPNonce))
 	return resp, nil
 }
 
@@ -267,8 +268,8 @@ func (t *Transport) prepare(req *http.Request, body io.ReadCloser, token, nonce 
 	out := req.Clone(req.Context())
 	out.Body = body
 	if token != "" {
-		out.Header.Set("Authorization", dpop.AuthScheme+" "+token)
+		out.Header.Set(httpheader.Authorization, dpop.AuthScheme+" "+token)
 	}
-	out.Header.Set(dpop.HeaderProof, proof)
+	out.Header.Set(httpheader.DPoP, proof)
 	return out, nil
 }

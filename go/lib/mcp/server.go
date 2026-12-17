@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/wandering-compiler/sdk/go/lib/eventlog"
+	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 	"github.com/wandering-compiler/sdk/go/lib/reqmd"
 	"github.com/wandering-compiler/sdk/go/lib/sysevents"
 	"log"
@@ -764,7 +765,7 @@ func (s *Server) callUnary(
 	if s.sysEvents != nil {
 		ua := ""
 		if conn.HTTPHeaders != nil {
-			ua = conn.HTTPHeaders.Get("User-Agent")
+			ua = httpheader.First(conn.HTTPHeaders, httpheader.UserAgent)
 		}
 		sctx, end, err := s.sysEvents.StartEdge(ctx, sysevents.EdgeStart{Origin: sysevents.OriginMCP, ClientIP: conn.ClientAddr, UserAgent: ua})
 		if err != nil {

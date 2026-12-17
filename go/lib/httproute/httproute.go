@@ -52,6 +52,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
+
+	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 )
 
 // Router registers routes and serves them. A Router returned by Group shares
@@ -423,7 +425,7 @@ func (t *table) miss(w http.ResponseWriter, req *http.Request) {
 		t.notFound.ServeHTTP(w, req)
 		return
 	}
-	w.Header().Set("Allow", allow)
+	w.Header()[httpheader.Allow] = []string{allow}
 	t.methodNotAllowed.ServeHTTP(w, req)
 }
 
@@ -615,7 +617,7 @@ func (f *Front) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			rt.h.ServeHTTP(w, req)
 			return
 		}
-		w.Header().Set("Allow", rt.method)
+		w.Header()[httpheader.Allow] = []string{rt.method}
 		f.methodNotAllowed.ServeHTTP(w, req)
 		return
 	}

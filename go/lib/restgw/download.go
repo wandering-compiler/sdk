@@ -13,6 +13,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/wandering-compiler/sdk/go/internal/callmeta"
+	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 	"github.com/wandering-compiler/sdk/go/lib/imagevariant"
 	"github.com/wandering-compiler/sdk/go/lib/kvfs"
 )
@@ -55,7 +56,7 @@ type DownloadConfig struct {
 	DisableETag bool
 
 	// DisableRange suppresses Range-request handling — the
-	// handler clears r.Header["Range"] before delegating to
+	// handler clears r.Header[httpheader.Range] before delegating to
 	// http.ServeContent so partial responses never go out.
 	DisableRange bool
 }
@@ -176,7 +177,7 @@ func ServeDownloadScoped(w http.ResponseWriter, r *http.Request, cfg DownloadCon
 
 func serveDownload(w http.ResponseWriter, r *http.Request, cfg DownloadConfig, gate RecordGate, scoped ScopedRecordGate) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		w.Header().Set("Allow", "GET, HEAD")
+		w.Header()[httpheader.Allow] = []string{"GET, HEAD"}
 		writeRefusalStatus(r.Context(), w, http.StatusMethodNotAllowed, codes.Unimplemented, "")
 		return
 	}
@@ -287,15 +288,15 @@ func serveDownload(w http.ResponseWriter, r *http.Request, cfg DownloadConfig, g
 
 	header := w.Header()
 	if !cfg.DisableETag {
-		header.Set("ETag", `"`+objectKey+`"`)
+		header[httpheader.ETag] = []string{`"` + objectKey + `"`}
 	}
 	if cfg.CacheControl != "" {
-		header.Set("Cache-Control", cfg.CacheControl)
+		header[httpheader.CacheControl] = []string{cfg.CacheControl}
 	}
 	if cfg.AsAttachment {
-		header.Set("Content-Disposition", `attachment; filename="`+objectKey+ext+`"`)
+		header[httpheader.ContentDisposition] = []string{`attachment; filename="` + objectKey + ext + `"`}
 	} else {
-		header.Set("Content-Disposition", "inline")
+		header[httpheader.ContentDisposition] = []string{"inline"}
 	}
 	if cfg.DisableRange {
 		// http.ServeContent honours Range when the request
@@ -305,8 +306,8 @@ func serveDownload(w http.ResponseWriter, r *http.Request, cfg DownloadConfig, g
 		// request's header map, which is safe — http.ServeMux
 		// hands each handler a request struct it owns for the
 		// duration of the call.
-		r.Header.Del("Range")
-		r.Header.Del("If-Range")
+		delete(r.Header, httpheader.Range)
+		delete(r.Header, httpheader.IfRange)
 	}
 
 	// These are user-UPLOADED bytes served same-origin,
@@ -320,8 +321,8 @@ func serveDownload(w http.ResponseWriter, r *http.Request, cfg DownloadConfig, g
 	// types sniffImageType admits, which a browser renders and never runs.
 	// `nosniff` keeps the browser to the type it is given.
 	// Setting Content-Type before ServeContent also stops it sniffing.
-	header.Set("Content-Type", contentType)
-	header.Set("X-Content-Type-Options", "nosniff")
+	header[httpheader.ContentType] = []string{contentType}
+	header[httpheader.XContentTypeOptions] = []string{"nosniff"}
 
 	// http.ServeContent handles If-None-Match (against ETag) +
 	// If-Modified-Since (against ModTime) automatically.
@@ -477,7 +478,7 @@ func serveVariant(w http.ResponseWriter, r *http.Request, cfg DownloadConfig, fi
 	if errors.Is(err, kvfs.ErrNotFound) {
 		if status, rerr := renderVariantShared(ctx, field.Driver, key, vkey, spec, true); rerr != nil {
 			if status == http.StatusServiceUnavailable {
-				w.Header().Set("Retry-After", "1")
+				w.Header()[httpheader.RetryAfter] = []string{"1"}
 				// Not reported: a burst would be a burst of reports, and the
 				// refusal is the bound working, not a fault.
 				writeRefusalStatus(ctx, w, status, codes.Unavailable, "")
@@ -514,22 +515,22 @@ func serveVariant(w http.ResponseWriter, r *http.Request, cfg DownloadConfig, fi
 	objectKey := vkey[strings.LastIndex(vkey, "/")+1:]
 	header := w.Header()
 	if !cfg.DisableETag {
-		header.Set("ETag", `"`+objectKey+`"`)
+		header[httpheader.ETag] = []string{`"` + objectKey + `"`}
 	}
 	if cfg.CacheControl != "" {
-		header.Set("Cache-Control", cfg.CacheControl)
+		header[httpheader.CacheControl] = []string{cfg.CacheControl}
 	}
 	if cfg.AsAttachment {
-		header.Set("Content-Disposition", `attachment; filename="`+objectKey+ext+`"`)
+		header[httpheader.ContentDisposition] = []string{`attachment; filename="` + objectKey + ext + `"`}
 	} else {
-		header.Set("Content-Disposition", "inline")
+		header[httpheader.ContentDisposition] = []string{"inline"}
 	}
 	if cfg.DisableRange {
-		r.Header.Del("Range")
-		r.Header.Del("If-Range")
+		delete(r.Header, httpheader.Range)
+		delete(r.Header, httpheader.IfRange)
 	}
-	header.Set("Content-Type", contentType)
-	header.Set("X-Content-Type-Options", "nosniff")
+	header[httpheader.ContentType] = []string{contentType}
+	header[httpheader.XContentTypeOptions] = []string{"nosniff"}
 	http.ServeContent(w, r, "", info.ModTime, body)
 }
 

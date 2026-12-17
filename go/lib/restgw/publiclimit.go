@@ -7,6 +7,7 @@ import (
 
 	"google.golang.org/grpc/codes"
 
+	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 	"github.com/wandering-compiler/sdk/go/lib/ratelimit"
 )
 
@@ -52,7 +53,7 @@ func NonceChallenge(status int, h http.Header) bool {
 	if status != http.StatusUnauthorized {
 		return false
 	}
-	for _, v := range h.Values("WWW-Authenticate") {
+	for _, v := range h[httpheader.WWWAuthenticate] {
 		l := strings.ToLower(v)
 		i := strings.Index(l, "dpop ")
 		if i < 0 || (i > 0 && !strings.HasSuffix(strings.TrimRight(l[:i], " "), ",")) {
@@ -124,7 +125,7 @@ func WriteTooManyRequests(w http.ResponseWriter) {
 // limiter warns about the deployment conditions worth a look), and a report
 // per refusal would turn a flood into a flood of reports.
 func WriteTooManyRequestsCtx(ctx context.Context, w http.ResponseWriter) {
-	w.Header().Set("Retry-After", "60")
+	w.Header()[httpheader.RetryAfter] = []string{"60"}
 	WriteError(w, http.StatusTooManyRequests, GRPCCodeName(codes.ResourceExhausted),
 		ClientSentence(ctx, codes.ResourceExhausted))
 }

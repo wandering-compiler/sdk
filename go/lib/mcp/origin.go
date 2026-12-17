@@ -5,6 +5,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 	"github.com/wandering-compiler/sdk/go/lib/i18n"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 )
@@ -53,7 +54,7 @@ func (s *Server) resolvedAllowedOrigins() map[string]bool {
 func originGuard(allowed map[string]bool, next http.Handler) http.Handler {
 	anyOrigin := allowed["*"]
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if origin := r.Header.Get("Origin"); origin != "" && !anyOrigin && !allowed[strings.ToLower(strings.TrimRight(origin, "/"))] {
+		if origin := httpheader.First(r.Header, httpheader.Origin); origin != "" && !anyOrigin && !allowed[strings.ToLower(strings.TrimRight(origin, "/"))] {
 			http.Error(w, i18n.T(requestContext(r), restgw.MsgidForbiddenOrigin, nil), http.StatusForbidden)
 			return
 		}
