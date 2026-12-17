@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { canonicalJwk, jwkThumbprint, publicJwk } from "../src/jwk";
+import { canonicalJwk, jwkThumbprint, publicJwk, type EcPublicJwk } from "../src/jwk";
 import { dpopKey, generateKeyPair } from "../src/key";
 
 // RFC 7638 §3.1: the example RSA key and its SHA-256 thumbprint.
@@ -67,9 +67,52 @@ describe("jwkThumbprint (RFC 7638)", () => {
 });
 
 describe("publicJwk / dpopKey", () => {
-  it("exports exactly the four public members", async () => {
+  // RFC 8037 Appendix A.3: the Ed25519 example key's thumbprint.
+  it("matches the RFC 8037 Ed25519 example's thumbprint", async () => {
+    expect(
+      await jwkThumbprint({
+        kty: "OKP",
+        crv: "Ed25519",
+        x: "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
+      }),
+    ).toBe("kPrK_qmxVWaYVA9wwBF6Iuo3vVzz7TxHCTwXBygrS4k");
+  });
+
+  it("makes an Ed25519 key by default and exports exactly its three public members", async () => {
     const pair = await generateKeyPair();
+    expect(pair.privateKey.algorithm.name).toBe("Ed25519");
     const jwk = await publicJwk(pair.publicKey);
+    expect(jwk).toEqual({ kty: "OKP", crv: "Ed25519", x: jwk.x });
+    expect(jwk.x).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect((await dpopKey(pair)).alg).toBe("EdDSA");
+  });
+
+  it("falls back to P-256 where WebCrypto has no Ed25519", async () => {
+    const real = crypto.subtle.generateKey.bind(crypto.subtle);
+    const spy = vi.spyOn(crypto.subtle, "generateKey").mockImplementation(((
+      alg: AlgorithmIdentifier,
+      ext: boolean,
+      usages: KeyUsage[],
+    ) => {
+      const name = typeof alg === "string" ? alg : alg.name;
+      if (name === "Ed25519")
+        return Promise.reject(new DOMException("Unrecognized name", "NotSupportedError"));
+      return real(alg as EcKeyGenParams, ext, usages);
+    }) as typeof crypto.subtle.generateKey);
+    try {
+      const key = await dpopKey(await generateKeyPair());
+      expect(key.alg).toBe("ES256");
+      expect(key.jwk.kty).toBe("EC");
+      // Forcing EdDSA does not fall back.
+      await expect(generateKeyPair(false, "EdDSA")).rejects.toThrow(/Unrecognized/);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("exports exactly the four public members of a P-256 key", async () => {
+    const pair = await generateKeyPair(false, "ES256");
+    const jwk = (await publicJwk(pair.publicKey)) as EcPublicJwk;
     expect(Object.keys(jwk).sort()).toEqual(["crv", "kty", "x", "y"]);
     expect(jwk.kty).toBe("EC");
     expect(jwk.crv).toBe("P-256");
@@ -78,19 +121,30 @@ describe("publicJwk / dpopKey", () => {
     expect(jwk.y).toMatch(/^[A-Za-z0-9_-]{43}$/);
   });
 
-  it("generates a non-extractable private key by default", async () => {
-    const pair = await generateKeyPair();
-    expect(pair.privateKey.extractable).toBe(false);
-    await expect(crypto.subtle.exportKey("pkcs8", pair.privateKey)).rejects.toThrow();
-    await expect(crypto.subtle.exportKey("jwk", pair.privateKey)).rejects.toThrow();
-  });
+  it.each([undefined, "EdDSA", "ES256"] as const)(
+    "generates a non-extractable private key by default (%s)",
+    async (alg) => {
+      const pair = await generateKeyPair(false, alg);
+      expect(pair.privateKey.extractable).toBe(false);
+      await expect(crypto.subtle.exportKey("pkcs8", pair.privateKey)).rejects.toThrow();
+      await expect(crypto.subtle.exportKey("jwk", pair.privateKey)).rejects.toThrow();
+    },
+  );
 
   it("computes the thumbprint of the public JWK", async () => {
     const key = await dpopKey(await generateKeyPair());
     expect(key.thumbprint).toBe(await jwkThumbprint({ ...key.jwk }));
   });
 
-  it("refuses a key that is not ECDSA P-256", async () => {
+  it("refuses a pair whose halves are of two algorithms", async () => {
+    const ed = await generateKeyPair(false, "EdDSA");
+    const ec = await generateKeyPair(false, "ES256");
+    await expect(dpopKey({ privateKey: ed.privateKey, publicKey: ec.publicKey })).rejects.toThrow(
+      /two algorithms/,
+    );
+  });
+
+  it("refuses a key that is not Ed25519 or ECDSA P-256", async () => {
     const p384 = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-384" }, false, [
       "sign",
       "verify",

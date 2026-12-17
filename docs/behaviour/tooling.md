@@ -1157,4 +1157,5 @@ and signs the load with the device of the setup's `auth.token`.
   on MCP, which the runner does not do.
 - With `WithOrigin`, the request carries the base URL's host; a gateway that routes by `Host`
   sees the address the runner dialled.
-- Keys are P-256, in memory, made on first use, never written.
+- Keys are Ed25519 (EdDSA, like every first-party client since 0.4), in memory, made on first use,
+  never written.

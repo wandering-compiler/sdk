@@ -40,8 +40,9 @@ The TypeScript side holds three packages:
   IndexedDB, its RFC 7638 thumbprint, proofs, a `fetch` wrapper that follows
   server nonces and types `DEVICE_REVOKED` / `SESSION_EXPIRED` refusals, and the
   stream-ticket helper. It has no runtime dependencies. Its proofs are verified by
-  the Go verifier from a committed fixture (`go/lib/dpop/testdata/ts_proofs.json`,
-  regenerated with `npm run fixture` inside `ts/dpop/`).
+  the Go verifier from committed fixtures (`go/lib/dpop/testdata/ts_proofs.json`
+  for ES256, `ts_proofs_eddsa.json` for EdDSA, regenerated with `npm run fixture`
+  inside `ts/dpop/`).
 
 - `@w17/business`, the business-tier SDK: it serves a domain's business tier
   written in TypeScript from the descriptor set and manifest codegen writes,

@@ -24,6 +24,7 @@ export interface FileKeyStoreOptions {
 }
 
 const P256: EcKeyImportParams = { name: "ECDSA", namedCurve: "P-256" };
+const ED25519: Algorithm = { name: "Ed25519" };
 const PEM_LABEL = "PRIVATE KEY";
 
 function toPEM(der: Uint8Array): string {
@@ -38,6 +39,22 @@ function fromPEM(pem: string): Uint8Array<ArrayBuffer> {
   if (!m?.[1]) throw new Error("dpop: no PKCS #8 PRIVATE KEY PEM block");
   const b64 = m[1].replace(/\s+/g, "").replace(/=+$/, "").replace(/\+/g, "-").replace(/\//g, "_");
   return new Uint8Array(base64urlDecode(b64));
+}
+
+// The DER of the Ed25519 algorithm identifier's OID, 1.3.101.112 (RFC 8410).
+const ED25519_OID = [0x06, 0x03, 0x2b, 0x65, 0x70];
+
+/**
+ * Whether a PKCS #8 key is Ed25519: its AlgorithmIdentifier, right after the
+ * version, names id-Ed25519. Anything else is imported as P-256, which
+ * refuses what it is not.
+ */
+function isEd25519PKCS8(der: Uint8Array): boolean {
+  // 30 len | 02 01 ver | 30 05 | 06 03 2b 65 70 — the OID starts at offset 7
+  // (RFC 8410 §10.3). A key with its public half attached (version 1) is
+  // longer but still under 128 bytes, so its lengths are one byte too and the
+  // OID is at the same place.
+  return der[0] === 0x30 && der[1]! < 0x80 && ED25519_OID.every((b, i) => der[7 + i] === b);
 }
 
 function isMissing(err: unknown): boolean {
@@ -73,9 +90,24 @@ export class FileKeyStore implements KeyStore {
       if (isMissing(err)) return undefined;
       throw err;
     }
-    const privateKey = await crypto.subtle.importKey("pkcs8", fromPEM(pem), P256, true, ["sign"]);
+    const der = fromPEM(pem);
     // WebCrypto cannot derive a public key from a private one directly; the
-    // private JWK carries x and y, and only those go into the public key.
+    // private JWK carries the public coordinates, and only those go into the
+    // public key. The file keeps its algorithm: a token is bound to it.
+    if (isEd25519PKCS8(der)) {
+      const privateKey = await crypto.subtle.importKey("pkcs8", der, ED25519, true, ["sign"]);
+      const jwk = await crypto.subtle.exportKey("jwk", privateKey);
+      if (!jwk.x) throw new Error("dpop: key file is not an Ed25519 key");
+      const publicKey = await crypto.subtle.importKey(
+        "jwk",
+        { kty: "OKP", crv: "Ed25519", x: jwk.x },
+        ED25519,
+        true,
+        ["verify"],
+      );
+      return { privateKey, publicKey };
+    }
+    const privateKey = await crypto.subtle.importKey("pkcs8", der, P256, true, ["sign"]);
     const jwk = await crypto.subtle.exportKey("jwk", privateKey);
     if (!jwk.x || !jwk.y) throw new Error("dpop: key file is not an EC P-256 key");
     const publicKey = await crypto.subtle.importKey(

@@ -26,8 +26,9 @@
 // headers and no Authorization, as Go's client already drops Authorization
 // on a redirect to another host.
 //
-// Keys are P-256, in memory, made on a device's first signed request and
-// never written. A refusal carrying DEVICE_REVOKED marks the device
+// Keys are Ed25519 (EdDSA, the default of dpop.GenerateKey since 0.4), in
+// memory, made on a device's first signed request and never written. A
+// refusal carrying DEVICE_REVOKED marks the device
 // revoked: it keeps its key, so its token keeps being refused for the
 // right reason. Its next mint — signing in again — signs with a new key,
 // which the device adopts only when that mint succeeds: a refused sign-in
@@ -121,7 +122,7 @@ func (st *deviceState) signingKey(mint bool) (key *dpop.Key, candidate bool, err
 	if st.key != nil && !(mint && st.revoked) {
 		return st.key, false, nil
 	}
-	k, err := dpop.GenerateKey(dpop.KeyP256)
+	k, err := dpop.GenerateKey(dpop.KeyEd25519)
 	if err != nil {
 		return nil, false, err
 	}
