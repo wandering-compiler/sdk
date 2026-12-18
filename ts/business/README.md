@@ -260,7 +260,7 @@ stderr (the exit status stays 0). Test files (`*.test.ts`, `*.spec.ts`) and
 |---|---|
 | `Context`, `Metadata`, `background()` | the immutable request context; durations in milliseconds |
 | `ctx.isDone()`, `ctx.err()` → `CtxError.CANCELED` / `CtxError.DEADLINE_EXCEEDED` or `undefined` | whether, and why, the context is done (`done()` is the deprecated name of `isDone()`) |
-| `principal.userId / envelope / scope / label / deviceId / dataScope` | the verified caller, fail-closed (`NoPrincipalError`) |
+| `principal.userId / envelope / scope / label / deviceId / dataScope / principalKind / scheduled` | the verified caller, fail-closed (`NoPrincipalError`); `scheduled` is a scheduled run of a CLI command (no user, the run's range) |
 | `principal.forwardToOutgoing(ctx)`, `principal.actAs(ctx, user, scopes)` | the relay (every storage call applies it) and acting as someone |
 | `principal.setAuthRespTypes(schemas)` | the realms' AuthResp types the readers decode through without a `dst` (the runtime sets every message named `AuthResp`; ids that disagree are refused). `setAuthRespType` is deprecated |
 | `paging.forward(ctx)` | the incoming page, onto the calls you pass it to only; the page position the call answers with (`x-w17-paging-next` / `-prev` / `-total`) comes back as your method's response headers, so the gateway builds the next and previous cursor without your code knowing the sort |

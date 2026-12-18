@@ -102,14 +102,21 @@ message Cli {
   // environment (a nightly import, a reminder sweep, offers that expire).
   // The generated deployment runs it as a job of the image of the bundle
   // that carries the CLI (`<binary> cli --each-organization <command>`),
-  // once per tick for the whole
-  // environment (never once per replica), and a run still going when the
-  // next tick is due is not started again. With the auth plugin's
+  // once per tick for the whole environment (never once per replica): the
+  // target's own scheduler starts it (a systemd timer, Cloud Scheduler,
+  // EventBridge Scheduler, a Container Apps job). A run stops itself at its
+  // timeout, which is never longer than the time between two ticks, so two
+  // runs never overlap; a tick missed while the deployment is down is
+  // skipped, never caught up — find due work by its time ("expires_at <
+  // now"), not by "since the last run". With the auth plugin's
   // organizations, the command runs once per live organization, with that
   // organization's whole range; without them, once (and with them too when
-  // schedule.once is set). A positional argument has no value on a
-  // schedule, so a scheduled command binds none; its flags come from
-  // schedule.args.
+  // schedule.once is set). Every call of a run carries the scheduled-run
+  // principal (principal kind `schedule`, principal.Scheduled): no user,
+  // the run's range and nothing more, one trace per run. A positional
+  // argument has no value on a schedule, so a scheduled command binds none;
+  // its flags come from schedule.args, which must name every request field
+  // declared `required: true`.
   CliSchedule schedule = 2;
 }
 
@@ -123,7 +130,10 @@ message CliSchedule {
   // Empty = UTC.
   string timezone = 2;
   // timeout — how long one run may take, a Go duration ("10m", "6h");
-  // then it is stopped. Empty = 24h.
+  // then it is stopped. At least a minute, and at most the shortest time
+  // between two ticks of the cron, read on the clock face ("*/15 * * * *":
+  // 15m): longer is refused, as the next run could start while this one
+  // goes on. Empty = 24h, or that shortest time when it is less.
   string timeout = 3;
   // args — the flags each run passes, after the command
   // (["--limit", "100"], or ["--limit=100"]); a flag left out keeps

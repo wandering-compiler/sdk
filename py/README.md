@@ -174,7 +174,7 @@ params filled in; the runtime prefixes it with the method being served.
 | | |
 |---|---|
 | `Context`, `Metadata`, `background()` | the immutable request context; `ctx.is_done()`, `ctx.err()` → `CtxError.CANCELED` / `DEADLINE_EXCEEDED` (equal to Go's spellings) or `None` |
-| `principal.user_id / envelope / scope / label / device_id / data_scope` | the verified caller, fail-closed (`NoPrincipalError`); without a `dst` the envelope is read through every realm's `AuthResp` (`principal.set_auth_resp_types`, set at boot) |
+| `principal.user_id / envelope / scope / label / device_id / data_scope / principal_kind / scheduled` | the verified caller, fail-closed (`NoPrincipalError`); `scheduled` is a scheduled run of a CLI command (no user, the run's range); without a `dst` the envelope is read through every realm's `AuthResp` (`principal.set_auth_resp_types`, set at boot) |
 | `principal.forward_to_outgoing(ctx)`, `principal.act_as(ctx, user, scopes)` | the relay (every storage call applies it) and acting as someone |
 | `paging.forward(ctx)` | the incoming page, onto the calls you pass it to only; the page position the call answers with (`x-w17-paging-next` / `-prev` / `-total`) comes back as your method's response headers, so the gateway builds the next and previous cursor without your code knowing the sort |
 | `distx.run(ctx, client, req, fn)`, `distx.begin(ctx, client, req)` → `TxHandle.commit/rollback`; `distx.begin_request(connection_name=, tx_timeout_ms=, isolation=)` | transactions; nested ones join |

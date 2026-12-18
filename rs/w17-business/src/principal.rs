@@ -47,6 +47,20 @@ pub const HOST_KEY: &str = "x-w17-host";
 /// The URL prefix of the REST surface the request came in on (a 0.3 gateway
 /// stamps it).
 pub const REST_PREFIX_KEY: &str = "x-w17-rest-prefix";
+/// How the caller presented its credential (principal.KindKey): web, bearer,
+/// basic, api_key, url_token — or "schedule", a scheduled run of a CLI command.
+pub const PRINCIPAL_KIND_KEY: &str = "x-w17-principal-kind";
+/// principal.KindSchedule: the deployment's scheduler started the call; no
+/// user, the run's organization range (or none, with schedule.once).
+pub const KIND_SCHEDULE: &str = "schedule";
+const KINDS: &[&str] = &[
+    "web",
+    "bearer",
+    "basic",
+    "api_key",
+    "url_token",
+    KIND_SCHEDULE,
+];
 
 pub const DATA_SCOPE_OWNER: &str = "owner";
 pub const DATA_SCOPE_ORG: &str = "org";
@@ -63,6 +77,7 @@ const RELAYED_EXACT: &[&str] = &[
     ORG_FROM_KEY,
     HOST_KEY,
     REST_PREFIX_KEY,
+    PRINCIPAL_KIND_KEY,
 ];
 
 /// principal.gatewayOwnedPrefixes / gatewayOwnedKeys.
@@ -267,6 +282,22 @@ pub fn data_scope(ctx: &Ctx) -> String {
         }
         _ => DATA_SCOPE_OWNER.to_string(),
     }
+}
+
+/// principal.KindFrom: how the caller presented its credential, "schedule"
+/// for a scheduled run of a CLI command, "" when none. An unknown value, or
+/// several, reads as "" — a caller deciding by kind fails closed on it.
+pub fn principal_kind(ctx: &Ctx) -> String {
+    match ctx.incoming().get_all(PRINCIPAL_KIND_KEY) {
+        [v] if KINDS.contains(&v.as_str()) => v.clone(),
+        _ => String::new(),
+    }
+}
+
+/// principal.Scheduled: the call is (made on behalf of) a scheduled run of a
+/// CLI command — the run, a tier it reached, or a subscriber of its event.
+pub fn scheduled(ctx: &Ctx) -> bool {
+    principal_kind(ctx) == KIND_SCHEDULE
 }
 
 /// Whether a (lower-case) key is one [`forward_to_outgoing`] relays.

@@ -167,6 +167,25 @@ fn principal_readers_fail_closed() {
         "owner"
     );
     assert_eq!(principal::data_scope(&with_incoming(&[])), "");
+    // The principal kind fails closed; a scheduled run is told apart by it.
+    for (md, want) in [
+        (vec![], ""),
+        (vec![("x-w17-principal-kind", "schedule")], "schedule"),
+        (vec![("x-w17-principal-kind", "web")], "web"),
+        (vec![("x-w17-principal-kind", "cookie")], ""),
+        (
+            vec![
+                ("x-w17-principal-kind", "schedule"),
+                ("x-w17-principal-kind", "schedule"),
+            ],
+            "",
+        ),
+    ] {
+        let c = with_incoming(&md);
+        assert_eq!(principal::principal_kind(&c), want, "{md:?}");
+        assert_eq!(principal::scheduled(&c), want == "schedule", "{md:?}");
+    }
+    assert!(principal::is_relayed_key(principal::PRINCIPAL_KIND_KEY));
     assert_eq!(
         principal::device_id(&with_incoming(&[
             ("x-w17-device", "a"),

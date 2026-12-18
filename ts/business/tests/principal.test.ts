@@ -119,6 +119,21 @@ describe("forwardToOutgoing", () => {
 // --- readers ------------------------------------------------------------------
 
 describe("readers", () => {
+  it("principalKind fails closed; a scheduled run is relayed with its range", () => {
+    const kind = (...vals: string[]) => new Context({ incoming: vals.map((v) => ["x-w17-principal-kind", v] as [string, string]) });
+    expect(principal.principalKind(kind())).toBe("");
+    expect(principal.principalKind(kind("schedule"))).toBe("schedule");
+    expect(principal.principalKind(kind("web"))).toBe("web");
+    expect(principal.principalKind(kind("cookie"))).toBe("");
+    expect(principal.principalKind(kind("schedule", "schedule"))).toBe("");
+    expect(principal.scheduled(kind("schedule"))).toBe(true);
+    expect(principal.scheduled(kind("web"))).toBe(false);
+    const run = new Context({ incoming: { "x-w17-principal-kind": "schedule", "x-w17-data-scope": "org", "x-w17-scope-org_id": "o" } });
+    const out = principal.forwardToOutgoing(run).outgoing;
+    expect(out.getAll("x-w17-principal-kind")).toEqual(["schedule"]);
+    expect(out.getAll("x-w17-scope-org_id")).toEqual(["o"]);
+  });
+
   it("userId: the fast path, then the envelope", () => {
     principal.setAuthRespTypes([msg("AuthResp")]);
     expect(principal.userId(new Context({ incoming: { "x-w17-scope-user_id": "fast" } }))).toBe("fast");

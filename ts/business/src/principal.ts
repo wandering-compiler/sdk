@@ -46,6 +46,14 @@ export const ORG_FROM_KEY = "x-w17-org-from";
 export const HOST_KEY = "x-w17-host";
 /** The URL prefix of the REST surface the request came in on (a 0.3 gateway stamps it). */
 export const REST_PREFIX_KEY = "x-w17-rest-prefix";
+/**
+ * How the caller presented its credential (principal.KindKey): web, bearer,
+ * basic, api_key, url_token — or "schedule", a scheduled run of a CLI command.
+ */
+export const PRINCIPAL_KIND_KEY = "x-w17-principal-kind";
+/** principal.KindSchedule: the deployment's scheduler started the call; no user, the run's organization range (or none, with schedule.once). */
+export const KIND_SCHEDULE = "schedule";
+const KINDS = new Set(["web", "bearer", "basic", "api_key", "url_token", KIND_SCHEDULE]);
 
 export const DATA_SCOPE_OWNER = "owner";
 export const DATA_SCOPE_ORG = "org";
@@ -62,6 +70,7 @@ const RELAYED_EXACT = new Set([
   ORG_FROM_KEY,
   HOST_KEY,
   REST_PREFIX_KEY,
+  PRINCIPAL_KIND_KEY,
 ]);
 
 /** principal.gatewayOwnedPrefixes / gatewayOwnedKeys. */
@@ -235,6 +244,25 @@ export function dataScope(ctx: Context): string {
   if (!vals.length) return "";
   if (vals.length === 1 && [DATA_SCOPE_OWNER, DATA_SCOPE_ORG, DATA_SCOPE_ALL].includes(vals[0]!)) return vals[0]!;
   return DATA_SCOPE_OWNER;
+}
+
+/**
+ * principal.KindFrom: how the caller presented its credential, "schedule" for a
+ * scheduled run of a CLI command, "" when none. An unknown value, or several,
+ * reads as "" — a caller deciding by kind fails closed on it.
+ */
+export function principalKind(ctx: Context): string {
+  const vals = ctx.incoming.getAll(PRINCIPAL_KIND_KEY);
+  if (vals.length === 1 && KINDS.has(vals[0]!)) return vals[0]!;
+  return "";
+}
+
+/**
+ * principal.Scheduled: the call is (made on behalf of) a scheduled run of a CLI
+ * command — the run, a tier it reached, or a subscriber of its event.
+ */
+export function scheduled(ctx: Context): boolean {
+  return principalKind(ctx) === KIND_SCHEDULE;
 }
 
 /** Whether a (lower-case) key is one `forwardToOutgoing` relays. */

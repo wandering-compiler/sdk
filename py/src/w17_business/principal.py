@@ -53,6 +53,8 @@ __all__ = [
     "ORG_FROM_KEY",
     "HOST_KEY",
     "REST_PREFIX_KEY",
+    "PRINCIPAL_KIND_KEY",
+    "KIND_SCHEDULE",
     "DATA_SCOPE_OWNER",
     "DATA_SCOPE_ORG",
     "DATA_SCOPE_ALL",
@@ -62,6 +64,8 @@ __all__ = [
     "label",
     "device_id",
     "data_scope",
+    "principal_kind",
+    "scheduled",
     "scope_key",
     "label_key",
     "forward_to_outgoing",
@@ -85,6 +89,13 @@ HOST_KEY = "x-w17-host"
 # The URL prefix of the REST surface the request came in on (a 0.3 gateway
 # stamps it).
 REST_PREFIX_KEY = "x-w17-rest-prefix"
+# How the caller presented its credential (principal.KindKey): web, bearer,
+# basic, api_key, url_token — or "schedule", a scheduled run of a CLI command.
+PRINCIPAL_KIND_KEY = "x-w17-principal-kind"
+# principal.KindSchedule: the deployment's scheduler started the call; no user,
+# the run's organization range (or none, with schedule.once).
+KIND_SCHEDULE = "schedule"
+_KINDS = frozenset({"web", "bearer", "basic", "api_key", "url_token", KIND_SCHEDULE})
 
 DATA_SCOPE_OWNER = "owner"
 DATA_SCOPE_ORG = "org"
@@ -102,6 +113,7 @@ _RELAYED_EXACT = frozenset(
         ORG_FROM_KEY,
         HOST_KEY,
         REST_PREFIX_KEY,
+        PRINCIPAL_KIND_KEY,
     }
 )
 
@@ -277,6 +289,22 @@ def data_scope(ctx: Context) -> str:
     if len(vals) == 1 and vals[0] in (DATA_SCOPE_OWNER, DATA_SCOPE_ORG, DATA_SCOPE_ALL):
         return vals[0]
     return DATA_SCOPE_OWNER
+
+
+def principal_kind(ctx: Context) -> str:
+    """principal.KindFrom: how the caller presented its credential, "schedule"
+    for a scheduled run of a CLI command, "" when none. An unknown value, or
+    several, reads as "" — a caller deciding by kind fails closed on it."""
+    vals = ctx.incoming.get_all(PRINCIPAL_KIND_KEY)
+    if len(vals) == 1 and vals[0] in _KINDS:
+        return vals[0]
+    return ""
+
+
+def scheduled(ctx: Context) -> bool:
+    """principal.Scheduled: the call is (made on behalf of) a scheduled run of a
+    CLI command — the run, a tier it reached, or a subscriber of its event."""
+    return principal_kind(ctx) == KIND_SCHEDULE
 
 
 def is_relayed_key(key: str) -> bool:

@@ -336,7 +336,7 @@ Deprecated, removed in 0.4: `for_user`, `for_user_dev`, `for_user_with`
 | | |
 |---|---|
 | `ctx(&req)`, `Ctx::{request, incoming, outgoing, with_outgoing, with_timeout, without_cancel, err, is_done, done}` | the context |
-| `principal::{user_id, envelope, scope, label, device_id, data_scope, act_as, forward_to_outgoing}` | the verified caller |
+| `principal::{user_id, envelope, scope, label, device_id, data_scope, principal_kind, scheduled, act_as, forward_to_outgoing}` | the verified caller; `scheduled` is a scheduled run of a CLI command (no user, the run's range) |
 | `paging::forward` | paging, by hand |
 | `distx::{run, begin, begin_request, TxCoordinator, TxHandle, Error, Isolation, Outcome}`, `BeginRequest::{with_tx_timeout, with_isolation}`, `on_commit` | transactions |
 | `Clients::{storage, distributed_transaction, egress, store, object_alias, kv_alias}` | the channels |

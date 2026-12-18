@@ -21,7 +21,7 @@ func TestKinds_FixedVocabulary(t *testing.T) {
 			t.Errorf("Kinds()[%d] = %q, want %q (and IsKind)", i, got[i], want[i])
 		}
 	}
-	for _, k := range []string{"", "Web", "cookie", "session", "web "} {
+	for _, k := range []string{"", "Web", "cookie", "session", "web ", principal.KindSchedule} {
 		if principal.IsKind(k) {
 			t.Errorf("IsKind(%q) = true", k)
 		}
@@ -46,7 +46,9 @@ func TestKindFrom(t *testing.T) {
 		{"web", in("web"), principal.KindWeb},
 		{"bearer", in("bearer"), principal.KindBearer},
 		{"url_token", in("url_token"), principal.KindURLToken},
+		{"schedule", in("schedule"), principal.KindSchedule},
 		{"unknown fails closed", in("cookie"), ""},
+		{"several with schedule fail closed", in("schedule", "schedule"), ""},
 		{"several fail closed", in("web", "bearer"), ""},
 	} {
 		if got := principal.KindFrom(c.ctx); got != c.want {
@@ -67,5 +69,37 @@ func TestKindKey_GatewayOwnedAndRelayed(t *testing.T) {
 	out, _ := callmetatest.FromOutgoingContext(principal.ForwardToOutgoing(ctx))
 	if got := out.Get(principal.KindKey); len(got) != 1 || got[0] != "web" {
 		t.Errorf("outgoing %s = %v, want [web]", principal.KindKey, got)
+	}
+}
+
+// A scheduled run is told apart by its kind alone; it carries no user, so the
+// readers that need one still fail closed.
+func TestScheduled(t *testing.T) {
+	run := callmetatest.NewIncomingContext(context.Background(), metadata.Pairs(
+		principal.KindKey, principal.KindSchedule,
+		principal.DataScopeMetadataKey, principal.DataScopeOrg,
+		"x-w17-scope-org_id", "org-a"))
+	if !principal.Scheduled(run) {
+		t.Fatal("Scheduled = false on a scheduled run")
+	}
+	if got := principal.CallerUserID(run); got != "" {
+		t.Errorf("CallerUserID = %q on a scheduled run, which carries no user", got)
+	}
+	for name, ctx := range map[string]context.Context{
+		"no metadata": context.Background(),
+		"web":         callmetatest.NewIncomingContext(context.Background(), metadata.Pairs(principal.KindKey, "web")),
+	} {
+		if principal.Scheduled(ctx) {
+			t.Errorf("%s: Scheduled = true", name)
+		}
+	}
+	// Relayed past the first tier with the run's range, as the rest of the
+	// principal is.
+	out, _ := callmetatest.FromOutgoingContext(principal.ForwardToOutgoing(run))
+	if got := out.Get(principal.KindKey); len(got) != 1 || got[0] != principal.KindSchedule {
+		t.Errorf("outgoing %s = %v, want [schedule]", principal.KindKey, got)
+	}
+	if got := out.Get("x-w17-scope-org_id"); len(got) != 1 || got[0] != "org-a" {
+		t.Errorf("outgoing org scope = %v, want [org-a]", got)
 	}
 }
