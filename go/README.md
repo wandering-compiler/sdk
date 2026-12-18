@@ -206,7 +206,8 @@ hand-written client or tool) may import:**
 | `service/tx/distx` (client half) | `Run` and the transaction a handler joins; `service/tx/txscope` |
 | `lib/acllock` | permission checks |
 | `service/secret` | `Secret[T]`, the resolver, `OpenSealed` |
-| `lib/eventlog` (consumer types) | `ConsumedRecord` and the consumer interfaces a plugin implements; not the adapter functions that feed it from `sysevents` |
+| `lib/sysevents/exporter` (the contract) | `Exporter`, `EndpointExporter`, `Declaration` and what it names, `Batch` / `Event` / `Header`, `NewBatch` / `NewEvent`, the request view (`RequestView`, `RequestRecord`, `RequestGroup`, `Subject`, `RecordID`); not `Set` / `BatchOf` / `Handler`, which the generated wiring calls |
+| `lib/eventlog` (consumer types) | `ConsumedRecord` and the consumer interfaces a plugin implements; not the adapter functions that feed it from `sysevents`. Deprecated with the adapter: a plugin reads the system events as an exporter; planned to be removed before 1.0 |
 | `lib/egress` | outbound REST clients |
 | `lib/paging` | cursors a handler reads or writes |
 | `core/grpcerr` | `grpcerr.User` and the `Code*` / `Msgid*` vocabulary (not `grpcerr/gen`) |
@@ -220,7 +221,7 @@ hand-written client or tool) may import:**
 package comment (or, for a single symbol, in its doc), like `core/grpcerr/gen`
 always has: `service/tx/txregistry`, `service/tx/grpcrollback`, the server half
 of `service/tx/distx` (`NewServer`, `NewOutcomeServer`, `RemoteCommits`),
-`lib/dqlbind`, `lib/sysevents/**`, `lib/eventbus`, `lib/restgw` (with
+`lib/dqlbind`, `lib/sysevents/**` (but the exporter contract, above), `lib/eventbus`, `lib/restgw` (with
 `restgw/dpopgw`), `lib/metrics`, `lib/listsort`, `lib/batchwrite`,
 `lib/materialize`, `lib/grpcclient`, `fileref.Querier`,
 `dpopstore.NewSQLJTIStore`, and the `eventlog` adapter functions that register

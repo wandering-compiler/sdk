@@ -3,23 +3,16 @@ package eventlog
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/base64"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
-	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
-	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/wandering-compiler/sdk/go/lib/sysevents"
+	"github.com/wandering-compiler/sdk/go/lib/sysevents/exporter"
 	"github.com/wandering-compiler/sdk/go/lib/sysevents/subscriber"
 	w17pb "github.com/wandering-compiler/sdk/go/pb/w17"
-	syseventspb "github.com/wandering-compiler/sdk/go/pb/w17/sysevents"
 )
 
 // The compatibility adapter: on the 0.3 contract the request event stream
@@ -29,6 +22,11 @@ import (
 // [MarketingConsumer], an [AuditConsumer], registered on [Consumers] — keeps
 // working unchanged: the adapter hands it the edge events of its purpose as
 // the [ConsumedBatch] it always read.
+//
+// The adapter is DEPRECATED, and planned to be removed before 1.0: a plugin
+// reads the system events as an EXPORTER (sdk lib/sysevents/exporter,
+// plugin.yaml `exporters:`), and an exporter ported from a consumer reads the
+// same records through exporter.RequestView — this adapter is built on it.
 //
 // What changes underneath: a record is built from a system event, so its
 // meta carries no envelope numbers (request_field, response_field); it is
@@ -70,6 +68,10 @@ type SystemEventsOptions struct {
 // Generated-code runtime: like the sysevents subscriber it registers on, it
 // carries no compatibility promise (the SDK's go/README.md, "What carries a
 // compatibility promise"); the consumer interfaces it takes do.
+//
+// Deprecated: a plugin reads the system events as an exporter
+// (lib/sysevents/exporter; exporter.RequestView reads these records).
+// Planned to be removed before 1.0.
 func MarketingSystemEvents(c MarketingConsumer, opts SystemEventsOptions, subjects ...string) (subscriber.Consumer, error) {
 	return SystemEventsConsumer(w17pb.RequestPurpose_REQUEST_PURPOSE_MARKETING, c.ConsumeMarketing, opts, subjects...)
 }
@@ -80,6 +82,10 @@ func MarketingSystemEvents(c MarketingConsumer, opts SystemEventsOptions, subjec
 // Generated-code runtime: like the sysevents subscriber it registers on, it
 // carries no compatibility promise (the SDK's go/README.md, "What carries a
 // compatibility promise"); the consumer interfaces it takes do.
+//
+// Deprecated: a plugin reads the system events as an exporter
+// (lib/sysevents/exporter; exporter.RequestView reads these records).
+// Planned to be removed before 1.0.
 func AuditSystemEvents(c AuditConsumer, opts SystemEventsOptions, subjects ...string) (subscriber.Consumer, error) {
 	return SystemEventsConsumer(w17pb.RequestPurpose_REQUEST_PURPOSE_AUDIT, c.ConsumeAudit, opts, subjects...)
 }
@@ -94,8 +100,18 @@ func AuditSystemEvents(c AuditConsumer, opts SystemEventsOptions, subjects ...st
 // Generated-code runtime: like the sysevents subscriber it registers on, it
 // carries no compatibility promise (the SDK's go/README.md, "What carries a
 // compatibility promise"); the consumer interfaces it takes do.
+//
+// Deprecated: a plugin reads the system events as an exporter
+// (lib/sysevents/exporter; exporter.RequestView reads these records).
+// Planned to be removed before 1.0.
 func SystemEventsConsumer(purpose w17pb.RequestPurpose, consume func(context.Context, *ConsumedBatch) error, opts SystemEventsOptions, subjects ...string) (subscriber.Consumer, error) {
-	if purpose == w17pb.RequestPurpose_REQUEST_PURPOSE_UNSPECIFIED {
+	var p exporter.Purpose
+	switch purpose {
+	case w17pb.RequestPurpose_REQUEST_PURPOSE_MARKETING:
+		p = exporter.PurposeMarketing
+	case w17pb.RequestPurpose_REQUEST_PURPOSE_AUDIT:
+		p = exporter.PurposeAudit
+	default:
 		return nil, errors.New("eventlog: a system-event consumer needs a purpose")
 	}
 	if consume == nil {
@@ -109,7 +125,16 @@ func SystemEventsConsumer(purpose w17pb.RequestPurpose, consume func(context.Con
 			return nil, err
 		}
 	}
-	return &sysConsumer{purpose: purpose, consume: consume, opts: opts, subjects: subjects}, nil
+	host := exporter.Host{Domain: opts.Domain, Auth: exporter.AuthFields{
+		Scopes:           int32(opts.Auth.Scopes),
+		MarketingConsent: int32(opts.Auth.MarketingConsent),
+		MembershipKind:   int32(opts.Auth.MembershipKind),
+	}}
+	view, err := exporter.NewRequestView(host, p, opts.Sources.String())
+	if err != nil {
+		return nil, fmt.Errorf("eventlog: %w", err)
+	}
+	return &sysConsumer{view: view, consume: consume, subjects: subjects}, nil
 }
 
 // SystemEvents is every registered consumer as a system-event consumer, in
@@ -121,6 +146,10 @@ func SystemEventsConsumer(purpose w17pb.RequestPurpose, consume func(context.Con
 // Generated-code runtime: like the sysevents subscriber it registers on, it
 // carries no compatibility promise (the SDK's go/README.md, "What carries a
 // compatibility promise"); the consumer interfaces it takes do.
+//
+// Deprecated: a plugin reads the system events as an exporter
+// (lib/sysevents/exporter, registered from plugin.yaml `exporters:`).
+// Planned to be removed before 1.0, with the consumers it adapts.
 func (cs *Consumers) SystemEvents(opts SystemEventsOptions) ([]subscriber.Registered, error) {
 	cs.mu.Lock()
 	list := append([]registered(nil), cs.list...)
@@ -161,246 +190,32 @@ func checkSubject(s string) error {
 }
 
 type sysConsumer struct {
-	purpose  w17pb.RequestPurpose
+	view     *exporter.RequestView
 	consume  func(context.Context, *ConsumedBatch) error
-	opts     SystemEventsOptions
 	subjects []string
 }
 
 func (c *sysConsumer) Consume(ctx context.Context, b *subscriber.Batch) error {
-	var order []string
-	bySubject := map[string][]ConsumedRecord{}
-	for _, ev := range b.Events {
-		rec, subject, ok := c.record(ev)
-		if !ok {
+	var errs []error
+	for _, g := range c.view.Groups(exporter.BatchOf(b)) {
+		if len(c.subjects) > 0 && !matchesAny(c.subjects, g.Subject) {
 			continue
 		}
-		if _, seen := bySubject[subject]; !seen {
-			order = append(order, subject)
+		recs := make([]ConsumedRecord, len(g.Records))
+		for i, r := range g.Records {
+			recs[i] = ConsumedRecord{Meta: r.Meta, Request: r.Request, Response: r.Response}
+			if r.Request != nil {
+				recs[i].RequestRaw, _ = proto.Marshal(r.Request)
+			}
+			if r.Response != nil {
+				recs[i].ResponseRaw, _ = proto.Marshal(r.Response)
+			}
 		}
-		bySubject[subject] = append(bySubject[subject], rec)
-	}
-	var errs []error
-	for _, subject := range order {
-		recs := bySubject[subject]
-		if err := c.consume(ctx, &ConsumedBatch{ID: batchID(recs), Subject: subject, Records: recs}); err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", subject, err))
+		if err := c.consume(ctx, &ConsumedBatch{ID: batchID(recs), Subject: g.Subject, Records: recs}); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", g.Subject, err))
 		}
 	}
 	return errors.Join(errs...)
-}
-
-// apiOf is the request stream's surface of an edge origin; a CLI's calls
-// reach the gateway's RPC surface.
-func apiOf(origin string) w17pb.RequestApi {
-	switch origin {
-	case sysevents.OriginREST:
-		return w17pb.RequestApi_REQUEST_API_REST
-	case sysevents.OriginRPC, sysevents.OriginCLI:
-		return w17pb.RequestApi_REQUEST_API_RPC
-	case sysevents.OriginMCP:
-		return w17pb.RequestApi_REQUEST_API_MCP
-	case sysevents.OriginAdmin:
-		return w17pb.RequestApi_REQUEST_API_ADMIN
-	}
-	return w17pb.RequestApi_REQUEST_API_UNSPECIFIED
-}
-
-// record is ev as the request stream recorded it, and its subject; false
-// when it is not an edge event of the consumer's purpose and subjects.
-func (c *sysConsumer) record(ev *subscriber.Event) (ConsumedRecord, string, bool) {
-	raw := ev.Raw()
-	edge := raw.GetEdge()
-	var api w17pb.RequestApi
-	if c.opts.Sources.IsZero() {
-		// The default: the edge calls, as the request stream recorded.
-		if api = apiOf(raw.GetOrigin()); edge == nil || api == w17pb.RequestApi_REQUEST_API_UNSPECIFIED {
-			return ConsumedRecord{}, "", false
-		}
-	} else {
-		// The consumer's choice, by origin and chain; the record is of the
-		// surface the request entered by.
-		if !c.opts.Sources.Selects(raw) {
-			return ConsumedRecord{}, "", false
-		}
-		if api = apiOf(subscriber.Root(raw)); api == w17pb.RequestApi_REQUEST_API_UNSPECIFIED {
-			return ConsumedRecord{}, "", false
-		}
-	}
-	subject := Subject(c.opts.Domain, api)
-	if len(c.subjects) > 0 && !matchesAny(c.subjects, subject) {
-		return ConsumedRecord{}, "", false
-	}
-	meta := &w17pb.RequestEventMeta{
-		Id:               recordID(raw.GetTraceId(), raw.GetSpanId()),
-		Api:              api,
-		Domain:           c.opts.Domain,
-		Method:           ev.Method(),
-		Route:            edge.GetRoute(),
-		HttpStatus:       int32(edge.GetHttpStatus()), //nolint:gosec // G115: an HTTP status is small.
-		GrpcCode:         int32(raw.GetCode()),        //nolint:gosec // G115: a gRPC code is small.
-		Start:            timestamppb.New(time.Unix(0, raw.GetStartUnixNano())),
-		DurationMicros:   raw.GetDurationNanos() / 1000,
-		MarketingConsent: edgeConsent(edge),
-		TraceId:          hex.EncodeToString(raw.GetTraceId()),
-		RequestId:        edge.GetRequestId(),
-		MessagesSent:     int64(raw.GetMessagesOut()),
-		MessagesReceived: int64(raw.GetMessagesIn()),
-		Truncated:        len(raw.GetTruncated()) > 0,
-		TruncatedPaths:   slices.Clone(raw.GetTruncated()), // the event is shared by every consumer
-	}
-	caller(meta, raw.GetMetadata(), c.opts.Auth)
-	if cl := edge.GetClient(); cl != nil {
-		meta.Client = &w17pb.RequestClient{Ip: cl.GetIp(), UserAgent: cl.GetUserAgent(), Referrer: cl.GetReferrer(), Utm: utmNames(cl.GetUtm())}
-	}
-	purposes := edge.GetPurposes()
-	if edge == nil {
-		// An inner call the consumer's Sources chose: of its purpose.
-		purposes = []syseventspb.Purpose{syseventsPurpose(c.purpose)}
-	}
-	for _, p := range purposes {
-		switch p {
-		case syseventspb.Purpose_PURPOSE_AUDIT:
-			meta.Purposes = append(meta.Purposes, w17pb.RequestPurpose_REQUEST_PURPOSE_AUDIT)
-		case syseventspb.Purpose_PURPOSE_MARKETING:
-			// Marketing records signed-in calls only.
-			if meta.GetUserId() != "" {
-				meta.Purposes = append(meta.Purposes, w17pb.RequestPurpose_REQUEST_PURPOSE_MARKETING)
-			}
-		}
-	}
-	if !hasPurpose(meta, c.purpose) {
-		return ConsumedRecord{}, "", false
-	}
-	rec := ConsumedRecord{Meta: meta, Request: ev.Request(), Response: ev.Response()}
-	if ev.Request() != nil {
-		rec.RequestRaw, _ = proto.Marshal(ev.Request())
-	}
-	if ev.Response() != nil {
-		rec.ResponseRaw, _ = proto.Marshal(ev.Response())
-	}
-	return rec, subject, true
-}
-
-// edgeConsent is the consent the edge read (nil: none, or no edge).
-func edgeConsent(e *syseventspb.Edge) *bool {
-	if e == nil {
-		return nil
-	}
-	return e.MarketingConsent
-}
-
-// syseventsPurpose is a request purpose as the system events name it.
-func syseventsPurpose(p w17pb.RequestPurpose) syseventspb.Purpose {
-	switch p {
-	case w17pb.RequestPurpose_REQUEST_PURPOSE_MARKETING:
-		return syseventspb.Purpose_PURPOSE_MARKETING
-	case w17pb.RequestPurpose_REQUEST_PURPOSE_AUDIT:
-		return syseventspb.Purpose_PURPOSE_AUDIT
-	}
-	return syseventspb.Purpose_PURPOSE_UNSPECIFIED
-}
-
-// utmNames are the utm parameters by the names the request stream used:
-// without the `utm_` prefix.
-func utmNames(utm map[string]string) map[string]string {
-	if len(utm) == 0 {
-		return nil
-	}
-	out := make(map[string]string, len(utm))
-	for k, v := range utm {
-		out[strings.TrimPrefix(k, "utm_")] = v
-	}
-	return out
-}
-
-// caller fills the caller from the event's verified metadata: user_id,
-// membership_kind and (when the edge did not set it) marketing_consent
-// from the stamped auth response, the organization from the stamped
-// `x-w17-scope-org_id` (else the response's scopes), and a private
-// surface's calling domain.
-func caller(meta *w17pb.RequestEventMeta, md map[string]string, auth AuthFields) {
-	if v := md["x-w17-caller"]; v != "" {
-		meta.CallerService = v
-	} else if v := md["x-w17-caller-domain"]; v != "" {
-		meta.CallerService = v
-	}
-	org := md["x-w17-scope-org_id"]
-	raw, err := base64.StdEncoding.DecodeString(md["x-w17-user"])
-	if err != nil || len(raw) == 0 {
-		meta.OrgId = org
-		return
-	}
-	consentKnown := meta.MarketingConsent != nil
-	for len(raw) > 0 {
-		num, typ, n := protowire.ConsumeTag(raw)
-		if n < 0 {
-			break
-		}
-		raw = raw[n:]
-		switch {
-		case num == 2 && typ == protowire.BytesType:
-			b, n := protowire.ConsumeBytes(raw)
-			if n < 0 {
-				return
-			}
-			meta.UserId = string(b)
-			raw = raw[n:]
-			continue
-		case auth.MembershipKind != 0 && num == auth.MembershipKind && typ == protowire.BytesType:
-			b, n := protowire.ConsumeBytes(raw)
-			if n < 0 {
-				return
-			}
-			meta.MembershipKind = string(b)
-			raw = raw[n:]
-			continue
-		case !consentKnown && auth.MarketingConsent != 0 && num == auth.MarketingConsent && typ == protowire.VarintType:
-			x, n := protowire.ConsumeVarint(raw)
-			if n < 0 {
-				return
-			}
-			v := x != 0
-			meta.MarketingConsent = &v
-			raw = raw[n:]
-			continue
-		case org == "" && auth.Scopes != 0 && num == auth.Scopes && typ == protowire.BytesType:
-			b, n := protowire.ConsumeBytes(raw)
-			if n < 0 {
-				return
-			}
-			if k, v := mapEntry(b); k == "org_id" && v != "" {
-				org = v
-			}
-			raw = raw[n:]
-			continue
-		}
-		n = protowire.ConsumeFieldValue(num, typ, raw)
-		if n < 0 {
-			break
-		}
-		raw = raw[n:]
-	}
-	if !consentKnown && auth.MarketingConsent != 0 && meta.MarketingConsent == nil {
-		f := false // declared, unset: proto3's false
-		meta.MarketingConsent = &f
-	}
-	meta.OrgId = org
-}
-
-// recordID is the record's id: a UUID (version 8) derived from the event's
-// trace and span ids, the same on every delivery of the event.
-func recordID(traceID, spanID []byte) []byte {
-	h := sha256.New()
-	h.Write([]byte("w17-sysevents-record\x00"))
-	h.Write(traceID)
-	h.Write([]byte{0})
-	h.Write(spanID)
-	var id uuid.UUID
-	copy(id[:], h.Sum(nil))
-	id[6] = id[6]&0x0f | 0x80 // version 8
-	id[8] = id[8]&0x3f | 0x80 // RFC 4122 variant
-	return id[:]
 }
 
 // batchID is a batch's id: derived from its records' ids, so a redelivered

@@ -148,7 +148,8 @@ func TestInProcess_OnlyWithoutABrokerWhenAsked(t *testing.T) {
 	}
 	sysevents.RecordInProcess(true)
 	t.Cleanup(func() { sysevents.RecordInProcess(false) })
-	if sysevents.InProcessSink(o) == nil || sysevents.InProcessSink(o) != sysevents.InProcessSink(o) {
+	first, again := sysevents.InProcessSink(o), sysevents.InProcessSink(o)
+	if first == nil || first != again {
 		t.Fatal("RecordInProcess: one sink per domain")
 	}
 	for _, b := range []sysevents.StreamOptions{{Domain: "x", NatsDSN: "nats://n"}, {Domain: "x", RedisDSN: "redis://r"}} {

@@ -40,10 +40,11 @@
 // bytes are CLEARED, the bodies are read through the two accessors.
 //
 // It is runtime support for generated code (the generated wiring registers
-// the eventlog and telemetry consumers) and carries no compatibility
-// promise: its API may change in any release, like grpcerr/gen.
-// Hand-written code does not import it; a project reads requests through
-// lib/eventlog's consumer types.
+// the plugins' exporters, through lib/sysevents/exporter, and the
+// deprecated eventlog consumers) and carries no compatibility promise: its
+// API may change in any release, like grpcerr/gen. Hand-written code does
+// not import it; a plugin reads the events as an exporter
+// (lib/sysevents/exporter, the stable contract).
 package subscriber
 
 import (
@@ -264,7 +265,7 @@ type Registered struct {
 	Consumer Consumer
 	// Omits names the parts of an event this consumer never reads. Zero
 	// (the default): it reads everything. A part every registered consumer
-	// omits is not decoded at all — the telemetry consumer, which reads
+	// omits is not decoded at all — the telemetry exporter, which reads
 	// neither the metadata nor the bodies, then costs no decoding of them.
 	// A consumer that omits a part must not read it: it is left empty.
 	Omits Parts
