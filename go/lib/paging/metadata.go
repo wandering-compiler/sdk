@@ -203,3 +203,23 @@ func TotalFromIncomingMD(ctx context.Context) (uint64, bool) {
 func WithLimit(ctx context.Context, limit uint32) context.Context {
 	return callmeta.WithOutgoing(ctx, callmeta.Outgoing(ctx).Edit().Set(callmeta.PagingLimit, EncodeLimitMD(limit)).Meta())
 }
+
+// WithResume is ctx asking the storage calls it makes for the page after
+// boundaries (a previous page's x-w17-paging-next, as EncodeBoundariesMD
+// wrote it) with the total that page reported (x-w17-paging-total), each
+// replacing any; "" leaves that one out. For a tier that walks a list page
+// by page (the generated CLI listing every organization).
+func WithResume(ctx context.Context, boundaries, total string) context.Context {
+	b := callmeta.Outgoing(ctx).Edit()
+	if boundaries != "" {
+		b.Set(callmeta.PagingBoundaries, boundaries)
+	} else {
+		b.Set(callmeta.PagingBoundaries)
+	}
+	if total != "" {
+		b.Set(callmeta.PagingTotal, total)
+	} else {
+		b.Set(callmeta.PagingTotal)
+	}
+	return callmeta.WithOutgoing(ctx, b.Meta())
+}

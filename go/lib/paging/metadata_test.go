@@ -217,3 +217,20 @@ func TestFromContext_CtxValueWinsOverMD(t *testing.T) {
 		t.Errorf("FromContext: got %v, want ctx-value [99] (not MD [7])", got.Values)
 	}
 }
+
+// WithResume puts the next page's position on the calls ctx makes, replacing
+// any; "" leaves that key out.
+func TestWithResume(t *testing.T) {
+	ctx := paging.WithResume(paging.WithLimit(context.Background(), 1000), "b1", "7")
+	ctx = paging.WithResume(ctx, "b2", "")
+	md, _ := callmetatest.FromOutgoingContext(ctx)
+	if got := md.Get(paging.BoundariesMDKey); len(got) != 1 || got[0] != "b2" {
+		t.Errorf("boundaries = %v, want [b2]", got)
+	}
+	if got := md.Get(paging.TotalMDKey); len(got) != 0 {
+		t.Errorf("total = %v, want none", got)
+	}
+	if got := md.Get(paging.LimitMDKey); len(got) != 1 || got[0] != paging.EncodeLimitMD(1000) {
+		t.Errorf("limit = %v, want kept", got)
+	}
+}
