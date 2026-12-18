@@ -50,6 +50,11 @@ type Config struct {
 	// Tolerance is how many times slower than the recent fastest call a
 	// call may be before it counts as a sign of overload. Default 3.
 	Tolerance float64
+	// IgnoreLatency turns the latency rule off: only overload errors and
+	// Pressure lower the limit. For calls of very different durations
+	// behind one limit, or where a healthy caller must never be held back
+	// by a slow-looking call (a gateway's backend calls).
+	IgnoreLatency bool
 	// Backoff is the factor a decrease multiplies the limit by. Default 0.75.
 	Backoff float64
 	// Window is how many recent calls the latency baseline is the fastest
@@ -228,6 +233,18 @@ func (l *Limiter) Acquire(ctx context.Context) (*Token, error) {
 	return &Token{l: l, start: time.Now(), inUse: 2*l.inflight >= l.limit}, nil
 }
 
+// TryAcquire admits a call when the limit has room now, nil when it is
+// full: the caller decides how long to wait (Acquire) or whether to refuse.
+func (l *Limiter) TryAcquire() *Token {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.inflight >= l.limit {
+		return nil
+	}
+	l.inflight++
+	return &Token{l: l, start: time.Now(), inUse: 2*l.inflight >= l.limit}
+}
+
 // Done releases the call and feeds its latency and outcome to the limit.
 // A second Done is ignored. err is the call's own error; nil is success.
 func (t *Token) Done(err error) {
@@ -252,7 +269,7 @@ func (l *Limiter) done(rtt time.Duration, err error, inUse bool) {
 	}
 	base := l.baseline()
 	l.observe(rtt)
-	slow := base > 0 && float64(rtt) > l.cfg.Tolerance*float64(base)
+	slow := !l.cfg.IgnoreLatency && base > 0 && float64(rtt) > l.cfg.Tolerance*float64(base)
 	pressured := l.cfg.Pressure != nil && l.cfg.Pressure() > l.cfg.Saturated
 	l.sinceCut++
 	if overload || slow || pressured {

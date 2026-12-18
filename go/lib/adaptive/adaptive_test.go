@@ -104,6 +104,40 @@ func TestLimiter_BacksOffOnLatency(t *testing.T) {
 	}
 }
 
+// With the latency rule off, slow calls leave the limit alone; an overload
+// error still backs it off.
+func TestLimiter_IgnoreLatency(t *testing.T) {
+	l := adaptive.New(adaptive.Config{Name: "t", Min: 1, Max: 32, IgnoreLatency: true})
+	call(t, l, 64, 8, fixed(time.Millisecond), ok)
+	call(t, l, 200, 32, fixed(15*time.Millisecond), ok)
+	if l.Limit() != 32 {
+		t.Fatalf("limit %d after slow healthy calls with the latency rule off, want 32", l.Limit())
+	}
+	call(t, l, 100, 32, fixed(time.Millisecond), func(int) error { return status.Error(codes.Unavailable, "down") })
+	if l.Limit() >= 32 {
+		t.Fatalf("limit %d after UNAVAILABLE calls, want it backed off", l.Limit())
+	}
+}
+
+// TryAcquire admits while there is room and answers nil when full.
+func TestLimiter_TryAcquire(t *testing.T) {
+	l := adaptive.New(adaptive.Config{Name: "t", Max: 2})
+	a, b := l.TryAcquire(), l.TryAcquire()
+	if a == nil || b == nil {
+		t.Fatal("TryAcquire refused with room under the limit")
+	}
+	if l.TryAcquire() != nil {
+		t.Fatal("TryAcquire admitted past the limit")
+	}
+	a.Done(nil)
+	if c := l.TryAcquire(); c == nil {
+		t.Fatal("TryAcquire refused after a slot was released")
+	} else {
+		c.Done(nil)
+	}
+	b.Done(nil)
+}
+
 // External pressure holds and lowers the limit.
 func TestLimiter_Pressure(t *testing.T) {
 	var p atomic.Value
