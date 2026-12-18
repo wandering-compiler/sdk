@@ -272,7 +272,7 @@ type Registered struct {
 	// reads: the recorders in the subscriber's process record an inner
 	// call's bodies only when some consumer reads them ([Serve] declares it,
 	// sysevents.DeclareBodyReads). nil, with Bodies not omitted: every
-	// call's (a consumer that does not say). An edge call's bodies are
+	// call's, as for a consumer that does not say. An edge call's bodies are
 	// recorded by its declared purposes whatever this says. The zero Sources
 	// reads no inner call's.
 	BodySources *Sources
