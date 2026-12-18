@@ -3753,6 +3753,7 @@ dependencies = [
  "hyper-util",
  "icu_normalizer",
  "icu_properties",
+ "libc",
  "opentelemetry",
  "opentelemetry-otlp",
  "opentelemetry_sdk",

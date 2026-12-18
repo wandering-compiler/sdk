@@ -402,6 +402,25 @@ budget; what is left then is dropped. The counters `w17.sysevents.enqueued`,
 `dropped`, `batches` and `write_failures` ride in the metrics snapshots (and,
 before 0.3 with OpenTelemetry metrics on, are pushed through it as well).
 
+## Load reporting
+
+When `W17_LOAD_DSN` names a NATS server (`nats://`, `tls://`; the stack's
+NATS on swarm, its token as the user part), the tier reports its container's
+load every second, as every Go binary does (sdk/go's `lib/loadstat`): CPU
+over the cgroup's quota, memory over its limit, the root filesystem's use,
+put in the JetStream key-value bucket `w17_load` under
+`<bundle>.<host name>`, where it lives 10 s. The Go binaries read it: an
+adaptive limit whose target is this tier backs off while its busiest share
+(CPU or memory) is over 0.9. Nothing to write — the runtime starts the
+reporter at boot and stops it at the drain; unset or empty, nothing is
+reported. A store that is not up yet is retried (1 s doubling to 30 s, logged
+once); a failed report is logged once per streak. A cloud provider's metric
+service (`cloudwatch://`, `gcm://`, `azmon://`, what the cloud targets set) is
+reported to by the Go binaries only: the tier logs that its load is not
+reported and runs on. The handlers get no view of the other services' load,
+as a Go handler gets none. The JSON, the key and the pressure are the shared
+vectors' (`testdata/loadstat`), byte for byte Go's.
+
 ## Tests
 
 - `make test-ts-business` — typecheck (the SDK, and the conformance service

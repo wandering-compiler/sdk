@@ -6,6 +6,7 @@ mod delayed;
 mod distx;
 mod events;
 mod i18n;
+mod loadstat;
 mod manifest;
 mod mf2;
 mod misc;

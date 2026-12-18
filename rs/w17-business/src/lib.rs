@@ -36,6 +36,7 @@ pub(crate) mod events;
 pub mod extract;
 pub mod files;
 pub mod i18n;
+pub mod loadstat;
 pub(crate) mod manifest;
 pub mod metadata;
 pub mod metrics;

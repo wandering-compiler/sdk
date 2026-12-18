@@ -22,9 +22,9 @@ Where the unit tests live:
 
 | Language | Tests | Command |
 |---|---|---|
-| Python | `py/tests/test_*.py` (`test_distx`, `test_server`, `test_runtime`, `test_config`, `test_events`, `test_principal`, `test_companion`, `test_sysevents`) | `make test-py` |
-| TypeScript | `ts/business/tests/*.test.ts` (test titles in quotes; `sysevents.test.ts` for B12) | `make test-ts-business` |
-| Rust | `rs/w17-business/src/tests/*.rs` (`wire`, `distx`, `context`, `config`, `manifest`, `events`, `misc`, `sysevents`), `rs/w17-business/build/src/lib.rs` | `make test-rs-business` |
+| Python | `py/tests/test_*.py` (`test_distx`, `test_server`, `test_runtime`, `test_config`, `test_events`, `test_principal`, `test_companion`, `test_sysevents`, `test_loadstat`) | `make test-py` |
+| TypeScript | `ts/business/tests/*.test.ts` (test titles in quotes; `sysevents.test.ts` for B12, `loadstat.test.ts` for B13) | `make test-ts-business` |
+| Rust | `rs/w17-business/src/tests/*.rs` (`wire`, `distx`, `context`, `config`, `manifest`, `events`, `misc`, `sysevents`, `loadstat`), `rs/w17-business/build/src/lib.rs` | `make test-rs-business` |
 
 CI (`.github/workflows/ci.yml`) runs the Python and the TypeScript unit tests and conformance
 suites (jobs `py-business`, `ts-business`); the Rust business SDK's run with `make` only.
@@ -48,6 +48,7 @@ row does not apply to that language, with the reason.
 | B10 | Drain | `runtime.py` — `App`; `runtime.ts` — `App`; `runtime.rs` |
 | B11 | Business companion clients | `files.py`, `egress.py`; `files.ts`, `egress.ts`; `files.rs`, `egress.rs` |
 | B12 | System events | `sysevents.py` — `Recorder`, `open_stream`, `start_outbound`, `metrics.py`; `sysevents.ts` — `Recorder`, `open`, `startOutbound`, `metrics.ts`; `sysevents.rs` — `Recorder`, `open`, `start_outbound`, `metrics.rs`; hooked in each `server`, each companion client (`client.py` / `client.ts` `CompanionConn`, `channel.rs` `CompanionChannel`), and drained by each `runtime`; the 0.3 contract (`Manifest.contract_03` / `contract03` / `Manifest::contract_03`) picks `observability` without OpenTelemetry |
+| B13 | Load reporting | `loadstat.py` — `Sample`, `Sampler`, `NatsStore`, `report`, `start`; `loadstat.ts` — `encode`, `pressure`, `Sampler`, `NatsStore`, `report`, `start`; `loadstat.rs` — `Sample`, `Sampler`, `NatsStore`, `report`, `start`; started and stopped by each `runtime` |
 
 ## B1. Manifest
 
@@ -352,6 +353,41 @@ mirrored onto its meter provider.
   (Go's `metrics.Handler`): the domain's telemetry subscriber exports the snapshots.
 - With Sentry on, TypeScript's `@sentry/node` may load OpenTelemetry packages of its own (Sentry's
   internals); the SDK installs none of them as a provider on a 0.3 tier.
+
+## B13. Load reporting
+
+**Purpose.** Report the tier's load as every Go binary reports its own (`go/lib/loadstat`,
+started by `bootstrap.Run`), so a Go gateway's adaptive limit whose target is the tier backs
+off a saturated one. Every second the runtime samples the container — CPU over the cgroup v2
+quota (`cpu.stat` `usage_usec` over `cpu.max`, else the CPUs the process may run on), memory
+over its limit (`memory.current` over `memory.max`), the used share of `/` — and puts the
+sample in the NATS JetStream key-value bucket `w17_load` (memory storage, TTL 10 s, history 1)
+under `<bundle>.<host name>`. The tier only reports: a Go business handler gets no view of the
+other services' load (the view is the process's pressure source, read by the limits), so
+neither does a Python, TypeScript or Rust handler, and these SDKs run no adaptive limit.
+
+**Configuration.** `W17_LOAD_DSN`, read from the environment as Go reads it (no secrets chain):
+`nats://` or `tls://` (the stack's NATS on swarm, its token as the user part); unset or empty,
+nothing starts. The cloud targets set a provider's metric service there (`cloudwatch://`,
+`gcm://`, `azmon://`), which only the Go binaries link: the tier logs once that its load is not
+reported and runs on.
+
+**Guarantees.**
+
+| ID | Guarantee | Python | TypeScript | Rust | Conformance |
+|---|---|---|---|---|---|
+| B13.1 | A sample's JSON MUST be byte for byte Go's `json.Marshal` (field order, Go's float forms, `at` as RFC 3339 with nanoseconds in UTC, HTML characters and U+2028/2029 escaped, the database fields only when not 0), its key `<service>.<instance>` with one `_` per character outside `[-_=a-zA-Z0-9]`, its pressure the busiest of CPU, memory, a database's connections and its replica lag over 10 s (-1 when none is known, disk never counted), and a sample Go writes MUST decode to the same — every case of `testdata/loadstat/vectors.json`. | `test_sample_vectors`, `test_decode_vectors`, `test_go_floats` | "sample: …", "decode: …", "goFloat writes Go's forms" | `vector_samples`, `vector_decode`, `go_floats_and_unknown_disk` | — (go: `TestVectors_Samples`, `TestVectors_Decode`) |
+| B13.2 | The cgroup shares MUST be the vectors' (`sampler`): CPU unknown on the first reading, clamped to [0, 1], unknown without `usage_usec`; memory unknown without a limit. | `test_sampler_vectors` | "sampler: …" | `vector_sampler` | — (go: `TestVectors_Sampler`) |
+| B13.3 | A bucket the tier creates first MUST be the vectors' `stream`, the one Go's `CreateOrUpdateKeyValue` makes, so a Go binary opens and writes it unchanged; a bucket that exists (made by Go) MUST be used as it is; a bucket gone after a put failed (a NATS restarted loses its memory streams) MUST be made again by the next put. | `test_constants`; the re-make: **no test** | "constants and the bucket's stream"; the re-make: **no test** | `vector_constants_and_stream`; the re-make: **no test** | — (go: `TestVectors_Stream`, `TestNATSStore_PutRemakesAGoneBucket`) |
+| B13.4 | With `W17_LOAD_DSN` unset, empty or without a service name nothing MUST start; a scheme other than `nats`/`tls`, or no scheme, MUST be logged once and given up; an unreachable store MUST be retried (1 s doubling to 30 s, logged once) until the drain stops it; a failed report MUST be logged once per streak, and its recovery once. | `test_start_without_dsn`, `test_start_unlinked_scheme_gives_up`, `test_start_retries_until_stopped`, `test_report_puts_and_logs_a_streak_once` | "start without a DSN starts nothing", "start gives up on …", "start retries an unreachable store until stopped, logging once", "report puts samples and logs a failing streak once" | `start_without_a_dsn_starts_nothing`, `start_gives_up_on_an_unlinked_scheme`, `start_retries_an_unreachable_store_until_stopped`, `report_puts_and_logs_a_streak_once` | — |
+| B13.5 | Against a real NATS the sample MUST land in the bucket under its key, and a Go view (`loadstat.NewView`) MUST read the tier's instance and keep it live past the TTL while the tier reports. | `test_live_report_into_the_bucket` (`W17_TEST_NATS_DSN`) | "live: the report lands in the bucket" (`W17_TEST_NATS_DSN`) | `live_report_into_the_bucket` (`W17_TEST_NATS_DSN`) | go: `TestLive_ForeignReporter` (`W17_LOAD_LIVE_DSN`, `W17_LOAD_LIVE_SERVICE`) beside a tier reporting |
+
+**Deliberate limits.**
+- No cloud store: on aws-ecs, gcp-cloudrun and azure-containerapps a non-Go tier reports
+  nothing, so a limit whose target is it reads no pressure (0, which never holds a limit back)
+  and relies on its latency and overload rules. Go's cloud stores sign with each provider's SDK
+  or token source; three more implementations of each are not built until a target needs them.
+- The live checks need a NATS server (the env variables above); CI runs the vectors only.
 
 ## The author API across the four SDKs (0.3)
 

@@ -17,7 +17,9 @@
 //! 5. the storage channel and, with a `companion` section, the companion's
 //!    (both dialled lazily);
 //! 6. `register_business(cfg, registry, clients)`; every method a plugin hook
-//!    is bound to must then have a handler;
+//!    is bound to must then have a handler; then the load reporter
+//!    ([`crate::loadstat`]) when `W17_LOAD_DSN` names a store: the tier's
+//!    CPU, memory and disk use, every second, under the bundle's name;
 //! 7. serve h2c, or TLS with `W17_INTERNAL_TLS`; `grpc.health.v1`;
 //!    reflection when `<PREFIX>_GRPC_REFLECTION` is `1`/`true`;
 //! 8. on SIGTERM/SIGINT, ONE budget for the whole drain — `max(30 s,
@@ -357,6 +359,8 @@ pub(crate) struct App {
     remote: Option<RemoteCommits>,
     /// The system-event stream's handle: the drain writes what is queued.
     sysevents: Option<sysevents::Closer>,
+    /// The load reporter (W17_LOAD_DSN); dropping it ends it.
+    load: Option<crate::loadstat::Reporter>,
     served: Option<Served>,
     health: Option<tonic_health::server::HealthReporter>,
     drain_timeout: Duration,
@@ -462,6 +466,10 @@ impl App {
                 ));
             }
         }
+        // The process's load, reported for as long as it runs when
+        // W17_LOAD_DSN names a store (Go's bootstrap.Run starts
+        // loadstat.Start under the binary's service name).
+        let load = crate::loadstat::start(&manifest.bundle, &env);
         Ok(App {
             manifest,
             env,
@@ -470,6 +478,7 @@ impl App {
             dispatcher,
             remote: clients.remote_commits(),
             sysevents,
+            load,
             served: None,
             health: None,
             drain_timeout: DRAIN_TIMEOUT,
@@ -691,6 +700,9 @@ impl App {
         }
         drop(listener);
         self.shutdown(graceful).await;
+        if let Some(load) = self.load.take() {
+            load.stop(Duration::from_secs(2)).await;
+        }
         Ok(())
     }
 

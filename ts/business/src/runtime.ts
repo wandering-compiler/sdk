@@ -17,7 +17,9 @@
  * 6. import `<project-root>/<register.path>/<register.module>` (`w17.ts`, run
  *    by Node's type stripping) and call `registerBusiness(cfg, registry,
  *    clients)` (sync or async); every method a plugin hook is bound to must
- *    then have a handler;
+ *    then have a handler; then the load reporter (`loadstat`) when
+ *    `W17_LOAD_DSN` names a store: the tier's CPU, memory and disk use, every
+ *    second, under the bundle's name;
  * 7. serve h2c, or TLS with `W17_INTERNAL_TLS`; `grpc.health.v1`; reflection
  *    when `<PREFIX>_GRPC_REFLECTION` is `1`/`true`;
  * 8. on SIGTERM/SIGINT: report NOT_SERVING, refuse new calls, give the
@@ -43,6 +45,7 @@ import { FileStore } from "./files.js";
 import { KvAlias, ObjectAlias } from "./stores.js";
 import { HealthService } from "./health.js";
 import * as i18n from "./i18n.js";
+import * as loadstat from "./loadstat.js";
 import { type Manifest, applyEnvLegacy, contract03, emitsOf, invalidatesOf, load, manifestPath } from "./manifest.js";
 import * as observability from "./observability.js";
 import * as principal from "./principal.js";
@@ -285,6 +288,8 @@ export class App {
   readonly health = new HealthService();
   addr = "";
   port = 0;
+  /** The load reporter (W17_LOAD_DSN), undefined when none runs. */
+  load: loadstat.Reporter | undefined;
   /** @internal The drain's budget ({@link DRAIN_TIMEOUT_MS}); tests shorten it. */
   readonly drainTimeoutMs: number;
 
@@ -347,6 +352,10 @@ export class App {
     });
     this.#checkEvents();
     await this.#register();
+    // The process's load, reported for as long as it runs when W17_LOAD_DSN
+    // names a store (Go's bootstrap.Run starts loadstat.Start under the
+    // binary's service name).
+    this.load = loadstat.start(m.bundle, this.env);
   }
 
   /**
@@ -616,6 +625,10 @@ export class App {
       }
     }
     this.clients?.close();
+    if (this.load !== undefined) {
+      await this.load.stop(Math.max(Math.min(remaining(), 2000), 1));
+      this.load = undefined;
+    }
     await this.obs?.shutdown();
   }
 

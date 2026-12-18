@@ -45,8 +45,20 @@ type Store interface {
 // value.
 type NATSStore struct {
 	nc  *nats.Conn
+	js  jetstream.JetStream
 	kv  jetstream.KeyValue
 	ttl time.Duration
+}
+
+// createBucket creates (or updates) the bucket of samples living ttl.
+func createBucket(ctx context.Context, js jetstream.JetStream, ttl time.Duration) (jetstream.KeyValue, error) {
+	return js.CreateOrUpdateKeyValue(ctx, jetstream.KeyValueConfig{
+		Bucket:      Bucket,
+		Description: "w17: the load of every live instance (loadstat)",
+		TTL:         ttl,
+		History:     1,
+		Storage:     jetstream.MemoryStorage,
+	})
 }
 
 // OpenNATS connects to dsn and opens (creating when missing) the bucket.
@@ -63,18 +75,12 @@ func OpenNATS(ctx context.Context, dsn string, ttl time.Duration) (*NATSStore, e
 		nc.Close()
 		return nil, fmt.Errorf("loadstat: jetstream: %w", err)
 	}
-	kv, err := js.CreateOrUpdateKeyValue(ctx, jetstream.KeyValueConfig{
-		Bucket:      Bucket,
-		Description: "w17: the load of every live instance (loadstat)",
-		TTL:         ttl,
-		History:     1,
-		Storage:     jetstream.MemoryStorage,
-	})
+	kv, err := createBucket(ctx, js, ttl)
 	if err != nil {
 		nc.Close()
 		return nil, fmt.Errorf("loadstat: bucket %s: %w", Bucket, err)
 	}
-	return &NATSStore{nc: nc, kv: kv, ttl: ttl}, nil
+	return &NATSStore{nc: nc, js: js, kv: kv, ttl: ttl}, nil
 }
 
 var keyUnsafe = regexp.MustCompile(`[^-_=a-zA-Z0-9]`)
@@ -84,13 +90,21 @@ func key(s Sample) string {
 	return keyUnsafe.ReplaceAllString(s.Service, "_") + "." + keyUnsafe.ReplaceAllString(s.Instance, "_")
 }
 
-// Put stores s under its instance's key.
+// Put stores s under its instance's key. A bucket that is gone — a NATS
+// restarted loses its memory streams — is made again, and the put retried
+// once.
 func (n *NATSStore) Put(ctx context.Context, s Sample) error {
 	b, err := json.Marshal(s)
 	if err != nil {
 		return err
 	}
 	_, err = n.kv.Put(ctx, key(s), b)
+	if errors.Is(err, jetstream.ErrNoStreamResponse) || errors.Is(err, nats.ErrNoResponders) {
+		if _, cerr := createBucket(ctx, n.js, n.ttl); cerr != nil {
+			return err
+		}
+		_, err = n.kv.Put(ctx, key(s), b)
+	}
 	return err
 }
 

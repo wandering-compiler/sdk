@@ -57,6 +57,9 @@ hex = "0.4"
 fastrand = "2"
 humantime = "2"
 age = "0.11"
+# The load reporter (src/loadstat.rs): statvfs, the affinity mask and the
+# host name, which std does not expose. Already in the build through tokio.
+libc = "0.2"
 
 async-nats = "0.52"
 redis = { version = "1", default-features = false, features = ["tokio-comp", "cluster-async", "streams", "tokio-rustls-comp", "tls-rustls"] }
