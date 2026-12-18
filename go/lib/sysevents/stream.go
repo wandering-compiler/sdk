@@ -84,11 +84,55 @@ var processService atomic.Pointer[string]
 // binary's name before any node opens. "" clears it.
 func SetProcessService(name string) { processService.Store(&name) }
 
+// inProcess is whether [RecordInProcess] turned on in-process recording.
+var inProcess atomic.Bool
+
+// memorySinks are the in-process streams, by [streamKey]: one [MemorySink]
+// per domain, as a broker keeps one stream per domain.
+var memorySinks struct {
+	mu    sync.Mutex
+	byKey map[string]*MemorySink
+}
+
+// RecordInProcess makes a process without a broker record its system events
+// in process instead of not at all: an [Open] that finds no broker DSN
+// writes to the stream's [MemorySink] ([InProcessSink]), and the domain's
+// subscriber in the same process reads from it (subscriber.Serve). A broker
+// DSN, when one is set, is used exactly as without this. A single binary's
+// generated main — every tier and the domain's subscriber in one process —
+// calls it before any node opens; a binary that is one tier of several has
+// nobody in process to read the events and does not.
+func RecordInProcess(on bool) { inProcess.Store(on) }
+
+// InProcessSink is the in-process stream of o: the [MemorySink] an [Open]
+// of o writes to and o's subscriber reads, when [RecordInProcess] is on and
+// o names no broker; nil otherwise. Every call for the same domain returns
+// the same sink.
+func InProcessSink(o StreamOptions) *MemorySink {
+	if !inProcess.Load() || o.NatsDSN != "" || o.RedisDSN != "" {
+		return nil
+	}
+	key := streamKey(o)
+	memorySinks.mu.Lock()
+	defer memorySinks.mu.Unlock()
+	s := memorySinks.byKey[key]
+	if s == nil {
+		if memorySinks.byKey == nil {
+			memorySinks.byKey = map[string]*MemorySink{}
+		}
+		s = &MemorySink{}
+		memorySinks.byKey[key] = s
+	}
+	return s
+}
+
 // Open starts the Recorder of a generated binary: its Config from the
 // environment ([ConfigFromEnv] of service), every event of origin, written
 // to the stream [OpenStream] opens with o. With system events off
 // (W17_SYSEVENTS=off), or no broker DSN, the Recorder is nil — it records
-// nothing — and the log says why, once. closeFn writes what is queued and
+// nothing — and the log says why, once; with no broker DSN in a process
+// that [RecordInProcess] turned on, it writes to the stream's
+// [InProcessSink] instead. closeFn writes what is queued and
 // then closes the broker connection: the binary calls it after its
 // transports drained.
 //
@@ -124,12 +168,19 @@ func Open(service, origin string, o StreamOptions) (r *Recorder, closeFn func(co
 	if err != nil {
 		return nil, closeFn, err
 	}
-	if bus == nil {
+	cfg.Origin = origin
+	switch mem := InProcessSink(o); {
+	case bus != nil:
+		cfg.Sink = StreamSink{Dispatcher: bus}
+	case mem != nil:
+		// A single binary without a broker: the events go to the domain's
+		// subscriber in this process.
+		log.Printf("system events: no broker DSN is set — %s records its calls in process", service)
+		cfg.Sink = mem
+	default:
 		log.Printf("system events: no broker DSN is set — %s records no calls", service)
 		return nil, closeFn, nil
 	}
-	cfg.Origin = origin
-	cfg.Sink = StreamSink{Dispatcher: bus}
 	rec := New(cfg)
 	// What the domain's subscriber, should it run in this process, declares
 	// its consumers read of the inner calls' bodies (DeclareBodyReads).
@@ -180,6 +231,9 @@ func (s *openStream) release(key string) func(context.Context) error {
 			return nil
 		}
 		err := s.rec.Close(ctx)
+		if s.bus == nil {
+			return err // in process: no broker connection to close
+		}
 		if cerr := s.bus.Close(ctx); err == nil {
 			err = cerr
 		}

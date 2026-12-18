@@ -54,6 +54,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"google.golang.org/protobuf/encoding/protowire"
@@ -364,7 +365,9 @@ func Run(ctx context.Context, opts Options) error {
 // opts.Concurrency batches at once), runs [Run] with opts on it and closes
 // it. A generated binary calls it with the consumers it registered. With no
 // consumer, or no broker DSN (said in the log), it waits for ctx and
-// returns nil: the binary serves without it.
+// returns nil: the binary serves without it — except that with no broker
+// DSN in a process sysevents.RecordInProcess turned on (a single binary),
+// it reads the process's own events from the stream's in-process sink.
 func Serve(ctx context.Context, stream sysevents.StreamOptions, opts Options) error {
 	// This process runs the domain's subscriber: what its consumers read
 	// of the inner calls' bodies is all any reader of the stream reads, and
@@ -383,6 +386,9 @@ func Serve(ctx context.Context, stream sysevents.StreamOptions, opts Options) er
 		return err
 	}
 	if bus == nil {
+		if mem := sysevents.InProcessSink(stream); mem != nil {
+			return runInProcess(ctx, mem, opts)
+		}
 		log.Printf("subscriber: no broker DSN is set — %d system-event consumer(s) receive nothing", len(opts.Consumers))
 		<-ctx.Done()
 		return nil
@@ -394,6 +400,64 @@ func Serve(ctx context.Context, stream sysevents.StreamOptions, opts Options) er
 	}()
 	opts.Factory = bus
 	return Run(ctx, opts)
+}
+
+// runInProcess is [Run] on a process's in-process stream
+// (sysevents.RecordInProcess: a single binary without a broker): every batch
+// the process's recorders write to mem is handed to the consumers, on the
+// recorder's writer goroutine, exactly as a broker delivery would be — the
+// same decoding, the same Slow and Drop strategies. There is no broker to
+// redeliver: a consumer's error is logged. When ctx ends it drains like Run
+// and the batches written after it reach no consumer.
+func runInProcess(ctx context.Context, mem *sysevents.MemorySink, opts Options) error {
+	s, err := newRunner(opts)
+	if err != nil {
+		return err
+	}
+	live := context.WithoutCancel(ctx)
+	s.start(live)
+	// stopped and inflight are the drain: after ctx ends no delivery
+	// starts, and stop (which closes the Drop buffers) waits for the ones
+	// running — what a broker subscription's Drain does.
+	var (
+		mu       sync.Mutex
+		stopped  bool
+		inflight sync.WaitGroup
+	)
+	mem.Subscribe(func(batch *syseventspb.SystemEvents) {
+		mu.Lock()
+		if stopped {
+			mu.Unlock()
+			return
+		}
+		inflight.Add(1)
+		mu.Unlock()
+		defer inflight.Done()
+		envelope, err := proto.Marshal(batch)
+		if err == nil {
+			err = s.handle(live, sysevents.Topic(batch.GetService()), envelope)
+		}
+		if err != nil {
+			log.Printf("subscriber: in process: %v", err)
+		}
+	})
+	log.Printf("subscriber: no broker DSN is set — %d system-event consumer(s) read this process's events in process", len(opts.Consumers))
+	<-ctx.Done()
+	mu.Lock()
+	stopped = true
+	mu.Unlock()
+	dctx, cancel := context.WithTimeout(live, DrainTimeout)
+	defer cancel()
+	idle := make(chan struct{})
+	go func() { inflight.Wait(); close(idle) }()
+	select {
+	case <-idle:
+	case <-dctx.Done():
+		// A delivery still runs: the Drop buffers stay open for it.
+		s.abandon()
+		return fmt.Errorf("subscriber: in process: a delivery still running after the drain: %w", dctx.Err())
+	}
+	return s.stop(dctx)
 }
 
 // runner is one Run: the type table, the consumers and their buffers.
