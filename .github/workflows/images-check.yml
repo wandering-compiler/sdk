@@ -1,0 +1,44 @@
+name: images-check
+
+# The sdk-go image of a pull request's head, built and not pushed. images.yml
+# builds it only once a go/v* tag is pushed, so a change that breaks the
+# image's warm build was found after the release was tagged: on 18. 12. a
+# package with test files only failed `go build` in it, a day into the
+# 0.3.0-rc.3 release. This finds it in the pull request.
+on:
+  pull_request:
+    paths:
+      - "go/**"
+      - "images/go/**"
+      - "go.version"
+      - ".github/workflows/images-check.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: images-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  sdk-go:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      # See images.yml: the runner's Docker Hub login can be refused.
+      - run: docker logout
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - id: go
+        run: echo "go=$(tr -d '[:space:]' < go.version)" >> "$GITHUB_OUTPUT"
+      # The image fetches the SDK by version through the module proxy, as for
+      # a release; a pull request's head commit is such a version.
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: images/go
+          platforms: linux/amd64
+          build-args: |
+            GO_IMAGE=golang:${{ steps.go.outputs.go }}-alpine
+            SDK_VERSION=${{ github.event.pull_request.head.sha || github.sha }}
+          push: false
+          provenance: false
