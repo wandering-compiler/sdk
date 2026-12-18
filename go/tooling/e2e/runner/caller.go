@@ -60,6 +60,7 @@ func (c *RESTCaller) WithSigner(s Signer) *RESTCaller {
 // NewRESTCaller builds a REST caller against baseURL (e.g.
 // "http://localhost:8080"). A nil client uses http.DefaultClient.
 func NewRESTCaller(baseURL string, client *http.Client) *RESTCaller {
+	gateHost(baseURL)
 	if client == nil {
 		client = http.DefaultClient
 	}

@@ -1,13 +1,22 @@
 package envgate_test
 
 import (
+	"context"
 	"encoding/base64"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/peer"
+	"google.golang.org/grpc/status"
+
 	"github.com/wandering-compiler/sdk/go/lib/envgate"
+	"github.com/wandering-compiler/sdk/go/lib/ratelimit"
 )
 
 // echo answers 200 with what the application saw of the credentials.
@@ -152,3 +161,220 @@ func TestFromEnv(t *testing.T) {
 		t.Fatal("on without a password")
 	}
 }
+
+// A browser repeats the gate's Basic credentials on every request once it
+// signed in, beside the cookie; a program may send the header on an open path.
+// Neither ever reaches the application.
+func TestTheGatesCredentialNeverReachesTheApplication(t *testing.T) {
+	h := envgate.Config{Password: "s3cret", Open: []string{"/hooks/"}}.Wrap(echo)
+	gate := "Basic " + basic("w17", "s3cret")
+	cookie := serve(h, "GET", "/", map[string]string{"Authorization": gate}).Result().Cookies()[0]
+	for name, tc := range map[string]struct {
+		target  string
+		hdr     map[string]string
+		cookies []*http.Cookie
+		authz   string
+	}{
+		"cookie + the gate's Basic":       {"/app", map[string]string{"Authorization": gate}, []*http.Cookie{cookie}, ""},
+		"cookie + the header":             {"/app", map[string]string{envgate.Header: basic("w17", "s3cret")}, []*http.Cookie{cookie}, ""},
+		"cookie + a wrong header":         {"/app", map[string]string{envgate.Header: "junk"}, []*http.Cookie{cookie}, ""},
+		"header + the gate's Basic":       {"/app", map[string]string{envgate.Header: basic("w17", "s3cret"), "Authorization": gate}, nil, ""},
+		"open path + the header":          {"/hooks/x", map[string]string{envgate.Header: basic("w17", "s3cret"), "Authorization": "Bearer tok"}, nil, "Bearer tok"},
+		"open path + the gate's Basic":    {"/hooks/x", map[string]string{"Authorization": gate}, nil, ""},
+		"open path + an account's Basic":  {"/hooks/x", map[string]string{"Authorization": "Basic " + basic("alice", "pw")}, nil, "Basic " + basic("alice", "pw")},
+		"lower-case scheme of the gate's": {"/app", map[string]string{"Authorization": "basic " + basic("w17", "s3cret")}, nil, ""},
+	} {
+		rec := serve(h, "GET", tc.target, tc.hdr, tc.cookies...)
+		if rec.Code != 200 {
+			t.Errorf("%s: %d", name, rec.Code)
+			continue
+		}
+		if got := rec.Header().Get("X-Saw-Gate-Header"); got != "" {
+			t.Errorf("%s: the application saw %s %q", name, envgate.Header, got)
+		}
+		if got := rec.Header().Get("X-Saw-Authorization"); got != tc.authz {
+			t.Errorf("%s: the application saw Authorization %q, want %q", name, got, tc.authz)
+		}
+	}
+}
+
+func limited(burst int) *ratelimit.Limiter {
+	// A rate that refills nothing within a test.
+	return ratelimit.New(ratelimit.Config{PerMinute: 0.0001, Burst: burst})
+}
+
+// Wrong credentials spend the caller's tokens; right ones give theirs back; a
+// request without credentials, or with a stale cookie, spends nothing. Out of
+// tokens, even the right password is answered 429 — its answer would tell a
+// guesser it was right.
+func TestFailedAttemptsAreLimitedPerAddress(t *testing.T) {
+	h := envgate.Config{Password: "s3cret", Limit: limited(3)}.Wrap(echo)
+	right := map[string]string{"Authorization": "Basic " + basic("w17", "s3cret")}
+	for i := 0; i < 10; i++ {
+		if rec := serve(h, "GET", "/", right); rec.Code != 200 {
+			t.Fatalf("right attempt %d: %d", i, rec.Code)
+		}
+		if rec := serve(h, "GET", "/", nil); rec.Code != 401 {
+			t.Fatalf("no credentials %d: %d", i, rec.Code)
+		}
+		if rec := serve(h, "GET", "/", nil, &http.Cookie{Name: envgate.CookieName, Value: "stale"}); rec.Code != 401 {
+			t.Fatalf("stale cookie %d: %d", i, rec.Code)
+		}
+	}
+	for i, hdr := range []map[string]string{
+		{"Authorization": "Basic " + basic("w17", "a")},
+		{envgate.Header: basic("w17", "b")},
+		{"Authorization": "Basic !!!"},
+	} {
+		if rec := serve(h, "GET", "/", hdr); rec.Code != 401 {
+			t.Fatalf("wrong attempt %d: %d", i, rec.Code)
+		}
+	}
+	rec := serve(h, "GET", "/", right)
+	if rec.Code != 429 || rec.Header().Get("Retry-After") == "" || rec.Header().Get("WWW-Authenticate") != "" {
+		t.Fatalf("out of tokens: %d %v", rec.Code, rec.Header())
+	}
+	// Another address has its own bucket.
+	r := httptest.NewRequest("GET", "/", nil)
+	r.RemoteAddr = "198.51.100.7:4000"
+	r.Header.Set("Authorization", right["Authorization"])
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, r)
+	if rec.Code != 200 {
+		t.Fatalf("another address: %d", rec.Code)
+	}
+	// The open paths and the cookie are not limited.
+	if rec := serve(h, "GET", "/healthz", nil); rec.Code != 200 {
+		t.Fatalf("healthz: %d", rec.Code)
+	}
+}
+
+// The comparison hashes both sides first: a password of another length, a
+// prefix of the right one, or the right one with the wrong user never passes.
+func TestComparisonIsExact(t *testing.T) {
+	h := envgate.Config{User: "ops", Password: "s3cret"}.Wrap(echo)
+	for _, cred := range []string{
+		basic("ops", "s3cre"), basic("ops", "s3cret "), basic("ops", "s3cretx"), basic("op", "s3cret"),
+		basic("w17", "s3cret"), basic("", ""), base64.StdEncoding.EncodeToString([]byte("ops")),
+		basic("ops", "s3cret:"), basic("ops:s3cret", ""),
+	} {
+		if rec := serve(h, "GET", "/", map[string]string{"Authorization": "Basic " + cred}); rec.Code != 401 {
+			t.Errorf("%q passes", cred)
+		}
+	}
+}
+
+func TestFromEnvScope(t *testing.T) {
+	t.Setenv("APP_PUBLIC_RATELIMIT_TRUSTED_PROXIES", "none")
+	if envgate.FromEnvScope("APP", "PUBLIC").Limit != nil {
+		t.Fatal("a limiter without a password")
+	}
+	t.Setenv(envgate.EnvPassword, "pw")
+	if envgate.FromEnvScope("APP", "PUBLIC").Limit == nil {
+		t.Fatal("the gate is not limited at the scope's defaults")
+	}
+	// The gate's own rate, switched off consciously, while the scope stays on.
+	t.Setenv("APP_PUBLIC_RATELIMIT_BASIC_AUTH_PER_MINUTE", "0")
+	if envgate.FromEnvScope("APP", "PUBLIC").Limit != nil {
+		t.Fatal("BASIC_AUTH_PER_MINUTE=0 left a limiter")
+	}
+}
+
+func grpcCtx(md metadata.MD) context.Context {
+	ctx := peer.NewContext(context.Background(), &peer.Peer{Addr: &net.TCPAddr{IP: net.ParseIP("192.0.2.9"), Port: 5000}})
+	if md != nil {
+		ctx = metadata.NewIncomingContext(ctx, md)
+	}
+	return ctx
+}
+
+func TestGRPC(t *testing.T) {
+	g := envgate.Config{User: "ops", Password: "s3cret", Open: []string{"/pkg.Hooks/"}, Limit: limited(2)}
+	unary := g.UnaryServerInterceptor()
+	var saw metadata.MD
+	handler := func(ctx context.Context, _ any) (any, error) {
+		saw, _ = metadata.FromIncomingContext(ctx)
+		return "ok", nil
+	}
+	call := func(method string, md metadata.MD) codes.Code {
+		saw = nil
+		_, err := unary(grpcCtx(md), nil, &grpc.UnaryServerInfo{FullMethod: method}, handler)
+		return status.Code(err)
+	}
+	good := basic("ops", "s3cret")
+	if c := call("/pkg.Svc/Get", nil); c != codes.Unauthenticated {
+		t.Fatalf("no metadata: %v", c)
+	}
+	// authorization is the surface's credential, never the gate's.
+	if c := call("/pkg.Svc/Get", metadata.Pairs("authorization", "Basic "+good)); c != codes.Unauthenticated {
+		t.Fatalf("authorization basic: %v", c)
+	}
+	for _, v := range []string{good, "Basic " + good} {
+		if c := call("/pkg.Svc/Get", metadata.Pairs(envgate.GRPCMetadata, v, "authorization", "Bearer tok")); c != codes.OK {
+			t.Fatalf("%q: %v", v, c)
+		}
+		if len(saw.Get(envgate.GRPCMetadata)) != 0 || saw.Get("authorization")[0] != "Bearer tok" {
+			t.Fatalf("the handler saw %v", saw)
+		}
+	}
+	if c := call("/grpc.health.v1.Health/Check", nil); c != codes.OK {
+		t.Fatalf("health: %v", c)
+	}
+	if c := call("/pkg.Hooks/Push", metadata.Pairs(envgate.GRPCMetadata, good)); c != codes.OK || len(saw.Get(envgate.GRPCMetadata)) != 0 {
+		t.Fatalf("open service: %v %v", c, saw)
+	}
+	if c := call("/pkg.Svc/Get", metadata.Pairs(envgate.GRPCMetadata, good, envgate.GRPCMetadata, good)); c != codes.Unauthenticated {
+		t.Fatalf("repeated: %v", c)
+	}
+	if c := call("/pkg.Svc/Get", metadata.Pairs(envgate.GRPCMetadata, basic("ops", "x"))); c != codes.Unauthenticated {
+		t.Fatalf("wrong: %v", c)
+	}
+	if c := call("/pkg.Svc/Get", metadata.Pairs(envgate.GRPCMetadata, good)); c != codes.ResourceExhausted {
+		t.Fatalf("out of tokens: %v", c)
+	}
+
+	stream := g.StreamServerInterceptor()
+	err := stream(nil, fakeStream{ctx: grpcCtx(metadata.Pairs(envgate.GRPCMetadata, good))}, &grpc.StreamServerInfo{FullMethod: "/pkg.Svc/Watch"},
+		func(_ any, ss grpc.ServerStream) error {
+			md, _ := metadata.FromIncomingContext(ss.Context())
+			if len(md.Get(envgate.GRPCMetadata)) != 0 {
+				t.Errorf("the stream saw %v", md)
+			}
+			return nil
+		})
+	// The address is out of tokens: even a right stream is refused.
+	if status.Code(err) != codes.ResourceExhausted {
+		t.Fatalf("stream, out of tokens: %v", err)
+	}
+	g.Limit = nil
+	stream = g.StreamServerInterceptor()
+	ran := false
+	err = stream(nil, fakeStream{ctx: grpcCtx(metadata.Pairs(envgate.GRPCMetadata, good))}, &grpc.StreamServerInfo{FullMethod: "/pkg.Svc/Watch"},
+		func(_ any, ss grpc.ServerStream) error {
+			ran = true
+			md, _ := metadata.FromIncomingContext(ss.Context())
+			if len(md.Get(envgate.GRPCMetadata)) != 0 {
+				t.Errorf("the stream saw %v", md)
+			}
+			return nil
+		})
+	if err != nil || !ran {
+		t.Fatalf("stream: %v %v", err, ran)
+	}
+	if err := stream(nil, fakeStream{ctx: grpcCtx(nil)}, &grpc.StreamServerInfo{FullMethod: "/pkg.Svc/Watch"}, func(any, grpc.ServerStream) error { return nil }); status.Code(err) != codes.Unauthenticated {
+		t.Fatalf("stream without metadata: %v", err)
+	}
+
+	// Off: both pass everything.
+	off := envgate.Config{}
+	if _, err := off.UnaryServerInterceptor()(grpcCtx(nil), nil, &grpc.UnaryServerInfo{FullMethod: "/pkg.Svc/Get"}, handler); err != nil {
+		t.Fatal(err)
+	}
+}
+
+type fakeStream struct {
+	grpc.ServerStream
+	ctx context.Context
+}
+
+func (f fakeStream) Context() context.Context { return f.ctx }

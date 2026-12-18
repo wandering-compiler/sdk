@@ -31,7 +31,7 @@ import (
 )
 
 // credentialKeys are the keys that carry a caller's credential.
-var credentialKeys = []string{"authorization", "proxy-authorization", "cookie", "set-cookie", "dpop", "x-w17-credential", "grpcgateway-authorization", "grpcgateway-cookie"}
+var credentialKeys = []string{"authorization", "proxy-authorization", "cookie", "set-cookie", "dpop", "x-w17-credential", "grpcgateway-authorization", "grpcgateway-cookie", "w17-basic-auth"}
 
 // clientTransportKeys are transport keys a client (or a hop) could put in
 // front of a backend; a backend's own wire transport writes the first

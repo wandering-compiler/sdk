@@ -78,7 +78,8 @@ func hasPrefixFold(s, prefix string) bool {
 
 // IsCredentialHeader reports whether `key` — an HTTP header or the metadata
 // key it would become — carries a caller's credential by definition:
-// `authorization`, `proxy-authorization`, `cookie`, `set-cookie`, `dpop`.
+// `authorization`, `proxy-authorization`, `cookie`, `set-cookie`, `dpop`, and
+// `w17-basic-auth` (the environment gate's, lib/envgate, which consumes it).
 // Case-insensitive.
 //
 // A public edge verifies the credential (or a browser carries it) and
@@ -92,7 +93,8 @@ func hasPrefixFold(s, prefix string) bool {
 func IsCredentialHeader(key string) bool {
 	switch k := strings.TrimSpace(key); {
 	case strings.EqualFold(k, "authorization"), strings.EqualFold(k, "proxy-authorization"),
-		strings.EqualFold(k, "cookie"), strings.EqualFold(k, "set-cookie"), strings.EqualFold(k, "dpop"):
+		strings.EqualFold(k, "cookie"), strings.EqualFold(k, "set-cookie"), strings.EqualFold(k, "dpop"),
+		strings.EqualFold(k, "w17-basic-auth"):
 		return true
 	}
 	return false

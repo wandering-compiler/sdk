@@ -98,6 +98,7 @@ func (c *SSEStreamCaller) WithSigner(s Signer) *SSEStreamCaller {
 // gets a timeout-less one: the connection is long-lived by definition, so
 // the per-frame deadline bounds the wait, never the client.
 func NewSSEStreamCaller(baseURL string, client *http.Client) *SSEStreamCaller {
+	gateHost(baseURL)
 	if client == nil {
 		client = &http.Client{}
 	}

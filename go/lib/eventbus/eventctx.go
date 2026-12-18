@@ -281,6 +281,9 @@ var credentialHeaders = map[string]bool{
 	// A DPoP proof (RFC 9449), sent next to `authorization: DPoP <token>`:
 	// a signed JWS bound to this request.
 	"dpop": true,
+	// The environment gate's credential (lib/envgate), for a caller whose
+	// Authorization is taken; the gate consumes it, named here all the same.
+	"w17-basic-auth": true,
 }
 
 // credentialNameSegments flag a header as credential-bearing when any

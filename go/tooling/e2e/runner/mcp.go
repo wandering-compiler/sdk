@@ -46,6 +46,7 @@ type MCPCaller struct {
 
 // NewMCPCaller builds an MCP caller against the MCP HTTP endpoint.
 func NewMCPCaller(endpoint string, client *http.Client) *MCPCaller {
+	gateHost(endpoint)
 	if client == nil {
 		client = http.DefaultClient
 	}
