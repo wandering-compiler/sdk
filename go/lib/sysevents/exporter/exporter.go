@@ -49,8 +49,10 @@ package exporter
 import (
 	"context"
 	"net/http"
+	"sync"
 
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/wandering-compiler/sdk/go/lib/sysevents/subscriber"
 	syseventspb "github.com/wandering-compiler/sdk/go/pb/w17/sysevents"
@@ -246,6 +248,30 @@ type Header struct {
 type Batch struct {
 	header Header
 	events []*subscriber.Event
+	// hide are the parts the exporter's declaration does not read: its
+	// events answer them empty, whatever another exporter of the same
+	// subscriber reads.
+	hide hidden
+	// stripped holds the events' metadata-less Raw when hide has
+	// hideMetadata; shared by every copy of the batch.
+	stripped *strippedRaws
+}
+
+// hidden are the parts of an event one exporter is not handed.
+type hidden uint8
+
+const (
+	// hideBodies: Event.Request and Event.Response answer nil.
+	hideBodies hidden = 1 << iota
+	// hideMetadata: Event.Raw answers the event without its metadata.
+	hideMetadata
+)
+
+// strippedRaws are a batch's events as Raw answers them without their
+// metadata: built on first use, once per event, shared by the copies.
+type strippedRaws struct {
+	once []sync.Once
+	raw  []*syseventspb.SystemEvent
 }
 
 // Header is the batch's writer.
@@ -255,7 +281,19 @@ func (b Batch) Header() Header { return b.header }
 func (b Batch) Len() int { return len(b.events) }
 
 // Event is the i-th event, 0 ≤ i < Len.
-func (b Batch) Event(i int) Event { return Event{e: b.events[i]} }
+func (b Batch) Event(i int) Event {
+	return Event{e: b.events[i], hide: b.hide, stripped: b.stripped, i: i}
+}
+
+// newBatch is the batch one exporter is handed: events, with the parts its
+// declaration does not read hidden.
+func newBatch(h Header, events []*subscriber.Event, hide hidden) Batch {
+	b := Batch{header: h, events: events, hide: hide}
+	if hide&hideMetadata != 0 && len(events) > 0 {
+		b.stripped = &strippedRaws{once: make([]sync.Once, len(events)), raw: make([]*syseventspb.SystemEvent, len(events))}
+	}
+	return b
+}
 
 // NewBatch is a batch of events already decoded: for an exporter's tests and
 // for tools that replay events. The subscriber builds the batches it hands
@@ -272,7 +310,17 @@ func NewBatch(h Header, events ...Event) Batch {
 // decoded and redacted. Its parts are read through methods; each is decoded
 // on its first call and answers the same value after. Safe for concurrent
 // use.
-type Event struct{ e *subscriber.Event }
+//
+// An event answers only what the exporter's declaration reads: without
+// Bodies, Request and Response are nil; without Metadata, Raw carries no
+// metadata — even when another exporter of the same subscriber reads them.
+type Event struct {
+	e *subscriber.Event
+	// hide, stripped and i: the batch's (Batch.Event); zero for NewEvent.
+	hide     hidden
+	stripped *strippedRaws
+	i        int
+}
 
 // NewEvent is an event of parts already decoded: raw as written (its request
 // and response bytes are ignored: the bodies are request and response), the
@@ -292,7 +340,36 @@ func NewEvent(raw *syseventspb.SystemEvent, method string, request, response pro
 // Raw is the event as written, with its request and response bytes CLEARED
 // (the bodies are [Event.Request] and [Event.Response]). Its metadata is
 // empty unless the declaration reads Metadata.
-func (e Event) Raw() *syseventspb.SystemEvent { return e.e.Raw() }
+func (e Event) Raw() *syseventspb.SystemEvent {
+	raw := e.e.Raw()
+	if e.hide&hideMetadata == 0 || len(raw.GetMetadata()) == 0 {
+		return raw
+	}
+	if s := e.stripped; s != nil && e.i < len(s.raw) {
+		s.once[e.i].Do(func() { s.raw[e.i] = withoutMetadata(raw) })
+		return s.raw[e.i]
+	}
+	return withoutMetadata(raw)
+}
+
+// withoutMetadata is a shallow copy of raw without its metadata: every
+// other field is raw's own value, shared (read-only, as raw is).
+func withoutMetadata(raw *syseventspb.SystemEvent) *syseventspb.SystemEvent {
+	out := &syseventspb.SystemEvent{}
+	dst := out.ProtoReflect()
+	src := raw.ProtoReflect()
+	src.Range(func(fd protoreflect.FieldDescriptor, v protoreflect.Value) bool {
+		if fd.Number() != fieldMetadata {
+			dst.Set(fd, v)
+		}
+		return true
+	})
+	dst.SetUnknown(src.GetUnknown())
+	return out
+}
+
+// fieldMetadata is SystemEvent.metadata's number.
+const fieldMetadata = 10
 
 // Kind is the event's kind: a unary or streaming call, an outbound call, or
 // a metrics snapshot.
@@ -305,11 +382,21 @@ func (e Event) Method() string { return e.e.Method() }
 // Request is the decoded, REDACTED request; nil when the declaration does
 // not read Bodies, when it was not recorded (SystemEvent.omitted), on a
 // stream, or for a message type without a redaction plan.
-func (e Event) Request() proto.Message { return e.e.Request() }
+func (e Event) Request() proto.Message {
+	if e.hide&hideBodies != 0 {
+		return nil
+	}
+	return e.e.Request()
+}
 
 // Response is the decoded, REDACTED response; nil as [Event.Request], and
 // when the call failed.
-func (e Event) Response() proto.Message { return e.e.Response() }
+func (e Event) Response() proto.Message {
+	if e.hide&hideBodies != 0 {
+		return nil
+	}
+	return e.e.Response()
+}
 
 // Origin is the node that recorded the event (sysevents.Origin*: rest, rpc,
 // mcp, admin, cli, storage, business, …).

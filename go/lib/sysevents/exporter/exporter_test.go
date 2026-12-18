@@ -402,3 +402,60 @@ func TestNewEventClearsTheBodyBytes(t *testing.T) {
 		t.Error("a nil raw")
 	}
 }
+
+// One subscriber hands every consumer the same batch, decoded for the one
+// that reads the most. An exporter is handed only what its own declaration
+// reads: beside one that reads everything, one that reads nothing sees no
+// body, no metadata — so no principal, no scope — and the shared event is
+// left as it was for the other.
+func TestAnExporterIsHandedOnlyWhatItDeclared(t *testing.T) {
+	reader := &fake{decl: Declaration{Pressure: Slow, Bodies: true, Metadata: true}}
+	blind := &fake{decl: Declaration{Pressure: Drop}}
+	bodiesOnly := &fake{decl: Declaration{Pressure: Slow, Bodies: true}}
+	var s Set
+	for name, f := range map[string]*fake{"reader": reader, "blind": blind, "bodies": bodiesOnly} {
+		if err := s.Add(name, f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st, err := s.Start(context.Background(), Host{Domain: "app"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta := map[string]string{"x-w17-user": authUser("u-1", "member", true), "x-w17-scope-org_id": "org-1", "x-w17-locale": "cs"}
+	raw := &syseventspb.SystemEvent{Origin: sysevents.OriginREST, Kind: syseventspb.Kind_KIND_UNARY, Edge: &syseventspb.Edge{Route: "/r"},
+		TraceId: make([]byte, 16), SpanId: []byte{1, 2, 3, 4, 5, 6, 7, 8}, Metadata: meta, Chain: nil, Truncated: []string{"x"}}
+	shared := subscriber.NewEvent(raw, "/app.v1.Notes/Create", &emptypb.Empty{}, &emptypb.Empty{})
+	b := &subscriber.Batch{Service: "svc", Events: []*subscriber.Event{shared}}
+	for _, c := range st.Consumers {
+		if err := c.Consumer.Consume(context.Background(), b); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	r := reader.batches[0].Event(0)
+	if r.Request() == nil || r.Response() == nil || r.Raw().GetMetadata()["x-w17-scope-org_id"] != "org-1" {
+		t.Errorf("the exporter that reads everything: request %v, response %v, metadata %v", r.Request(), r.Response(), r.Raw().GetMetadata())
+	}
+	for name, f := range map[string]*fake{"blind": blind, "bodies only": bodiesOnly} {
+		e := f.batches[0].Event(0)
+		if len(e.Raw().GetMetadata()) != 0 {
+			t.Errorf("%s: handed the metadata (principal, scopes): %v", name, e.Raw().GetMetadata())
+		}
+		if e.Raw().GetEdge().GetRoute() != "/r" || len(e.Raw().GetTruncated()) != 1 || e.Raw().GetOrigin() != "rest" {
+			t.Errorf("%s: the rest of the event is missing: %v", name, e.Raw())
+		}
+		if e.Raw() != f.batches[0].Event(0).Raw() {
+			t.Errorf("%s: Raw built again on a second call", name)
+		}
+	}
+	if e := blind.batches[0].Event(0); e.Request() != nil || e.Response() != nil {
+		t.Error("blind: handed the bodies")
+	}
+	if e := bodiesOnly.batches[0].Event(0); e.Request() == nil || e.Response() == nil {
+		t.Error("bodies only: its bodies are missing")
+	}
+	if len(shared.Raw().GetMetadata()) != 3 {
+		t.Error("the shared event lost its metadata")
+	}
+}

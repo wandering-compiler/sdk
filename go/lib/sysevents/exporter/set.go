@@ -227,11 +227,26 @@ func headerOf(b *subscriber.Batch) Header {
 // consumer is an exporter as a subscriber.Consumer.
 type consumer struct{ *entry }
 
+// hidden are the parts the exporter's declaration does not read.
+func (x *entry) hidden() hidden {
+	var h hidden
+	if !x.decl.Bodies {
+		h |= hideBodies
+	}
+	if !x.decl.Metadata {
+		h |= hideMetadata
+	}
+	return h
+}
+
 func (c *consumer) Consume(ctx context.Context, b *subscriber.Batch) error {
 	if b == nil {
 		return nil
 	}
-	batch := Batch{header: headerOf(b), events: c.selected(b.Events)}
+	// The batch is shared by every consumer of the subscriber, decoded
+	// for the one that reads the most: this exporter is handed only what
+	// its declaration reads.
+	batch := newBatch(headerOf(b), c.selected(b.Events), c.hidden())
 	if len(batch.events) == 0 && batch.header.Dropped == 0 {
 		return nil
 	}
