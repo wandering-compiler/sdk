@@ -55,6 +55,10 @@ func TestCLIHelperProcess(t *testing.T) {
 	case "scheduled-two-traces":
 		fmt.Fprintf(os.Stderr, "ops-gateway-cli: scheduled run of \"job count\" started (trace %s)\n", trace)
 		fmt.Fprintf(os.Stderr, "ops-gateway-cli: scheduled run finished in 1ms (trace %s)\n", strings.Repeat("f", 32))
+	case "gc":
+		fmt.Fprintf(os.Stderr, "gc: scheduled run of \"gc\" started (trace %s)\n", trace)
+		fmt.Println(`{"deleted":2,"referenced":1,"refused":0,"failed":0,"pending_unknown":0,"connections":[]}`)
+		fmt.Fprintf(os.Stderr, "gc: scheduled run finished in 5ms (trace %s)\n", trace)
 	case "scheduled-unfinished":
 		fmt.Fprintf(os.Stderr, "ops-gateway-cli: scheduled run of \"job count\" started (trace %s)\n", trace)
 	}
@@ -219,6 +223,37 @@ func TestCLICaller_ScheduledRunsAsTheJobAndReadsItsRecord(t *testing.T) {
 	}
 	if want := "argv: ops-gateway cli --once --timeout 1h0m0s job count\n"; !strings.Contains(resp["stderr"].(string), want) {
 		t.Fatalf("stderr %q does not hold %q", resp["stderr"], want)
+	}
+}
+
+// The file GC is a binary root of its own: `<binary> gc --timeout <t>`, on
+// the domain's storage service when the stack has one, else on its CLI
+// service (a composed binary).
+func TestCLICaller_FileGCRunsItsRootOnTheStorageService(t *testing.T) {
+	t.Setenv("GO_WANT_CLI_HELPER", "1")
+	t.Setenv("CLI_HELPER_MODE", "gc")
+	gcEP := Endpoint{Ref: "w17.FileGC.Run", Transport: "schedule", Command: []string{"gc"}, Schedule: &CLISchedule{Root: "gc", Once: true, Timeout: "50m0s"}}
+	for storage, want := range map[string]string{
+		`,"storage":{"ops":"ops-storage"}`: "argv: ops-storage gc --timeout 50m0s\n",
+		``:                                 "argv: ops-gateway gc --timeout 50m0s\n",
+	} {
+		cfg, err := ParseCLIConfig(fmt.Sprintf(`{"exec":[%q,"-test.run=^TestCLIHelperProcess$","--"],"services":{"ops":"ops-gateway"}%s}`, os.Args[0], storage))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := cfg.Caller("ops", true).Call(context.Background(), gcEP, nil, "", nil, "", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(resp["stderr"].(string), want) {
+			t.Errorf("stderr %q does not hold %q", resp["stderr"], want)
+		}
+		if run := resp["run"].(map[string]any); run["outcome"] != "finished" || run["command"] != "gc" {
+			t.Errorf("run = %v", run)
+		}
+		if got := resp["stdout"].(map[string]any)["deleted"]; got != float64(2) {
+			t.Errorf("stdout.deleted = %v", got)
+		}
 	}
 }
 

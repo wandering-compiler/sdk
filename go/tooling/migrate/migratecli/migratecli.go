@@ -25,6 +25,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/wandering-compiler/sdk/go/lib/filegc"
 	applyfetchpb "github.com/wandering-compiler/sdk/go/pb/applyfetch"
 	"github.com/wandering-compiler/sdk/go/tooling/migrate"
 	"github.com/wandering-compiler/sdk/go/tooling/migrate/binroots"
@@ -65,6 +66,11 @@ type Options struct {
 	// (and a nil map, from a binary generated before the field) fall back to
 	// the DSN's scheme, where one is set.
 	Dialects map[string]string
+
+	// GC is what `<binary> gc` collects: the bundle's file fields with a
+	// retention, per connection, and how to open each database and store
+	// (lib/filegc). Nil when the bundle has none — `gc` then says so.
+	GC *filegc.Config
 
 	// Out is the progress sink. Defaults to os.Stdout.
 	Out io.Writer
@@ -107,6 +113,8 @@ func Dispatch(ctx context.Context, argv []string, opts Options) (bool, error) {
 		return true, Main(ctx, argv[1:], opts)
 	case binroots.Fixtures:
 		return true, Fixtures(ctx, argv[1:], opts)
+	case binroots.GC:
+		return true, filegc.Main(ctx, argv[1:], opts.GC, out(opts), os.Stderr)
 	case "-h", "--help", "help":
 		// A binary asked for help must not answer by binding a port. A
 		// consumer ran `<binary> --help` inside a container, read "starting
@@ -120,6 +128,7 @@ func Dispatch(ctx context.Context, argv []string, opts Options) (bool, error) {
 			"usage: <binary> [command]\n\n"+
 				"  migrate    apply / fetch / roll back / report this bundle's migrations\n"+
 				"  fixtures   apply the rendered seed data\n"+
+				"  gc         delete uploaded files no row references, after their retention\n"+
 				"  health     probe this binary's listeners (a container HEALTHCHECK)\n\n"+
 				"Run a command with --help for its flags. With no command the bundle\n"+
 				"starts its server, which is what a container image does by default.\n")
@@ -144,6 +153,7 @@ func Dispatch(ctx context.Context, argv []string, opts Options) (bool, error) {
 			"unknown command %q\n\n"+
 				"  migrate    apply / fetch / roll back / report this bundle's migrations\n"+
 				"  fixtures   apply the rendered seed data\n"+
+				"  gc         delete uploaded files no row references, after their retention\n"+
 				"  health     probe this binary's listeners (a container HEALTHCHECK)\n\n"+
 				"With NO command the bundle starts its server, which is what a container\n"+
 				"image does by default. There is no `schema` command: a generated binary\n"+

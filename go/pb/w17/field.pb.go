@@ -2335,7 +2335,30 @@ type Upload struct {
 	Store string `protobuf:"bytes,10,opt,name=store,proto3" json:"store,omitempty"`
 	// The path on `store`: `/`-separated, a leading or trailing `/` ignored,
 	// no empty, `.` or `..` segment. Only with `store`.
-	Path          string `protobuf:"bytes,11,opt,name=path,proto3" json:"path,omitempty"`
+	Path string `protobuf:"bytes,11,opt,name=path,proto3" json:"path,omitempty"`
+	// How long after no row references a file it is deleted (0.3 store form
+	// only — `store` + `path` or `alias`; refused with `connection`, and on a
+	// KV model's field). When a row is deleted, or this field is set to null,
+	// emptied or overwritten, a trigger records the old handle in the
+	// connection's `w17_gc` table in the same transaction; the storage
+	// binary's scheduled `gc` command deletes the object (and an image's
+	// variants) once the retention has passed and no row references it any
+	// more. Rows of `w17_gc` are never deleted — they record what was done.
+	//
+	//   ""            the store's `retention`, else never
+	//   "never"       never deleted (opts this field out of its store's)
+	//   "immediately" (or "0") on the next GC run
+	//   "14d", "72h", "90m", "30s"  a whole number of days, hours, minutes
+	//                 or seconds
+	//
+	// Recommended: 14d on an object store (S3, Azure Blob), 3d on a local
+	// volume, and never less than the database's point-in-time window
+	// (infra.yaml `backup.keep_days`, 30 days by default): a restore to a
+	// moment before the release brings back a row whose file the GC already
+	// deleted. Codegen warns when it is shorter.
+	//
+	//   upload: { store: "app-uploads", path: "attachments", retention: "14d" }
+	Retention     string `protobuf:"bytes,12,opt,name=retention,proto3" json:"retention,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2443,6 +2466,13 @@ func (x *Upload) GetStore() string {
 func (x *Upload) GetPath() string {
 	if x != nil {
 		return x.Path
+	}
+	return ""
+}
+
+func (x *Upload) GetRetention() string {
+	if x != nil {
+		return x.Retention
 	}
 	return ""
 }
@@ -2809,7 +2839,7 @@ const file_w17_field_proto_rawDesc = "" +
 	"\x06_scale\"V\n" +
 	"\x11ValidationMessage\x12'\n" +
 	"\x04type\x18\x01 \x01(\x0e2\x13.w17.ValidationTypeR\x04type\x12\x18\n" +
-	"\amessage\x18\x02 \x01(\tR\amessage\"\xe4\x03\n" +
+	"\amessage\x18\x02 \x01(\tR\amessage\"\x82\x04\n" +
 	"\x06Upload\x12\x1e\n" +
 	"\n" +
 	"connection\x18\x01 \x01(\tR\n" +
@@ -2825,7 +2855,8 @@ const file_w17_field_proto_rawDesc = "" +
 	"\x05alias\x18\t \x01(\tR\x05alias\x12\x14\n" +
 	"\x05store\x18\n" +
 	" \x01(\tR\x05store\x12\x12\n" +
-	"\x04path\x18\v \x01(\tR\x04path\"P\n" +
+	"\x04path\x18\v \x01(\tR\x04path\x12\x1c\n" +
+	"\tretention\x18\f \x01(\tR\tretention\"P\n" +
 	"\x06Writer\x12\x12\n" +
 	"\x0eWRITER_GATEWAY\x10\x00\x12\x13\n" +
 	"\x0fWRITER_BUSINESS\x10\x01\x12\v\n" +

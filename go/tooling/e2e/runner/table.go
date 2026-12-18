@@ -139,6 +139,11 @@ type Endpoint struct {
 // renders it (infra swarm.CLISchedule.JobCommand):
 // `cli --each-organization|--once --timeout <Timeout> <command> <Args>`.
 type CLISchedule struct {
+	// Root is the binary root the job runs instead of `cli`, with no
+	// command after it: "gc", the storage binary's file GC
+	// (`<binary> gc --timeout <Timeout>`), run on the domain's storage
+	// service (CLIConfig.Storage) or, folded, on its CLI service.
+	Root string
 	// Once runs the command once for the whole environment, with no
 	// organization's range (schedule.once); otherwise once per live
 	// organization.

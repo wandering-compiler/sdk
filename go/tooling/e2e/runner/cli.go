@@ -81,6 +81,10 @@ type CLIConfig struct {
 	// Services maps a domain to the compose service whose image carries the
 	// domain's CLI (its gateway, or the composed binary that absorbs it).
 	Services map[string]string `json:"services"`
+	// Storage maps a domain to the service of its standalone storage tier,
+	// where a scheduled run with a Root (the file GC) runs; a domain absent
+	// here runs it on its Services entry (a composed binary).
+	Storage map[string]string `json:"storage,omitempty"`
 }
 
 // ParseCLIConfig reads a CLIEnv value. Empty is no configuration (nil).
@@ -110,7 +114,7 @@ func (c *CLIConfig) Caller(domain string, scheduled bool) *CLICaller {
 	if svc == "" {
 		return nil
 	}
-	return &CLICaller{Exec: slices.Clone(c.Exec), Service: svc, TokenEnv: CLITokenEnv(domain), Scheduled: scheduled}
+	return &CLICaller{Exec: slices.Clone(c.Exec), Service: svc, StorageService: c.Storage[domain], TokenEnv: CLITokenEnv(domain), Scheduled: scheduled}
 }
 
 // CLITokenEnv is the variable the domain's CLI reads its token from:
@@ -121,10 +125,12 @@ func CLITokenEnv(domain string) string {
 
 // CLICaller runs the CLI's commands. See CLIEnv for what it runs and how.
 type CLICaller struct {
-	Exec      []string
-	Service   string
-	TokenEnv  string
-	Scheduled bool
+	Exec    []string
+	Service string
+	// StorageService runs a scheduled run with a Root (Service when empty).
+	StorageService string
+	TokenEnv       string
+	Scheduled      bool
 }
 
 // cliRun is one finished run of the CLI.
@@ -184,6 +190,19 @@ func (c *CLICaller) argv(ep Endpoint, args []string, token string) []string {
 		// The name alone: docker takes the value from its own environment,
 		// so the token never stands on a command line.
 		out = append(out, "-e", c.TokenEnv)
+	}
+	if c.Scheduled && ep.Schedule.Root != "" {
+		// A binary root of its own (the file GC): `<binary> gc --timeout
+		// <t>`, on the storage tier's service, as its job runs it.
+		svc := c.StorageService
+		if svc == "" {
+			svc = c.Service
+		}
+		out = append(out, svc, ep.Schedule.Root)
+		if ep.Schedule.Timeout != "" {
+			out = append(out, "--timeout", ep.Schedule.Timeout)
+		}
+		return append(out, ep.Schedule.Args...)
 	}
 	out = append(out, c.Service, "cli")
 	if c.Scheduled {

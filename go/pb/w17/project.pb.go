@@ -417,9 +417,18 @@ type Store struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The store's name: `[a-z][a-z0-9-]*` by convention; any other character
 	// becomes `_` in its variable.
-	Name          string         `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Kind          Store_Kind     `protobuf:"varint,2,opt,name=kind,proto3,enum=w17.Store_Kind" json:"kind,omitempty"`
-	Eviction      Store_Eviction `protobuf:"varint,3,opt,name=eviction,proto3,enum=w17.Store_Eviction" json:"eviction,omitempty"`
+	Name     string         `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Kind     Store_Kind     `protobuf:"varint,2,opt,name=kind,proto3,enum=w17.Store_Kind" json:"kind,omitempty"`
+	Eviction Store_Eviction `protobuf:"varint,3,opt,name=eviction,proto3,enum=w17.Store_Eviction" json:"eviction,omitempty"`
+	// The default retention of the file fields on this store (an OBJECT
+	// store only): how long after no row references an uploaded file the
+	// storage binary's `gc` deletes it. Same vocabulary as a field's
+	// `upload.retention`, which overrides it: "never" (the default when
+	// empty), "immediately" (or "0"), or a whole number of days, hours,
+	// minutes or seconds ("14d", "72h"). Recommended 14d on S3 / Azure Blob,
+	// 3d on a local volume, and never less than the database's point-in-time
+	// window.
+	Retention     string `protobuf:"bytes,4,opt,name=retention,proto3" json:"retention,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -473,6 +482,13 @@ func (x *Store) GetEviction() Store_Eviction {
 		return x.Eviction
 	}
 	return Store_EVICTION_NONE
+}
+
+func (x *Store) GetRetention() string {
+	if x != nil {
+		return x.Retention
+	}
+	return ""
 }
 
 // StoreAlias is a named namespace on a store: a path with one writer.
@@ -660,11 +676,12 @@ const file_w17_project_proto_rawDesc = "" +
 	"\x06stores\x18\x01 \x03(\v2\n" +
 	".w17.StoreR\x06stores\x12)\n" +
 	"\aaliases\x18\x02 \x03(\v2\x0f.w17.StoreAliasR\aaliases\x125\n" +
-	"\ftranslations\x18\x03 \x01(\x0e2\x11.w17.TranslationsR\ftranslations\"\xe2\x01\n" +
+	"\ftranslations\x18\x03 \x01(\x0e2\x11.w17.TranslationsR\ftranslations\"\x80\x02\n" +
 	"\x05Store\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12#\n" +
 	"\x04kind\x18\x02 \x01(\x0e2\x0f.w17.Store.KindR\x04kind\x12/\n" +
-	"\beviction\x18\x03 \x01(\x0e2\x13.w17.Store.EvictionR\beviction\":\n" +
+	"\beviction\x18\x03 \x01(\x0e2\x13.w17.Store.EvictionR\beviction\x12\x1c\n" +
+	"\tretention\x18\x04 \x01(\tR\tretention\":\n" +
 	"\x04Kind\x12\x14\n" +
 	"\x10KIND_UNSPECIFIED\x10\x00\x12\x0f\n" +
 	"\vKIND_OBJECT\x10\x01\x12\v\n" +

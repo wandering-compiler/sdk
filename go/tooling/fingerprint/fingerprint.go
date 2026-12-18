@@ -162,8 +162,12 @@ func (s Schema) FingerprintHex() string {
 // migrator itself, not the user's schema, and re-applying a
 // migration changes their content (the per-version row in
 // w17_migrations) without representing a real schema drift.
+// w17_gc is the uploaded-file release queue the file GC's triggers write
+// (lib/filegc): compiler-owned, created by the migration that first needs
+// it and never dropped, so it is not part of the project's schema either.
 var excludedTables = map[string]struct{}{
 	"w17_migrations": {},
+	"w17_gc":         {},
 }
 
 // shouldExclude reports whether `table` is on the bookkeeping

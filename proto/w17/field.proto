@@ -1013,6 +1013,30 @@ message Upload {
   // The path on `store`: `/`-separated, a leading or trailing `/` ignored,
   // no empty, `.` or `..` segment. Only with `store`.
   string path = 11;
+
+  // How long after no row references a file it is deleted (0.3 store form
+  // only — `store` + `path` or `alias`; refused with `connection`, and on a
+  // KV model's field). When a row is deleted, or this field is set to null,
+  // emptied or overwritten, a trigger records the old handle in the
+  // connection's `w17_gc` table in the same transaction; the storage
+  // binary's scheduled `gc` command deletes the object (and an image's
+  // variants) once the retention has passed and no row references it any
+  // more. Rows of `w17_gc` are never deleted — they record what was done.
+  //
+  //   ""            the store's `retention`, else never
+  //   "never"       never deleted (opts this field out of its store's)
+  //   "immediately" (or "0") on the next GC run
+  //   "14d", "72h", "90m", "30s"  a whole number of days, hours, minutes
+  //                 or seconds
+  //
+  // Recommended: 14d on an object store (S3, Azure Blob), 3d on a local
+  // volume, and never less than the database's point-in-time window
+  // (infra.yaml `backup.keep_days`, 30 days by default): a restore to a
+  // moment before the release brings back a row whose file the GC already
+  // deleted. Codegen warns when it is shorter.
+  //
+  //   upload: { store: "app-uploads", path: "attachments", retention: "14d" }
+  string retention = 12;
 }
 
 // Type — semantic subtype refining the proto carrier into a SQL column type
