@@ -16,7 +16,9 @@ type Endpoint struct {
 	// file's `method:` value and the table key.
 	Ref string
 
-	// Transport selects the caller: "rest" or "mcp".
+	// Transport selects the caller: "rest", "mcp", "admin", "rpc", "cli"
+	// (a command of the project's generated CLI) or "schedule" (a
+	// scheduled CLI command, run as its job runs it).
 	Transport string
 
 	// AuthRequired tells the runner to inject the reserved
@@ -119,6 +121,33 @@ type Endpoint struct {
 	// RPCRequest and RPCResponse are the full names of the method's
 	// messages, resolved in the descriptors baked into the runner.
 	RPCRequest, RPCResponse string
+
+	// --- CLI routing (Transport == "cli" or "schedule") ---
+
+	// Command is the CLI command the ref is exposed as ((w17.cli).command):
+	// its namespace segments and its action, `["job", "count"]`. The runner
+	// runs it as the bundle's binary does: `<binary> cli <command> <args>`.
+	Command []string
+
+	// Schedule is the command's `(w17.cli).schedule`, on a "schedule" step:
+	// the mode, timeout and arguments the deployment's scheduler runs it
+	// with. Nil on a "cli" step.
+	Schedule *CLISchedule
+}
+
+// CLISchedule is what a scheduled CLI command's job runs, as the deployment
+// renders it (infra swarm.CLISchedule.JobCommand):
+// `cli --each-organization|--once --timeout <Timeout> <command> <Args>`.
+type CLISchedule struct {
+	// Once runs the command once for the whole environment, with no
+	// organization's range (schedule.once); otherwise once per live
+	// organization.
+	Once bool
+	// Timeout is the run's --timeout, a Go duration as the job passes it
+	// ("24h0m0s").
+	Timeout string
+	// Args are the flags every run passes after the command (schedule.args).
+	Args []string
 }
 
 // BrowserRedirect is how a `browser_redirect` endpoint's response travels:
