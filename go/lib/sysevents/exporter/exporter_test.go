@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/types/known/emptypb"
@@ -479,4 +480,58 @@ func TestEndpointPathIsALiteralPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = Handler(st.Endpoints) // registers every one without a panic
+}
+
+// blockingStart is an exporter whose Start blocks: on its ctx, or (deaf)
+// on nothing it is given.
+type blockingStart struct {
+	*fake
+	deaf    bool
+	release chan struct{}
+}
+
+func (b blockingStart) Start(ctx context.Context, _ Host) error {
+	if b.deaf {
+		<-b.release
+		return nil
+	}
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+// An exporter's Start is bounded: one that waits on its ctx, and one that
+// ignores it, fail the boot after the start timeout with an error naming
+// the exporter; the exporters started before it are stopped.
+func TestStartIsBounded(t *testing.T) {
+	release := make(chan struct{})
+	defer close(release)
+	for _, deaf := range []bool{false, true} {
+		var calls []string
+		s := Set{StartTimeout: 50 * time.Millisecond}
+		_ = s.Add("first", &fake{name: "first", decl: Declaration{Pressure: Drop}, calls: &calls})
+		_ = s.Add("hangs", blockingStart{fake: &fake{decl: Declaration{Pressure: Drop}}, deaf: deaf, release: release})
+		began := time.Now()
+		_, err := s.Start(context.Background(), Host{Domain: "app"})
+		if err == nil || !strings.Contains(err.Error(), "exporter hangs: start did not") || !strings.Contains(err.Error(), EnvStartTimeout) {
+			t.Fatalf("deaf=%v: %v", deaf, err)
+		}
+		if el := time.Since(began); el > 5*time.Second {
+			t.Errorf("deaf=%v: the boot waited %s", deaf, el)
+		}
+		if got := strings.Join(calls, " "); got != "first:start first:flush first:stop" {
+			t.Errorf("deaf=%v: calls %s", deaf, got)
+		}
+	}
+
+	t.Setenv(EnvStartTimeout, "40ms")
+	if d := (&Set{}).startTimeout(); d != 40*time.Millisecond {
+		t.Errorf("%s=40ms: %s", EnvStartTimeout, d)
+	}
+	t.Setenv(EnvStartTimeout, "soon")
+	if d := (&Set{}).startTimeout(); d != DefaultStartTimeout {
+		t.Errorf("%s=soon: %s, want the default", EnvStartTimeout, d)
+	}
+	if d := (&Set{StartTimeout: time.Second}).startTimeout(); d != time.Second {
+		t.Errorf("Set.StartTimeout: %s", d)
+	}
 }

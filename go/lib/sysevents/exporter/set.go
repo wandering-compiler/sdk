@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/wandering-compiler/sdk/go/lib/sysevents/subscriber"
 	syseventspb "github.com/wandering-compiler/sdk/go/pb/w17/sysevents"
@@ -24,9 +26,72 @@ import (
 // Generated-code runtime: Set carries no compatibility promise (the
 // package documentation).
 type Set struct {
+	// StartTimeout bounds each exporter's Start. 0 → the environment's
+	// W17_EXPORTER_START_TIMEOUT ([EnvStartTimeout]), else
+	// [DefaultStartTimeout].
+	StartTimeout time.Duration
+
 	mu      sync.Mutex
 	list    []*entry
 	started bool
+}
+
+// DefaultStartTimeout bounds an exporter's Start when neither
+// Set.StartTimeout nor W17_EXPORTER_START_TIMEOUT says otherwise.
+const DefaultStartTimeout = 30 * time.Second
+
+// EnvStartTimeout is the environment Set.Start reads the bound of an
+// exporter's Start from: a Go duration (45s); unset, or not a positive
+// duration (said in the log), is DefaultStartTimeout.
+const EnvStartTimeout = "W17_EXPORTER_START_TIMEOUT"
+
+// startTimeout is the bound of one exporter's Start.
+func (s *Set) startTimeout() time.Duration {
+	if s.StartTimeout > 0 {
+		return s.StartTimeout
+	}
+	v := strings.TrimSpace(os.Getenv(EnvStartTimeout))
+	if v == "" {
+		return DefaultStartTimeout
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d <= 0 {
+		log.Printf("exporter: %s=%q is not a positive duration; using %s", EnvStartTimeout, v, DefaultStartTimeout) //nolint:gosec // G706: %q quotes the value.
+		return DefaultStartTimeout
+	}
+	return d
+}
+
+// startOne runs x's Start within timeout. An exporter that does not return
+// by then — one that ignores its ctx — is abandoned: the boot fails naming
+// it, and it is not stopped (its Start never finished).
+func startOne(ctx context.Context, x *entry, host Host, timeout time.Duration) error {
+	sctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				done <- fmt.Errorf("panic: %v", r)
+			}
+		}()
+		done <- x.exp.Start(sctx, host)
+	}()
+	select {
+	case err := <-done:
+		if err == nil {
+			return nil
+		}
+		if errors.Is(err, context.DeadlineExceeded) && sctx.Err() != nil && ctx.Err() == nil {
+			return fmt.Errorf("exporter %s: start did not finish within %s (%s): %w", x.name, timeout, EnvStartTimeout, err)
+		}
+		return fmt.Errorf("exporter %s: start: %w", x.name, err)
+	case <-sctx.Done():
+		if ctx.Err() != nil {
+			return fmt.Errorf("exporter %s: start: %w", x.name, ctx.Err())
+		}
+		return fmt.Errorf("exporter %s: start did not return within %s (%s) — abandoned", x.name, timeout, EnvStartTimeout)
+	}
 }
 
 type entry struct {
@@ -104,9 +169,11 @@ type Started struct {
 }
 
 // Start starts every exporter (Start, in registration order) and is what
-// the subscriber registers. A failed Start stops the exporters started
-// before it and is returned: the bundle does not boot. A nil Set starts
-// nothing.
+// the subscriber registers. Each Start is bounded by the start timeout
+// (Set.StartTimeout, W17_EXPORTER_START_TIMEOUT, else 30s): one that fails,
+// panics or has not returned by then fails the boot with an error naming
+// the exporter. A failed Start stops the exporters started before it and
+// is returned: the bundle does not boot. A nil Set starts nothing.
 func (s *Set) Start(ctx context.Context, host Host) (Started, error) {
 	var out Started
 	if s == nil {
@@ -117,9 +184,15 @@ func (s *Set) Start(ctx context.Context, host Host) (Started, error) {
 	list := slices.Clone(s.list)
 	s.mu.Unlock()
 	paths := map[string]string{}
+	timeout := s.startTimeout()
 	for _, x := range list {
-		if err := x.exp.Start(ctx, host); err != nil {
-			return Started{}, errors.Join(fmt.Errorf("exporter %s: start: %w", x.name, err), s.Stop(ctx))
+		if err := startOne(ctx, x, host, timeout); err != nil {
+			// The ones started before it are stopped within a bound of
+			// their own: ctx may be what just ended.
+			sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+			err = errors.Join(err, s.Stop(sctx))
+			cancel()
+			return Started{}, err
 		}
 		x.started = true
 		out.Consumers = append(out.Consumers, x.registered())
