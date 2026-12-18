@@ -328,6 +328,9 @@ type Options struct {
 	// consumers are called concurrently and batches no longer arrive in
 	// stream order.
 	Concurrency int
+	// InProcessBuffer is the in-process stream's queue, in batches (a
+	// single binary without a broker: Serve). 0 → DefaultInProcessBuffer.
+	InProcessBuffer int
 }
 
 // Run subscribes to the system events and hands every batch to the
@@ -403,13 +406,42 @@ func Serve(ctx context.Context, stream sysevents.StreamOptions, opts Options) er
 	return Run(ctx, opts)
 }
 
+// DefaultInProcessBuffer is the in-process stream's queue, in batches, when
+// Options.InProcessBuffer is zero.
+const DefaultInProcessBuffer = 64
+
+// The in-process redelivery's backoff: a Slow consumer's failed batch is
+// handed to it again after inProcessRetryMin, doubling up to
+// inProcessRetryMax. Variables for the tests.
+var (
+	inProcessRetryMin = 100 * time.Millisecond
+	inProcessRetryMax = 5 * time.Second
+)
+
 // runInProcess is [Run] on a process's in-process stream
 // (sysevents.RecordInProcess: a single binary without a broker): every batch
-// the process's recorders write to mem is handed to the consumers, on the
-// recorder's writer goroutine, exactly as a broker delivery would be — the
-// same decoding, the same Slow and Drop strategies. There is no broker to
-// redeliver: a consumer's error is logged. When ctx ends it drains like Run
-// and the batches written after it reach no consumer.
+// the process's recorders write to mem is handed to the consumers as a
+// broker delivery would be — the same decoding, the same Slow and Drop
+// strategies — but never on the recorder's writer goroutine. The sink hands
+// each batch to a bounded queue (Options.InProcessBuffer batches) that
+// opts.Concurrency delivery goroutines of the subscriber's own empty:
+//
+//   - with a Slow consumer, a full queue makes the writer WAIT, within its
+//     write timeout, then fail the write, which the Recorder retries with
+//     backoff while its own queue fills and its overload rule drops at the
+//     source, counted — what a broker that does not take the batch does. A
+//     Slow consumer's error is redelivered to it (to it alone: the others
+//     took the batch) with backoff, until it takes the batch or the drain's
+//     deadline passes; meanwhile its delivery goroutine is busy, and the
+//     queue fills — backpressure, like the batches a broker holds;
+//   - with only Drop consumers, a full queue drops the batch for every one
+//     of them, counted (w17.sysevents.consumer_dropped): nobody waits.
+//
+// When ctx ends it drains like Run: no new batch is taken, the queued ones
+// are delivered (and redelivered) within DrainTimeout, and the Drop
+// consumers empty their buffers. The recorders of the process are closed
+// before (the generated main closes them first), so their last batches are
+// among the queued ones.
 func runInProcess(ctx context.Context, mem *sysevents.MemorySink, opts Options) error {
 	s, err := newRunner(opts)
 	if err != nil {
@@ -417,29 +449,61 @@ func runInProcess(ctx context.Context, mem *sysevents.MemorySink, opts Options) 
 	}
 	live := context.WithoutCancel(ctx)
 	s.start(live)
-	// stopped and inflight are the drain: after ctx ends no delivery
-	// starts, and stop (which closes the Drop buffers) waits for the ones
-	// running — what a broker subscription's Drain does.
+	hasSlow := false
+	for _, c := range s.consumers {
+		hasSlow = hasSlow || c.buf == nil
+	}
+	size := opts.InProcessBuffer
+	if size <= 0 {
+		size = DefaultInProcessBuffer
+	}
+	queue := make(chan *syseventspb.SystemEvents, size)
+	// retry ends the redeliveries: when the drain's deadline passes.
+	retry, endRetries := context.WithCancel(live)
+	defer endRetries()
+	var delivering sync.WaitGroup
+	for range max(opts.Concurrency, 1) {
+		delivering.Add(1)
+		go func() {
+			defer delivering.Done()
+			for batch := range queue {
+				s.deliverInProcess(live, retry, batch)
+			}
+		}()
+	}
+	// stopped and writing are the admission: after ctx ends no batch is
+	// taken, and the queue closes once the writes in flight (one may wait
+	// for room) are done.
 	var (
-		mu       sync.Mutex
-		stopped  bool
-		inflight sync.WaitGroup
+		mu      sync.Mutex
+		stopped bool
+		writing sync.WaitGroup
 	)
-	mem.Subscribe(func(batch *syseventspb.SystemEvents) {
+	mem.SubscribeWrite(func(wctx context.Context, batch *syseventspb.SystemEvents) error {
 		mu.Lock()
 		if stopped {
 			mu.Unlock()
-			return
+			return nil // the subscriber has stopped: it reaches no one
 		}
-		inflight.Add(1)
+		writing.Add(1)
 		mu.Unlock()
-		defer inflight.Done()
-		envelope, err := proto.Marshal(batch)
-		if err == nil {
-			err = s.handle(live, sysevents.Topic(batch.GetService()), envelope)
+		defer writing.Done()
+		select {
+		case queue <- batch:
+			return nil
+		default:
 		}
-		if err != nil {
-			log.Printf("subscriber: in process: %v", err)
+		if !hasSlow {
+			for _, c := range s.consumers {
+				c.dropped.Add(int64(len(batch.GetEvents())))
+			}
+			return nil
+		}
+		select {
+		case queue <- batch:
+			return nil
+		case <-wctx.Done():
+			return fmt.Errorf("subscriber: in process: the consumers have not taken the queued batches (%d): %w", size, wctx.Err())
 		}
 	})
 	log.Printf("subscriber: no broker DSN is set — %d system-event consumer(s) read this process's events in process", len(opts.Consumers))
@@ -449,16 +513,60 @@ func runInProcess(ctx context.Context, mem *sysevents.MemorySink, opts Options) 
 	mu.Unlock()
 	dctx, cancel := context.WithTimeout(live, DrainTimeout)
 	defer cancel()
+	stopRetries := context.AfterFunc(dctx, endRetries)
+	defer stopRetries()
 	idle := make(chan struct{})
-	go func() { inflight.Wait(); close(idle) }()
+	go func() {
+		writing.Wait()
+		close(queue)
+		delivering.Wait()
+		close(idle)
+	}()
 	select {
 	case <-idle:
 	case <-dctx.Done():
 		// A delivery still runs: the Drop buffers stay open for it.
 		s.abandon()
-		return fmt.Errorf("subscriber: in process: a delivery still running after the drain: %w", dctx.Err())
+		return fmt.Errorf("subscriber: in process: %d batches not delivered after the drain: %w", len(queue), dctx.Err())
 	}
 	return s.stop(dctx)
+}
+
+// deliverInProcess hands one in-process batch to the consumers, and
+// redelivers it to the Slow ones that failed it, with backoff, until they
+// take it or retry ends (the drain's deadline). There is no broker to
+// redeliver it later.
+func (s *runner) deliverInProcess(ctx, retry context.Context, batch *syseventspb.SystemEvents) {
+	envelope, err := proto.Marshal(batch)
+	var b *Batch
+	if err == nil {
+		b, err = s.decodeBatch(envelope)
+	}
+	if err != nil {
+		log.Printf("subscriber: in process: %v", err)
+		return
+	}
+	failed, errs := s.dispatch(ctx, b, nil)
+	if len(failed) > 0 {
+		log.Printf("subscriber: in process: batch of %d events from %s, redelivered with backoff: %v", len(b.Events), b.Service, errors.Join(errs...))
+	}
+	backoff := inProcessRetryMin
+	for attempts := 1; len(failed) > 0; attempts++ {
+		t := time.NewTimer(backoff)
+		select {
+		case <-t.C:
+		case <-retry.Done():
+			t.Stop()
+			log.Printf("subscriber: in process: %d consumer(s) lost a batch of %d events from %s — the drain ended before they took it: %v", len(failed), len(b.Events), b.Service, errors.Join(errs...))
+			return
+		}
+		retried := failed
+		failed, errs = s.dispatch(ctx, b, retried)
+		if len(failed) < len(retried) {
+			log.Printf("subscriber: in process: batch of %d events from %s taken after %d redeliveries by %d consumer(s)", len(b.Events), b.Service, attempts, len(retried)-len(failed))
+		}
+		backoff = min(2*backoff, inProcessRetryMax)
+	}
 }
 
 // runner is one Run: the type table, the consumers and their buffers.
@@ -618,9 +726,26 @@ func (s *runner) handle(ctx context.Context, _ string, envelope []byte) error {
 	if err != nil {
 		return err
 	}
-	var errs []error
-	for _, c := range s.consumers {
+	if _, errs := s.dispatch(ctx, b, nil); len(errs) > 0 {
+		return fmt.Errorf("subscriber: batch of %d events from %s: %w", len(b.Events), b.Service, errors.Join(errs...))
+	}
+	return nil
+}
+
+// dispatch hands b to the consumers in registration order — every one when
+// only is nil (a Drop consumer's buffer takes it or drops it, counted), else
+// the Slow consumers of only — and answers the Slow ones that failed it,
+// with their errors.
+func (s *runner) dispatch(ctx context.Context, b *Batch, only []*consumer) (failed []*consumer, errs []error) {
+	list := s.consumers
+	if only != nil {
+		list = only
+	}
+	for _, c := range list {
 		if c.buf != nil {
+			if only != nil {
+				continue
+			}
 			select {
 			case c.buf <- b:
 			default:
@@ -629,15 +754,13 @@ func (s *runner) handle(ctx context.Context, _ string, envelope []byte) error {
 			continue
 		}
 		if err := c.Consumer.Consume(ctx, b); err != nil {
+			failed = append(failed, c)
 			errs = append(errs, fmt.Errorf("consumer %q: %w", c.Name, err))
 			continue
 		}
 		c.consumed.Add(int64(len(b.Events)))
 	}
-	if len(errs) > 0 {
-		return fmt.Errorf("subscriber: batch of %d events from %s: %w", len(b.Events), b.Service, errors.Join(errs...))
-	}
-	return nil
+	return failed, errs
 }
 
 // The SystemEvents fields withoutParts reads: the envelope's events, and

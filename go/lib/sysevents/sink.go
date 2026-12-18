@@ -2,6 +2,7 @@ package sysevents
 
 import (
 	"context"
+	"errors"
 	"sync"
 
 	"google.golang.org/protobuf/encoding/protowire"
@@ -95,25 +96,43 @@ func encodedBatchWire(batch *syseventspb.SystemEvents, raws [][]byte) []byte {
 // before anyone subscribed reaches no one.
 type MemorySink struct {
 	mu   sync.RWMutex
-	subs []func(*syseventspb.SystemEvents)
+	subs []func(context.Context, *syseventspb.SystemEvents) error
 }
 
 // Subscribe adds fn; it is called with every batch written from now on,
 // on the writer's goroutine, and must not modify the batch (every
 // subscriber reads the same one).
 func (s *MemorySink) Subscribe(fn func(*syseventspb.SystemEvents)) {
+	s.SubscribeWrite(func(_ context.Context, b *syseventspb.SystemEvents) error {
+		fn(b)
+		return nil
+	})
+}
+
+// SubscribeWrite adds fn as a subscriber that can refuse a batch: it is
+// called as a Subscribe subscriber is, with the writer's ctx (bounded by
+// the write timeout), and an error fails the Write — the Recorder then
+// retries the batch with backoff, as it does a broker that refuses it,
+// and every subscriber is handed it again. It is how a reader applies
+// backpressure to the recorders: block until it can take the batch, or
+// until ctx ends.
+func (s *MemorySink) SubscribeWrite(fn func(context.Context, *syseventspb.SystemEvents) error) {
 	s.mu.Lock()
 	s.subs = append(s.subs, fn)
 	s.mu.Unlock()
 }
 
-// Write calls every subscriber with the batch, in subscription order.
-func (s *MemorySink) Write(_ context.Context, batch *syseventspb.SystemEvents) error {
+// Write calls every subscriber with the batch, in subscription order, and
+// answers their errors joined.
+func (s *MemorySink) Write(ctx context.Context, batch *syseventspb.SystemEvents) error {
 	s.mu.RLock()
 	subs := s.subs
 	s.mu.RUnlock()
+	var errs []error
 	for _, fn := range subs {
-		fn(batch)
+		if err := fn(ctx, batch); err != nil {
+			errs = append(errs, err)
+		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
