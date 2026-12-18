@@ -75,15 +75,27 @@ func TestNegotiation_BoundsTheValueItParses(t *testing.T) {
 	resetState(t)
 	i18n.Register("cs", []byte(minimalPO("cs", "hello", "ahoj")))
 	huge := "cs," + strings.Repeat("en-US;q=0.1,", 80000)
-	ctx := langCtx(huge)
-	start := time.Now()
-	for range 200 {
-		if got := i18n.T(ctx, "hello", nil); got != "ahoj" {
-			t.Fatalf("T(huge) = %q, want ahoj", got)
+	// Against the same translations of a short value, on the same machine at
+	// the same moment: an absolute limit (100 ms once) failed on a loaded
+	// machine with the bound in place. Parsed whole, the huge value costs
+	// thousands of times the short one; bounded, about the same.
+	took := func(v string) time.Duration {
+		ctx := langCtx(v)
+		best := time.Duration(1<<63 - 1)
+		for range 3 {
+			start := time.Now()
+			for range 200 {
+				if got := i18n.T(ctx, "hello", nil); got != "ahoj" {
+					t.Fatalf("T(%d bytes) = %q, want ahoj", len(v), got)
+				}
+			}
+			best = min(best, time.Since(start))
 		}
+		return best
 	}
-	if d := time.Since(start); d > 100*time.Millisecond {
-		t.Errorf("200 translations of a %d-byte value took %v; the value is parsed whole", len(huge), d)
+	short, long := took("cs"), took(huge)
+	if long > 20*short+20*time.Millisecond {
+		t.Errorf("200 translations of a %d-byte value took %v, of a short one %v; the value is parsed whole", len(huge), long, short)
 	}
 }
 
