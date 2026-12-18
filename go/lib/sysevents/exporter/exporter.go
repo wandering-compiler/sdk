@@ -104,8 +104,11 @@ type EndpointExporter interface {
 
 // Endpoint is one path an [EndpointExporter] serves.
 type Endpoint struct {
-	// Path is the URL path, starting with `/` (`/metrics`). Two exporters
-	// of one bundle naming the same path refuse the boot.
+	// Path is the URL path, starting with `/` (`/metrics`): segments of
+	// A–Z a–z 0–9 . _ ~ -, none `.` or `..`, an optional trailing `/` (a
+	// subtree). It is a literal path, never a pattern — no method, host or
+	// `{wildcard}`. A path outside that, or one two exporters of a bundle
+	// name, refuses the boot.
 	Path string
 	// Handler serves it. The listener is the operator's (scrapers, probes),
 	// never a client's: it is not behind the gateway's authentication, so a

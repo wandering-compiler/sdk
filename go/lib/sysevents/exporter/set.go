@@ -125,8 +125,8 @@ func (s *Set) Start(ctx context.Context, host Host) (Started, error) {
 		out.Consumers = append(out.Consumers, x.registered())
 		if ee, ok := x.exp.(EndpointExporter); ok {
 			for _, ep := range ee.Endpoints() {
-				if !strings.HasPrefix(ep.Path, "/") || ep.Handler == nil {
-					return Started{}, errors.Join(fmt.Errorf("exporter %s: endpoint %q: want a path starting with / and a handler", x.name, ep.Path), s.Stop(ctx))
+				if !validEndpointPath(ep.Path) || ep.Handler == nil {
+					return Started{}, errors.Join(fmt.Errorf("exporter %s: endpoint %q: want a literal path (/ then segments of A–Z a–z 0–9 . _ ~ -, none . or .., an optional trailing /; no method, host or {wildcard}) and a handler", x.name, ep.Path), s.Stop(ctx))
 				}
 				if other, dup := paths[ep.Path]; dup {
 					return Started{}, errors.Join(fmt.Errorf("exporter %s: endpoint %s is served by exporter %s already", x.name, ep.Path, other), s.Stop(ctx))
@@ -167,6 +167,31 @@ func (s *Set) Stop(ctx context.Context) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// validEndpointPath: p is a literal path http.ServeMux registers as itself
+// — never read as a pattern (a method, a host, a {wildcard}), so Handler's
+// mux.Handle cannot panic on it, and no two valid distinct paths conflict.
+func validEndpointPath(p string) bool {
+	if p == "/" {
+		return true
+	}
+	if !strings.HasPrefix(p, "/") {
+		return false
+	}
+	segs := strings.Split(strings.TrimSuffix(p[1:], "/"), "/")
+	for _, seg := range segs {
+		if seg == "" || seg == "." || seg == ".." {
+			return false
+		}
+		for i := 0; i < len(seg); i++ {
+			c := seg[i]
+			if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '.' && c != '_' && c != '~' && c != '-' {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // Handler serves endpoints on one mux (nil for none): what the bundle's

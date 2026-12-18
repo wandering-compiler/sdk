@@ -459,3 +459,24 @@ func TestAnExporterIsHandedOnlyWhatItDeclared(t *testing.T) {
 		t.Error("the shared event lost its metadata")
 	}
 }
+
+// An endpoint path is a literal path, never a Go 1.22 mux pattern: one the
+// mux would read as a method, a host or a wildcard — on which mux.Handle
+// panics, or which routes elsewhere than it says — refuses the boot instead.
+func TestEndpointPathIsALiteralPath(t *testing.T) {
+	h := http.NotFoundHandler()
+	for _, p := range []string{"GET /metrics", "/metrics/{name}", "/{x...}", "/me trics", "/metrics\t", "example.com/metrics", "metrics", "", "/a//b", "/../x", "/a/./b", "/a?b", "/a#b", "/a%2fb", "/métriky"} {
+		var s Set
+		_ = s.Add("a", endpointFake{&fake{decl: Declaration{Pressure: Drop}, endpoints: []Endpoint{{Path: p, Handler: h}}}})
+		if _, err := s.Start(context.Background(), Host{Domain: "app"}); err == nil {
+			t.Errorf("endpoint %q was served", p)
+		}
+	}
+	var ok Set
+	_ = ok.Add("a", endpointFake{&fake{decl: Declaration{Pressure: Drop}, endpoints: []Endpoint{{Path: "/metrics", Handler: h}, {Path: "/debug/vars/", Handler: h}, {Path: "/", Handler: h}, {Path: "/v1.2/x_y~z-w", Handler: h}}}})
+	st, err := ok.Start(context.Background(), Host{Domain: "app"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = Handler(st.Endpoints) // registers every one without a panic
+}
