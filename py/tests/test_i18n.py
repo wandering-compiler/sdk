@@ -12,7 +12,7 @@ from grpclib.const import Status
 
 from w17_business import Code, Context, for_user, for_user_with, i18n, organization_required, t, user_error
 from w17_business.__main__ import main
-from w17_business.i18nextract import Message, harvest, harvest_paths, marshal_catalog
+from w17_business.i18nextract import Message, harvest, harvest_paths, marshal_catalog, msgid_variables
 from w17_business.server import _to_status
 
 REPO = Path(__file__).resolve().parents[2]
@@ -278,12 +278,51 @@ def test_extractor_imports_and_constants():
 def test_extractor_harvests_user_error():
     files = [
         ("a/h.py", "from w17_business import user_error, organization_required\nimport w17_business as w\n"
-                   "user_error(1, 'C', 'one', params={'x': 1})\nw.user_error(1, 'C', msgid='two', field='f')\n"
+                   "user_error(1, 'C', 'one {x}', params={'x': 1})\nw.user_error(1, 'C', msgid='two', field='f')\n"
                    "w.errors.user_error(1, 'C', 'three')\nuser_error(1, 'C', name)\norganization_required()\n"),
     ]
     res = harvest(files)
-    assert [m.msgid for m in res.messages] == ["one", "three", "two"]
+    assert [m.msgid for m in res.messages] == ["one {x}", "three", "two"]
     assert [w.split(": ")[0] for w in res.warnings] == ["a/h.py:6"]
+
+
+def test_extractor_holds_params_to_the_msgid():
+    # Go's TestHarvest_ParamsMatchTheMsgid, in Python.
+    src = (
+        "from w17_business import Code, t, t_args, user_error, for_user_with\n"
+        "MSG_QUOTA = 'You have {count} files left.'\n"
+        "user_error(Code.FAILED_PRECONDITION, 'OK', MSG_QUOTA, params={'count': 1})\n"
+        "user_error(Code.FAILED_PRECONDITION, 'MISSING', 'Period {period} is locked.', field='period')\n"
+        "user_error(Code.FAILED_PRECONDITION, 'EXTRA', 'Done.', params={'who': 'x'})\n"
+        "user_error(Code.FAILED_PRECONDITION, 'UNKNOWN', 'Hi {name}.', params=extra)\n"
+        "t(None, 'Hello {name}', {'nmae': 'x'})\n"
+        "t_args(None, '.input {$n :number} {{{$n} rows}}', {'n': 1})\n"
+        "t(None, 'Plain', None)\n"
+        "for_user_with(1, 'C', 'Bye {name}', {})\n"
+        "user_error(1, 'C', 'Hi {name}.', **kw)\n"
+        "t(None, 'Mixed {a} {b} {} {1x} {c', params={'b': 'x', **more})\n"
+        "t(None, 'Mixed {a} {b} {} {1x} {c', params={'b': 'x'})\n"
+    )
+    res = harvest([("domains/d/h.py", src)])
+    assert res.warnings == [
+        'domains/d/h.py:10: "Bye {name}" reads {name}, which this call does not pass',
+        'domains/d/h.py:13: "Mixed {a} {b} {} {1x} {c" reads {a}, which this call does not pass',
+        'domains/d/h.py:4: "Period {period} is locked." reads {period}, which this call does not pass',
+        'domains/d/h.py:5: this call passes {who}, which "Done." does not read',
+        'domains/d/h.py:7: "Hello {name}" reads {name}, which this call does not pass',
+        'domains/d/h.py:7: this call passes {nmae}, which "Hello {name}" does not read',
+    ]
+    assert "You have {count} files left." in [m.msgid for m in res.messages]
+    assert ".input {$n :number} {{{$n} rows}}" in [m.msgid for m in res.messages]
+
+
+def test_msgid_variables_read_as_go_from_gettext():
+    assert msgid_variables("Plain") == set()
+    assert msgid_variables("Field {field} of {a.b-c} is {} {1x} {x y} }{z} {") == {"field", "a.b-c", "z"}
+    assert msgid_variables("{{a}") is None  # starts like a quoted pattern: not checked here
+    assert msgid_variables("Count {$n :number}") is None  # an MF2 placeholder: not checked here
+    assert msgid_variables("  .input {$n :number} {{{$n}}}") is None
+    assert msgid_variables(".NET is {state}") == {"state"}
 
 
 def test_catalog_json_matches_go():

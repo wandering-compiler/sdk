@@ -246,12 +246,18 @@ npx w17-business extract --root . src/ > i18n-extract.json
 writes the `w17-i18n-extract/1` catalog (each sentence and its `path:line`
 locations, relative to `--root`) that sdk/go's extractor writes for a Go
 project. It reads the msgid of every `userError` (and the deprecated `forUser`,
-`forUserWith`) and `t` imported
-from `@w17/business` (by name, renamed, or through `import * as w`) when it is
+`forUserWith`), `t` and `i18n.tArgs` (typed arguments, for the MF2 translations
+mode) imported
+from `@w17/business` (by name, renamed, through `import * as w` or the `i18n`
+namespace) when it is
 a string literal, a template literal without `${}`, a `+` of those, or a
 top-level `const` in a `.ts` file of the same directory. A `userError`
 (`forUser` / `forUserWith`) sentence that is not a constant is a `path:line:` warning on
-stderr (the exit status stays 0). Test files (`*.test.ts`, `*.spec.ts`) and
+stderr (the exit status stays 0), and so is a mismatch between what a
+`userError` / `t` / `tArgs` call passes (an object literal) and the
+`{placeholder}` names its sentence reads — a placeholder nothing passes, or a
+value no placeholder reads — at the call's line, as Go's extractor warns (a
+sentence written in MessageFormat 2 is not checked). Test files (`*.test.ts`, `*.spec.ts`) and
 `.d.ts` files are skipped.
 
 ## API

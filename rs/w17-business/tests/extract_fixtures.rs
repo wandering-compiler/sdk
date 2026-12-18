@@ -141,6 +141,65 @@ fn f(p: &str, m: String) -> Status {
     );
 }
 
+// Go's TestHarvest_ParamsMatchTheMsgid, in Rust: what a call passes is held
+// to the placeholders its msgid reads.
+#[test]
+fn params_match_the_msgid() {
+    let src = r#"use w17_business::{Code, for_user_with, i18n, t, user_error};
+const MSG_QUOTA: &str = "You have {count} files left.";
+fn f(ctx: &Ctx, extra: &[(&str, &str)], n: i64) {
+    let _ = user_error(Code::FailedPrecondition, "MISSING", "Period {period} is locked.").field("period");
+    let _ = user_error(Code::FailedPrecondition, "EXTRA", "Done.").param("who", "x");
+    let _ = user_error(Code::FailedPrecondition, "UNKNOWN", "Hi {name}.").params(extra);
+    let _ = t(ctx, "Hello {name}", &[("nmae", "x")]);
+    let _ = i18n::t_args(ctx, ".input {$n :number} {{{$n} rows}}", &[("n", n.into())]);
+    let _ = t(ctx, "Plain", &[]);
+    let _ = for_user_with(Code::Internal, "C", "Bye {name}", &[], "");
+    let _ = user_error(Code::Internal, "C", "Hi {name}.").map_err(x);
+    let _: Status = user_error(Code::Internal, "OK", MSG_QUOTA).param("count", n.to_string()).into();
+    let _ = t(ctx, "Mixed {a} {b} {} {1x} {c", &[("b", "x")]);
+    let _ = vec![user_error(Code::Internal, "M", "In {where}.").param("where", "a macro")];
+    let _ = vec![user_error(Code::Internal, "M", "Bare {where}.")];
+}
+"#;
+    let h = harvest(&[File {
+        path: "domains/d/h.rs".into(),
+        contents: src.into(),
+    }]);
+    assert_eq!(
+        h.warnings,
+        [
+            r#"domains/d/h.rs:10: "Bye {name}" reads {name}, which this call does not pass"#,
+            r#"domains/d/h.rs:13: "Mixed {a} {b} {} {1x} {c" reads {a}, which this call does not pass"#,
+            r#"domains/d/h.rs:15: "Bare {where}." reads {where}, which this call does not pass"#,
+            r#"domains/d/h.rs:4: "Period {period} is locked." reads {period}, which this call does not pass"#,
+            r#"domains/d/h.rs:5: this call passes {who}, which "Done." does not read"#,
+            r#"domains/d/h.rs:7: "Hello {name}" reads {name}, which this call does not pass"#,
+            r#"domains/d/h.rs:7: this call passes {nmae}, which "Hello {name}" does not read"#,
+        ]
+    );
+    assert!(
+        h.messages
+            .iter()
+            .any(|m| m.msgid == ".input {$n :number} {{{$n} rows}}")
+    );
+}
+
+#[test]
+fn msgid_variables_read_as_go_from_gettext() {
+    use w17_business::extract::msgid_variables;
+    let set = |v: &[&str]| Some(v.iter().map(|s| s.to_string()).collect());
+    assert_eq!(msgid_variables("Plain"), set(&[]));
+    assert_eq!(
+        msgid_variables("Field {field} of {a.b-c} is {} {1x} {x y} }{z} {"),
+        set(&["a.b-c", "field", "z"])
+    );
+    assert_eq!(msgid_variables("{{a}"), None);
+    assert_eq!(msgid_variables("Count {$n :number}"), None);
+    assert_eq!(msgid_variables("  .input {$n :number} {{{$n}}}"), None);
+    assert_eq!(msgid_variables(".NET is {state}"), set(&["state"]));
+}
+
 #[test]
 fn skipped_and_empty() {
     let h = harvest(&[

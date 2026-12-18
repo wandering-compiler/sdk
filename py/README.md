@@ -167,7 +167,12 @@ params filled in; the runtime prefixes it with the method being served.
   extractor writes, locations relative to `--root`) and warns on stderr about
   each `user_error` (or deprecated `for_user` / `for_user_with`) whose sentence is not a constant: a string
   literal, a concatenation of them, or a module-level string constant of the
-  same directory. It runs locally and reads the code with `ast` only.
+  same directory. It reads `i18n.t_args` as it reads `t`, and holds what a
+  `user_error` / `t` / `t_args` call passes (a dict literal) to the
+  `{placeholder}` names its sentence reads: each placeholder nothing passes,
+  and each value no placeholder reads, is a warning at the call's line, as Go's
+  extractor warns (a sentence written in MessageFormat 2 is not checked). It
+  runs locally and reads the code with `ast` only.
 
 ## API
 

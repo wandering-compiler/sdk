@@ -1,0 +1,53 @@
+{
+  "format": "w17-i18n-extract/1",
+  "messages": [
+    {
+      "msgid": ".input {$n :number} {{{$n} rows}}",
+      "locations": [
+        "src/handler.EXT:12"
+      ]
+    },
+    {
+      "msgid": "Done.",
+      "locations": [
+        "src/handler.EXT:9"
+      ]
+    },
+    {
+      "msgid": "Hello {name}",
+      "locations": [
+        "src/handler.EXT:11"
+      ]
+    },
+    {
+      "msgid": "Hi {name}.",
+      "locations": [
+        "src/handler.EXT:10"
+      ]
+    },
+    {
+      "msgid": "Period {period} is locked.",
+      "locations": [
+        "src/handler.EXT:8"
+      ]
+    },
+    {
+      "msgid": "Plain",
+      "locations": [
+        "src/handler.EXT:13"
+      ]
+    },
+    {
+      "msgid": "Tab\tbell\bform\f.",
+      "locations": [
+        "src/handler.EXT:14"
+      ]
+    },
+    {
+      "msgid": "You have {count} files left.",
+      "locations": [
+        "src/handler.EXT:7"
+      ]
+    }
+  ]
+}

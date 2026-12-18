@@ -9,14 +9,19 @@
 //! bytes every language's extractor writes for the same sentences.
 //!
 //! Harvested: the msgid argument of `user_error` (and the deprecated
-//! `for_user`, `for_user_dev`, `for_user_with`; the third) and `t` (the
-//! second), called by a name imported from `w17_business` (renames included)
+//! `for_user`, `for_user_dev`, `for_user_with`; the third) and `t` /
+//! `i18n::t_args` (the second), called by a name imported from `w17_business` (renames included)
 //! or by a path through it (`w17_business::user_error`, `werr::user_error` after
 //! `use w17_business::errors as werr`). A msgid is read when it is a
 //! constant: a string literal, `concat!` of literals, or a name whose last
 //! segment is a top-level `const X: &str` of a `.rs` file in the same
 //! directory. Any other msgid of a `user_error` / `for_user*` call is a warning (no catalog
-//! can carry it); `t`, a generic helper, never warns. Files that do not
+//! can carry it); `t`, a generic helper, never warns. What a `user_error`
+//! (its `.param` / `.params` builder chain), `for_user_with`, `t` or `t_args`
+//! call passes (a slice literal of `(name, value)` pairs) is held to the
+//! `{placeholder}` names its msgid reads, and each mismatch is a warning at the
+//! call's line, as Go's extractor does (a msgid written in MessageFormat 2 is
+//! not checked here). Files that do not
 //! parse, and anything under a `tests/` directory, are skipped.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -132,6 +137,7 @@ pub fn harvest(files: &[File]) -> Harvest {
             path,
             locs: &mut locs,
             warnings: &mut warnings,
+            chained: HashMap::new(),
         };
         calls.visit_file(ast);
     }
@@ -306,9 +312,179 @@ struct Calls<'a> {
     path: &'a str,
     locs: &'a mut BTreeMap<String, BTreeSet<String>>,
     warnings: &'a mut Vec<String>,
+    /// The placeholder names a `user_error(…)` call's builder chain passes
+    /// (`.param`, `.params`), by the call's address; `None` when the chain
+    /// holds something the harvest cannot see into.
+    chained: HashMap<usize, Option<Vec<String>>>,
+}
+
+impl Calls<'_> {
+    /// Whether a call is the SDK's `user_error`.
+    fn is_user_error(&self, c: &syn::ExprCall) -> bool {
+        matches!(&*c.func, Expr::Path(p)
+            if p.qself.is_none() && self.imports.resolve(&p.path).as_deref() == Some("user_error"))
+    }
+
+    /// What a builder chain passes, its methods innermost first.
+    fn chain_params(&self, methods: &[&syn::ExprMethodCall]) -> Option<Vec<String>> {
+        let mut out = Vec::new();
+        for m in methods {
+            match m.method.to_string().as_str() {
+                "param" => out.push(eval(m.args.first()?, self.consts)?),
+                "params" => out.extend(slice_names(m.args.first()?, self.consts)?),
+                "field" | "dev" => {}
+                // The builder ends: what follows is no longer the refusal.
+                "into" | "into_status" => break,
+                _ => return None,
+            }
+        }
+        Some(out)
+    }
+
+    /// Every placeholder name a checked call passes, or `None` when the call
+    /// is not checked or the harvest cannot see them all.
+    fn passed_params(&self, name: &str, call: &syn::ExprCall) -> Option<Vec<String>> {
+        match name {
+            "user_error" => self
+                .chained
+                .get(&(call as *const syn::ExprCall as usize))
+                .cloned()
+                .unwrap_or(Some(Vec::new())),
+            "for_user_with" => slice_names(call.args.iter().nth(3)?, self.consts),
+            "t" | "t_args" => slice_names(call.args.iter().nth(2)?, self.consts),
+            _ => None,
+        }
+    }
+}
+
+/// The names of a slice literal of `(name, value)` pairs (`&[("count", n)]`);
+/// `None` for anything else (a variable, a computed name), which the harvest
+/// cannot see into. Go's paramNames.
+fn slice_names(e: &Expr, consts: &HashMap<String, String>) -> Option<Vec<String>> {
+    let e = match e {
+        Expr::Reference(r) => &*r.expr,
+        e => e,
+    };
+    let Expr::Array(a) = e else { return None };
+    a.elems
+        .iter()
+        .map(|el| match el {
+            Expr::Tuple(t) => eval(t.elems.first()?, consts),
+            _ => None,
+        })
+        .collect()
+}
+
+/// MessageFormat 2's name-start characters (go/lib/mf2's isNameStart).
+fn is_name_start(c: char) -> bool {
+    let r = c as u32;
+    c.is_ascii_alphabetic()
+        || c == '+'
+        || c == '_'
+        || matches!(r, 0xA1..=0x61B | 0x61D..=0x167F | 0x1681..=0x1FFF | 0x200B..=0x200D
+            | 0x2010..=0x2027 | 0x2030..=0x205E | 0x2060..=0x2065 | 0x206A..=0x2FFF
+            | 0x3001..=0xD7FF | 0xE000..=0xFDCF | 0xFDF0..=0xFFFD)
+        || (r >= 0x10000 && (r & 0xFFFF) <= 0xFFFD)
+}
+
+fn is_mf2_name(s: &str) -> bool {
+    let mut chars = s.chars();
+    chars.next().is_some_and(is_name_start)
+        && chars.all(|c| is_name_start(c) || c.is_ascii_digit() || c == '-' || c == '.')
+}
+
+/// The placeholder names a gettext-style msgid reads (`{name}`), as Go's
+/// `mf2.FromGettext` reads them; any other brace is text. `None` for a msgid
+/// written in MessageFormat 2 (a complex message, or a `{$x …}`-style
+/// placeholder), whose variables only an MF2 parser reads: the check is
+/// skipped there.
+pub fn msgid_variables(msgid: &str) -> Option<BTreeSet<String>> {
+    let head = msgid.trim_start_matches([' ', '\t', '\r', '\n', '\u{3000}']);
+    if [".input", ".local", ".match", "{{"]
+        .iter()
+        .any(|k| head.starts_with(k))
+    {
+        return None;
+    }
+    let mut out = BTreeSet::new();
+    let mut i = 0;
+    while i < msgid.len() {
+        if msgid.as_bytes()[i] == b'{'
+            && let Some(end) = msgid[i + 1..].find('}')
+        {
+            let inner = &msgid[i + 1..i + 1 + end];
+            if is_mf2_name(inner) {
+                out.insert(inner.to_string());
+                i += end + 2;
+                continue;
+            }
+            if inner.starts_with(['$', '|', ':', '#', '/']) {
+                return None;
+            }
+        }
+        i += 1;
+    }
+    Some(out)
+}
+
+/// Each mismatch between what a call passes and the placeholders its msgid
+/// reads: a placeholder nothing passes shows as a hole in the sentence, a
+/// value no placeholder reads is lost. Go's checkParams.
+pub fn check_params(msgid: &str, passed: &[String]) -> Vec<String> {
+    let Some(vars) = msgid_variables(msgid) else {
+        return Vec::new();
+    };
+    let given: BTreeSet<String> = passed.iter().cloned().collect();
+    let mut q = String::new();
+    json_str(&mut q, msgid);
+    let mut out: Vec<String> = vars
+        .difference(&given)
+        .map(|v| format!("{q} reads {{{v}}}, which this call does not pass"))
+        .collect();
+    out.extend(
+        given
+            .difference(&vars)
+            .map(|p| format!("this call passes {{{p}}}, which {q} does not read")),
+    );
+    out
+}
+
+/// Go's unicode.IsSpace, for strings.TrimSpace (the Unicode White_Space
+/// property, as Rust's `char::is_whitespace`).
+fn is_blank(s: &str) -> bool {
+    s.chars().all(char::is_whitespace)
 }
 
 impl<'ast> Visit<'ast> for Calls<'_> {
+    fn visit_expr_method_call(&mut self, m: &'ast syn::ExprMethodCall) {
+        // The outermost call of a builder chain is visited first: it sees the
+        // whole chain, and the calls inside it find the root already read.
+        let mut methods = vec![m];
+        let mut e: &Expr = &m.receiver;
+        loop {
+            match e {
+                Expr::MethodCall(inner) => {
+                    methods.push(inner);
+                    e = &inner.receiver;
+                }
+                Expr::Paren(p) => e = &p.expr,
+                Expr::Group(g) => e = &g.expr,
+                _ => break,
+            }
+        }
+        if let Expr::Call(root) = e
+            && self.is_user_error(root)
+        {
+            let key = root as *const syn::ExprCall as usize;
+            if !self.chained.contains_key(&key) {
+                methods.reverse();
+                let passed = self.chain_params(&methods);
+                self.chained.insert(key, passed);
+            }
+        }
+        visit::visit_expr_method_call(self, m);
+    }
+
     fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
         if let Expr::Path(p) = &*call.func
             && p.qself.is_none()
@@ -319,10 +495,18 @@ impl<'ast> Visit<'ast> for Calls<'_> {
             let line = arg.span().start().line;
             match eval(arg, self.consts) {
                 Some(msgid) => {
-                    self.locs
-                        .entry(msgid)
-                        .or_default()
-                        .insert(format!("{}:{line}", self.path));
+                    if !is_blank(&msgid) {
+                        self.locs
+                            .entry(msgid.clone())
+                            .or_default()
+                            .insert(format!("{}:{line}", self.path));
+                    }
+                    if let Some(passed) = self.passed_params(&name, call) {
+                        let at = call.span().start().line;
+                        for w in check_params(&msgid, &passed) {
+                            self.warnings.push(format!("{}:{at}: {w}", self.path));
+                        }
+                    }
                 }
                 None if warn => self.warnings.push(format!(
                     "{}:{line}: the sentence passed to {name} is not a constant, so no translation catalog can \
@@ -339,6 +523,10 @@ impl<'ast> Visit<'ast> for Calls<'_> {
     // A macro's arguments are tokens to syn: read them as expressions when
     // they are (`vec![…]`, `Err(…)` inside `format!` arguments, …).
     fn visit_macro(&mut self, m: &'ast syn::Macro) {
+        // What a macro holds is parsed here and dropped after: the builder
+        // chains read inside it are keyed by addresses that a later parse
+        // may reuse, so they do not outlive it.
+        let outer = std::mem::take(&mut self.chained);
         if let Ok(args) = Punctuated::<Expr, Token![,]>::parse_terminated.parse2(m.tokens.clone()) {
             for a in &args {
                 self.visit_expr(a);
@@ -348,6 +536,7 @@ impl<'ast> Visit<'ast> for Calls<'_> {
                 self.visit_stmt(s);
             }
         }
+        self.chained = outer;
     }
 }
 
@@ -410,6 +599,8 @@ fn json_str(b: &mut String, s: &str) {
             '\n' => b.push_str("\\n"),
             '\r' => b.push_str("\\r"),
             '\t' => b.push_str("\\t"),
+            '\u{8}' => b.push_str("\\b"),
+            '\u{c}' => b.push_str("\\f"),
             '\u{2028}' => b.push_str("\\u2028"),
             '\u{2029}' => b.push_str("\\u2029"),
             c if (c as u32) < 0x20 => b.push_str(&format!("\\u{:04x}", c as u32)),

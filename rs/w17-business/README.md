@@ -218,11 +218,15 @@ cargo install --locked --git https://github.com/wandering-compiler/sdk --tag rs/
 w17-business-extract --root business/shop-rs > sentences.json
 ```
 
-It reads the msgid of `user_error` (and the deprecated `for_user*`) and `t`
-imported from `w17_business` (or called through it), when it is a literal,
-`concat!` of literals or a `const X: &str` of the same directory; a
+It reads the msgid of `user_error` (and the deprecated `for_user*`), `t` and
+`i18n::t_args` imported from `w17_business` (or called through it), when it is
+a literal, `concat!` of literals or a `const X: &str` of the same directory; a
 `user_error` sentence it cannot read is a warning on stderr (`path:line`),
-since no catalog can carry it. `tests/` is skipped.
+since no catalog can carry it. So is a mismatch between what a call passes
+(`.param` / `.params` on `user_error`, the `&[("name", v)]` of `t` /
+`t_args`) and the `{placeholder}` names its sentence reads, at the call's
+line, as Go's extractor warns (a sentence written in MessageFormat 2 is not
+checked). `tests/` is skipped.
 
 ### Events
 
