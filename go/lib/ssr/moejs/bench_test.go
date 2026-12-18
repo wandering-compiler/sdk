@@ -51,7 +51,7 @@ func renderErr(rt ssr.Runtime, h ssr.Host) error {
 }
 
 func BenchmarkSSR(b *testing.B) {
-	names := []string{"react.js", "vue.js"}
+	names := []string{"react.js", "vue.js", "svelte.js"}
 	if v := os.Getenv("W17_SSR_BENCH_BUNDLES"); v != "" {
 		names = strings.Split(v, ",")
 	}

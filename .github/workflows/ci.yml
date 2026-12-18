@@ -338,8 +338,22 @@ jobs:
       - run: npx eslint .
       - run: npm test
 
+  # The Svelte adapter of server rendering (`@w17/ssr-svelte`).
+  ts-ssr-svelte:
+    runs-on: ubuntu-latest
+    container: node:22-alpine
+    defaults:
+      run:
+        working-directory: ts/ssr-svelte
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: npm ci --no-audit --no-fund
+      - run: npx tsc --noEmit -p .
+      - run: npx eslint .
+      - run: npm test
+
   # The server-rendering engine (go/lib/ssr/moejs) on real server bundles:
-  # the React and Vue fixture apps (ts/ssr-fixtures) built with the real
+  # the React, Vue and Svelte fixture apps (ts/ssr-fixtures) built with the real
   # w17Ssr() plugin and adapters, rendered on moejs through the bridge and the
   # whole frontend path, then a short run of the benchmark so it keeps
   # working. REQUIRE turns a missing bundle into a failure.

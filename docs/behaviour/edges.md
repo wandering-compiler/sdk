@@ -11,7 +11,7 @@ Packages: `go/lib/restgw` (with `go/lib/restgw/dpopgw`), `go/lib/ratelimit`, `go
 wire), `go/lib/egress` (the egress client runtime), `go/lib/frontendserve` (a static frontend's
 bundle, served by its gateway), `go/lib/ssr` and `go/lib/ssr/moejs` (its pages rendered for bots);
 the TypeScript DPoP client is `ts/dpop` (`@w17/dpop`), the admin runtime's use of it is in
-`ts/admin-runtime`, and the server-rendering packages are `ts/ssr`, `ts/ssr-react` and `ts/ssr-vue`.
+`ts/admin-runtime`, and the server-rendering packages are `ts/ssr`, `ts/ssr-react`, `ts/ssr-vue` and `ts/ssr-svelte`.
 
 Much of the gateway's behaviour is decided by the generated code that calls these helpers:
 which middleware is mounted and in which order, which routes skip authentication, and whether a
@@ -104,7 +104,7 @@ tier → storage or other domains; adds the principal relay interceptors).
 | E45 | Security response headers | `go/lib/secheaders` — `Middleware`, `Defaults` |
 | E46 | Static frontend serving | `go/lib/frontendserve` — `New`, `FromEnv`, `Config`, `HostOnlyHSTS` |
 | E47 | Environment basic auth | `go/lib/envgate` — `MiddlewareScope`, `FromEnvScope`, `Config` |
-| E48 | Server-side rendering for bots | `go/lib/ssr` — `New`, `Handler`, `Bridge`, `RenderOnce`, `PageCache`, `Stamps`, `OpenStore`; `go/lib/ssr/procengine` — `New`; `go/lib/ssr/cmd/w17-ssr-worker`; `go/lib/ssr/cmd/w17-ssrcheck` (the build check); `go/lib/ssr/moejs` — `New`; `ts/ssr`, `ts/ssr-react`, `ts/ssr-vue` |
+| E48 | Server-side rendering for bots | `go/lib/ssr` — `New`, `Handler`, `Bridge`, `RenderOnce`, `PageCache`, `Stamps`, `OpenStore`; `go/lib/ssr/procengine` — `New`; `go/lib/ssr/cmd/w17-ssr-worker`; `go/lib/ssr/cmd/w17-ssrcheck` (the build check); `go/lib/ssr/moejs` — `New`; `ts/ssr`, `ts/ssr-react`, `ts/ssr-vue`, `ts/ssr-svelte` |
 
 ---
 
@@ -2181,8 +2181,13 @@ the same credentials.
 (the protocol); `go/lib/ssr/moejs` — `New`, `Options` (the engine the worker runs, the only
 importer of `github.com/MoeForge/moejs`); `go/lib/frontendserve` — `Options.Pages`, `Options.Hidden`,
 `WriteCompressed`; `ts/ssr` (`@w17/ssr`: polyfills, `hostFetch`, the render contract, the
-`w17Ssr()` Vite plugin), `ts/ssr-react` (`@w17/ssr-react`) and `ts/ssr-vue` (`@w17/ssr-vue`);
-`ts/ssr-fixtures` (the fixture apps the engine's tests, benchmark and build check render).
+`w17Ssr()` Vite plugin), `ts/ssr-react` (`@w17/ssr-react`), `ts/ssr-vue` (`@w17/ssr-vue`) and
+`ts/ssr-svelte` (`@w17/ssr-svelte`: Svelte renders once and synchronously, so its `createRender`
+awaits the app's `props(ctx)` — the page's data, read through the client over `hostFetch` — then
+renders the root with `svelte/server`, the `RenderContext` in the components' context under
+`SSR_CONTEXT`, `<svelte:head>` after `ctx.head`, and a redirect the loader set answers without a
+render); `ts/ssr-fixtures` (the fixture apps — React, Vue and Svelte — the engine's tests,
+benchmark and build check render).
 
 **Purpose.** A static single-page app serves an empty `index.html`, so crawlers that run no
 JavaScript and every link-preview bot see no content and no `og:` tags. The gateway that serves the

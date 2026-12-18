@@ -232,12 +232,12 @@ func TestInputErrorsAreUsageErrors(t *testing.T) {
 }
 
 // TestFixtureBundlesMatchNode is the check on real server bundles: the
-// React and Vue fixture apps (ts/ssr-fixtures, built by `make ssr-bundles`),
-// whose check.mjs rendered them under Node and wrote the answers it gave and
-// the pages it got.
+// React, Vue and Svelte fixture apps (ts/ssr-fixtures, built by `make
+// ssr-bundles`), whose check.mjs rendered them under Node and wrote the
+// answers it gave and the pages it got.
 func TestFixtureBundlesMatchNode(t *testing.T) {
 	dir := filepath.Join("..", "..", "moejs", "testdata", "bundles")
-	for _, name := range []string{"react", "vue"} {
+	for _, name := range []string{"react", "vue", "svelte"} {
 		t.Run(name, func(t *testing.T) {
 			bundle := filepath.Join(dir, name+".js")
 			if _, err := os.Stat(filepath.Join(dir, name+".node.json")); err != nil {

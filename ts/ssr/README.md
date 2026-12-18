@@ -39,5 +39,6 @@ export default defineConfig({ plugins: [react(), w17Ssr()] });
 // vite build -c vite.config.ssr.ts  →  dist/server/entry-server.js
 ```
 
-The framework adapters are `@w17/ssr-react` and `@w17/ssr-vue`. `npm test`
+The framework adapters are `@w17/ssr-react`, `@w17/ssr-vue` and
+`@w17/ssr-svelte`. `npm test`
 runs the tests (vitest).
