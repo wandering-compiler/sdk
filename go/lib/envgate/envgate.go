@@ -56,10 +56,10 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
 	"github.com/wandering-compiler/sdk/go/core/healthz"
+	"github.com/wandering-compiler/sdk/go/internal/callmeta"
 	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 	"github.com/wandering-compiler/sdk/go/lib/ratelimit"
 )
@@ -278,14 +278,11 @@ func (s *gatedStream) Context() context.Context { return s.ctx }
 // checkGRPC admits a call carrying the gate's credentials in [GRPCMetadata],
 // and returns its context without them.
 func (c Config) checkGRPC(ctx context.Context, method string) (context.Context, error) {
-	md, _ := metadata.FromIncomingContext(ctx)
-	vals := md.Get(GRPCMetadata)
-	consumed := ctx
-	if len(vals) > 0 {
-		md = md.Copy()
-		md.Delete(GRPCMetadata)
-		consumed = metadata.NewIncomingContext(ctx, md)
-	}
+	// Taken off the client's metadata whatever the outcome: the gate runs
+	// before anything else reads the call (the rpc surface's untrusted
+	// parse, its auth method's input), so nothing past it sees the
+	// credential.
+	consumed, vals := callmeta.TakeClientValues(ctx, GRPCMetadata)
 	if strings.HasPrefix(method, grpcHealth) || c.openPath(method) {
 		return consumed, nil
 	}

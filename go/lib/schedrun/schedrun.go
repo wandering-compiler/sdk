@@ -45,7 +45,8 @@ func (r *Run) TraceID() string { return r.trace.TraceIDString() }
 func (r *Run) Elapsed() time.Duration { return time.Since(r.started) }
 
 // Start begins a scheduled run: ctx whose calls carry the scheduled-run
-// principal (principal kind "schedule", no user) and a new root trace. A ctx
+// principal (principal kind "schedule", no user: any principal ctx was to
+// send is dropped) and a new root trace. A ctx
 // that serves a call (it carries incoming metadata) is refused.
 func Start(ctx context.Context) (context.Context, *Run, error) {
 	if !callmeta.Incoming(ctx).Empty() {
@@ -54,7 +55,9 @@ func Start(ctx context.Context) (context.Context, *Run, error) {
 	r := &Run{trace: tracectx.New(""), started: time.Now()}
 	ctx = tracectx.NewContext(ctx, r.trace)
 	ctx, err := callmeta.EditOutgoing(ctx, func(b *callmeta.Builder) error {
-		b.Set(callmeta.Kind, principal.KindSchedule)
+		// The run IS the schedule principal: one the CLI authenticated
+		// as before (principal.Operator) does not ride along with it.
+		b.DropRelayed().Set(callmeta.Kind, principal.KindSchedule)
 		return nil
 	})
 	return ctx, r, err

@@ -50,7 +50,7 @@ func TestGate_GoesOnlyToTheRunnersHosts(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		if req.Header.Get(envgate.Header) != "" {
 			t.Error("the caller's request was changed")
 		}

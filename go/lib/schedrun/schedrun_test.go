@@ -12,6 +12,7 @@ import (
 	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 	"github.com/wandering-compiler/sdk/go/lib/schedrun"
+	authpb "github.com/wandering-compiler/sdk/go/pb/consoleapi/auth"
 )
 
 // What one hop of a run's call delivers, read as the callee reads it.
@@ -85,5 +86,30 @@ func TestAServedCallIsNeverARun(t *testing.T) {
 	ctx, _, _ := schedrun.Start(context.Background())
 	if _, err := schedrun.Organization(ctx, "", []string{"org_id"}); err == nil {
 		t.Error("an empty organization was accepted")
+	}
+}
+
+func TestARunReplacesAnOperatorsPrincipal(t *testing.T) {
+	ctx, err := principal.Operator(context.Background(), principal.OperatorPrincipal{
+		Envelope: &authpb.SignInResp{UserId: "u-ops"},
+		Scopes:   map[string]string{"org_id": "org-a"},
+		Device:   "jkt",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, _, err = schedrun.Start(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	callee := delivered(ctx)
+	if !principal.Scheduled(callee) || principal.CallerUserID(callee) != "" {
+		t.Errorf("scheduled %v, user %q", principal.Scheduled(callee), principal.CallerUserID(callee))
+	}
+	if _, ok := principal.Scope(callee, "org_id"); ok {
+		t.Error("the operator's scope rode along with the run")
+	}
+	if _, ok := principal.DeviceID(callee); ok {
+		t.Error("the operator's device rode along with the run")
 	}
 }
