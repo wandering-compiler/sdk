@@ -111,6 +111,17 @@ func TargetOf(resource any) string {
 	return s
 }
 
+// EachTarget calls fn with every resource NameTarget named and its name, in
+// no particular order, until fn returns false. The load reporter uses it to
+// find the databases this process writes to (loadstat: a storage binary on
+// swarm reports its database's load under the connection's name).
+func EachTarget(fn func(resource any, target string) bool) {
+	targets.Range(func(k, v any) bool {
+		s, _ := v.(string)
+		return fn(k, s)
+	})
+}
+
 // targetPressure is target's pressure from the installed source, 0 when
 // none is installed or nothing is known.
 func targetPressure(target string) float64 {

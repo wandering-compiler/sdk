@@ -186,6 +186,20 @@ func Start(ctx context.Context, service string) (stop func()) {
 		view := NewView(ctx, store, DefaultInterval)
 		adaptive.SetPressureSource(func(target string) float64 { return view.Pressure(target)() })
 		defer adaptive.SetPressureSource(nil)
+		// On swarm (a NATS store) the database runs no reporter: the
+		// pools this binary named report their server's load under the
+		// connection's name. A cloud store reads the managed database's
+		// own metric (its watch) under that name instead, and a second
+		// sample beside it would dilute it.
+		if _, swarm := store.(*NATSStore); swarm {
+			var dbs sync.WaitGroup
+			defer dbs.Wait() // before the store closes
+			dbs.Add(1)
+			go func() {
+				defer dbs.Done()
+				ReportDatabases(ctx, store, instance, DefaultInterval)
+			}()
+		}
 		Report(ctx, store, service, instance, &Sampler{}, DefaultInterval)
 	}()
 	return func() {

@@ -11,7 +11,9 @@
 // the extra input of an adaptive concurrency limit (package adaptive).
 //
 // bootstrap.Run starts the reporter when W17_LOAD_DSN names the store, so a
-// binary reports its load without code of its own.
+// binary reports its load without code of its own. On swarm (a NATS store)
+// a storage binary also reports its databases' load (ReportDatabases): the
+// Postgres container runs no reporter of its own.
 package loadstat
 
 import (
@@ -34,9 +36,30 @@ type Sample struct {
 	Memory   float64   `json:"memory"`
 	Disk     float64   `json:"disk"`
 	At       time.Time `json:"at"`
+
+	// A database's sample (ReportDatabases) has no CPU or memory of its own
+	// to read over SQL; it carries these instead. Zero (and absent from an
+	// older binary's JSON) is "not a database sample".
+
+	// Connections is the share of the server's usable connections in use
+	// (client backends over max_connections − superuser_reserved_connections).
+	Connections float64 `json:"connections,omitempty"`
+	// Active is the share of the usable connections running a statement
+	// now. Reported, not counted: a role without pg_read_all_stats sees no
+	// other role's state, so it is a lower bound.
+	Active float64 `json:"active,omitempty"`
+	// ReplicaLag is how far a replica's replay is behind (seconds); 0 on a
+	// primary and on a replica that has replayed all it received.
+	ReplicaLag float64 `json:"replica_lag_s,omitempty"`
 }
 
-// Pressure is the busier known share of CPU and memory, -1 when neither is
+// ReplicaLagSaturated is the replay lag a replica's pressure counts as full:
+// a replica this far behind is saturated replaying, and the reads on it
+// back off.
+const ReplicaLagSaturated = 10 * time.Second
+
+// Pressure is the busiest known share of CPU, memory, a database's
+// connections and its replica lag (over ReplicaLagSaturated), -1 when none is
 // known. Disk is reported but not counted: in a container it is the host's
 // root filesystem, so one full host disk would throttle every limit.
 func (s Sample) Pressure() float64 {
@@ -44,6 +67,14 @@ func (s Sample) Pressure() float64 {
 	for _, v := range []float64{s.CPU, s.Memory} {
 		if v > p {
 			p = v
+		}
+	}
+	if s.Connections > 0 && s.Connections > p {
+		p = s.Connections
+	}
+	if s.ReplicaLag > 0 {
+		if lag := clamp(s.ReplicaLag / ReplicaLagSaturated.Seconds()); lag > p {
+			p = lag
 		}
 	}
 	return p

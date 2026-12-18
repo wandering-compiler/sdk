@@ -188,4 +188,17 @@ func TestNameTarget(t *testing.T) {
 	if got := adaptive.TargetOf(nil); got != "" {
 		t.Fatalf("TargetOf(nil) = %q", got)
 	}
+	found := false
+	adaptive.EachTarget(func(r any, target string) bool {
+		if r == any(b) {
+			t.Errorf("EachTarget lists %v, which was never named", r)
+		}
+		if r == any(a) && target == "app-postgres" {
+			found = true
+		}
+		return true
+	})
+	if !found {
+		t.Fatal("EachTarget does not list the named resource")
+	}
 }
