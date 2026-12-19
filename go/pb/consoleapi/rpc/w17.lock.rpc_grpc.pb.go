@@ -260,6 +260,7 @@ const (
 	Codegen_CompileIR_FullMethodName               = "/w17lock.console.rpc.Codegen/CompileIR"
 	Codegen_VerifyAcl_FullMethodName               = "/w17lock.console.rpc.Codegen/VerifyAcl"
 	Codegen_VerifyEventbus_FullMethodName          = "/w17lock.console.rpc.Codegen/VerifyEventbus"
+	Codegen_VerifyTree_FullMethodName              = "/w17lock.console.rpc.Codegen/VerifyTree"
 	Codegen_VerifyLock_FullMethodName              = "/w17lock.console.rpc.Codegen/VerifyLock"
 	Codegen_GenerateEgressClient_FullMethodName    = "/w17lock.console.rpc.Codegen/GenerateEgressClient"
 	Codegen_VerifyEgressClient_FullMethodName      = "/w17lock.console.rpc.Codegen/VerifyEgressClient"
@@ -311,8 +312,19 @@ type CodegenClient interface {
 	// degrading (dial.go's assertion).
 	CompileIR(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[w17compiler.CompileIRRequest, w17compiler.CompileIRResponse], error)
 	// Verify drift hooks (`w17ctl verify`).
+	//
+	// Deprecated: VerifyAcl and VerifyEventbus carry the whole proto tree in
+	// one unary message each. They stay for the w17ctl released before
+	// VerifyTree, and for a current w17ctl whose call to VerifyTree a console
+	// or a role refuses; both run the same verify code as VerifyTree.
 	VerifyAcl(ctx context.Context, in *w17compiler.VerifyRequest, opts ...grpc.CallOption) (*w17compiler.VerifyResult, error)
 	VerifyEventbus(ctx context.Context, in *w17compiler.VerifyRequest, opts ...grpc.CallOption) (*w17compiler.VerifyResult, error)
+	// VerifyTree — VerifyAcl and VerifyEventbus in one call, the tree uploaded
+	// once for both. ⚠️ The REQUEST streams: the header (go_module, which
+	// locks) first, then the tree in chunks, as CompileIR — a project's size
+	// is not bounded by the message cap of any hop. Signature must match the
+	// compiler's EXACTLY (w17ctl calls it through either client).
+	VerifyTree(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[w17compiler.VerifyTreeRequest, w17compiler.VerifyTreeResult], error)
 	VerifyLock(ctx context.Context, in *w17compiler.VerifyLockRequest, opts ...grpc.CallOption) (*w17compiler.VerifyResult, error)
 	// Egress clients: a third-party REST
 	// API, from its OpenAPI document, as a signed generated client. Served by
@@ -445,6 +457,19 @@ func (c *codegenClient) VerifyEventbus(ctx context.Context, in *w17compiler.Veri
 	return out, nil
 }
 
+func (c *codegenClient) VerifyTree(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[w17compiler.VerifyTreeRequest, w17compiler.VerifyTreeResult], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &Codegen_ServiceDesc.Streams[1], Codegen_VerifyTree_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[w17compiler.VerifyTreeRequest, w17compiler.VerifyTreeResult]{ClientStream: stream}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type Codegen_VerifyTreeClient = grpc.ClientStreamingClient[w17compiler.VerifyTreeRequest, w17compiler.VerifyTreeResult]
+
 func (c *codegenClient) VerifyLock(ctx context.Context, in *w17compiler.VerifyLockRequest, opts ...grpc.CallOption) (*w17compiler.VerifyResult, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(w17compiler.VerifyResult)
@@ -457,7 +482,7 @@ func (c *codegenClient) VerifyLock(ctx context.Context, in *w17compiler.VerifyLo
 
 func (c *codegenClient) GenerateEgressClient(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[w17compiler.GenerateEgressClientRequest, w17compiler.GenerateEgressClientResponse], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &Codegen_ServiceDesc.Streams[1], Codegen_GenerateEgressClient_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &Codegen_ServiceDesc.Streams[2], Codegen_GenerateEgressClient_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -500,7 +525,7 @@ func (c *codegenClient) Plan(ctx context.Context, in *w17compiler.PlanIRRequest,
 
 func (c *codegenClient) GenerateClient(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[w17compiler.GenerateClientRequest, w17compiler.GeneratedFile], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &Codegen_ServiceDesc.Streams[2], Codegen_GenerateClient_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &Codegen_ServiceDesc.Streams[3], Codegen_GenerateClient_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -523,7 +548,7 @@ func (c *codegenClient) DiscoverPluginSandboxes(ctx context.Context, in *w17comp
 
 func (c *codegenClient) GeneratePluginPb(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[w17compiler.GeneratePluginPbRequest, w17compiler.GeneratedFile], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &Codegen_ServiceDesc.Streams[3], Codegen_GeneratePluginPb_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &Codegen_ServiceDesc.Streams[4], Codegen_GeneratePluginPb_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -566,7 +591,7 @@ func (c *codegenClient) ListPluginCatalog(ctx context.Context, in *w17compiler.L
 
 func (c *codegenClient) FetchPlugin(ctx context.Context, in *w17compiler.FetchPluginRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[w17compiler.GeneratedFile], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &Codegen_ServiceDesc.Streams[4], Codegen_FetchPlugin_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &Codegen_ServiceDesc.Streams[5], Codegen_FetchPlugin_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -595,7 +620,7 @@ func (c *codegenClient) MergePo(ctx context.Context, in *w17compiler.MergePoRequ
 
 func (c *codegenClient) RenderProjectScaffold(ctx context.Context, in *w17compiler.RenderProjectScaffoldRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[w17compiler.GeneratedFile], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &Codegen_ServiceDesc.Streams[5], Codegen_RenderProjectScaffold_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &Codegen_ServiceDesc.Streams[6], Codegen_RenderProjectScaffold_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -624,7 +649,7 @@ func (c *codegenClient) EditLock(ctx context.Context, in *w17compiler.EditLockRe
 
 func (c *codegenClient) Guide(ctx context.Context, in *w17compiler.GuideRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[w17compiler.GeneratedFile], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &Codegen_ServiceDesc.Streams[6], Codegen_Guide_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &Codegen_ServiceDesc.Streams[7], Codegen_Guide_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -692,8 +717,19 @@ type CodegenServer interface {
 	// degrading (dial.go's assertion).
 	CompileIR(grpc.ClientStreamingServer[w17compiler.CompileIRRequest, w17compiler.CompileIRResponse]) error
 	// Verify drift hooks (`w17ctl verify`).
+	//
+	// Deprecated: VerifyAcl and VerifyEventbus carry the whole proto tree in
+	// one unary message each. They stay for the w17ctl released before
+	// VerifyTree, and for a current w17ctl whose call to VerifyTree a console
+	// or a role refuses; both run the same verify code as VerifyTree.
 	VerifyAcl(context.Context, *w17compiler.VerifyRequest) (*w17compiler.VerifyResult, error)
 	VerifyEventbus(context.Context, *w17compiler.VerifyRequest) (*w17compiler.VerifyResult, error)
+	// VerifyTree — VerifyAcl and VerifyEventbus in one call, the tree uploaded
+	// once for both. ⚠️ The REQUEST streams: the header (go_module, which
+	// locks) first, then the tree in chunks, as CompileIR — a project's size
+	// is not bounded by the message cap of any hop. Signature must match the
+	// compiler's EXACTLY (w17ctl calls it through either client).
+	VerifyTree(grpc.ClientStreamingServer[w17compiler.VerifyTreeRequest, w17compiler.VerifyTreeResult]) error
 	VerifyLock(context.Context, *w17compiler.VerifyLockRequest) (*w17compiler.VerifyResult, error)
 	// Egress clients: a third-party REST
 	// API, from its OpenAPI document, as a signed generated client. Served by
@@ -780,6 +816,9 @@ func (UnimplementedCodegenServer) VerifyAcl(context.Context, *w17compiler.Verify
 }
 func (UnimplementedCodegenServer) VerifyEventbus(context.Context, *w17compiler.VerifyRequest) (*w17compiler.VerifyResult, error) {
 	return nil, status.Error(codes.Unimplemented, "method VerifyEventbus not implemented")
+}
+func (UnimplementedCodegenServer) VerifyTree(grpc.ClientStreamingServer[w17compiler.VerifyTreeRequest, w17compiler.VerifyTreeResult]) error {
+	return status.Error(codes.Unimplemented, "method VerifyTree not implemented")
 }
 func (UnimplementedCodegenServer) VerifyLock(context.Context, *w17compiler.VerifyLockRequest) (*w17compiler.VerifyResult, error) {
 	return nil, status.Error(codes.Unimplemented, "method VerifyLock not implemented")
@@ -952,6 +991,13 @@ func _Codegen_VerifyEventbus_Handler(srv interface{}, ctx context.Context, dec f
 	}
 	return interceptor(ctx, in, info, handler)
 }
+
+func _Codegen_VerifyTree_Handler(srv interface{}, stream grpc.ServerStream) error {
+	return srv.(CodegenServer).VerifyTree(&grpc.GenericServerStream[w17compiler.VerifyTreeRequest, w17compiler.VerifyTreeResult]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type Codegen_VerifyTreeServer = grpc.ClientStreamingServer[w17compiler.VerifyTreeRequest, w17compiler.VerifyTreeResult]
 
 func _Codegen_VerifyLock_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(w17compiler.VerifyLockRequest)
@@ -1303,6 +1349,11 @@ var Codegen_ServiceDesc = grpc.ServiceDesc{
 		{
 			StreamName:    "CompileIR",
 			Handler:       _Codegen_CompileIR_Handler,
+			ClientStreams: true,
+		},
+		{
+			StreamName:    "VerifyTree",
+			Handler:       _Codegen_VerifyTree_Handler,
 			ClientStreams: true,
 		},
 		{
@@ -3014,6 +3065,12 @@ const (
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 type EnvironmentMutationClient interface {
+	// Create — a new environment, or an archived one of the same name brought
+	// back (`infra env add` / `env add` after an `infra env remove`): its
+	// archive stamp cleared, the mode asked for, everything else — the deployed
+	// snapshot, the values the secrets module holds under its name — as it was.
+	// A LIVE environment of the name is left alone: the conflict action does not
+	// run, nothing is returned, and the call answers NotFound.
 	Create(ctx context.Context, in *review.CreateEnvReq, opts ...grpc.CallOption) (*review.CreateEnvResp, error)
 	SetMode(ctx context.Context, in *review.SetEnvModeReq, opts ...grpc.CallOption) (*review.SetEnvModeResp, error)
 	// SetDeployed advances the env baseline, compare-and-set on the baseline the
@@ -3065,6 +3122,12 @@ func (c *environmentMutationClient) SetDeployed(ctx context.Context, in *review.
 // All implementations must embed UnimplementedEnvironmentMutationServer
 // for forward compatibility.
 type EnvironmentMutationServer interface {
+	// Create — a new environment, or an archived one of the same name brought
+	// back (`infra env add` / `env add` after an `infra env remove`): its
+	// archive stamp cleared, the mode asked for, everything else — the deployed
+	// snapshot, the values the secrets module holds under its name — as it was.
+	// A LIVE environment of the name is left alone: the conflict action does not
+	// run, nothing is returned, and the call answers NotFound.
 	Create(context.Context, *review.CreateEnvReq) (*review.CreateEnvResp, error)
 	SetMode(context.Context, *review.SetEnvModeReq) (*review.SetEnvModeResp, error)
 	// SetDeployed advances the env baseline, compare-and-set on the baseline the
@@ -3442,6 +3505,10 @@ const (
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 type EnvironmentQueryClient interface {
 	Find(ctx context.Context, in *review.FindEnvReq, opts ...grpc.CallOption) (*review.ListEnvironmentsResp, error)
+	// List — the project's live environments: an archived one (removed, kept
+	// with its values until it is added again) is not listed. Find, by name,
+	// still answers it: the row and its mode are there until Create brings it
+	// back.
 	List(ctx context.Context, in *review.ListEnvironmentsReq, opts ...grpc.CallOption) (*review.ListEnvironmentsResp, error)
 }
 
@@ -3478,6 +3545,10 @@ func (c *environmentQueryClient) List(ctx context.Context, in *review.ListEnviro
 // for forward compatibility.
 type EnvironmentQueryServer interface {
 	Find(context.Context, *review.FindEnvReq) (*review.ListEnvironmentsResp, error)
+	// List — the project's live environments: an archived one (removed, kept
+	// with its values until it is added again) is not listed. Find, by name,
+	// still answers it: the row and its mode are there until Create brings it
+	// back.
 	List(context.Context, *review.ListEnvironmentsReq) (*review.ListEnvironmentsResp, error)
 	mustEmbedUnimplementedEnvironmentQueryServer()
 }
@@ -3573,20 +3644,29 @@ var EnvironmentQuery_ServiceDesc = grpc.ServiceDesc{
 }
 
 const (
-	EnvironmentSecrets_ListSecretKeys_FullMethodName          = "/w17lock.console.rpc.EnvironmentSecrets/ListSecretKeys"
-	EnvironmentSecrets_SetSealedSecrets_FullMethodName        = "/w17lock.console.rpc.EnvironmentSecrets/SetSealedSecrets"
-	EnvironmentSecrets_UnsetSecret_FullMethodName             = "/w17lock.console.rpc.EnvironmentSecrets/UnsetSecret"
-	EnvironmentSecrets_SetPlainValues_FullMethodName          = "/w17lock.console.rpc.EnvironmentSecrets/SetPlainValues"
-	EnvironmentSecrets_ListSecretFetchGrants_FullMethodName   = "/w17lock.console.rpc.EnvironmentSecrets/ListSecretFetchGrants"
-	EnvironmentSecrets_FetchEnvironmentSecrets_FullMethodName = "/w17lock.console.rpc.EnvironmentSecrets/FetchEnvironmentSecrets"
-	EnvironmentSecrets_OpenSecretWriteGrant_FullMethodName    = "/w17lock.console.rpc.EnvironmentSecrets/OpenSecretWriteGrant"
-	EnvironmentSecrets_ReadSealedSecrets_FullMethodName       = "/w17lock.console.rpc.EnvironmentSecrets/ReadSealedSecrets"
+	EnvironmentSecrets_RemoveProjectEnvironment_FullMethodName = "/w17lock.console.rpc.EnvironmentSecrets/RemoveProjectEnvironment"
+	EnvironmentSecrets_ListSecretKeys_FullMethodName           = "/w17lock.console.rpc.EnvironmentSecrets/ListSecretKeys"
+	EnvironmentSecrets_SetSealedSecrets_FullMethodName         = "/w17lock.console.rpc.EnvironmentSecrets/SetSealedSecrets"
+	EnvironmentSecrets_UnsetSecret_FullMethodName              = "/w17lock.console.rpc.EnvironmentSecrets/UnsetSecret"
+	EnvironmentSecrets_SetPlainValues_FullMethodName           = "/w17lock.console.rpc.EnvironmentSecrets/SetPlainValues"
+	EnvironmentSecrets_ListSecretFetchGrants_FullMethodName    = "/w17lock.console.rpc.EnvironmentSecrets/ListSecretFetchGrants"
+	EnvironmentSecrets_FetchEnvironmentSecrets_FullMethodName  = "/w17lock.console.rpc.EnvironmentSecrets/FetchEnvironmentSecrets"
+	EnvironmentSecrets_OpenSecretWriteGrant_FullMethodName     = "/w17lock.console.rpc.EnvironmentSecrets/OpenSecretWriteGrant"
+	EnvironmentSecrets_ReadSealedSecrets_FullMethodName        = "/w17lock.console.rpc.EnvironmentSecrets/ReadSealedSecrets"
 )
 
 // EnvironmentSecretsClient is the client API for EnvironmentSecrets service.
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 type EnvironmentSecretsClient interface {
+	// RemoveProjectEnvironment — remove an environment of the project
+	// (`w17ctl infra env remove`, the project page): it is ARCHIVED, never
+	// deleted. It is listed nowhere and no deploy fetches its values, which stay
+	// sealed as they are; the removal is recorded (ENVIRONMENT_REMOVE). Adding
+	// it again (`w17ctl infra env add`, `w17ctl env add`, the page) brings it
+	// back with everything it held. A person's act, under the same rights as
+	// writing its values; removing one already removed changes nothing.
+	RemoveProjectEnvironment(ctx context.Context, in *secrets.RemoveProjectEnvironmentReq, opts ...grpc.CallOption) (*secrets.RemoveProjectEnvironmentResp, error)
 	// ListSecretKeys — what is set in an environment: keys, not values.
 	ListSecretKeys(ctx context.Context, in *secrets.ListSecretKeysReq, opts ...grpc.CallOption) (*secrets.ListSecretKeysResp, error)
 	SetSealedSecrets(ctx context.Context, in *secrets.SetSealedSecretsReq, opts ...grpc.CallOption) (*secrets.SetSealedSecretsResp, error)
@@ -3622,6 +3702,16 @@ type environmentSecretsClient struct {
 
 func NewEnvironmentSecretsClient(cc grpc.ClientConnInterface) EnvironmentSecretsClient {
 	return &environmentSecretsClient{cc}
+}
+
+func (c *environmentSecretsClient) RemoveProjectEnvironment(ctx context.Context, in *secrets.RemoveProjectEnvironmentReq, opts ...grpc.CallOption) (*secrets.RemoveProjectEnvironmentResp, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(secrets.RemoveProjectEnvironmentResp)
+	err := c.cc.Invoke(ctx, EnvironmentSecrets_RemoveProjectEnvironment_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (c *environmentSecretsClient) ListSecretKeys(ctx context.Context, in *secrets.ListSecretKeysReq, opts ...grpc.CallOption) (*secrets.ListSecretKeysResp, error) {
@@ -3708,6 +3798,14 @@ func (c *environmentSecretsClient) ReadSealedSecrets(ctx context.Context, in *se
 // All implementations must embed UnimplementedEnvironmentSecretsServer
 // for forward compatibility.
 type EnvironmentSecretsServer interface {
+	// RemoveProjectEnvironment — remove an environment of the project
+	// (`w17ctl infra env remove`, the project page): it is ARCHIVED, never
+	// deleted. It is listed nowhere and no deploy fetches its values, which stay
+	// sealed as they are; the removal is recorded (ENVIRONMENT_REMOVE). Adding
+	// it again (`w17ctl infra env add`, `w17ctl env add`, the page) brings it
+	// back with everything it held. A person's act, under the same rights as
+	// writing its values; removing one already removed changes nothing.
+	RemoveProjectEnvironment(context.Context, *secrets.RemoveProjectEnvironmentReq) (*secrets.RemoveProjectEnvironmentResp, error)
 	// ListSecretKeys — what is set in an environment: keys, not values.
 	ListSecretKeys(context.Context, *secrets.ListSecretKeysReq) (*secrets.ListSecretKeysResp, error)
 	SetSealedSecrets(context.Context, *secrets.SetSealedSecretsReq) (*secrets.SetSealedSecretsResp, error)
@@ -3745,6 +3843,9 @@ type EnvironmentSecretsServer interface {
 // pointer dereference when methods are called.
 type UnimplementedEnvironmentSecretsServer struct{}
 
+func (UnimplementedEnvironmentSecretsServer) RemoveProjectEnvironment(context.Context, *secrets.RemoveProjectEnvironmentReq) (*secrets.RemoveProjectEnvironmentResp, error) {
+	return nil, status.Error(codes.Unimplemented, "method RemoveProjectEnvironment not implemented")
+}
 func (UnimplementedEnvironmentSecretsServer) ListSecretKeys(context.Context, *secrets.ListSecretKeysReq) (*secrets.ListSecretKeysResp, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListSecretKeys not implemented")
 }
@@ -3788,6 +3889,24 @@ func RegisterEnvironmentSecretsServer(s grpc.ServiceRegistrar, srv EnvironmentSe
 		t.testEmbeddedByValue()
 	}
 	s.RegisterService(&EnvironmentSecrets_ServiceDesc, srv)
+}
+
+func _EnvironmentSecrets_RemoveProjectEnvironment_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(secrets.RemoveProjectEnvironmentReq)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(EnvironmentSecretsServer).RemoveProjectEnvironment(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: EnvironmentSecrets_RemoveProjectEnvironment_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(EnvironmentSecretsServer).RemoveProjectEnvironment(ctx, req.(*secrets.RemoveProjectEnvironmentReq))
+	}
+	return interceptor(ctx, in, info, handler)
 }
 
 func _EnvironmentSecrets_ListSecretKeys_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
@@ -3941,6 +4060,10 @@ var EnvironmentSecrets_ServiceDesc = grpc.ServiceDesc{
 	ServiceName: "w17lock.console.rpc.EnvironmentSecrets",
 	HandlerType: (*EnvironmentSecretsServer)(nil),
 	Methods: []grpc.MethodDesc{
+		{
+			MethodName: "RemoveProjectEnvironment",
+			Handler:    _EnvironmentSecrets_RemoveProjectEnvironment_Handler,
+		},
 		{
 			MethodName: "ListSecretKeys",
 			Handler:    _EnvironmentSecrets_ListSecretKeys_Handler,
