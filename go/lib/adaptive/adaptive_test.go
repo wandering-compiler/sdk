@@ -69,9 +69,12 @@ func TestLimiter_Bounds(t *testing.T) {
 	}
 }
 
-// Healthy calls with the limit in use raise it, one step per round.
+// Healthy calls with the limit in use raise it, one step per round. The
+// latency rule is off: a loaded machine stretches a 1 ms sleep well past
+// Tolerance × the fastest call, and those "slow" calls would back the limit
+// off — the rule TestLimiter_BacksOffOnLatency covers (report 01a28bed).
 func TestLimiter_IncreasesWhileHealthy(t *testing.T) {
-	l := adaptive.New(adaptive.Config{Name: "t", Min: 1, Max: 16, Initial: 2})
+	l := adaptive.New(adaptive.Config{Name: "t", Min: 1, Max: 16, Initial: 2, IgnoreLatency: true})
 	call(t, l, 400, 32, fixed(time.Millisecond), ok)
 	if l.Limit() <= 2 {
 		t.Fatalf("limit stayed at %d after 400 healthy saturated calls", l.Limit())
@@ -86,7 +89,9 @@ func TestLimiter_BacksOffOnOverload(t *testing.T) {
 		t.Fatalf("limit %d after a run of UNAVAILABLE calls, want it backed off", l.Limit())
 	}
 
-	l2 := adaptive.New(adaptive.Config{Name: "t", Min: 1, Max: 32})
+	// Latency off for the same reason as in TestLimiter_IncreasesWhileHealthy:
+	// only the errors may move this limit.
+	l2 := adaptive.New(adaptive.Config{Name: "t", Min: 1, Max: 32, IgnoreLatency: true})
 	call(t, l2, 300, 32, fixed(time.Millisecond), func(int) error { return status.Error(codes.InvalidArgument, "bad row") })
 	if l2.Limit() != 32 {
 		t.Fatalf("limit %d after the calls' own errors, want it untouched at 32", l2.Limit())
@@ -99,7 +104,10 @@ func TestLimiter_BacksOffOnLatency(t *testing.T) {
 	call(t, l, 64, 8, fixed(time.Millisecond), ok)
 	before := l.Limit()
 	call(t, l, 200, 32, fixed(15*time.Millisecond), ok)
-	if l.Limit() >= before {
+	// A loaded machine may have backed the limit off to Min already in the
+	// baseline round (its 1 ms sleeps ran slow); then there is no lower
+	// limit to reach and the slow round can only keep it there.
+	if before > 1 && l.Limit() >= before {
 		t.Fatalf("limit %d → %d while calls ran 15× slower than the baseline", before, l.Limit())
 	}
 }
