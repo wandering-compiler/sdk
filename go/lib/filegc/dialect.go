@@ -17,16 +17,25 @@ type dialect struct {
 	// dueBefore is the condition "released_at is at least <placeholder>
 	// microseconds ago".
 	dueBefore func(ph string) string
+	// ageUS is how long ago released_at was, in whole microseconds.
+	ageUS string
 }
+
+// MaxAttempts caps w17_gc.attempts: a row whose store stays down for months
+// keeps a readable count instead of one that only ever grows.
+const MaxAttempts = 10000
 
 func dialectOf(d Dialect) *dialect {
 	switch d {
 	case Postgres:
 		return &dialect{
-			quote:     dquote,
-			ph:        func(n int) string { return fmt.Sprintf("$%d", n) },
-			now:       "now()",
-			dueBefore: func(ph string) string { return "released_at <= now() - (" + ph + "::bigint * interval '1 microsecond')" },
+			quote: dquote,
+			ph:    func(n int) string { return fmt.Sprintf("$%d", n) },
+			now:   "now()",
+			dueBefore: func(ph string) string {
+				return "released_at <= now() - (" + ph + "::bigint * interval '1 microsecond')"
+			},
+			ageUS: "(EXTRACT(EPOCH FROM (now() - released_at)) * 1000000)::bigint",
 		}
 	case MySQL:
 		return &dialect{
@@ -34,6 +43,7 @@ func dialectOf(d Dialect) *dialect {
 			ph:        func(int) string { return "?" },
 			now:       "UTC_TIMESTAMP(6)",
 			dueBefore: func(ph string) string { return "released_at <= UTC_TIMESTAMP(6) - INTERVAL " + ph + " MICROSECOND" },
+			ageUS:     "TIMESTAMPDIFF(MICROSECOND, released_at, UTC_TIMESTAMP(6))",
 		}
 	case SQLite:
 		return &dialect{
@@ -43,6 +53,7 @@ func dialectOf(d Dialect) *dialect {
 			dueBefore: func(ph string) string {
 				return "released_at <= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-' || (" + ph + " / 1000000.0) || ' seconds')"
 			},
+			ageUS: "CAST((julianday('now') - julianday(released_at)) * 86400000000.0 AS INTEGER)",
 		}
 	}
 	return nil
@@ -78,8 +89,16 @@ func (d *dialect) markQuery() string {
 }
 
 func (d *dialect) failQuery() string {
-	return fmt.Sprintf("UPDATE %s SET attempts = attempts + 1, last_error = %s WHERE id = %s AND processed_at IS NULL",
-		d.quote(Table), d.ph(1), d.ph(2))
+	return fmt.Sprintf("UPDATE %s SET attempts = CASE WHEN attempts < %d THEN attempts + 1 ELSE attempts END, last_error = %s WHERE id = %s AND processed_at IS NULL",
+		d.quote(Table), MaxAttempts, d.ph(1), d.ph(2))
+}
+
+// releasesQuery reads every release of one handle on one store — the field
+// that released it and how long ago — through the queue's (store,
+// object_key) index.
+func (d *dialect) releasesQuery() string {
+	return fmt.Sprintf("SELECT table_name, column_name, %s FROM %s WHERE store = %s AND object_key = %s",
+		d.ageUS, d.quote(Table), d.ph(1), d.ph(2))
 }
 
 func (d *dialect) pendingQuery() string {

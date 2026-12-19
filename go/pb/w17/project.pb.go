@@ -424,8 +424,9 @@ type Store struct {
 	// store only): how long after no row references an uploaded file the
 	// storage binary's `gc` deletes it. Same vocabulary as a field's
 	// `upload.retention`, which overrides it: "never" (the default when
-	// empty), "immediately" (or "0"), or a whole number of days, hours,
-	// minutes or seconds ("14d", "72h"). Recommended 14d on S3 / Azure Blob,
+	// empty), "immediately" (or "0": the first GC run an hour after the
+	// release), or a whole number of days, hours, minutes or seconds of at
+	// least an hour ("14d", "72h"). Recommended 14d on S3 / Azure Blob,
 	// 3d on a local volume, and never less than the database's point-in-time
 	// window.
 	Retention     string `protobuf:"bytes,4,opt,name=retention,proto3" json:"retention,omitempty"`

@@ -1025,9 +1025,15 @@ message Upload {
   //
   //   ""            the store's `retention`, else never
   //   "never"       never deleted (opts this field out of its store's)
-  //   "immediately" (or "0") on the next GC run
-  //   "14d", "72h", "90m", "30s"  a whole number of days, hours, minutes
-  //                 or seconds
+  //   "immediately" (or "0") on the first GC run at least an hour after
+  //                 the release
+  //   "14d", "72h", "90m", "3600s"  a whole number of days, hours,
+  //                 minutes or seconds, at least one hour
+  //
+  // An hour is the floor under every retention, and a shorter one is
+  // refused: a request that claimed the handle for a new row before the
+  // release may still be committing it, and the GC must not delete a file
+  // that row is about to reference.
   //
   // Recommended: 14d on an object store (S3, Azure Blob), 3d on a local
   // volume, and never less than the database's point-in-time window

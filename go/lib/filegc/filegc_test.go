@@ -34,6 +34,7 @@ CREATE TABLE "w17_gc" (
     "attempts"     INTEGER NOT NULL DEFAULT 0,
     "last_error"   TEXT
 );
+CREATE INDEX "w17_gc_key" ON "w17_gc" ("store", "object_key");
 CREATE TABLE "docs" ("id" INTEGER PRIMARY KEY, "file" TEXT, "cover" TEXT);
 CREATE TABLE "copies" ("id" INTEGER PRIMARY KEY, "file" TEXT);
 CREATE TRIGGER "w17_gc_docs_d" AFTER DELETE ON "docs" BEGIN
@@ -55,11 +56,18 @@ type memStore struct {
 	objects map[string]bool
 	fail    error
 	deletes []string
+	// calls counts every Delete, failed or not; onDelete runs before each.
+	calls    int
+	onDelete func(key string)
 }
 
 func (m *memStore) Delete(_ context.Context, key string) error {
+	if m.onDelete != nil {
+		m.onDelete(key)
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.calls++
 	if m.fail != nil {
 		return m.fail
 	}
@@ -67,6 +75,12 @@ func (m *memStore) Delete(_ context.Context, key string) error {
 	delete(m.objects, key)
 	return nil
 }
+
+func durp(d time.Duration) *time.Duration { return &d }
+
+// noFloor is a run with no minimum retention: the tests below release a
+// handle and collect it in the same second.
+func noFloor() Options { return Options{MinRetention: durp(0)} }
 
 func (m *memStore) has(key string) bool {
 	m.mu.Lock()
@@ -156,7 +170,7 @@ func TestRun_DeletesReleasedObjectsAndTheirVariants(t *testing.T) {
 	exec(t, db, `DELETE FROM docs WHERE id = 1`)                   // releases files/a and covers/c
 	exec(t, db, `UPDATE docs SET cover = 'covers/x' WHERE id = 2`) // releases nothing: cover was null
 
-	rep, err := Run(context.Background(), db, testConn(0), opener(st), Options{})
+	rep, err := Run(context.Background(), db, testConn(0), opener(st), noFloor())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,7 +205,7 @@ func TestRun_OverwriteAndNullRelease(t *testing.T) {
 	exec(t, db, `UPDATE docs SET file = NULL WHERE id = 1`)      // null: releases b
 	exec(t, db, `UPDATE docs SET file = '' WHERE id = 1`)        // from null: nothing
 
-	rep, err := Run(context.Background(), db, testConn(0), opener(st), Options{})
+	rep, err := Run(context.Background(), db, testConn(0), opener(st), noFloor())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,7 +221,7 @@ func TestRun_KeepsAHandleAnotherRowStillReferences(t *testing.T) {
 	exec(t, db, `INSERT INTO copies (id, file) VALUES (1, 'files/a')`) // a column with no retention
 	exec(t, db, `DELETE FROM docs WHERE id = 1`)
 
-	rep, err := Run(context.Background(), db, testConn(0), opener(st), Options{})
+	rep, err := Run(context.Background(), db, testConn(0), opener(st), noFloor())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,7 +238,7 @@ func TestRun_KeepsAHandleAnotherRowStillReferences(t *testing.T) {
 	exec(t, db, `DELETE FROM copies`)
 	exec(t, db, `INSERT INTO docs (id, file) VALUES (2, 'files/a')`)
 	exec(t, db, `DELETE FROM docs WHERE id = 2`)
-	rep, err = Run(context.Background(), db, testConn(0), opener(st), Options{})
+	rep, err = Run(context.Background(), db, testConn(0), opener(st), noFloor())
 	if err != nil || rep.Deleted != 1 || st.has("files/a") {
 		t.Fatalf("second run: report %+v err %v, in store %v", rep, err, st.has("files/a"))
 	}
@@ -260,7 +274,7 @@ func TestRun_StoreFailureIsRecordedAndRetried(t *testing.T) {
 	exec(t, db, `INSERT INTO docs (id, file) VALUES (1, 'files/a')`)
 	exec(t, db, `DELETE FROM docs`)
 
-	rep, err := Run(context.Background(), db, testConn(0), opener(st), Options{})
+	rep, err := Run(context.Background(), db, testConn(0), opener(st), noFloor())
 	if err == nil || rep.Failed != 1 {
 		t.Fatalf("report = %+v err %v, want 1 failed and an error", rep, err)
 	}
@@ -269,7 +283,7 @@ func TestRun_StoreFailureIsRecordedAndRetried(t *testing.T) {
 		t.Fatalf("row = %+v, want pending with attempts 1 and the error", r)
 	}
 	st.fail = nil
-	rep, err = Run(context.Background(), db, testConn(0), opener(st), Options{})
+	rep, err = Run(context.Background(), db, testConn(0), opener(st), noFloor())
 	if err != nil || rep.Deleted != 1 || st.has("files/a") {
 		t.Fatalf("retry: report %+v err %v", rep, err)
 	}
@@ -284,7 +298,7 @@ func TestRun_RefusesAHandleOutsideTheFieldsNamespace(t *testing.T) {
 	st := storeWith("other/secret", "files/../other/secret")
 	exec(t, db, `INSERT INTO docs (id, file) VALUES (1, 'other/secret'), (2, 'files/../other/secret')`)
 	exec(t, db, `DELETE FROM docs`)
-	rep, err := Run(context.Background(), db, testConn(0), opener(st), Options{})
+	rep, err := Run(context.Background(), db, testConn(0), opener(st), noFloor())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -301,7 +315,7 @@ func TestRun_RefusesAHandleOutsideTheFieldsNamespace(t *testing.T) {
 func TestRun_CountsPendingRowsOfAColumnNoLongerCollected(t *testing.T) {
 	db := openTestDB(t)
 	exec(t, db, `INSERT INTO w17_gc (store, object_key, table_name, column_name) VALUES ('up', 'files/z', 'gone', 'file')`)
-	rep, err := Run(context.Background(), db, testConn(0), opener(storeWith()), Options{})
+	rep, err := Run(context.Background(), db, testConn(0), opener(storeWith()), noFloor())
 	if err != nil || rep.PendingUnknown != 1 {
 		t.Fatalf("report = %+v err %v, want 1 pending unknown", rep, err)
 	}
@@ -319,7 +333,7 @@ func TestRun_BatchesAndNeverDeletesQueueRows(t *testing.T) {
 		exec(t, db, `INSERT INTO docs (id, file) VALUES (?, ?)`, i, k)
 	}
 	exec(t, db, `DELETE FROM docs`)
-	rep, err := Run(context.Background(), db, testConn(0), opener(st), Options{Batch: 3})
+	rep, err := Run(context.Background(), db, testConn(0), opener(st), Options{Batch: 3, MinRetention: durp(0)})
 	if err != nil || rep.Deleted != 7 || len(st.objects) != 0 {
 		t.Fatalf("report = %+v err %v left %v", rep, err, st.objects)
 	}
@@ -327,7 +341,7 @@ func TestRun_BatchesAndNeverDeletesQueueRows(t *testing.T) {
 		t.Fatalf("w17_gc has %d rows, want all 7 kept", n)
 	}
 	// A second run decides nothing and changes nothing.
-	rep, err = Run(context.Background(), db, testConn(0), opener(st), Options{Batch: 3})
+	rep, err = Run(context.Background(), db, testConn(0), opener(st), Options{Batch: 3, MinRetention: durp(0)})
 	if err != nil || rep != (Report{Connection: "app-sqlite"}) {
 		t.Fatalf("second run: %+v %v", rep, err)
 	}
@@ -359,9 +373,12 @@ func TestMain_WritesTheScheduledRunRecordAndASummary(t *testing.T) {
 	conn := testConn(0)
 	conn.Open = func(context.Context) (*sql.DB, error) { return noCloseDB(t, db), nil }
 	var stdout, stderr bytes.Buffer
-	err := Main(context.Background(), []string{"--timeout", "1m"}, &Config{Connections: []Connection{conn}, OpenStore: opener(st)}, &stdout, &stderr)
+	err := Main(context.Background(), []string{"--timeout", "1m", "--min-retention", "0s"}, &Config{Connections: []Connection{conn}, OpenStore: opener(st)}, &stdout, &stderr)
 	if err != nil {
 		t.Fatalf("Main: %v\n%s", err, stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "gc: warning: --min-retention 0s is below the 1h0m0s floor") {
+		t.Errorf("a lowered floor went unsaid:\n%s", stderr.String())
 	}
 	// The lines the e2e runner's scheduledRecord reads.
 	started := regexp.MustCompile(`(?m)^[^:\n]*: scheduled run of "gc" started \(trace ([0-9a-f]{32})\)$`).FindStringSubmatch(stderr.String())
@@ -387,7 +404,7 @@ func TestMain_FailedDeleteFailsTheRun(t *testing.T) {
 	conn := testConn(0)
 	conn.Open = func(context.Context) (*sql.DB, error) { return noCloseDB(t, db), nil }
 	var stdout, stderr bytes.Buffer
-	if err := Main(context.Background(), nil, &Config{Connections: []Connection{conn}, OpenStore: opener(st)}, &stdout, &stderr); err == nil {
+	if err := Main(context.Background(), []string{"--min-retention", "0s"}, &Config{Connections: []Connection{conn}, OpenStore: opener(st)}, &stdout, &stderr); err == nil {
 		t.Fatal("a run with a failed delete succeeded")
 	}
 	if !regexp.MustCompile(`(?m)^gc: scheduled run failed \(exit 1\) in \S+ \(trace [0-9a-f]{32}\)$`).MatchString(stderr.String()) {
@@ -406,6 +423,7 @@ func TestMain_Refusals(t *testing.T) {
 		"unknown connection": {[]string{"--connection", "x"}, &Config{Connections: []Connection{{Name: "a"}}}, `--connection "x"`},
 		"positional":         {[]string{"now"}, &Config{Connections: []Connection{{Name: "a"}}}, "unexpected argument"},
 		"bad timeout":        {[]string{"--timeout", "0s"}, &Config{Connections: []Connection{{Name: "a"}}}, "must be positive"},
+		"negative floor":     {[]string{"--min-retention", "-1s"}, &Config{Connections: []Connection{{Name: "a"}}}, "must not be negative"},
 	} {
 		err := Main(context.Background(), c.args, c.cfg, &out, &out)
 		if err == nil || !strings.Contains(err.Error(), c.want) {
