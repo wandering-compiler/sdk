@@ -9098,7 +9098,7 @@ type GenerateProjectRequest struct {
 	// anything, and the client runs again with every input.
 	Omitted []*OmittedInput `protobuf:"bytes,21,rep,name=omitted,proto3" json:"omitted,omitempty"`
 	// pentest_runner asks for the pentest runner of this tree instead of the
-	// project's generated files (docs/specs/e2e/pentest.md, "Architecture").
+	// project's generated files.
 	// The run then writes nothing under the project root: the engine answers
 	// with a GeneratedOp.pentest_runner FIRST, then the runner module's files as
 	// GeneratedOp.pentest_file, and nothing else. A client that asked and gets
@@ -9391,7 +9391,7 @@ type PentestRunner struct {
 	// provenance, recorded in the manifest.
 	RequestDigest string `protobuf:"bytes,6,opt,name=request_digest,json=requestDigest,proto3" json:"request_digest,omitempty"`
 	// formats are the versioned file formats this runner reads and writes
-	// (docs/specs/e2e/pentest-formats.md).
+	// (the guide topic e2e.pentest).
 	Formats []*PentestFormat `protobuf:"bytes,7,rep,name=formats,proto3" json:"formats,omitempty"`
 	// replica is the local replica's rendered deployment for target_kind
 	// REPLICA; unset when the engine renders none for the environment.
