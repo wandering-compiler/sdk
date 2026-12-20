@@ -11,6 +11,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/coder/websocket"
 	"github.com/go-jose/go-jose/v4"
 
 	"github.com/wandering-compiler/sdk/go/lib/dpop"
@@ -225,6 +226,14 @@ func (g *dpopGateway) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		g.mu.Unlock()
 		writeJSON(w, map[string]any{})
+	case "/ws":
+		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{"w17.json"}})
+		if err != nil {
+			return
+		}
+		status = http.StatusSwitchingProtocols
+		_ = conn.Write(r.Context(), websocket.MessageText, []byte(fmt.Sprintf(`{"w17":"d","data":{"jkt":%q}}`, jkt)))
+		_ = conn.Close(websocket.StatusNormalClosure, "")
 	case "/stream":
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = fmt.Fprintf(w, "event: frame\ndata: {\"jkt\":%q}\n\n", jkt)
