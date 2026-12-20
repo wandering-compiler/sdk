@@ -223,6 +223,28 @@ func TestCheck_LockRowReadsInsideTheTransaction(t *testing.T) {
 	}
 }
 
+// The CLI checks the principal it stamped on its own calls (the outgoing
+// side): no token is no user; the scopes are its run's range.
+func TestRequireOperator(t *testing.T) {
+	if code := status.Code(contractguard.RequireOperator(caller("", ""), approve, true)); code != codes.Unauthenticated {
+		t.Errorf("no user: %v, want Unauthenticated", code)
+	}
+	if code := status.Code(contractguard.RequireOperator(caller("u", ""), approve, true)); code != codes.OK {
+		t.Errorf("user: %v", code)
+	}
+	if code := status.Code(contractguard.RequireOperator(caller("u", ""), approve, true, "org_id")); code != codes.PermissionDenied {
+		t.Errorf("user without the organization: %v, want PermissionDenied", code)
+	}
+	if code := status.Code(contractguard.RequireOperator(caller("", "org-a"), approve, false, "org_id")); code != codes.OK {
+		t.Errorf("a scheduled run's organization, no identity required: %v", code)
+	}
+	// What a served call received is not the CLI's principal.
+	in := callmetatest.NewIncomingContext(context.Background(), metadata.Pairs("x-w17-user", envelope("u")))
+	if code := status.Code(contractguard.RequireOperator(in, approve, true)); code != codes.Unauthenticated {
+		t.Errorf("an incoming principal: %v, want Unauthenticated", code)
+	}
+}
+
 func TestContextChecks(t *testing.T) {
 	in := func(kv ...string) context.Context {
 		return callmetatest.NewIncomingContext(context.Background(), metadata.Pairs(kv...))

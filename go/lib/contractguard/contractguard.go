@@ -143,6 +143,28 @@ func RequireScopes(ctx context.Context, names ...string) error {
 	return nil
 }
 
+// RequireOperator is the generated CLI's check of a command's contract
+// context (require_identity, require_org), first in the command: the CLI
+// serves no call — it makes them — so the principal it checks is the one it
+// stamped on its OUTGOING side: what its auth method answered for the
+// operator's token (principal.Operator), or a scheduled run's (no user; one
+// organization's whole range per organization). Without a token the run
+// carries no user. The same refusals as every tier's: UNAUTHENTICATED with
+// no verified user, the missing scope's PERMISSION_DENIED; the tiers the
+// CLI calls check the same again.
+func RequireOperator(ctx context.Context, method string, requireIdentity bool, orgScopes ...string) error {
+	out := callmeta.Outgoing(ctx)
+	if requireIdentity && out.Principal().UserID() == "" {
+		return Unauthenticated(ctx, method)
+	}
+	for _, name := range orgScopes {
+		if v, n := out.Scope(name); n != 1 || v == "" {
+			return MissingScope(name)
+		}
+	}
+	return nil
+}
+
 // RequirePermission refuses a caller who does not hold the permission with
 // that id (domain-local, from the domain's acl lock). The ids are read from
 // the gateway-stamped envelope (principal.CallerHasPermission), which fails

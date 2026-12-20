@@ -77,3 +77,44 @@ func TestSetPermScopesResolver_BacksTheListFilter(t *testing.T) {
 		t.Errorf("filter = %v, want {a}", got)
 	}
 }
+
+// A permission-gated tool called by no user at all is UNAUTHENTICATED — sign
+// in — not PERMISSION_DENIED; a signed-in caller lacking the permission is
+// PERMISSION_DENIED (or ORGANIZATION_REQUIRED) as before; the tool never runs.
+func TestCallUnary_Gate_NoUserIsUnauthenticated(t *testing.T) {
+	call := func(user string, held []int32, scopes map[string]string) error {
+		t.Helper()
+		s := NewServer("t", "1", nil)
+		s.SetToolPerm("areas", 7)
+		s.SetPermPrincipalResolver(func(context.Context, ConnectionInfo) ([]int32, map[string]string, string, error) {
+			return held, scopes, user, nil
+		})
+		invoked, err := callTool(s, "areas", nil)
+		if invoked {
+			t.Error("the handler ran although the gate refused")
+		}
+		return err
+	}
+	if c := status.Code(call("", nil, nil)); c != codes.Unauthenticated {
+		t.Errorf("no user: code = %s, want Unauthenticated", c)
+	}
+	if c := status.Code(call("", []int32{1}, map[string]string{acllock.OrgPermissionsScope: "7"})); c != codes.Unauthenticated {
+		t.Errorf("no user, hint present: code = %s, want Unauthenticated", c)
+	}
+	if c := status.Code(call("u1", []int32{1}, nil)); c != codes.PermissionDenied {
+		t.Errorf("a user without the permission: code = %s, want PermissionDenied", c)
+	}
+	if c := status.Code(call("u1", []int32{1}, map[string]string{acllock.OrgPermissionsScope: "7"})); c != codes.FailedPrecondition {
+		t.Errorf("a user holding it only in an unnamed organization: code = %s, want FailedPrecondition", c)
+	}
+	// Covered: the gate admits, whoever the caller is.
+	s := NewServer("t", "1", nil)
+	s.SetToolPerm("areas", 7)
+	s.SetPermPrincipalResolver(func(context.Context, ConnectionInfo) ([]int32, map[string]string, string, error) {
+		return []int32{7}, nil, "", nil
+	})
+	got := toolNames(s.filterTools(context.Background(), []mcp.Tool{{Name: "areas"}}))
+	if !got["areas"] {
+		t.Errorf("the principal resolver does not back the list filter: %v", got)
+	}
+}
