@@ -95,7 +95,7 @@ func openTestDB(t *testing.T) *sql.DB {
 		t.Fatal(err)
 	}
 	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { db.Close() })
+	t.Cleanup(func() { _ = db.Close() })
 	if _, err := db.Exec(testSchema); err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +134,7 @@ func rows(t *testing.T, db *sql.DB) []gcRow {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer rs.Close()
+	defer func() { _ = rs.Close() }()
 	var out []gcRow
 	for rs.Next() {
 		var r gcRow
@@ -142,6 +142,9 @@ func rows(t *testing.T, db *sql.DB) []gcRow {
 			t.Fatal(err)
 		}
 		out = append(out, r)
+	}
+	if err := rs.Err(); err != nil {
+		t.Fatal(err)
 	}
 	return out
 }
