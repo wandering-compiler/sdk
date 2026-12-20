@@ -2296,6 +2296,133 @@ message GenerateProjectRequest {
   // answers FAILED_PRECONDITION with a MissingInputs detail before it sends
   // anything, and the client runs again with every input.
   repeated OmittedInput omitted = 21;
+
+  // pentest_runner asks for the pentest runner of this tree instead of the
+  // project's generated files (docs/specs/e2e/pentest.md, "Architecture").
+  // The run then writes nothing under the project root: the engine answers
+  // with a GeneratedOp.pentest_runner FIRST, then the runner module's files as
+  // GeneratedOp.pentest_file, and nothing else. A client that asked and gets
+  // any other first op is talking to an engine from before the mode, and
+  // applies nothing.
+  //
+  // A mode of GenerateProject rather than an RPC of its own: the runner is
+  // generated from exactly the inputs a codegen run uploads (the streamed
+  // proto tree, the lock, w17/infra.yaml, the e2e inputs), placed on the same
+  // codegen workers through the same admission, under the same rpc gate, and
+  // answered from the same output cache, whose key covers this field. A
+  // sibling RPC would repeat every one of those paths.
+  //
+  // In this mode the engine ignores want_index, prior_index, omitted,
+  // existing_po and client_merges_po: the answer is never partial.
+  PentestRunnerRequest pentest_runner = 22;
+}
+
+// PentestRunnerRequest says which run of `w17ctl pentest` the runner is for.
+message PentestRunnerRequest {
+  // environment is the w17/infra.yaml environment the run probes, or whose
+  // local replica it brings up. Empty for a URL outside every environment
+  // (`--target-is-mine`).
+  string environment = 1;
+  PentestTargetKind target_kind = 2;
+}
+
+// PentestTargetKind is what the run probes.
+enum PentestTargetKind {
+  PENTEST_TARGET_KIND_UNSPECIFIED = 0;
+  // REPLICA: the local replica of the environment (`w17ctl pentest --env`).
+  // The engine renders the replica's deployment into PentestRunner.replica.
+  PENTEST_TARGET_KIND_REPLICA = 1;
+  // URL: a deployed environment the operator names (`w17ctl pentest <url>`).
+  PENTEST_TARGET_KIND_URL = 2;
+}
+
+// PentestRunner is the head of a pentest-runner answer: everything about the
+// run except the module's files, which follow it as GeneratedOp.pentest_file.
+// The client interprets none of it beyond what each field says it does with
+// it: it writes the module, builds it, brings the replica up when there is
+// one, runs the runner and prints what the runner prints.
+message PentestRunner {
+  // plan is pentest-plan.json (schema w17.pentest.plan): the security model
+  // the runner probes. The same bytes are one of the module's files.
+  bytes plan = 1;
+  // control_table is controls.json (schema w17.pentest.controls): every
+  // control, its statement, tier, standards mapping, CWE, default CVSS 4.0
+  // vector and remediation. One of the module's files too.
+  bytes control_table = 2;
+  // plan_path is the project-relative path of the plan normal codegen
+  // commits (`<services>/e2erunner/pentest-plan.json`): `--diff <rev>` reads
+  // the plan at that revision from there and hands it to the runner.
+  string plan_path = 3;
+  // module_hash is the hex SHA-256 over the module's files (each file's path
+  // and contents, length-prefixed, in path order). The client names the
+  // module's directory after its first 16 characters, and the runner's
+  // manifest records it whole.
+  string module_hash = 4;
+  // codegen_version is the engine version that emitted the runner, recorded
+  // in the manifest: a self-attested and an attested run of one project and
+  // version are the same program. "dev" for an engine that knows none.
+  string codegen_version = 5;
+  // request_digest is the hex SHA-256 of the codegen inputs the plan was
+  // generated from (the proto tree, the lock, w17/infra.yaml): the plan's
+  // provenance, recorded in the manifest.
+  string request_digest = 6;
+  // formats are the versioned file formats this runner reads and writes
+  // (docs/specs/e2e/pentest-formats.md).
+  repeated PentestFormat formats = 7;
+  // replica is the local replica's rendered deployment for target_kind
+  // REPLICA; unset when the engine renders none for the environment.
+  PentestReplica replica = 8;
+  // stand_ins are the external services the replica replaces, each with its
+  // configuration (an OIDC provider, a captcha verifier, a mail sink, a
+  // recording egress stub, a telemetry collector).
+  repeated PentestStandIn stand_ins = 9;
+  // sdk_version is the sdk/go version the module's go.mod requires: the one
+  // the engine chose, never the project's pin.
+  string sdk_version = 10;
+  // runner_flags are the flags the runner implements. Informational: the
+  // client passes every flag it was given, and the runner answers a flag it
+  // does not implement yet with a notice of its own.
+  repeated string runner_flags = 11;
+  // module_dir is the project-relative directory the client writes the
+  // module to (`.w17/pentest/<first 16 of module_hash>`); a relative path in
+  // the module's go.mod is relative to it. The client refuses one outside
+  // `.w17/pentest/`.
+  string module_dir = 12;
+}
+
+// PentestFormat is one versioned file format.
+message PentestFormat {
+  // name is the format's schema name, e.g. "w17.pentest.report".
+  string name = 1;
+  uint32 version = 2;
+}
+
+// PentestReplica is a local replica's deployment, rendered by the engine.
+message PentestReplica {
+  // files are the deployment's files, replica-relative: the client writes
+  // them under the module's `replica/` directory.
+  repeated GeneratedFile files = 1;
+  // compose_file is the replica-relative compose file the client brings up
+  // (`docker compose -f … up -d --wait`) and tears down after the run.
+  string compose_file = 2;
+  // target_url is the REST base URL the runner probes once the replica is up.
+  string target_url = 3;
+  // endpoints are more runner endpoints, `<domain>/<surface>` → URL, passed
+  // as `-endpoint` flags.
+  map<string, string> endpoints = 4;
+  // plain_values_file, when set, is the replica-relative path the client
+  // writes the environment's plain console values to (JSON, service → key →
+  // value) before bringing the replica up. Secrets are never fetched.
+  string plain_values_file = 5;
+}
+
+// PentestStandIn is one external service a replica replaces.
+message PentestStandIn {
+  string name = 1;
+  // kind: "oidc", "captcha", "mail", "egress", "telemetry", …
+  string kind = 2;
+  // config is the stand-in's configuration (JSON), as the runner reads it.
+  bytes config = 3;
 }
 
 // OmittedInput is an input left out of a request (GenerateProjectRequest.
@@ -2353,6 +2480,13 @@ message GeneratedOp {
     // index is the run's dependency index, the last op of a run whose request
     // set want_index.
     CodegenIndex index = 7;
+    // pentest_runner heads a pentest-runner answer (GenerateProjectRequest.
+    // pentest_runner): the first op of such a run, and its confirmation.
+    PentestRunner pentest_runner = 8;
+    // pentest_file is one file of the pentest runner's module, its
+    // relative_path relative to the module's root. Never written under the
+    // project root.
+    GeneratedFile pentest_file = 9;
   }
 }
 
