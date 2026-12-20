@@ -69,7 +69,7 @@ use crate::{
     metadata::Metadata,
     observability,
     pb::w17::InvalidateEvent,
-    principal::{LABEL_KEY_PREFIX, is_gateway_owned_key},
+    principal::{AUDIENCE_KEY, HOST_KEY, LABEL_KEY_PREFIX, SCOPE_KEY_PREFIX, is_gateway_owned_key},
 };
 
 /// eventbus.DefaultStreamMaxAge.
@@ -162,10 +162,53 @@ pub fn is_credential_key(key: &str) -> bool {
     })
 }
 
+/// callmeta.TransportKey: a key of the hop's transport, not of the call (an
+/// HTTP/2 pseudo-header, `content-type`, `user-agent`, `te`, `host`,
+/// `grpc-*`). Each gRPC library hands a server a different set of them, so
+/// an envelope that kept them differed by language and topology.
+pub fn transport_key(key: &str) -> bool {
+    let k = key.trim().to_ascii_lowercase();
+    k.starts_with(':')
+        || k.starts_with("grpc-")
+        || matches!(k.as_str(), "content-type" | "user-agent" | "te" | "host")
+}
+
 /// Stripped from an envelope: the transaction keys, the system events' chain
-/// (`w17-origins`) and credentials.
+/// (`w17-origins`), the transport's own keys and credentials.
 pub fn reserved_metadata_key(key: &str) -> bool {
-    TX_KEYS.contains(&key.to_ascii_lowercase().as_str()) || is_credential_key(key)
+    TX_KEYS.contains(&key.to_ascii_lowercase().as_str())
+        || transport_key(key)
+        || is_credential_key(key)
+}
+
+/// eventbus.MetadataEntry: the value `k` carries in an envelope, None when
+/// none — a reserved key, an empty scope or label (no scope at all), a blank
+/// host or audience; a gateway-owned key keeps its first value (the host and
+/// the audience trimmed, as their readers read them), any other its last
+/// non-blank one.
+pub fn metadata_entry(k: &str, vs: &[String]) -> Option<String> {
+    if vs.is_empty() || reserved_metadata_key(k) {
+        return None;
+    }
+    if k == HOST_KEY || k == AUDIENCE_KEY {
+        let v = vs[0].trim();
+        return (!v.is_empty()).then(|| v.to_string());
+    }
+    if is_gateway_owned_key(k) {
+        if vs[0].is_empty() && (k.starts_with(SCOPE_KEY_PREFIX) || k.starts_with(LABEL_KEY_PREFIX))
+        {
+            return None;
+        }
+        return Some(vs[0].clone());
+    }
+    // The last value that is not blank, else the last value.
+    Some(
+        vs.iter()
+            .rev()
+            .find(|v| !v.trim().is_empty())
+            .unwrap_or(&vs[vs.len() - 1])
+            .clone(),
+    )
 }
 
 // --- names (eventbus/names.go) ----------------------------------------------------
@@ -245,19 +288,9 @@ pub fn metadata_from_context(ctx: &Ctx) -> Option<HashMap<String, String>> {
 pub(crate) fn flatten_metadata(md: &Metadata) -> HashMap<String, String> {
     let mut flat = HashMap::new();
     for (k, vs) in md.iter() {
-        if vs.is_empty() || reserved_metadata_key(k) {
-            continue;
+        if let Some(v) = metadata_entry(k, vs) {
+            flat.insert(k.to_string(), v);
         }
-        let v = if is_gateway_owned_key(k) {
-            &vs[0]
-        } else {
-            // The last value that is not blank, else the last value.
-            vs.iter()
-                .rev()
-                .find(|v| !v.trim().is_empty())
-                .unwrap_or(&vs[vs.len() - 1])
-        };
-        flat.insert(k.to_string(), v.clone());
     }
     flat
 }

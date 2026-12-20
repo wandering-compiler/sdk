@@ -13,10 +13,13 @@ import (
 	"strings"
 	"sync"
 
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 
 	"github.com/wandering-compiler/sdk/go/internal/callmeta"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
+	"github.com/wandering-compiler/sdk/go/lib/restgw"
 )
 
 // ConnectionInfo gives an MCPAuthFunc a unified view of the
@@ -102,13 +105,35 @@ type MCPAuthFunc func(ctx context.Context, conn ConnectionInfo) (metadata.MD, er
 // input, as the rpc surface parses its client's metadata: no other system
 // key (x-w17-*, w17-* but the language, the formatting locale and the
 // organization), no credential (authorization, cookie, dpop), no transport
-// key, and no value with a control byte or over the size bound.
+// key, and no value with a control byte or over the size bound. A
+// credential header (principal.IsCredentialHeader) is never forwarded, even
+// when listed. A forwarded single-valued HTTP header sent more than once
+// fails the request (restgw.SingleHeaderValue: the gateway does not choose
+// which value the backend reads) — but a repeated traceparent is dropped,
+// its tracestate with it, as W3C Trace Context has a receiver do.
 func DefaultAuthFunc(forward ...string) MCPAuthFunc {
 	return func(_ context.Context, conn ConnectionInfo) (metadata.MD, error) {
 		md := metadata.MD{}
 		for _, key := range forward {
-			if principal.IsEdgeReservedKey(key) {
+			if principal.IsEdgeReservedKey(key) || principal.IsCredentialHeader(key) {
 				continue
+			}
+			if canon := http.CanonicalHeaderKey(key); len(conn.HTTPHeaders[canon]) > 0 {
+				// A single-valued header sent more than once is refused,
+				// not read for its first value (restgw.SingleHeader's rule);
+				// a dropped trace context reads as absent.
+				v, ok := restgw.SingleHeaderValue(conn.HTTPHeaders, canon)
+				if !ok {
+					return nil, status.Errorf(codes.InvalidArgument, "the %s header was sent more than once; it takes one value", canon)
+				}
+				if v != "" {
+					md.Set(strings.ToLower(key), v)
+					continue
+				}
+				if conn.HTTPHeaders[canon][0] != "" {
+					// The dropped trace context: not looked up elsewhere.
+					continue
+				}
 			}
 			if v := lookup(conn, key); v != "" {
 				md.Set(strings.ToLower(key), v)

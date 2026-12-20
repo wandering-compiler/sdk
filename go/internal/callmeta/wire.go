@@ -123,3 +123,26 @@ func ClientValues(ctx context.Context, key string) []string {
 	}
 	return Incoming(ctx).Lookup(key)
 }
+
+// TakeClientValues is ctx without the (lower-case) key in the metadata a
+// public edge's client sent, and the values it carried (nil when none):
+// for a credential the edge consumes itself before anything else reads
+// the call (lib/envgate's w17-basic-auth), so no later reader — the
+// edge's untrusted parse, its auth method's input, a handler, a backend —
+// ever sees it. ctx itself when the key is absent. Only grpc-go's raw
+// incoming side holds a client's metadata: a tier's server parsed and
+// emptied it ([AdoptWire]), and its callers' values are never taken here.
+func TakeClientValues(ctx context.Context, key string) (context.Context, []string) {
+	md, ok := metadata.FromIncomingContext(ctx)
+	if !ok {
+		return ctx, nil
+	}
+	vals := md.Get(key)
+	if len(vals) == 0 {
+		return ctx, nil
+	}
+	// md is grpc-go's copy, this call's own: deleting from it changes no
+	// other reader's view.
+	md.Delete(key)
+	return metadata.NewIncomingContext(ctx, md), vals
+}

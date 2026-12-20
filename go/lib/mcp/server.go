@@ -581,7 +581,15 @@ func (s *Server) ServeStreamableHTTP(ctx context.Context, addr string) error {
 	// The security headers every published listener sends (lib/secheaders),
 	// then the environment's basic auth (lib/envgate; off unless set) — an MCP
 	// client past it sends the W17-Basic-Auth header beside its bearer token.
-	httpSrv.Handler = secheaders.Middleware(envgate.Middleware(restgw.BodyReadDeadline(restgw.DefaultBodyReadTimeout)(mux)))
+	// Its failed attempts are limited per client address at the ratelimit
+	// defaults, the address resolved through the trusted proxies.
+	gate := envgate.FromEnv()
+	if gate.On() {
+		gate.Limit = ratelimit.New(ratelimit.Config{
+			PerMinute: ratelimit.DefaultPerMinute, Burst: ratelimit.DefaultBurst, TrustedProxies: s.trustedProxies,
+		})
+	}
+	httpSrv.Handler = secheaders.Middleware(gate.Wrap(restgw.BodyReadDeadline(restgw.DefaultBodyReadTimeout)(mux)))
 
 	s.transport.Store(srv)
 	// Idle sessions end through the transport itself (sessions.go).
@@ -769,7 +777,14 @@ func (s *Server) callUnary(
 		}
 		sctx, end, err := s.sysEvents.StartEdge(ctx, sysevents.EdgeStart{Origin: sysevents.OriginMCP, ClientIP: conn.ClientAddr, UserAgent: ua})
 		if err != nil {
-			return nil, err
+			// The edge's own overload answer (W17_SYSEVENTS_OVERLOAD=slow at
+			// a full queue): its code, RESOURCE_EXHAUSTED, with the code's
+			// catalog sentence in the caller's language — what a backend's
+			// RESOURCE_EXHAUSTED reads as — never the recorder's English
+			// operator text. Not reported: one report per refused call would
+			// turn an overload into a flood of reports.
+			c := status.Code(err)
+			return nil, status.Error(c, restgw.ClientSentence(ctx, c))
 		}
 		ctx = sctx
 		sysCall = sysevents.CallFrom(ctx)

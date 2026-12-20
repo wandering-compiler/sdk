@@ -141,7 +141,7 @@ func Reserved(key string) bool {
 		return true
 	}
 	switch k {
-	case "traceparent", "tracestate", "baggage", "authorization", "dpop", "cookie",
+	case "traceparent", "tracestate", "baggage", "authorization", "proxy-authorization", "dpop", "cookie", "set-cookie",
 		"content-type", "user-agent", "te", "host", "forwarded",
 		"x-request-id", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-real-ip":
 		return true
@@ -421,28 +421,60 @@ func (m *Meta) Principal() Principal {
 	return m.principal
 }
 
-// Scope is the first value of the scope name, and whether it has one.
+// Scope is the first value of the scope name, and how many it has: none
+// when the scope is absent or its first value is empty (an empty scope
+// names nothing — [NamedAbsent]).
 func (m *Meta) Scope(name string) (string, int) {
 	if m == nil {
 		return "", 0
 	}
 	v := m.scopes.get(name)
-	if len(v) == 0 {
+	if NamedAbsent(v) {
 		return "", 0
 	}
 	return v[0], len(v)
 }
 
-// Label is the first value of the label name, and how many it has.
+// Label is the first value of the label name, and how many it has (none
+// for an empty first value, as [Meta.Scope]).
 func (m *Meta) Label(name string) (string, int) {
 	if m == nil {
 		return "", 0
 	}
 	v := m.labels.get(name)
-	if len(v) == 0 {
+	if NamedAbsent(v) {
 		return "", 0
 	}
 	return v[0], len(v)
+}
+
+// NamedAbsent reports whether a scope's or a label's values name nothing:
+// none, or an empty first value. Every reader has always read an empty
+// first value as absent (principal.Scope, principal.Label, the storage
+// guard through reqmeta); since report 01a280aa-0c94 the Meta does not
+// keep such an entry at all — a trusted parse, a gateway stamp, a restored
+// envelope and a relay drop it — so it never reaches the next tier, an
+// event or a guard as present-but-empty.
+func NamedAbsent(vals []string) bool { return len(vals) == 0 || vals[0] == "" }
+
+// DataScopeRange is the range of rows the call's audience sees
+// (x-w17-data-scope), the ONE reading every reader applies — principal.
+// DataScope, reqmeta's DataScope and through it the generated storage
+// guard: "" when the call carries none; the value when it carries exactly
+// one known value ("owner", "org", "all"); otherwise — several values, an
+// unknown or an empty one — "owner", the narrowest, never "no audience".
+func (m *Meta) DataScopeRange() string {
+	v := m.Values(DataScope)
+	switch {
+	case len(v) == 0:
+		return ""
+	case len(v) == 1:
+		switch v[0] {
+		case "owner", "org", "all":
+			return v[0]
+		}
+	}
+	return "owner"
 }
 
 // RangeScopes / RangeLabels call fn with every name and its first value,

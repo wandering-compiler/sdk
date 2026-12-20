@@ -31,6 +31,7 @@ func TestMetadataFromContext_DropsCredentials(t *testing.T) {
 		"x-client-secret",
 		"mcp-session-id",
 		"x-w17-credential",
+		"w17-basic-auth",
 	}
 	carried := map[string]string{
 		"x-w17-user":                "envelope",

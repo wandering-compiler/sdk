@@ -16,4 +16,5 @@ export {
   reset,
   setDefaultLanguage,
   t,
+  tArgs,
 } from "../i18n.js";

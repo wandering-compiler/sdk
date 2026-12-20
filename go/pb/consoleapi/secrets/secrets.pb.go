@@ -1336,6 +1336,107 @@ func (x *SecretFetchGrantRow) GetGrantedAt() *timestamppb.Timestamp {
 	return nil
 }
 
+// RemoveProjectEnvironment archives an environment of the project: it leaves
+// every list and a deploy's fetch of it is refused, while its values, grants
+// and history stay; adding the name again restores it with them.
+type RemoveProjectEnvironmentReq struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ProjectId     string                 `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	Environment   string                 `protobuf:"bytes,2,opt,name=environment,proto3" json:"environment,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RemoveProjectEnvironmentReq) Reset() {
+	*x = RemoveProjectEnvironmentReq{}
+	mi := &file_domains_console_secrets_secrets_proto_msgTypes[22]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RemoveProjectEnvironmentReq) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RemoveProjectEnvironmentReq) ProtoMessage() {}
+
+func (x *RemoveProjectEnvironmentReq) ProtoReflect() protoreflect.Message {
+	mi := &file_domains_console_secrets_secrets_proto_msgTypes[22]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RemoveProjectEnvironmentReq.ProtoReflect.Descriptor instead.
+func (*RemoveProjectEnvironmentReq) Descriptor() ([]byte, []int) {
+	return file_domains_console_secrets_secrets_proto_rawDescGZIP(), []int{22}
+}
+
+func (x *RemoveProjectEnvironmentReq) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+func (x *RemoveProjectEnvironmentReq) GetEnvironment() string {
+	if x != nil {
+		return x.Environment
+	}
+	return ""
+}
+
+type RemoveProjectEnvironmentResp struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// removed — this call archived it; false when the project lists no such
+	// environment (removed already, or never known).
+	Removed       bool `protobuf:"varint,1,opt,name=removed,proto3" json:"removed,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RemoveProjectEnvironmentResp) Reset() {
+	*x = RemoveProjectEnvironmentResp{}
+	mi := &file_domains_console_secrets_secrets_proto_msgTypes[23]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RemoveProjectEnvironmentResp) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RemoveProjectEnvironmentResp) ProtoMessage() {}
+
+func (x *RemoveProjectEnvironmentResp) ProtoReflect() protoreflect.Message {
+	mi := &file_domains_console_secrets_secrets_proto_msgTypes[23]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RemoveProjectEnvironmentResp.ProtoReflect.Descriptor instead.
+func (*RemoveProjectEnvironmentResp) Descriptor() ([]byte, []int) {
+	return file_domains_console_secrets_secrets_proto_rawDescGZIP(), []int{23}
+}
+
+func (x *RemoveProjectEnvironmentResp) GetRemoved() bool {
+	if x != nil {
+		return x.Removed
+	}
+	return false
+}
+
 var File_domains_console_secrets_secrets_proto protoreflect.FileDescriptor
 
 const file_domains_console_secrets_secrets_proto_rawDesc = "" +
@@ -1438,7 +1539,13 @@ const file_domains_console_secrets_secrets_proto_rawDesc = "" +
 	"\n" +
 	"granted_by\x18\x03 \x01(\tR\tgrantedBy\x129\n" +
 	"\n" +
-	"granted_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\tgrantedAtBFZDgithub.com/wandering-compiler/sdk/go/pb/consoleapi/secrets;secretspbb\x06proto3"
+	"granted_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\tgrantedAt\"^\n" +
+	"\x1bRemoveProjectEnvironmentReq\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x01 \x01(\tR\tprojectId\x12 \n" +
+	"\venvironment\x18\x02 \x01(\tR\venvironment\"8\n" +
+	"\x1cRemoveProjectEnvironmentResp\x12\x18\n" +
+	"\aremoved\x18\x01 \x01(\bR\aremovedBFZDgithub.com/wandering-compiler/sdk/go/pb/consoleapi/secrets;secretspbb\x06proto3"
 
 var (
 	file_domains_console_secrets_secrets_proto_rawDescOnce sync.Once
@@ -1452,43 +1559,45 @@ func file_domains_console_secrets_secrets_proto_rawDescGZIP() []byte {
 	return file_domains_console_secrets_secrets_proto_rawDescData
 }
 
-var file_domains_console_secrets_secrets_proto_msgTypes = make([]protoimpl.MessageInfo, 22)
+var file_domains_console_secrets_secrets_proto_msgTypes = make([]protoimpl.MessageInfo, 24)
 var file_domains_console_secrets_secrets_proto_goTypes = []any{
-	(*UnsetSecretReq)(nil),              // 0: console.secrets.UnsetSecretReq
-	(*UnsetSecretResp)(nil),             // 1: console.secrets.UnsetSecretResp
-	(*SetPlainValuesReq)(nil),           // 2: console.secrets.SetPlainValuesReq
-	(*PlainValue)(nil),                  // 3: console.secrets.PlainValue
-	(*SetPlainValuesResp)(nil),          // 4: console.secrets.SetPlainValuesResp
-	(*ListSecretKeysReq)(nil),           // 5: console.secrets.ListSecretKeysReq
-	(*ListSecretKeysResp)(nil),          // 6: console.secrets.ListSecretKeysResp
-	(*SecretKey)(nil),                   // 7: console.secrets.SecretKey
-	(*FetchEnvironmentSecretsReq)(nil),  // 8: console.secrets.FetchEnvironmentSecretsReq
-	(*FetchEnvironmentSecretsResp)(nil), // 9: console.secrets.FetchEnvironmentSecretsResp
-	(*ServiceSecrets)(nil),              // 10: console.secrets.ServiceSecrets
-	(*SecretValue)(nil),                 // 11: console.secrets.SecretValue
-	(*OpenSecretWriteGrantReq)(nil),     // 12: console.secrets.OpenSecretWriteGrantReq
-	(*OpenSecretWriteGrantResp)(nil),    // 13: console.secrets.OpenSecretWriteGrantResp
-	(*SetSealedSecretsReq)(nil),         // 14: console.secrets.SetSealedSecretsReq
-	(*SealedSecret)(nil),                // 15: console.secrets.SealedSecret
-	(*SetSealedSecretsResp)(nil),        // 16: console.secrets.SetSealedSecretsResp
-	(*ReadSealedSecretsReq)(nil),        // 17: console.secrets.ReadSealedSecretsReq
-	(*ReadSealedSecretsResp)(nil),       // 18: console.secrets.ReadSealedSecretsResp
-	(*ListSecretFetchGrantsReq)(nil),    // 19: console.secrets.ListSecretFetchGrantsReq
-	(*ListSecretFetchGrantsResp)(nil),   // 20: console.secrets.ListSecretFetchGrantsResp
-	(*SecretFetchGrantRow)(nil),         // 21: console.secrets.SecretFetchGrantRow
-	(*timestamppb.Timestamp)(nil),       // 22: google.protobuf.Timestamp
+	(*UnsetSecretReq)(nil),               // 0: console.secrets.UnsetSecretReq
+	(*UnsetSecretResp)(nil),              // 1: console.secrets.UnsetSecretResp
+	(*SetPlainValuesReq)(nil),            // 2: console.secrets.SetPlainValuesReq
+	(*PlainValue)(nil),                   // 3: console.secrets.PlainValue
+	(*SetPlainValuesResp)(nil),           // 4: console.secrets.SetPlainValuesResp
+	(*ListSecretKeysReq)(nil),            // 5: console.secrets.ListSecretKeysReq
+	(*ListSecretKeysResp)(nil),           // 6: console.secrets.ListSecretKeysResp
+	(*SecretKey)(nil),                    // 7: console.secrets.SecretKey
+	(*FetchEnvironmentSecretsReq)(nil),   // 8: console.secrets.FetchEnvironmentSecretsReq
+	(*FetchEnvironmentSecretsResp)(nil),  // 9: console.secrets.FetchEnvironmentSecretsResp
+	(*ServiceSecrets)(nil),               // 10: console.secrets.ServiceSecrets
+	(*SecretValue)(nil),                  // 11: console.secrets.SecretValue
+	(*OpenSecretWriteGrantReq)(nil),      // 12: console.secrets.OpenSecretWriteGrantReq
+	(*OpenSecretWriteGrantResp)(nil),     // 13: console.secrets.OpenSecretWriteGrantResp
+	(*SetSealedSecretsReq)(nil),          // 14: console.secrets.SetSealedSecretsReq
+	(*SealedSecret)(nil),                 // 15: console.secrets.SealedSecret
+	(*SetSealedSecretsResp)(nil),         // 16: console.secrets.SetSealedSecretsResp
+	(*ReadSealedSecretsReq)(nil),         // 17: console.secrets.ReadSealedSecretsReq
+	(*ReadSealedSecretsResp)(nil),        // 18: console.secrets.ReadSealedSecretsResp
+	(*ListSecretFetchGrantsReq)(nil),     // 19: console.secrets.ListSecretFetchGrantsReq
+	(*ListSecretFetchGrantsResp)(nil),    // 20: console.secrets.ListSecretFetchGrantsResp
+	(*SecretFetchGrantRow)(nil),          // 21: console.secrets.SecretFetchGrantRow
+	(*RemoveProjectEnvironmentReq)(nil),  // 22: console.secrets.RemoveProjectEnvironmentReq
+	(*RemoveProjectEnvironmentResp)(nil), // 23: console.secrets.RemoveProjectEnvironmentResp
+	(*timestamppb.Timestamp)(nil),        // 24: google.protobuf.Timestamp
 }
 var file_domains_console_secrets_secrets_proto_depIdxs = []int32{
 	3,  // 0: console.secrets.SetPlainValuesReq.values:type_name -> console.secrets.PlainValue
 	7,  // 1: console.secrets.ListSecretKeysResp.keys:type_name -> console.secrets.SecretKey
-	22, // 2: console.secrets.SecretKey.updated_at:type_name -> google.protobuf.Timestamp
+	24, // 2: console.secrets.SecretKey.updated_at:type_name -> google.protobuf.Timestamp
 	10, // 3: console.secrets.FetchEnvironmentSecretsResp.services:type_name -> console.secrets.ServiceSecrets
 	11, // 4: console.secrets.ServiceSecrets.values:type_name -> console.secrets.SecretValue
-	22, // 5: console.secrets.OpenSecretWriteGrantResp.expires_at:type_name -> google.protobuf.Timestamp
+	24, // 5: console.secrets.OpenSecretWriteGrantResp.expires_at:type_name -> google.protobuf.Timestamp
 	15, // 6: console.secrets.SetSealedSecretsReq.values:type_name -> console.secrets.SealedSecret
 	15, // 7: console.secrets.ReadSealedSecretsResp.values:type_name -> console.secrets.SealedSecret
 	21, // 8: console.secrets.ListSecretFetchGrantsResp.grants:type_name -> console.secrets.SecretFetchGrantRow
-	22, // 9: console.secrets.SecretFetchGrantRow.granted_at:type_name -> google.protobuf.Timestamp
+	24, // 9: console.secrets.SecretFetchGrantRow.granted_at:type_name -> google.protobuf.Timestamp
 	10, // [10:10] is the sub-list for method output_type
 	10, // [10:10] is the sub-list for method input_type
 	10, // [10:10] is the sub-list for extension type_name
@@ -1507,7 +1616,7 @@ func file_domains_console_secrets_secrets_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_domains_console_secrets_secrets_proto_rawDesc), len(file_domains_console_secrets_secrets_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   22,
+			NumMessages:   24,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

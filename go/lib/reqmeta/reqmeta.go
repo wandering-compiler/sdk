@@ -20,6 +20,7 @@ package reqmeta
 
 import (
 	"context"
+	"strings"
 
 	"google.golang.org/grpc/metadata"
 
@@ -54,10 +55,11 @@ func (in Incoming) Label(name string) (string, bool) {
 	return v, n > 0
 }
 
-// ScopeValues is the caller's first value of the scope name ("" when
-// none, or when it is empty) and how many values it has: the generated
-// storage scope guard's reading (none refuses a required scope; the first
-// value filters). Prefer [Incoming.Scope] in a handler.
+// ScopeValues is the caller's first value of the scope name and how many
+// values it has: the generated storage scope guard's reading (none refuses
+// a required scope; the first value filters). An empty scope value is no
+// scope: it answers none, as [Incoming.Scope] reads it, so the guard
+// refuses it as missing. Prefer [Incoming.Scope] in a handler.
 func (in Incoming) ScopeValues(name string) (first string, n int) { return in.m.Scope(name) }
 
 // InTransaction reports whether the caller named a distributed
@@ -82,17 +84,10 @@ func (in Incoming) Labels() map[string]string {
 }
 
 // DataScope is the range the request's audience sees: "" with none, the
-// stamped value with one, "owner" (the narrowest) with several.
-func (in Incoming) DataScope() string {
-	v, n := in.m.First(callmeta.DataScope)
-	switch {
-	case n == 1:
-		return v
-	case n > 1:
-		return "owner"
-	}
-	return ""
-}
+// stamped value with one known value ("owner", "org", "all"), "owner" (the
+// narrowest) with several, an unknown or an empty one — principal.
+// DataScope's rule, which the generated storage guard reads through here.
+func (in Incoming) DataScope() string { return in.m.DataScopeRange() }
 
 // Device is the DPoP key the request's token is bound to, "" when none.
 func (in Incoming) Device() string { v, _ := in.m.First(callmeta.Device); return v }
@@ -162,6 +157,16 @@ func WireMetadata(ctx context.Context) metadata.MD {
 // it).
 func Reserved(key string) bool { return callmeta.Reserved(key) }
 
+// Transport reports whether the metadata key (any case) belongs to the
+// transport of the hop it travels over, not to the call: an HTTP/2
+// pseudo-header (`:authority`), `content-type`, `user-agent`, `te`, `host`
+// or a `grpc-*` key. No edge forwards one to a backend and no event carries
+// one; a generator refuses a declaration that would route a client's value
+// into one.
+func Transport(key string) bool {
+	return callmeta.TransportKey(strings.ToLower(strings.TrimSpace(key)))
+}
+
 // RelayCustom is dst sending, on its next calls, every custom value src's
 // caller sent (declared and runtime-only, plugin-owned included) — and
 // nothing else: system values (the principal, scopes, the transaction,
@@ -190,11 +195,13 @@ func RelayCustom(dst context.Context, src Incoming) context.Context {
 // ClientAddr is the client's address as the gateway saw it.
 func (in Incoming) ClientAddr() string { return in.first(callmeta.ClientAddr) }
 
-// Host is the host the request arrived on, as an audience gateway relays it.
-func (in Incoming) Host() string { return in.first(callmeta.Host) }
+// Host is the host the request arrived on, as an audience gateway relays it
+// (trimmed, as principal.Host reads it).
+func (in Incoming) Host() string { return strings.TrimSpace(in.first(callmeta.Host)) }
 
-// Audience is the audience the gateway serves.
-func (in Incoming) Audience() string { return in.first(callmeta.Audience) }
+// Audience is the audience the gateway serves (trimmed, as
+// principal.Audience reads it).
+func (in Incoming) Audience() string { return strings.TrimSpace(in.first(callmeta.Audience)) }
 
 // OrgFrom is the audience's comma-separated list of places it takes the
 // organization from.

@@ -187,7 +187,17 @@ func MetadataEntry(k string, vs []string) (string, bool) {
 	}
 	switch metadataVerdict(k) {
 	case verdictFirst:
+		if vs[0] == "" && (strings.HasPrefix(k, callmeta.ScopePrefix) || strings.HasPrefix(k, LabelKeyPrefix)) {
+			// An empty scope or label names nothing (callmeta.NamedAbsent):
+			// never in an event, whichever form the metadata is read in.
+			return "", false
+		}
 		return vs[0], true
+	case verdictFirstTrimmed:
+		// Read as its reader reads it (principal.Host, principal.Audience:
+		// trimmed); blank is none.
+		v := strings.TrimSpace(vs[0])
+		return v, v != ""
 	case verdictLast:
 		return lastNonEmpty(vs), true
 	}
@@ -271,6 +281,9 @@ var credentialHeaders = map[string]bool{
 	// A DPoP proof (RFC 9449), sent next to `authorization: DPoP <token>`:
 	// a signed JWS bound to this request.
 	"dpop": true,
+	// The environment gate's credential (lib/envgate), for a caller whose
+	// Authorization is taken; the gate consumes it, named here all the same.
+	"w17-basic-auth": true,
 }
 
 // credentialNameSegments flag a header as credential-bearing when any
@@ -356,8 +369,15 @@ func isCredentialKey(k string) bool {
 // the bus itself (ErrTransactionKeyInEnvelope). Exported also so the
 // drift test that owns the transaction key's real definition can check this
 // list against it.
+//
+// The transport's own keys (callmeta.TransportKey: `:authority`,
+// `content-type`, `user-agent`, `grpc-*`, …) are reserved too: grpc-go's
+// server adds them to a call served over a wire and an in-process call has
+// none, so an envelope that kept them described the deployment's topology,
+// not the request (report 01a280aa-0c94, item 2).
 func ReservedMetadataKey(k string) bool {
-	return reservedMetadataKeys[strings.ToLower(k)] || isCredentialKey(k)
+	lk := strings.ToLower(k)
+	return reservedMetadataKeys[lk] || callmeta.TransportKey(strings.TrimSpace(lk)) || isCredentialKey(k)
 }
 
 // LabelsFromContext extracts the originating request's broadcast labels —
@@ -446,7 +466,9 @@ func RowScopes(ctx context.Context, scopes []RowScope) map[string]string {
 // Event.Metadata map) as the originating call's: on the incoming side —
 // what the subscriber's handler reads, the storage scope guard included —
 // and appended to the outgoing side, so the trace, the scopes and the
-// custom values travel on from the handler's own calls. Keys a delivery
+// custom values travel on from the handler's own calls — all but the page
+// keys, which reach a next call only through paging.Forward, as on every
+// other hop (callmeta.Delivered). Keys a delivery
 // never restores ([ReservedMetadataKey]: the transaction keys, credentials)
 // are dropped, which also covers envelopes persisted before a key was
 // reserved. Keys in any case are read, as an old envelope may hold them.
@@ -455,14 +477,5 @@ func RestoreMetadata(ctx context.Context, md map[string]string) context.Context 
 	if len(md) == 0 {
 		return ctx
 	}
-	carried := callmeta.ParseEnvelope(md, ReservedMetadataKey)
-	if !carried.Empty() {
-		out := callmeta.Outgoing(ctx).Edit()
-		carried.RangeWire(func(k string, vals []string) bool {
-			out.AppendWire(k, vals...)
-			return true
-		})
-		return callmeta.WithSides(ctx, carried, out.Meta())
-	}
-	return callmeta.ReplaceIncoming(ctx, carried)
+	return callmeta.Delivered(ctx, callmeta.ParseEnvelope(md, ReservedMetadataKey))
 }

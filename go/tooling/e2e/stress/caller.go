@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -30,6 +31,10 @@ type LoadCaller struct {
 	client  *fasthttp.Client
 
 	signer runner.Signer // nil: Bearer, as before
+
+	// gateName / gateValue are the closed environment's credential header
+	// (runner.BasicAuthEnv) for BaseURL's host; "" without one.
+	gateName, gateValue string
 
 	// rpc are the connections an RPC endpoint (Transport "rpc") is fired
 	// over, round robin: one HTTP/2 connection serializes its streams past
@@ -128,8 +133,15 @@ func NewLoadCaller(baseURL string, concurrency int, timeout time.Duration) *Load
 	if maxConns < 512 {
 		maxConns = 512
 	}
+	base := strings.TrimRight(baseURL, "/")
+	runner.GateHost(base)
+	var gateName, gateValue string
+	if u, err := url.Parse(base); err == nil {
+		gateName, gateValue = runner.GateHeader(u.Host)
+	}
 	return &LoadCaller{
-		BaseURL: strings.TrimRight(baseURL, "/"),
+		gateName: gateName, gateValue: gateValue,
+		BaseURL: base,
 		timeout: timeout,
 		client: &fasthttp.Client{
 			MaxConnsPerHost:     maxConns,
@@ -166,6 +178,9 @@ func (c *LoadCaller) FireAs(dev *runner.Device, ep runner.Endpoint, input map[st
 
 	req.SetRequestURI(target)
 	req.Header.SetMethod(method)
+	if c.gateName != "" {
+		req.Header.Set(c.gateName, c.gateValue)
+	}
 	if body != nil {
 		req.Header.SetContentType("application/json")
 		req.SetBody(body)

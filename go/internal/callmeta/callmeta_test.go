@@ -36,7 +36,7 @@ func wireShapes() map[string]metadata.MD {
 			"baggage": {"a=b"}, "w17-cluster-node": {"n1"}, "x-w17-unknown": {"z"}, "w17-label-": {"x"},
 			":authority": {"h"}, "content-type": {"application/grpc"},
 		},
-		"empty value": {"x-w17-scope-empty": {""}},
+		"empty custom value": {"x-custom": {""}},
 	}
 }
 
@@ -55,6 +55,12 @@ func TestCodec_RoundTrip(t *testing.T) {
 				t.Errorf("second round trip %v", again)
 			}
 		})
+	}
+	// A scope or a label whose first value is empty names nothing and is
+	// not kept (report 01a280aa-0c94, item 3: it used to round-trip as
+	// present-but-empty while every reader read it as absent).
+	if got := Parse(metadata.MD{"x-w17-scope-empty": {""}, "w17-label-none": {"", "x"}, "x-w17-scope-o": {"o1", ""}}).MD(); !reflect.DeepEqual(got, metadata.MD{"x-w17-scope-o": {"o1", ""}}) {
+		t.Errorf("empty scope / label: %v", got)
 	}
 	// A key with no values is not carried (the wire never sends one), and
 	// upper-case keys are lower-cased as grpc-go's copy lower-cases them.

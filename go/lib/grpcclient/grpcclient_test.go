@@ -7,6 +7,21 @@ import (
 	"github.com/wandering-compiler/sdk/go/lib/grpcclient"
 )
 
+// BackendLimit is on by default, off at MAX_PARALLEL=0, and refuses a value
+// that does not parse, naming the variable.
+func TestBackendLimit(t *testing.T) {
+	env := func(m map[string]string) grpcclient.LookupFunc { return func(k string) string { return m[k] } }
+	if o, err := grpcclient.BackendLimit("APP", "STORAGE", "app-storage:50051", env(nil)); err != nil || len(o) != 1 {
+		t.Fatalf("default: %d options, %v; want the limit", len(o), err)
+	}
+	if o, err := grpcclient.BackendLimit("APP", "STORAGE", "app-storage:50051", env(map[string]string{"APP_BACKEND_MAX_PARALLEL": "0"})); err != nil || len(o) != 0 {
+		t.Fatalf("off: %d options, %v; want none", len(o), err)
+	}
+	if _, err := grpcclient.BackendLimit("APP", "BUSINESS", "x:1", env(map[string]string{"APP_BACKEND_MAX_WAIT": "soon"})); err == nil || !strings.Contains(err.Error(), "APP_BACKEND_MAX_WAIT") {
+		t.Fatalf("a bad value: %v, want a refusal naming the variable", err)
+	}
+}
+
 // Default posture: the stack-wide switch off (unset) dials PLAIN
 // h2c — the internal mesh is trusted / infra-secured, so plaintext
 // between services is the intended default, not an accident.

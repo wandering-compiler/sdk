@@ -246,12 +246,18 @@ npx w17-business extract --root . src/ > i18n-extract.json
 writes the `w17-i18n-extract/1` catalog (each sentence and its `path:line`
 locations, relative to `--root`) that sdk/go's extractor writes for a Go
 project. It reads the msgid of every `userError` (and the deprecated `forUser`,
-`forUserWith`) and `t` imported
-from `@w17/business` (by name, renamed, or through `import * as w`) when it is
+`forUserWith`), `t` and `i18n.tArgs` (typed arguments, for the MF2 translations
+mode) imported
+from `@w17/business` (by name, renamed, through `import * as w` or the `i18n`
+namespace) when it is
 a string literal, a template literal without `${}`, a `+` of those, or a
 top-level `const` in a `.ts` file of the same directory. A `userError`
 (`forUser` / `forUserWith`) sentence that is not a constant is a `path:line:` warning on
-stderr (the exit status stays 0). Test files (`*.test.ts`, `*.spec.ts`) and
+stderr (the exit status stays 0), and so is a mismatch between what a
+`userError` / `t` / `tArgs` call passes (an object literal) and the
+`{placeholder}` names its sentence reads — a placeholder nothing passes, or a
+value no placeholder reads — at the call's line, as Go's extractor warns (a
+sentence written in MessageFormat 2 is not checked). Test files (`*.test.ts`, `*.spec.ts`) and
 `.d.ts` files are skipped.
 
 ## API
@@ -260,7 +266,7 @@ stderr (the exit status stays 0). Test files (`*.test.ts`, `*.spec.ts`) and
 |---|---|
 | `Context`, `Metadata`, `background()` | the immutable request context; durations in milliseconds |
 | `ctx.isDone()`, `ctx.err()` → `CtxError.CANCELED` / `CtxError.DEADLINE_EXCEEDED` or `undefined` | whether, and why, the context is done (`done()` is the deprecated name of `isDone()`) |
-| `principal.userId / envelope / scope / label / deviceId / dataScope` | the verified caller, fail-closed (`NoPrincipalError`) |
+| `principal.userId / envelope / scope / label / deviceId / dataScope / principalKind / scheduled` | the verified caller, fail-closed (`NoPrincipalError`); `scheduled` is a scheduled run of a CLI command (no user, the run's range) |
 | `principal.forwardToOutgoing(ctx)`, `principal.actAs(ctx, user, scopes)` | the relay (every storage call applies it) and acting as someone |
 | `principal.setAuthRespTypes(schemas)` | the realms' AuthResp types the readers decode through without a `dst` (the runtime sets every message named `AuthResp`; ids that disagree are refused). `setAuthRespType` is deprecated |
 | `paging.forward(ctx)` | the incoming page, onto the calls you pass it to only; the page position the call answers with (`x-w17-paging-next` / `-prev` / `-total`) comes back as your method's response headers, so the gateway builds the next and previous cursor without your code knowing the sort |
@@ -395,6 +401,25 @@ queued after the calls ended and before the event bus closes, within its
 budget; what is left then is dropped. The counters `w17.sysevents.enqueued`,
 `dropped`, `batches` and `write_failures` ride in the metrics snapshots (and,
 before 0.3 with OpenTelemetry metrics on, are pushed through it as well).
+
+## Load reporting
+
+When `W17_LOAD_DSN` names a NATS server (`nats://`, `tls://`; the stack's
+NATS on swarm, its token as the user part), the tier reports its container's
+load every second, as every Go binary does (sdk/go's `lib/loadstat`): CPU
+over the cgroup's quota, memory over its limit, the root filesystem's use,
+put in the JetStream key-value bucket `w17_load` under
+`<bundle>.<host name>`, where it lives 10 s. The Go binaries read it: an
+adaptive limit whose target is this tier backs off while its busiest share
+(CPU or memory) is over 0.9. Nothing to write — the runtime starts the
+reporter at boot and stops it at the drain; unset or empty, nothing is
+reported. A store that is not up yet is retried (1 s doubling to 30 s, logged
+once); a failed report is logged once per streak. A cloud provider's metric
+service (`cloudwatch://`, `gcm://`, `azmon://`, what the cloud targets set) is
+reported to by the Go binaries only: the tier logs that its load is not
+reported and runs on. The handlers get no view of the other services' load,
+as a Go handler gets none. The JSON, the key and the pressure are the shared
+vectors' (`testdata/loadstat`), byte for byte Go's.
 
 ## Tests
 

@@ -156,6 +156,8 @@ func TestHeaderForwarding(t *testing.T) {
 		"x-w17-membership-kinds": "member,admin",
 		"x-w17-org-from":         "header",
 		"x-w17-host":             "app.example.test",
+		"x-w17-rest-prefix":      "/api",
+		"x-w17-principal-kind":   "schedule",
 	}
 	extra := []string{"x-w17-paging-limit", "3"}
 	for k, v := range relayed {

@@ -17,7 +17,16 @@ func metadataEntryOracle(k string, vs []string) (string, bool) {
 	if len(vs) == 0 || ReservedMetadataKey(k) {
 		return "", false
 	}
+	if k == principal.HostKey || k == principal.AudienceKey {
+		// Trimmed as principal.Host / principal.Audience read it; blank
+		// is none (report 01a280aa-0c94, item 6).
+		v := strings.TrimSpace(vs[0])
+		return v, v != ""
+	}
 	if principal.IsGatewayOwnedKey(k) {
+		if vs[0] == "" && (strings.HasPrefix(k, "x-w17-scope-") || strings.HasPrefix(k, "w17-label-")) {
+			return "", false // an empty scope / label names nothing
+		}
 		return vs[0], true
 	}
 	return lastNonEmpty(vs), true
@@ -35,7 +44,7 @@ func verdictKeys() []string {
 		"x-author-id", "x-keyboard-layout", "x-w17-scope-org_id", "x-w17-scope-token", "x-w17-scope-secret",
 		"w17-label-env", "w17-label-session", "x-w17-label-key", "w17-tx-id", "W17-TX-ID", "w17-conn-id", "w17-origins",
 		"traceparent", "tracestate", "baggage", "x-request-id", "user-agent", "content-type", "x-w17-user",
-		"x-w17-org-from", "w17-language", "w17-format-locale", "x-forwarded-for", "", "-", "_", "x--key", "key",
+		"x-w17-org-from", "x-w17-host", "x-w17-audience", ":authority", "te", "host", "grpc-timeout", "w17-language", "w17-format-locale", "x-forwarded-for", "", "-", "_", "x--key", "key",
 	)
 	return keys
 }

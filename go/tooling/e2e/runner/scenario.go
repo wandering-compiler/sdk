@@ -735,6 +735,11 @@ func runUnaryStep(ctx context.Context, s Step, caller Caller, input map[string]a
 		return matchTransportError(s.ExpectTransportError, err, scope)
 	case s.ExpectError != nil:
 		return matchCallError(s.ExpectError, err, scope)
+	case err != nil && resp != nil && expectsExitCode(s.Expect):
+		// A CLI that exited non-zero answers its output beside the refusal,
+		// and a step that names the exit code asserts that output — a usage
+		// error (exit 2) carries no status for expect_error to name.
+		return runtime.MatchExpect(s.Expect, resp, scope)
 	case err != nil:
 		return err
 	case s.Expect == nil && s.Download != nil:
@@ -754,6 +759,22 @@ func runUnaryStep(ctx context.Context, s Step, caller Caller, input map[string]a
 	default:
 		return runtime.MatchExpect(s.Expect, resp, scope)
 	}
+}
+
+// expectsExitCode reports whether a step's expect names the CLI's exit code
+// (`exit_code`, or the scheduled run's `run.exit_code`).
+func expectsExitCode(expect map[string]any) bool {
+	if _, ok := expect["exit_code"]; ok {
+		return true
+	}
+	if _, ok := expect["run.exit_code"]; ok {
+		return true
+	}
+	if run, ok := expect["run"].(map[string]any); ok {
+		_, ok := run["exit_code"]
+		return ok
+	}
+	return false
 }
 
 // responseFields lists the response's own fields, without the synthetic

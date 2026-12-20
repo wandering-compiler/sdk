@@ -42,7 +42,8 @@ func allocMD() metadata.MD {
 }
 
 // The traceparent is read by its canonical key: Header.Get's answer, for
-// every way a header can hold it.
+// every way a header can hold it — except a repeated one, which is no
+// traceparent at all (W3C Trace Context: the edge starts a new trace).
 func TestTraceparentHeader_IsHeaderGet(t *testing.T) {
 	if got := textproto.CanonicalMIMEHeaderKey(TraceparentKey); got != canonicalTraceparent {
 		t.Fatalf("canonical key %q, constant %q", got, canonicalTraceparent)
@@ -51,7 +52,6 @@ func TestTraceparentHeader_IsHeaderGet(t *testing.T) {
 		nil,
 		{},
 		{"Traceparent": {"00-a-b-01"}},
-		{"Traceparent": {"first", "second"}},
 		{"Traceparent": {}},
 		{"Traceparent": {""}},
 		{"traceparent": {"not canonical"}},
@@ -60,6 +60,9 @@ func TestTraceparentHeader_IsHeaderGet(t *testing.T) {
 		if got, want := traceparentHeader(h), h.Get(TraceparentKey); got != want {
 			t.Errorf("%v: %q, Header.Get %q", h, got, want)
 		}
+	}
+	if got := traceparentHeader(http.Header{"Traceparent": {"first", "second"}}); got != "" {
+		t.Errorf("repeated traceparent read as %q, want none", got)
 	}
 }
 

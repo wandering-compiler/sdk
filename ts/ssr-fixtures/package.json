@@ -3,22 +3,25 @@
   "version": "0.0.0",
   "private": true,
   "license": "MIT",
-  "description": "Two small fixture apps (React, Vue) built with w17Ssr() into the server bundles the Go engine's tests and benchmark load (go/lib/ssr/moejs/testdata/bundles).",
+  "description": "Three small fixture apps (React, Vue, Svelte) built with w17Ssr() into the server bundles the Go engine's tests and benchmark load (go/lib/ssr/moejs/testdata/bundles).",
   "type": "module",
   "scripts": {
-    "build": "FIXTURE=react vite build && FIXTURE=vue vite build",
+    "build": "FIXTURE=react vite build && FIXTURE=vue vite build && FIXTURE=svelte vite build",
     "check": "node check.mjs",
     "typecheck": "tsc --noEmit -p ."
   },
   "dependencies": {
     "@w17/ssr": "file:../ssr",
     "@w17/ssr-react": "file:../ssr-react",
+    "@w17/ssr-svelte": "file:../ssr-svelte",
     "@w17/ssr-vue": "file:../ssr-vue",
     "react": "19.2.0",
     "react-dom": "19.2.0",
+    "svelte": "5.59.2",
     "vue": "3.5.13"
   },
   "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "6.2.4",
     "@types/node": "22.20.5",
     "@types/react": "19.2.2",
     "@types/react-dom": "19.2.2",

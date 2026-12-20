@@ -298,3 +298,56 @@ func (m *Meta) carriesRelayed() bool {
 // ParseShared is Parse of a map that is never written again (a gateway
 // build's attached map): the Meta shares its lists.
 func ParseShared(md metadata.MD) *Meta { return parse(md, false) }
+
+// PageKey reports whether k describes the page of a paged call
+// (x-w17-paging-limit / -total / -boundaries): the keys that cross a hop
+// only after paging.Forward put them on the caller's outgoing side.
+func PageKey(k Key) bool {
+	return k == PagingLimit || k == PagingTotal || k == PagingBoundaries
+}
+
+// Delivered is ctx carrying a restored envelope — an event's persisted
+// metadata, an accepted queued write's — as the delivery's call: carried
+// is its incoming side (what the handler and the storage guard read), and
+// carried is appended to the outgoing side ctx already has, so the trace,
+// the locale and the custom values travel on from the delivery's own
+// calls. The page keys ([PageKey]) are the exception, by the hop rule every
+// other hop follows ([ForHop]): they stay on the incoming side, and reach a
+// next call only when the handler forwards them itself (paging.Forward).
+// Restoring them on the outgoing side made a delivery's storage calls
+// inherit the emitting request's page (report 01a280aa-0c94, item 1).
+func Delivered(ctx context.Context, carried *Meta) context.Context {
+	if carried.Empty() {
+		return WithIncoming(ctx, carried)
+	}
+	out := Outgoing(ctx).Edit()
+	carried.RangeWire(func(k string, vals []string) bool {
+		if sk, ok := KeyOf(k); ok && PageKey(sk) {
+			return true
+		}
+		out.AppendWire(k, vals...)
+		return true
+	})
+	return WithSides(ctx, carried, out.Meta())
+}
+
+// TransportKey reports whether a (lower-case) metadata key belongs to the
+// transport of the hop it arrived over, not to the call: an HTTP/2
+// pseudo-header (`:authority`), `content-type`, `user-agent`, `te`, `host`,
+// or a `grpc-*` key. grpc-go's server adds the first three to every call
+// served over a wire, and an in-process call has none of them, so
+// anything recorded from them would differ by topology. The event
+// envelopes and the system events never carry one (eventbus.
+// ReservedMetadataKey); a handler that wants the client's user agent reads
+// what the gateway forwarded (x-forwarded-user-agent).
+func TransportKey(k string) bool {
+	switch {
+	case strings.HasPrefix(k, ":"), strings.HasPrefix(k, "grpc-"):
+		return true
+	}
+	switch k {
+	case "content-type", "user-agent", "te", "host":
+		return true
+	}
+	return false
+}

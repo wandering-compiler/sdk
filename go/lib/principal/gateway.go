@@ -3,7 +3,9 @@ package principal
 import (
 	"context"
 
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 
 	"github.com/wandering-compiler/sdk/go/internal/callmeta"
 	"github.com/wandering-compiler/sdk/go/lib/reqmd"
@@ -69,6 +71,32 @@ var gatewayOwnedKeys = []string{"w17-tx-id", "w17-conn-id", "w17-origins"}
 func SanitizeGatewayMD(ctx context.Context) metadata.MD {
 	in, _ := callmeta.ClientMD(ctx)
 	return callmeta.ParseUntrusted(in).MD()
+}
+
+// singleClientKeys are the values a public rpc client may state that take
+// ONE value: the organization it asks for and its request id. (Its
+// language and formatting locale are read last-wins, as every surface
+// reads them; a custom key is the project's to define.) Its traceparent
+// takes one value too, but a repeated one is not refused: W3C Trace
+// Context has the receiver start a new trace instead, so the edge drops it
+// (callmeta.ParseUntrusted, lib/sysevents' edge).
+var singleClientKeys = [...]string{"w17-org", "x-request-id"}
+
+// RefuseRepeatedClientMD is the public rpc surface's refusal of a call
+// whose client sent a single-valued value it may state (w17-org,
+// x-request-id) more than once: an INVALID_ARGUMENT status
+// naming the key, nil when there is none. The gateway does not choose
+// which of the values the backend reads — the REST gateway refuses a
+// single-valued header sent twice the same way (restgw.SingleHeader;
+// report 01a280aa-0c94, item 4). The generated rpc surface calls it before
+// it reads anything else of the client's metadata.
+func RefuseRepeatedClientMD(ctx context.Context) error {
+	for _, k := range singleClientKeys {
+		if len(callmeta.ClientValues(ctx, k)) > 1 {
+			return status.Errorf(codes.InvalidArgument, "metadata %s was sent more than once; it takes one value", k)
+		}
+	}
+	return nil
 }
 
 // GatewayAuthMD is what a public edge hands its OWN auth method of ctx's

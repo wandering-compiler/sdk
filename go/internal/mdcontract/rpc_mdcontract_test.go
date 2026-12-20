@@ -29,6 +29,9 @@ type rpcAuth struct {
 func rpcSurface(auth *rpcAuth) grpcUnary {
 	return func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 		ctx = reqmd.Begin(ctx)
+		if err := principal.RefuseRepeatedClientMD(ctx); err != nil {
+			return nil, err
+		}
 		md := principal.SanitizeGatewayMD(ctx)
 		if auth != nil {
 			md.Set("x-w17-user", userEnc(auth.raw))
@@ -121,7 +124,8 @@ func TestRPC_ClientMetadataSanitizedThenStamped(t *testing.T) {
 			}
 			want["x-w17-user"] = []string{userEnc(authResp("u-1"))}
 			want["x-w17-scope-org_id"] = []string{"o1"}
-			want["x-w17-scope-empty"] = []string{""}
+			// Deliberate change (report 01a280aa-0c94, item 3): the auth
+			// answer's empty scope used to arrive as x-w17-scope-empty: "".
 			want["x-w17-data-scope"] = []string{"org"}
 			want["w17-label-org"] = []string{"o1"}
 			assertMD(t, "backend incoming", o.in, want)

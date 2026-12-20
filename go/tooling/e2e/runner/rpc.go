@@ -59,7 +59,7 @@ func NewRPCCaller(target string, descriptors []byte) (*RPCCaller, error) {
 	if rest, ok := strings.CutPrefix(target, "grpcs://"); ok {
 		target, creds = rest, credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS12})
 	}
-	conn, err := grpc.NewClient(target, grpc.WithTransportCredentials(creds))
+	conn, err := grpc.NewClient(target, append([]grpc.DialOption{grpc.WithTransportCredentials(creds)}, gateDialOptions(target)...)...)
 	if err != nil {
 		return nil, fmt.Errorf("rpc: dial %s: %w", target, err)
 	}

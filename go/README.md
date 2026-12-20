@@ -145,7 +145,9 @@ sdk/go/
 │   ├── mcp/         MCP server runtime (w17's own; both MCP surfaces run on it).
 │   ├── protojsonx/  the w17 JSON dialect (discriminated-union oneof reshape).
 │   ├── randstr/     random-id helper (Token) for generated INSERT defaults.
-│   └── typere/      typed-regex validation used by generated validators.
+│   ├── typere/      typed-regex validation used by generated validators.
+│   └── urlguard/    the checks for a URL the server fetches (fetched_url) or
+│                    redirects to (redirect_target, W17_REDIRECT_HOSTS).
 │
 ├── tooling/    ← build/deploy tooling: what w17ctl + the generated e2erunner
 │   │             drive. Not imported by a running service.
@@ -206,11 +208,13 @@ hand-written client or tool) may import:**
 | `service/tx/distx` (client half) | `Run` and the transaction a handler joins; `service/tx/txscope` |
 | `lib/acllock` | permission checks |
 | `service/secret` | `Secret[T]`, the resolver, `OpenSealed` |
-| `lib/eventlog` (consumer types) | `ConsumedRecord` and the consumer interfaces a plugin implements; not the adapter functions that feed it from `sysevents` |
+| `lib/sysevents/exporter` (the contract) | `Exporter`, `EndpointExporter`, `Declaration` and what it names, `Batch` / `Event` / `Header`, `NewBatch` / `NewEvent`, the request view (`RequestView`, `RequestRecord`, `RequestGroup`, `Subject`, `RecordID`); not `Set` / `BatchOf` / `Handler`, which the generated wiring calls |
+| `lib/eventlog` (consumer types) | `ConsumedRecord` and the consumer interfaces a plugin implements; not the adapter functions that feed it from `sysevents`. Deprecated with the adapter: a plugin reads the system events as an exporter; planned to be removed before 1.0 |
 | `lib/egress` | outbound REST clients |
 | `lib/paging` | cursors a handler reads or writes |
 | `core/grpcerr` | `grpcerr.User` and the `Code*` / `Msgid*` vocabulary (not `grpcerr/gen`) |
 | `lib/i18n`, `lib/typere`, `lib/randstr` | translation, typed regexes, random ids |
+| `lib/urlguard` | `Fetchable` / `RedirectTarget`: the same checks `(w17.field).fetched_url` / `redirect_target` generate, for a URL a handler takes from elsewhere |
 | `lib/storage` | named stores and aliases |
 | `core/grpcx`, `core/observx` (`ReportError` and kin), `core/tracectx` | dialling, error reporting, the trace of a call |
 | `service/runtime`, `service/bootstrap` | standing up a binary by hand |
@@ -220,7 +224,7 @@ hand-written client or tool) may import:**
 package comment (or, for a single symbol, in its doc), like `core/grpcerr/gen`
 always has: `service/tx/txregistry`, `service/tx/grpcrollback`, the server half
 of `service/tx/distx` (`NewServer`, `NewOutcomeServer`, `RemoteCommits`),
-`lib/dqlbind`, `lib/sysevents/**`, `lib/eventbus`, `lib/restgw` (with
+`lib/dqlbind`, `lib/sysevents/**` (but the exporter contract, above), `lib/eventbus`, `lib/restgw` (with
 `restgw/dpopgw`), `lib/metrics`, `lib/listsort`, `lib/batchwrite`,
 `lib/materialize`, `lib/grpcclient`, `fileref.Querier`,
 `dpopstore.NewSQLJTIStore`, and the `eventlog` adapter functions that register

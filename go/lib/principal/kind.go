@@ -32,6 +32,19 @@ const (
 	// KindURLToken is a credential carried in the URL (an endpoint's
 	// `credential` slot).
 	KindURLToken = "url_token"
+	// KindSchedule is a scheduled run of a CLI command ((w17.cli).schedule):
+	// the deployment's scheduler started it, nobody presented a credential.
+	// It carries no user (`x-w17-user` is absent, so [UserID] fails closed)
+	// and the range the run holds: with organizations, one organization's
+	// whole range (`x-w17-data-scope: org` and its id under every
+	// organization scope); with schedule.once, no range at all. Only the
+	// generated CLI's scheduled modes stamp it, on the private connection
+	// of the bundle they run in — a gateway strips a client's copy like
+	// every `x-w17-` key — and it grants nothing by itself: no scope guard,
+	// ACL or bypass reads it. It is there so a handler, a subscriber and
+	// the system events can tell a scheduled run from a person's request.
+	// Never a declarable `principal_kinds` entry: [Kinds] leaves it out.
+	KindSchedule = "schedule"
 )
 
 // Kinds returns every principal kind, in a fixed order. Codegen validates a
@@ -52,16 +65,26 @@ func IsKind(k string) bool {
 // KindFrom returns the principal kind of the incoming request, "" when it
 // carries none — an unauthenticated call, a surface that does not stamp one
 // (gRPC, MCP, the admin), a project on an older codegen line, or a call that
-// bypassed the gateway. An unknown value, or several, reads as "": a caller
-// that decides by kind must fail closed on "".
+// bypassed the gateway. A scheduled run reads as [KindSchedule]. An unknown
+// value, or several, reads as "": a caller that decides by kind must fail
+// closed on "".
 //
 //	if principal.KindFrom(ctx) != principal.KindWeb {
 //	    return nil, status.Error(codes.PermissionDenied, "a browser session is required")
 //	}
 func KindFrom(ctx context.Context) string {
 	v, n := mdview.Get(ctx, KindKey)
-	if n != 1 || !IsKind(v) {
+	if n != 1 || (!IsKind(v) && v != KindSchedule) {
 		return ""
 	}
 	return v
 }
+
+// Scheduled reports whether the incoming call is (made on behalf of) a
+// scheduled run of a CLI command ([KindSchedule]): the run itself, a tier it
+// reached, or a subscriber of an event it emitted.
+//
+//	if principal.Scheduled(ctx) {
+//	    // a sweep: no user to notify, the organization's range only
+//	}
+func Scheduled(ctx context.Context) bool { return KindFrom(ctx) == KindSchedule }

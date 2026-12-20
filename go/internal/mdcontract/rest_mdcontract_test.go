@@ -63,8 +63,9 @@ func fullRequest() *http.Request {
 	r.Header.Set("User-Agent", "probe/1")
 	r.Header.Set("X-Forwarded-For", "198.51.100.7")
 	r.Header.Set("X-Forwarded-Host", "Tenant.Example.com:443")
+	// Sent once: a single-valued header sent twice is refused
+	// (TestREST_RepeatedSingleValuedHeaderRefused).
 	r.Header.Add("W17-Org", "o2")
-	r.Header.Add("W17-Org", "o3") // a second value: propagation forwards the first only
 	r.Header.Set("Stripe-Signature", "t=1,v1=abc")
 	r.Header.Set("X-Brevo-Webhook-Token", "  tok en ")
 	r.Header.Set("Accept-Language", "de-DE,de;q=0.9")
@@ -107,11 +108,13 @@ var fullWant = metadata.MD{
 	"x-w17-paging-total":      {"99"},
 	"x-w17-principal-kind":    {"web"},
 	"x-w17-rest-prefix":       {"/client/v1"},
-	"x-w17-scope-empty":       {""},
-	"x-w17-scope-long":        {"a,b,c,d,e,f,g,h,i,j,k,l,m,n,o,p"},
-	"x-w17-scope-org_id":      {"o1"},
-	"x-w17-scope-user_id":     {"u-1"},
-	"x-w17-user":              {"EgN1LTE="},
+	// Deliberate change (report 01a280aa-0c94, item 3): the auth answer's
+	// empty scope "empty" used to be sent as `x-w17-scope-empty: ""`. An
+	// empty scope names nothing and is no longer sent, relayed or kept.
+	"x-w17-scope-long":    {"a,b,c,d,e,f,g,h,i,j,k,l,m,n,o,p"},
+	"x-w17-scope-org_id":  {"o1"},
+	"x-w17-scope-user_id": {"u-1"},
+	"x-w17-user":          {"EgN1LTE="},
 }
 
 // fullReaders is what the SDK readers answer on the backend for it.

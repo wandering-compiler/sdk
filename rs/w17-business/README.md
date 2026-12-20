@@ -218,11 +218,15 @@ cargo install --locked --git https://github.com/wandering-compiler/sdk --tag rs/
 w17-business-extract --root business/shop-rs > sentences.json
 ```
 
-It reads the msgid of `user_error` (and the deprecated `for_user*`) and `t`
-imported from `w17_business` (or called through it), when it is a literal,
-`concat!` of literals or a `const X: &str` of the same directory; a
+It reads the msgid of `user_error` (and the deprecated `for_user*`), `t` and
+`i18n::t_args` imported from `w17_business` (or called through it), when it is
+a literal, `concat!` of literals or a `const X: &str` of the same directory; a
 `user_error` sentence it cannot read is a warning on stderr (`path:line`),
-since no catalog can carry it. `tests/` is skipped.
+since no catalog can carry it. So is a mismatch between what a call passes
+(`.param` / `.params` on `user_error`, the `&[("name", v)]` of `t` /
+`t_args`) and the `{placeholder}` names its sentence reads, at the call's
+line, as Go's extractor warns (a sentence written in MessageFormat 2 is not
+checked). `tests/` is skipped.
 
 ### Events
 
@@ -336,7 +340,7 @@ Deprecated, removed in 0.4: `for_user`, `for_user_dev`, `for_user_with`
 | | |
 |---|---|
 | `ctx(&req)`, `Ctx::{request, incoming, outgoing, with_outgoing, with_timeout, without_cancel, err, is_done, done}` | the context |
-| `principal::{user_id, envelope, scope, label, device_id, data_scope, act_as, forward_to_outgoing}` | the verified caller |
+| `principal::{user_id, envelope, scope, label, device_id, data_scope, principal_kind, scheduled, act_as, forward_to_outgoing}` | the verified caller; `scheduled` is a scheduled run of a CLI command (no user, the run's range) |
 | `paging::forward` | paging, by hand |
 | `distx::{run, begin, begin_request, TxCoordinator, TxHandle, Error, Isolation, Outcome}`, `BeginRequest::{with_tx_timeout, with_isolation}`, `on_commit` | transactions |
 | `Clients::{storage, distributed_transaction, egress, store, object_alias, kv_alias}` | the channels |
@@ -422,6 +426,25 @@ peer, OutboundOptions { .. })` records any other outbound call the same way.
 Every batch carries `W17_ENV` and `W17_SERVICE_VERSION`. Before 0.3, the
 registry is also mirrored onto the OpenTelemetry meter provider while metrics
 are pushed.
+
+### Load reporting
+
+When `W17_LOAD_DSN` names a NATS server (`nats://`, `tls://`; the stack's
+NATS on swarm, its token as the user part), the tier reports its container's
+load every second, as every Go binary does (sdk/go's `lib/loadstat`): CPU
+over the cgroup's quota, memory over its limit, the root filesystem's use,
+put in the JetStream key-value bucket `w17_load` under
+`<bundle>.<host name>`, where it lives 10 s. The Go binaries read it: an
+adaptive limit whose target is this tier backs off while its busiest share
+(CPU or memory) is over 0.9. Nothing to write — the runtime starts the
+reporter (`w17_business::loadstat`) at boot and stops it at the drain; unset
+or empty, nothing is reported. A store that is not up yet is retried (1 s
+doubling to 30 s, logged once); a failed report is logged once per streak. A
+cloud provider's metric service (`cloudwatch://`, `gcm://`, `azmon://`, what
+the cloud targets set) is reported to by the Go binaries only: the tier logs
+that its load is not reported and runs on. The handlers get no view of the
+other services' load, as a Go handler gets none. The JSON, the key and the
+pressure are the shared vectors' (`testdata/loadstat`), byte for byte Go's.
 
 ## Tests
 

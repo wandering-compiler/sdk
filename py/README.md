@@ -167,14 +167,19 @@ params filled in; the runtime prefixes it with the method being served.
   extractor writes, locations relative to `--root`) and warns on stderr about
   each `user_error` (or deprecated `for_user` / `for_user_with`) whose sentence is not a constant: a string
   literal, a concatenation of them, or a module-level string constant of the
-  same directory. It runs locally and reads the code with `ast` only.
+  same directory. It reads `i18n.t_args` as it reads `t`, and holds what a
+  `user_error` / `t` / `t_args` call passes (a dict literal) to the
+  `{placeholder}` names its sentence reads: each placeholder nothing passes,
+  and each value no placeholder reads, is a warning at the call's line, as Go's
+  extractor warns (a sentence written in MessageFormat 2 is not checked). It
+  runs locally and reads the code with `ast` only.
 
 ## API
 
 | | |
 |---|---|
 | `Context`, `Metadata`, `background()` | the immutable request context; `ctx.is_done()`, `ctx.err()` → `CtxError.CANCELED` / `DEADLINE_EXCEEDED` (equal to Go's spellings) or `None` |
-| `principal.user_id / envelope / scope / label / device_id / data_scope` | the verified caller, fail-closed (`NoPrincipalError`); without a `dst` the envelope is read through every realm's `AuthResp` (`principal.set_auth_resp_types`, set at boot) |
+| `principal.user_id / envelope / scope / label / device_id / data_scope / principal_kind / scheduled` | the verified caller, fail-closed (`NoPrincipalError`); `scheduled` is a scheduled run of a CLI command (no user, the run's range); without a `dst` the envelope is read through every realm's `AuthResp` (`principal.set_auth_resp_types`, set at boot) |
 | `principal.forward_to_outgoing(ctx)`, `principal.act_as(ctx, user, scopes)` | the relay (every storage call applies it) and acting as someone |
 | `paging.forward(ctx)` | the incoming page, onto the calls you pass it to only; the page position the call answers with (`x-w17-paging-next` / `-prev` / `-total`) comes back as your method's response headers, so the gateway builds the next and previous cursor without your code knowing the sort |
 | `distx.run(ctx, client, req, fn)`, `distx.begin(ctx, client, req)` → `TxHandle.commit/rollback`; `distx.begin_request(connection_name=, tx_timeout_ms=, isolation=)` | transactions; nested ones join |
@@ -261,6 +266,25 @@ status when the error carries one; the companion receives that span as its
 outbound call the same way. Every batch carries `W17_ENV` and
 `W17_SERVICE_VERSION`. Before 0.3, the registry is also mirrored onto the
 OpenTelemetry meter provider when metrics are pushed.
+
+## Load reporting
+
+When `W17_LOAD_DSN` names a NATS server (`nats://`, `tls://`; the stack's
+NATS on swarm, its token as the user part), the tier reports its container's
+load every second, as every Go binary does (sdk/go's `lib/loadstat`): CPU
+over the cgroup's quota, memory over its limit, the root filesystem's use,
+put in the JetStream key-value bucket `w17_load` under
+`<bundle>.<host name>`, where it lives 10 s. The Go binaries read it: an
+adaptive limit whose target is this tier backs off while its busiest share
+(CPU or memory) is over 0.9. Nothing to write — the runtime starts the
+reporter (`w17_business.loadstat`) at boot and stops it at the drain; unset
+or empty, nothing is reported. A store that is not up yet is retried (1 s
+doubling to 30 s, logged once); a failed report is logged once per streak. A
+cloud provider's metric service (`cloudwatch://`, `gcm://`, `azmon://`, what
+the cloud targets set) is reported to by the Go binaries only: the tier logs
+that its load is not reported and runs on. The handlers get no view of the
+other services' load, as a Go handler gets none. The JSON, the key and the
+pressure are the shared vectors' (`testdata/loadstat`), byte for byte Go's.
 
 ## Tests
 

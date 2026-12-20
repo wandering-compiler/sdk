@@ -52,7 +52,6 @@ import (
 
 	"github.com/wandering-compiler/sdk/go/internal/callmeta"
 	"github.com/wandering-compiler/sdk/go/internal/reqstate"
-	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 	"github.com/wandering-compiler/sdk/go/lib/reqmd"
 )
@@ -88,7 +87,12 @@ type HeaderRenameRule struct {
 // ([principal.IsEdgeReservedKey]) is dropped and logged, for the
 // reason [MetadataPropagationMiddleware] gives: renaming an innocuous
 // client header into `x-w17-user` is the same forgery under another
-// name.
+// name. So is a rule whose SOURCE or target is a credential header
+// ([principal.IsCredentialHeader]): renamed, a credential is still the
+// caller's credential.
+//
+// A source header that takes one value ([ListHeader] is false) and was
+// sent more than once refuses the request ([WriteRepeatedHeader]).
 func MetadataRenameMiddleware(rules []HeaderRenameRule, next http.Handler) http.Handler {
 	rules = withoutReservedRenames(rules)
 	if len(rules) == 0 {
@@ -103,10 +107,16 @@ func MetadataRenameMiddleware(rules []HeaderRenameRule, next http.Handler) http.
 	}
 	rules = canon
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		for _, rule := range rules {
+			if repeated(r.Header, rule.HTTP) {
+				WriteRepeatedHeader(r.Context(), w, rule.HTTP)
+				return
+			}
+		}
 		if ctx := r.Context(); reqmd.On(ctx) {
 			// The request keeps its metadata in its state (lib/reqmd).
 			for _, rule := range rules {
-				if v := httpheader.First(r.Header, rule.HTTP); v != "" {
+				if v := firstValue(r.Header, rule.HTTP); v != "" {
 					reqmd.Append(ctx, rule.Metadata, v)
 				}
 			}
@@ -115,7 +125,7 @@ func MetadataRenameMiddleware(rules []HeaderRenameRule, next http.Handler) http.
 		}
 		var pairs []string
 		for _, rule := range rules {
-			v := httpheader.First(r.Header, rule.HTTP)
+			v := firstValue(r.Header, rule.HTTP)
 			if v == "" {
 				continue
 			}
@@ -214,11 +224,11 @@ func MetadataDefaultStampMiddleware(stamps []DefaultMetadataStamp, next http.Han
 func withoutReservedRenames(rules []HeaderRenameRule) []HeaderRenameRule {
 	var kept []HeaderRenameRule
 	for i, rule := range rules {
-		if principal.IsEdgeReservedKey(rule.Metadata) {
+		if principal.IsEdgeReservedKey(rule.Metadata) || principal.IsCredentialHeader(rule.Metadata) || principal.IsCredentialHeader(rule.HTTP) || callmeta.TransportKey(strings.ToLower(rule.Metadata)) {
 			if kept == nil {
 				kept = append(make([]HeaderRenameRule, 0, len(rules)), rules[:i]...)
 			}
-			logReservedMetadataKey("rename target", rule.Metadata)
+			logReservedMetadataKey("rename", rule.HTTP+" → "+rule.Metadata)
 			continue
 		}
 		if kept != nil {
@@ -236,7 +246,7 @@ func withoutReservedRenames(rules []HeaderRenameRule) []HeaderRenameRule {
 func withoutReservedStamps(stamps []DefaultMetadataStamp) []DefaultMetadataStamp {
 	var kept []DefaultMetadataStamp
 	for i, s := range stamps {
-		if principal.IsEdgeReservedKey(s.Key) {
+		if principal.IsEdgeReservedKey(s.Key) || principal.IsCredentialHeader(s.Key) || callmeta.TransportKey(strings.ToLower(s.Key)) {
 			if kept == nil {
 				kept = append(make([]DefaultMetadataStamp, 0, len(stamps)), stamps[:i]...)
 			}

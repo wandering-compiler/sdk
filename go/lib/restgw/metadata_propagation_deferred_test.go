@@ -313,22 +313,37 @@ func TestDeferredPropagation_SecondLayerAppends(t *testing.T) {
 }
 
 // Header names are matched as r.Header.Get matches them, whatever case
-// the configuration spells them in, and a header present more than once
-// forwards its first value.
+// the configuration spells them in; a list-valued header present more than
+// once forwards its first value, and a single-valued one sent more than
+// once refuses the request (report 01a280aa-0c94, item 4: it used to
+// forward the first value).
 func TestPropagation_HeaderNamesAnyCase(t *testing.T) {
 	for _, deferred := range []bool{false, true} {
 		var md metadata.MD
+		called := false
 		h := restgw.RecoverPanicMiddleware(propagate(deferred, []string{"TRACEPARENT", "x-request-ID", "baggage"}, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			called = true
 			md, _ = reqmd.Metadata(r.Context())
 		})))
 		req := httptest.NewRequest(http.MethodGet, "/x", nil)
 		req.Header.Set("traceparent", "tp")
-		req.Header.Add("X-Request-Id", "first")
-		req.Header.Add("X-Request-Id", "second")
+		req.Header.Set("X-Request-Id", "rid")
+		req.Header.Add("Baggage", "a=1")
+		req.Header.Add("Baggage", "b=2")
 		h.ServeHTTP(httptest.NewRecorder(), req)
-		want := metadata.MD{"traceparent": {"tp"}, "x-request-id": {"first"}}
+		want := metadata.MD{"traceparent": {"tp"}, "x-request-id": {"rid"}, "baggage": {"a=1"}}
 		if !reflect.DeepEqual(md, want) {
 			t.Errorf("deferred=%v: %v, want %v", deferred, md, want)
+		}
+
+		called = false
+		req = httptest.NewRequest(http.MethodGet, "/x", nil)
+		req.Header.Add("X-Request-Id", "first")
+		req.Header.Add("X-Request-Id", "second")
+		rw := httptest.NewRecorder()
+		h.ServeHTTP(rw, req)
+		if called || rw.Code != http.StatusBadRequest || !strings.Contains(rw.Body.String(), `"field":"X-Request-Id"`) || !strings.Contains(rw.Body.String(), restgw.CodeRepeatedHeader) {
+			t.Errorf("deferred=%v: repeated X-Request-Id: called %v, %d %s", deferred, called, rw.Code, rw.Body.String())
 		}
 	}
 }

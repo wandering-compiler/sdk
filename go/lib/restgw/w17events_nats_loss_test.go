@@ -30,7 +30,9 @@ func TestEventbusEventSource_ResumesAfterTheBrokerLosesTheStream_Embedded(t *tes
 	opts.StoreDir = t.TempDir()
 	srv := natsserver.RunServer(&opts)
 	t.Cleanup(srv.Shutdown)
-	bus, err := eventbus.NewNatsBus(eventbus.NatsBusOptions{DSN: srv.ClientURL(), DurablePrefix: "hub", PublishTimeout: 15 * time.Second})
+	// A short publish timeout: the dispatch after the loss is retried below
+	// rather than given one long attempt (report 01a28656).
+	bus, err := eventbus.NewNatsBus(eventbus.NatsBusOptions{DSN: srv.ClientURL(), DurablePrefix: "hub", PublishTimeout: 3 * time.Second})
 	if err != nil {
 		t.Fatalf("NewNatsBus: %v", err)
 	}
@@ -107,8 +109,20 @@ connected:
 	if err := js.DeleteStream(ctx, "hubch"); err != nil {
 		t.Fatalf("DeleteStream: %v", err)
 	}
-	if err := bus.Dispatch(ctx, "hubch", "a.b", wrapperspb.String("after-loss")); err != nil {
-		t.Fatalf("Dispatch after the loss: %v", err)
+	// The first publish after the deletion can race the broker tearing the
+	// stream down: on a loaded machine its acknowledgement may never come
+	// and the attempt times out. What this test proves is that the channel
+	// recovers without a restart, so it dispatches until one is accepted
+	// (bounded by ctx), not that the very first attempt wins the race.
+	for attempt := 1; ; attempt++ {
+		err := bus.Dispatch(ctx, "hubch", "a.b", wrapperspb.String("after-loss"))
+		if err == nil {
+			break
+		}
+		if ctx.Err() != nil {
+			t.Fatalf("Dispatch after the loss never succeeded (%d attempts): %v", attempt, err)
+		}
+		t.Logf("Dispatch after the loss, attempt %d: %v", attempt, err)
 	}
 	await("after-loss")
 }

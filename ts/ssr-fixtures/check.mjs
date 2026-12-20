@@ -87,7 +87,7 @@ function expect(cond, msg) {
   }
 }
 
-for (const name of ["react.js", "vue.js"]) {
+for (const name of ["react.js", "vue.js", "svelte.js"]) {
   const b = load(name);
   const home = await render(b, "https://www.example.test/");
   expect(home.status === 200, `${name} /: status ${home.status}`);

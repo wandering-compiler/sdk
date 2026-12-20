@@ -11,7 +11,7 @@ Packages: `go/lib/restgw` (with `go/lib/restgw/dpopgw`), `go/lib/ratelimit`, `go
 wire), `go/lib/egress` (the egress client runtime), `go/lib/frontendserve` (a static frontend's
 bundle, served by its gateway), `go/lib/ssr` and `go/lib/ssr/moejs` (its pages rendered for bots);
 the TypeScript DPoP client is `ts/dpop` (`@w17/dpop`), the admin runtime's use of it is in
-`ts/admin-runtime`, and the server-rendering packages are `ts/ssr`, `ts/ssr-react` and `ts/ssr-vue`.
+`ts/admin-runtime`, and the server-rendering packages are `ts/ssr`, `ts/ssr-react`, `ts/ssr-vue` and `ts/ssr-svelte`.
 
 Much of the gateway's behaviour is decided by the generated code that calls these helpers:
 which middleware is mounted and in which order, which routes skip authentication, and whether a
@@ -26,7 +26,7 @@ assembles this chain; the SDK does not.
 ```
 http.Server
  └─ secheaders.Middleware                     security response headers on every answer (E45)
-  └─ envgate.Middleware                       the environment's basic auth, off unless set (E47)
+  └─ envgate.MiddlewareScope                  the environment's basic auth, off unless set (E47)
      ├─ /healthz: HealthHandler                outside the API chain
      ├─ OAuth authorization-server wire        outside the API chain (E43)
      └─ RecoverPanicMiddleware
@@ -103,8 +103,8 @@ tier → storage or other domains; adds the principal relay interceptors).
 | E44 | Egress client runtime | `go/lib/egress` — `Register`, `RegisterFromEnv`, `ParseDSN`, `BeforeRequest`, `AfterResponse` |
 | E45 | Security response headers | `go/lib/secheaders` — `Middleware`, `Defaults` |
 | E46 | Static frontend serving | `go/lib/frontendserve` — `New`, `FromEnv`, `Config`, `HostOnlyHSTS` |
-| E47 | Environment basic auth | `go/lib/envgate` — `Middleware`, `FromEnv`, `Config` |
-| E48 | Server-side rendering for bots | `go/lib/ssr` — `New`, `Handler`, `Bridge`, `RenderOnce`, `PageCache`, `Stamps`, `OpenStore`; `go/lib/ssr/procengine` — `New`; `go/lib/ssr/cmd/w17-ssr-worker`; `go/lib/ssr/cmd/w17-ssrcheck` (the build check); `go/lib/ssr/moejs` — `New`; `ts/ssr`, `ts/ssr-react`, `ts/ssr-vue` |
+| E47 | Environment basic auth | `go/lib/envgate` — `MiddlewareScope`, `FromEnvScope`, `Config` |
+| E48 | Server-side rendering for bots | `go/lib/ssr` — `New`, `Handler`, `Bridge`, `RenderOnce`, `PageCache`, `Stamps`, `OpenStore`; `go/lib/ssr/procengine` — `New`; `go/lib/ssr/cmd/w17-ssr-worker`; `go/lib/ssr/cmd/w17-ssrcheck` (the build check); `go/lib/ssr/moejs` — `New`; `ts/ssr`, `ts/ssr-react`, `ts/ssr-vue`, `ts/ssr-svelte` |
 
 ---
 
@@ -473,10 +473,14 @@ context hands the map to the callee as the incoming metadata without copying it 
 | E10.4 | Host and User-Agent MUST reach the backend under their forwarded names | `TestMetadataPropagationMiddleware_HostAndUserAgentTravelForwarded` |
 | E10.5 | A gateway-owned key (`x-w17-*`, `w17-label-*`, `w17-tx-id`, `w17-conn-id`, `grpcgateway-*`, also in the `Grpc-Metadata-` form) MUST NOT be forwarded from a client header on any edge (REST, MCP, rpc gateway), including through a configured propagation, rename or default-stamp entry | `TestEdge_ClientCannotSetReservedMetadataOnAnySurface`, `TestMetadataMiddlewares_RefuseReservedKeysWithoutTheScrub`, `TestServeStreamableHTTP_ClientCannotSetReservedMetadata`, `TestCollectAuthHeaders_DropsReservedKeysFromEverySource`, `TestIsEdgeReservedKey`, `TestSanitizeGatewayMD_StripsTransactionKeys`, `TestHeaderName_IsGatewayOwned`, `TestConnIDHeader_IsGatewayOwned` |
 | E10.6 | The deferred form MUST give the backend the same metadata (keys, values, per-key order, precedence against renames, the default stamp and the gateway's own keys) as appending to the context, in process and over the wire, for the route's call and for an auth call before and after its build | `TestDeferredPropagation_BackendMetadataUnchanged`, `TestDeferredPropagation_WithoutStateAppendsToContext`, `TestDeferredPropagation_AttachedOnce`, `TestDeferredPropagation_LocaleFromForwardedHeader`, `TestHTTP_EdgeAttachesPropagatedHeaders` |
+| E10.8 | A credential header (`authorization`, `proxy-authorization`, `cookie`, `set-cookie`, `dpop`) and a transport key (`content-type`, `te`, `grpc-*`; `:authority` and a client's `user-agent` over the wire) MUST NOT reach a backend through any surface (rpc, REST — propagation, a rename's source or target, a default stamp —, MCP over HTTP and stdio), in process or over the wire, whatever the configuration names | `TestSecurity_RPCForwardsNoCredentialOrTransportKey`, `TestSecurity_RESTForwardsNoCredentialOrTransportKey`, `TestSecurity_MCPForwardsNoCredentialOrTransportKey` (`go/internal/mdcontract`) |
+| E10.9 | A single-valued header the gateway reads into metadata (propagation, a rename's source, a generated header binding) sent more than once MUST refuse the request with 400 `INVALID_ARGUMENT` and `details[] = {field: <Header>, code: REPEATED_HEADER}`, the backend not called; a list-valued header (`restgw.ListHeader`) MUST be read from its first line as before; the rpc surface MUST refuse a repeated `w17-org` or `x-request-id`, and MCP over HTTP a repeated forwarded single-valued header | `TestREST_RepeatedSingleValuedHeaderRefused`, `TestRPC_RepeatedSingleValuedKeyRefused`, `TestPropagation_HeaderNamesAnyCase` |
+| E10.10 | A `traceparent` sent more than once MUST NOT refuse the request on any edge (REST, rpc, MCP over HTTP): it is dropped together with `tracestate` (W3C Trace Context: a traceparent the receiver cannot use starts a new trace), no backend receives either client value, and the edge starts a new trace | `TestREST_RepeatedTraceparentStartsANewTrace`, `TestRPC_RepeatedTraceparentStartsANewTrace`, `TestMCP_RepeatedTraceparentDropped` |
+| E10.11 | A metadata binding's value MUST NOT be written under a gateway-reserved, credential or transport key, whatever the generated code names (`restgw.MDStamp.Bind`); the generator refuses such a declaration | `TestSecurity_RESTForwardsNoCredentialOrTransportKey` |
 | E10.7 | Under the request-metadata library every backend call (REST: route, stream and its re-auth probe, an auth call at the route and at the DPoP edge's position, a record gate; MCP: a tool call's auth call and backend call, paged or not; admin: the identity lookup, a list and a detail call; rpc: the auth call, the forwarded call and the incoming side the gateway-tier emit reads) MUST carry exactly the metadata the surface made when every layer wrote the context; every call MUST name the span it is made under (siblings get their own callee spans, a nested call names its enclosing span), composed and split; a stream's re-auth probe MUST carry of the route's own keys only the identity it authenticates (the device, the principal kind, `x-w17-user`) — never the caller's scopes and labels nor the route's data scope, bindings or paging keys, as before 0.4 | `TestReqMD_WireIdentity`, `TestReqMD_WireIdentityPinned`, `TestReqMD_ReauthProbePinned`, `TestToolCall_WireIdentityPinned`, `TestReqMD_AdminWireIdentity`, `TestReqMD_AdminWireIdentityPinned`, `TestReqMD_RPCWireIdentity`, `TestReqMD_RPCWireIdentityPinned`, `TestReqMD_EveryCallIsItsOwnSpan` (and its `_MCP`, `_Admin`, `_RPC` surfaces), `TestHTTP_EdgeAttachesPropagatedHeaders`, `TestBuild`, `TestAttachCopy` |
 
 **Deliberate limits.**
-- Only the first header value is forwarded.
+- A list-valued header sent on several lines is forwarded as its first line only.
 
 ---
 
@@ -2114,13 +2118,17 @@ the gateway's paths are not wrapped twice.
 
 ## E47. Environment basic auth
 
-**Code.** `go/lib/envgate/envgate.go` — `Middleware`, `FromEnv`, `Config`, `Header`, `CookieName`.
+**Code.** `go/lib/envgate/envgate.go` — `MiddlewareScope`, `FromEnvScope`, `Middleware`, `FromEnv`,
+`Config` (`Wrap`, `UnaryServerInterceptor`, `StreamServerInterceptor`), `Header`, `GRPCMetadata`,
+`CookieName`, `LimitTransport`; `go/tooling/e2e/runner/gate.go` — `BasicAuthEnv`.
 
 **Purpose.** A test or staging environment is closed behind HTTP basic auth before launch, so it is
-not open to the internet. Every listener a generated binary publishes (the REST gateway, the admin,
-the MCP endpoint) wraps it just inside the security headers, so the gate holds on every target,
-an AWS ALB included. infra.yaml's `basic_auth` on an environment sets it; the swarm edge closes the
-environment's static sites and node frontends with the same credentials.
+not open to the internet. Every listener a generated binary publishes wraps it just inside the
+security headers — the REST gateway (with its SSE and WebSocket streams and its static frontend),
+the admin, the MCP endpoint — and the public rpc surface checks it in its gRPC interceptors, so the
+gate holds on every target, an AWS ALB included. infra.yaml's `basic_auth` on an environment sets
+it; the swarm edge closes the environment's routed workloads (node frontends, static websites) with
+the same credentials.
 
 **Configuration.**
 
@@ -2128,8 +2136,10 @@ environment's static sites and node frontends with the same credentials.
 |---|---|---|
 | `W17_BASIC_AUTH_PASSWORD` | none | the password; empty leaves the listener open |
 | `W17_BASIC_AUTH_USER` | `w17` | the user name |
-| `W17_BASIC_AUTH_OPEN` | none | more open paths, comma-separated: an entry ending in `/` opens what is under it, any other the path and what is under it |
+| `W17_BASIC_AUTH_OPEN` | none | more open paths, comma-separated: an entry ending in `/` opens what is under it, any other the path and what is under it; on gRPC an entry matches the full method (`/pkg.Service/`) |
 | `W17_BASIC_AUTH_REALM` | `w17` | the realm the browser's prompt names |
+| `<PREFIX>_<SCOPE>_RATELIMIT_BASIC_AUTH_PER_MINUTE` / `_BURST` | the scope's (30 / 10) | failed attempts per client address; the scope is PUBLIC on the gateway and rpc surface, LOGIN on the admin; `<= 0` switches the gate's limit off |
+| `W17_E2E_BASIC_AUTH` (runner) | none | `user:password` the e2e and stress runner send to the hosts it was pointed at |
 
 **Guarantees.**
 
@@ -2137,15 +2147,23 @@ environment's static sites and node frontends with the same credentials.
 |---|---|---|
 | E47.1 | Without a password every request MUST pass untouched | `TestOff_WithoutAPassword` |
 | E47.2 | A request without the credentials MUST get 401 with `WWW-Authenticate: Basic realm=…`; `Authorization: Basic` with them MUST pass, MUST NOT reach the application, and MUST set an HttpOnly, Secure, SameSite=Lax cookie that passes later requests until the password changes | `TestBrowserSignsInOnceThenTheCookieCarries` |
-| E47.3 | Past the gate by its cookie, another `Authorization` (a bearer token, an account's own Basic) MUST reach the application untouched | `TestBrowserSignsInOnceThenTheCookieCarries`, `TestAnotherBasicIsTheApplications` |
+| E47.3 | Past the gate by its cookie, another `Authorization` (a bearer token, a DPoP token, an account's own Basic) MUST reach the application untouched | `TestBrowserSignsInOnceThenTheCookieCarries`, `TestAnotherBasicIsTheApplications` |
 | E47.4 | `W17-Basic-Auth` with the credentials (base64, with or without `Basic `) MUST pass without a cookie and MUST NOT reach the application | `TestAProgramUsesTheHeader` |
-| E47.5 | `/healthz`, ACME challenges, a CORS preflight and the configured open paths MUST pass without credentials; a path that is not clean (`..`, an escaped slash) MUST NOT open | `TestOpenPaths` |
+| E47.5 | `/healthz`, ACME challenges, a CORS preflight and the configured open paths MUST pass without credentials; a path that is not clean (`..`, any escaped character) MUST NOT open | `TestOpenPaths` |
+| E47.6 | Whichever way a request passed (cookie, header, open path), `W17-Basic-Auth` and an `Authorization: Basic` carrying the gate's credentials MUST NOT reach the application | `TestTheGatesCredentialNeverReachesTheApplication` |
+| E47.7 | With a limiter, a wrong credential MUST spend a token of the client address's bucket and a right one MUST NOT; out of tokens a request carrying credentials MUST get 429 before they are compared; no credential and a stale cookie MUST spend nothing | `TestFailedAttemptsAreLimitedPerAddress`, `TestFromEnvScope` |
+| E47.8 | The comparison MUST hash both sides before a constant-time compare, so neither the user's nor the password's length shows | `TestComparisonIsExact` |
+| E47.9 | On gRPC only the `w17-basic-auth` metadata MUST pass (never `authorization`), exactly one value, removed before the handler; the health service and open methods MUST pass without it | `TestGRPC` |
+| E47.10 | `w17-basic-auth` MUST be a credential key: never forwarded to a backend, never in event metadata | `principal.IsCredentialHeader`, `TestMetadataFromContext_DropsCredentials`, `mdcontract` |
+| E47.11 | The runner MUST send `W17_E2E_BASIC_AUTH` only to the hosts of its callers, never to another host | `TestGate_GoesOnlyToTheRunnersHosts` |
 
 **Deliberate limits.**
 - One user per environment. The gate keeps the internet out of a server before launch; accounts
   and roles are the application's.
-- gRPC listeners are not gated: their callers are programs that authenticate themselves.
-
+- A program authenticates to the gate with `W17-Basic-Auth` (or `w17-basic-auth` on gRPC), never by
+  a valid bearer or DPoP token alone: accepting the application's own tokens would open the
+  environment to anyone who can sign up, and the gate would depend on the application's auth.
+- The MCP listener limits failed attempts at the ratelimit defaults (it has no scope prefix).
 
 ---
 
@@ -2163,8 +2181,13 @@ environment's static sites and node frontends with the same credentials.
 (the protocol); `go/lib/ssr/moejs` — `New`, `Options` (the engine the worker runs, the only
 importer of `github.com/MoeForge/moejs`); `go/lib/frontendserve` — `Options.Pages`, `Options.Hidden`,
 `WriteCompressed`; `ts/ssr` (`@w17/ssr`: polyfills, `hostFetch`, the render contract, the
-`w17Ssr()` Vite plugin), `ts/ssr-react` (`@w17/ssr-react`) and `ts/ssr-vue` (`@w17/ssr-vue`);
-`ts/ssr-fixtures` (the fixture apps the engine's tests, benchmark and build check render).
+`w17Ssr()` Vite plugin), `ts/ssr-react` (`@w17/ssr-react`), `ts/ssr-vue` (`@w17/ssr-vue`) and
+`ts/ssr-svelte` (`@w17/ssr-svelte`: Svelte renders once and synchronously, so its `createRender`
+awaits the app's `props(ctx)` — the page's data, read through the client over `hostFetch` — then
+renders the root with `svelte/server`, the `RenderContext` in the components' context under
+`SSR_CONTEXT`, `<svelte:head>` after `ctx.head`, and a redirect the loader set answers without a
+render); `ts/ssr-fixtures` (the fixture apps — React, Vue and Svelte — the engine's tests,
+benchmark and build check render).
 
 **Purpose.** A static single-page app serves an empty `index.html`, so crawlers that run no
 JavaScript and every link-preview bot see no content and no `og:` tags. The gateway that serves the

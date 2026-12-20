@@ -24,7 +24,7 @@ import {
   unpack,
   userError,
 } from "../src/errors.ts";
-import { collect, harvest, marshalCatalog } from "../src/extract.ts";
+import { collect, harvest, marshalCatalog, msgidVariables } from "../src/extract.ts";
 import * as i18n from "../src/i18n.ts";
 import { t } from "../src/index.ts";
 import { toServiceError } from "../src/server.ts";
@@ -299,6 +299,48 @@ describe("extractor", () => {
       { msgid: "Plain.", locations: ["f.ts:2"] },
     ]);
     expect(res.warnings.map((w) => w.split(":").slice(0, 2).join(":"))).toEqual(["e.ts:4"]);
+  });
+
+  // Go's TestHarvest_ParamsMatchTheMsgid, in TypeScript.
+  it("holds what a call passes to the placeholders its msgid reads", () => {
+    const res = harvest([
+      {
+        path: "domains/d/h.ts",
+        contents:
+          'import { Code, forUserWith, i18n, t, userError } from "@w17/business";\n' +
+          'const MSG_QUOTA = "You have {count} files left.";\n' +
+          'userError(Code.FAILED_PRECONDITION, "OK", MSG_QUOTA, { params: { count: "1" } });\n' +
+          'userError(Code.FAILED_PRECONDITION, "MISSING", "Period {period} is locked.", { field: "period" });\n' +
+          'userError(Code.FAILED_PRECONDITION, "EXTRA", "Done.", { params: { who: "x" } });\n' +
+          'userError(Code.FAILED_PRECONDITION, "UNKNOWN", "Hi {name}.", { params: extra });\n' +
+          't(ctx, "Hello {name}", { nmae: "x" });\n' +
+          'i18n.tArgs(ctx, ".input {$n :number} {{{$n} rows}}", { n: 1 });\n' +
+          't(ctx, "Plain", undefined);\n' +
+          'forUserWith(1, "C", "Bye {name}", {});\n' +
+          'userError(1, "C", "Hi {name}.", opts);\n' +
+          't(ctx, "Mixed {a} {b} {} {1x} {c", { b: "x", ...more });\n' +
+          't(ctx, "Mixed {a} {b} {} {1x} {c", { ["b"]: "x" });\n' +
+          'userError(1, "C", "Hi {name}.", { params });\n',
+      },
+    ]);
+    expect(res.warnings).toEqual([
+      'domains/d/h.ts:10: "Bye {name}" reads {name}, which this call does not pass',
+      'domains/d/h.ts:13: "Mixed {a} {b} {} {1x} {c" reads {a}, which this call does not pass',
+      'domains/d/h.ts:4: "Period {period} is locked." reads {period}, which this call does not pass',
+      'domains/d/h.ts:5: this call passes {who}, which "Done." does not read',
+      'domains/d/h.ts:7: "Hello {name}" reads {name}, which this call does not pass',
+      'domains/d/h.ts:7: this call passes {nmae}, which "Hello {name}" does not read',
+    ]);
+    expect(res.messages.map((m) => m.msgid)).toContain(".input {$n :number} {{{$n} rows}}");
+  });
+
+  it("reads a msgid's placeholders as Go's FromGettext does", () => {
+    expect(msgidVariables("Plain")).toEqual(new Set());
+    expect(msgidVariables("Field {field} of {a.b-c} is {} {1x} {x y} }{z} {")).toEqual(new Set(["field", "a.b-c", "z"]));
+    expect(msgidVariables("{{a}")).toBeUndefined();
+    expect(msgidVariables("Count {$n :number}")).toBeUndefined();
+    expect(msgidVariables("  .input {$n :number} {{{$n}}}")).toBeUndefined();
+    expect(msgidVariables(".NET is {state}")).toEqual(new Set(["state"]));
   });
 });
 

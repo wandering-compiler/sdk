@@ -44,9 +44,16 @@
 //	azmon:      watch.app-postgres=<ARM resource id of the server>:cpu_percent
 //	            (resource:metric; percent)
 //
+// A service that reports nothing itself — a business tier in another
+// language on a cloud target — is watched the same way, through its
+// platform's CPU metric: AWS/ECS CPUUtilization of its ECS service, Cloud
+// Run's run.googleapis.com/container/cpu/utilizations (a distribution: add
+// align.<service>=mean, each revision an instance), a Container App's
+// CpuPercentage.
+//
 // The sample's instance is the resource (the dimension values, the last
-// segment of the resource id) or "managed". Percent-encode a spec's spaces,
-// commas and ampersands.
+// segment of the resource id, a Cloud Run revision) or "managed".
+// Percent-encode a spec's spaces, commas and ampersands.
 package cloud
 
 import (

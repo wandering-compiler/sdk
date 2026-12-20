@@ -17,8 +17,8 @@ package otelfree
 //     kvposture, redis,
 //     sqlitecollate, fieldcrypt, kvfs, eventbus, queuedwrite, batchwrite,
 //     materialize, adaptive, pluginhook, i18n, sysevents, its subscriber,
-//     eventlog (the system-event adapter), the telemetry consumer,
-//     migratecli;
+//     eventlog (the system-event adapter), the exporter contract the
+//     plugins' exporters are registered on, migratecli;
 //   - business main: the same runtime, egress and egress/mail (the
 //     clients), inprocgrpc, obscore;
 //   - gateway (REST, rpc, MCP): restgw, dpopgw, grpcclient, grpcx, mcp,
@@ -85,8 +85,8 @@ var V03Packages = []string{
 	"lib/secheaders",
 	"lib/sqlitecollate",
 	"lib/sysevents",
+	"lib/sysevents/exporter",
 	"lib/sysevents/subscriber",
-	"lib/sysevents/telemetry",
 	"lib/typere",
 	"service/companion",
 	"service/bootstrap",
@@ -104,10 +104,13 @@ var V03Packages = []string{
 // Forbidden are the import path prefixes no 0.3 package may reach: the
 // OpenTelemetry API and SDK (go.opentelemetry.io/otel and everything under
 // it, exporters included), the contrib instrumentation, and the Prometheus
-// client library. The OTLP protobuf definitions (go.opentelemetry.io/proto)
-// are allowed: the telemetry consumer encodes OTLP with them.
+// client library — and, since the telemetry exporter moved into the
+// `telemetry` plugin (decision exporters-are-plugins), the OTLP protobuf
+// definitions (go.opentelemetry.io/proto) too: no SDK package a generated
+// binary links speaks OTLP; the plugin that exports it does.
 var Forbidden = []string{
 	"go.opentelemetry.io/otel",
 	"go.opentelemetry.io/contrib",
+	"go.opentelemetry.io/proto",
 	"github.com/prometheus/client_golang",
 }

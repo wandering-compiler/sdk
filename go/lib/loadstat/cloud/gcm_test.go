@@ -255,3 +255,99 @@ func TestGCMEnvironmentIsolationAndPercentWatch(t *testing.T) {
 		}
 	}
 }
+
+// cloudRunUtilizations is projects.timeSeries.list's answer for Cloud Run's
+// run.googleapis.com/container/cpu/utilizations read with ALIGN_MEAN over
+// 60 s: the distribution of each revision turned into its per-minute mean, a
+// DOUBLE (the shape the API answers, the values and names this test's).
+// Newest point first, as the API answers.
+const cloudRunUtilizations = `{
+  "timeSeries": [
+    {
+      "metric": {"type": "run.googleapis.com/container/cpu/utilizations", "labels": {"container_name": "app"}},
+      "resource": {"type": "cloud_run_revision", "labels": {"project_id": "proj-1", "location": "europe-west3",
+        "service_name": "w17-prod-shop-business-50051", "revision_name": "w17-prod-shop-business-50051-00007-xyz",
+        "configuration_name": "w17-prod-shop-business-50051"}},
+      "metricKind": "GAUGE",
+      "valueType": "DOUBLE",
+      "points": [
+        {"interval": {"startTime": "%[1]s", "endTime": "%[1]s"}, "value": {"doubleValue": 0.62}},
+        {"interval": {"startTime": "%[2]s", "endTime": "%[2]s"}, "value": {"doubleValue": 0.18}}
+      ]
+    },
+    {
+      "metric": {"type": "run.googleapis.com/container/cpu/utilizations", "labels": {"container_name": "app"}},
+      "resource": {"type": "cloud_run_revision", "labels": {"project_id": "proj-1", "location": "europe-west3",
+        "service_name": "w17-prod-shop-business-50051", "revision_name": "w17-prod-shop-business-50051-00006-abc",
+        "configuration_name": "w17-prod-shop-business-50051"}},
+      "metricKind": "GAUGE",
+      "valueType": "DOUBLE",
+      "points": [
+        {"interval": {"startTime": "%[1]s", "endTime": "%[1]s"}, "value": {"doubleValue": 0.30}}
+      ]
+    }
+  ]
+}`
+
+// align.<service>=mean reads a distribution watch — Cloud Run's CPU
+// utilizations of a service that reports no load itself — through
+// ALIGN_MEAN, each revision an instance of the service, its latest mean the
+// instance's CPU share.
+func TestGCMMeanAlignedWatch(t *testing.T) {
+	var mu sync.Mutex
+	var queries []map[string][]string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/token" {
+			fmt.Fprint(w, `{"access_token":"tok","expires_in":3600}`)
+			return
+		}
+		mu.Lock()
+		queries = append(queries, r.URL.Query())
+		mu.Unlock()
+		q := r.URL.Query()
+		if !strings.HasPrefix(q.Get("filter"), `metric.type = "run.googleapis.com/container/cpu/utilizations"`) {
+			_, _ = w.Write([]byte(`{}`))
+			return
+		}
+		now := time.Now().UTC()
+		fmt.Fprintf(w, cloudRunUtilizations, now.Add(-time.Minute).Format(time.RFC3339), now.Add(-2*time.Minute).Format(time.RFC3339))
+	}))
+	defer srv.Close()
+	store, err := loadstat.Open(context.Background(), "gcm://proj-1?env=prod&put_every=0s&read_every=0s&endpoint="+srv.URL+"&token_url="+srv.URL+"/token"+
+		"&watch.shop-business=run.googleapis.com/container/cpu/utilizations:resource.labels.service_name=%22w17-prod-shop-business-50051%22&align.shop-business=mean", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+	got, err := store.All(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cpu := map[string]float64{}
+	for _, s := range got {
+		if s.Service != "shop-business" || s.Memory != -1 {
+			t.Errorf("sample %+v", s)
+		}
+		cpu[s.Instance] = s.CPU
+	}
+	if cpu["w17-prod-shop-business-50051-00007-xyz"] != 0.62 || cpu["w17-prod-shop-business-50051-00006-abc"] != 0.30 || len(cpu) != 2 {
+		t.Errorf("revisions' CPU %v, want each revision's newest mean", cpu)
+	}
+	var watchQ map[string][]string
+	for _, q := range queries {
+		if strings.Contains(q["filter"][0], "utilizations") {
+			watchQ = q
+		} else if len(q["aggregation.perSeriesAligner"]) > 0 {
+			t.Errorf("the load series are read with an aligner: %v", q)
+		}
+	}
+	if watchQ == nil || watchQ["aggregation.perSeriesAligner"][0] != "ALIGN_MEAN" || watchQ["aggregation.alignmentPeriod"][0] != "60s" ||
+		watchQ["filter"][0] != `metric.type = "run.googleapis.com/container/cpu/utilizations" AND resource.labels.service_name="w17-prod-shop-business-50051"` {
+		t.Errorf("watch query %v", watchQ)
+	}
+	for _, bad := range []string{"&align.x=mean", "&watch.x=m&align.x=max"} {
+		if _, err := loadstat.Open(context.Background(), "gcm://proj-1?endpoint="+srv.URL+bad, time.Second); err == nil {
+			t.Errorf("%s: want a refusal", bad)
+		}
+	}
+}

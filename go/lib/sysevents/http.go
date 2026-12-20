@@ -489,10 +489,13 @@ func (r *Recorder) HTTPMiddleware(opts HTTPOptions) func(http.Handler) http.Hand
 // Header.Get does — the same entry Get finds.
 const canonicalTraceparent = httpheader.Traceparent
 
-// traceparentHeader is the request's `traceparent` header (Header.Get's
-// answer): its first value, "" when there is none.
+// traceparentHeader is the request's `traceparent` header: its one value,
+// "" when there is none — or more than one. W3C Trace Context has a
+// receiver that cannot use the traceparent it got (two are one it cannot
+// use) start a new trace rather than fail the request; restgw drops the
+// header from the backend call's metadata the same way.
 func traceparentHeader(h http.Header) string {
-	if vs := h[canonicalTraceparent]; len(vs) > 0 {
+	if vs := h[canonicalTraceparent]; len(vs) == 1 {
 		return vs[0]
 	}
 	return ""

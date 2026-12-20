@@ -150,6 +150,23 @@ def test_data_scope_unknown_or_several_is_the_narrowest(vals, want):
     assert principal.data_scope(ctx) == want
 
 
+@pytest.mark.parametrize("vals,want", [
+    ((), ""), (("schedule",), "schedule"), (("web",), "web"), (("cookie",), ""), (("schedule", "schedule"), ""),
+])
+def test_principal_kind_fails_closed(vals, want):
+    ctx = Context(incoming=[("x-w17-principal-kind", v) for v in vals])
+    assert principal.principal_kind(ctx) == want
+    assert principal.scheduled(ctx) == (want == "schedule")
+
+
+def test_a_scheduled_run_is_relayed_with_its_range():
+    ctx = Context(incoming={"x-w17-principal-kind": "schedule", "x-w17-data-scope": "org", "x-w17-scope-org_id": "o"})
+    out = principal.forward_to_outgoing(ctx).outgoing
+    assert list(out.get_all("x-w17-principal-kind")) == ["schedule"]
+    assert list(out.get_all("x-w17-scope-org_id")) == ["o"]
+    assert principal.is_relayed_key(principal.PRINCIPAL_KIND_KEY)
+
+
 # --- act_as -------------------------------------------------------------------
 
 

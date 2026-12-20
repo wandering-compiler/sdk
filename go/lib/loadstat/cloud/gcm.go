@@ -37,7 +37,7 @@ const (
 // series written more often than every 5 s; put_every (default 30 s) keeps
 // well clear of it.
 //
-// DSN: gcm://<project>[?env=<name>][&endpoint=<url>][&token_url=<url>][&put_every=…][&read_every=…][&watch.<service>=…][&unit.<service>=percent]
+// DSN: gcm://<project>[?env=<name>][&endpoint=<url>][&token_url=<url>][&put_every=…][&read_every=…][&watch.<service>=…][&unit.<service>=percent][&align.<service>=mean]
 //
 // env isolates one environment from the others of the project: every series
 // it writes carries the metric label env=<name>, and All reads only the
@@ -49,6 +49,13 @@ const (
 // database/cpu/utilization is one); unit.<service>=percent divides that
 // watch's points by 100, for a metric Google reports from 0 to 100
 // (AlloyDB's instance/cpu/average_utilization, unit 10^2.%).
+//
+// align.<service>=mean reads a watch through Cloud Monitoring's ALIGN_MEAN
+// over one-minute periods: a DISTRIBUTION metric has no plain value, and
+// the aligner turns each period's distribution into its mean, a DOUBLE.
+// Cloud Run's run.googleapis.com/container/cpu/utilizations is one — each
+// revision's CPU use over its limit, which stands in for the load of a
+// service that reports none itself (a business tier in another language).
 //
 // The token comes from the metadata server (the workload's service
 // account; it needs roles/monitoring.metricWriter and monitoring.viewer),
@@ -67,12 +74,18 @@ type GCMStore struct {
 	expires time.Time
 }
 
-// gcmWatch is one watch.<service>: a metric type and a filter, and the
-// factor that makes its points a fraction (1, or 0.01 for a percent).
+// gcmWatch is one watch.<service>: a metric type and a filter, the factor
+// that makes its points a fraction (1, or 0.01 for a percent), and whether
+// it is read through ALIGN_MEAN (a distribution).
 type gcmWatch struct {
 	service, metric, filter string
 	scale                   float64
+	mean                    bool
 }
+
+// gcmAlignPeriod is the alignment period of an align.<service>=mean watch:
+// Cloud Run samples its container metrics once a minute.
+const gcmAlignPeriod = "60s"
 
 // gcmEnvLabel is the metric label naming the environment a series is of.
 const gcmEnvLabel = "env"
@@ -103,6 +116,15 @@ func openGCM(_ context.Context, u *url.URL, ttl time.Duration) (loadstat.Store, 
 		return nil, fmt.Errorf("loadstat/cloud: gcm env=%q may hold no quote or backslash", s.env)
 	}
 	for k, vs := range b.q {
+		if service, ok := strings.CutPrefix(k, "align."); ok {
+			if _, watched := b.watches[service]; !watched {
+				return nil, fmt.Errorf("loadstat/cloud: gcm %s names no watch.%s", k, service)
+			}
+			if len(vs) == 0 || vs[0] != "mean" {
+				return nil, fmt.Errorf("loadstat/cloud: gcm %s=%q is not mean", k, strings.Join(vs, ","))
+			}
+			continue
+		}
 		service, ok := strings.CutPrefix(k, "unit.")
 		if !ok {
 			continue
@@ -123,7 +145,7 @@ func openGCM(_ context.Context, u *url.URL, ttl time.Duration) (loadstat.Store, 
 		if b.q.Get("unit."+service) == "percent" {
 			scale = 0.01
 		}
-		s.watched = append(s.watched, gcmWatch{service, metric, filter, scale})
+		s.watched = append(s.watched, gcmWatch{service, metric, filter, scale, b.q.Get("align."+service) == "mean"})
 	}
 	return s, nil
 }
@@ -278,7 +300,7 @@ func (s *GCMStore) fetch(ctx context.Context, cutoff time.Time) ([]loadstat.Samp
 	if s.env != "" {
 		filter += ` AND metric.labels.` + gcmEnvLabel + ` = "` + s.env + `"`
 	}
-	all, err := s.list(ctx, filter, cutoff)
+	all, err := s.list(ctx, filter, cutoff, false)
 	if err != nil {
 		return nil, err
 	}
@@ -295,7 +317,7 @@ func (s *GCMStore) fetch(ctx context.Context, cutoff time.Time) ([]loadstat.Samp
 		if w.filter != "" {
 			filter += " AND " + w.filter
 		}
-		got, err := s.list(ctx, filter, cutoff)
+		got, err := s.list(ctx, filter, cutoff, w.mean)
 		if err != nil {
 			return nil, err
 		}
@@ -312,7 +334,7 @@ func (s *GCMStore) fetch(ctx context.Context, cutoff time.Time) ([]loadstat.Samp
 
 // watchInstance names a watched resource by its most specific label.
 func watchInstance(labels map[string]string) string {
-	for _, k := range []string{"database_id", "instance_id", "cluster_name", "instance"} {
+	for _, k := range []string{"database_id", "instance_id", "cluster_name", "instance", "revision_name"} {
 		if v := labels[k]; v != "" {
 			return v
 		}
@@ -331,8 +353,9 @@ func (p gcmPoint) value() (float64, bool) {
 	return 0, false
 }
 
-// list pages through projects.timeSeries.list over the window.
-func (s *GCMStore) list(ctx context.Context, filter string, cutoff time.Time) ([]gcmSeries, error) {
+// list pages through projects.timeSeries.list over the window; mean aligns
+// each series to its one-minute means (ALIGN_MEAN).
+func (s *GCMStore) list(ctx context.Context, filter string, cutoff time.Time, mean bool) ([]gcmSeries, error) {
 	var out []gcmSeries
 	token := ""
 	for {
@@ -341,6 +364,10 @@ func (s *GCMStore) list(ctx context.Context, filter string, cutoff time.Time) ([
 			"interval.startTime": {cutoff.UTC().Format(time.RFC3339Nano)},
 			"interval.endTime":   {time.Now().UTC().Format(time.RFC3339Nano)},
 			"view":               {"FULL"},
+		}
+		if mean {
+			q.Set("aggregation.alignmentPeriod", gcmAlignPeriod)
+			q.Set("aggregation.perSeriesAligner", "ALIGN_MEAN")
 		}
 		if token != "" {
 			q.Set("pageToken", token)

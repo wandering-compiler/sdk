@@ -32,6 +32,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/wandering-compiler/sdk/go/internal/callmeta"
 	"github.com/wandering-compiler/sdk/go/internal/reqstate"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 	"github.com/wandering-compiler/sdk/go/lib/reqmd"
@@ -47,6 +48,15 @@ import (
 // `metadata.FromIncomingContext`. Key normalisation:
 // metadata key = `strings.ToLower(headerName)` (precomputed,
 // no per-request allocation).
+//
+// A forwarded header that takes one value ([ListHeader] is false) and was
+// sent more than once refuses the request ([WriteRepeatedHeader]): the
+// gateway does not choose which of the values the backend reads.
+//
+// A credential header ([principal.IsCredentialHeader]: authorization,
+// cookie, dpop, …) is never forwarded, whatever the list says, and is
+// logged once here: the gateway verifies a credential, the backend gets
+// the verified principal.
 //
 // Headers absent / blank on the incoming request are skipped —
 // the middleware never injects empty metadata keys. X-Forwarded-For is
@@ -78,6 +88,10 @@ func MetadataPropagationMiddleware(headers []string, next http.Handler) http.Han
 		return next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if h := p.repeated(r); h != "" {
+			WriteRepeatedHeader(r.Context(), w, h)
+			return
+		}
 		next.ServeHTTP(w, p.attach(r))
 	})
 }
@@ -116,6 +130,10 @@ func DeferredMetadataPropagationMiddleware(headers []string, next http.Handler) 
 		return next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if h := p.repeated(r); h != "" {
+			WriteRepeatedHeader(r.Context(), w, h)
+			return
+		}
 		ctx := r.Context()
 		st := reqstate.From(ctx)
 		switch {
@@ -167,6 +185,19 @@ func newPropagation(headers []string) *propagation {
 	return p
 }
 
+// repeated is the first forwarded header that is single-valued and was sent
+// more than once ([SingleHeader]), "" when none: the request is refused
+// rather than one of its values forwarded. Host and X-Forwarded-For are the
+// gateway's own resolution, never a client's line read as is.
+func (p *propagation) repeated(r *http.Request) string {
+	for i, canon := range p.canon {
+		if !p.resolved[i] && repeated(r.Header, canon) {
+			return canon
+		}
+	}
+	return ""
+}
+
 // read appends the request's pairs (key, value) to buf and returns it.
 func (p *propagation) read(r *http.Request, buf []string) []string {
 	for i := range p.headers {
@@ -200,10 +231,7 @@ func (p *propagation) value(r *http.Request, i int) string {
 	if p.resolved[i] {
 		return headerValue(r, p.headers[i])
 	}
-	if vs := r.Header[p.canon[i]]; len(vs) > 0 {
-		return vs[0]
-	}
-	return ""
+	return firstValue(r.Header, p.canon[i])
 }
 
 // WithPropagatedMetadata returns ctx carrying on its outgoing metadata the
@@ -282,12 +310,12 @@ func headerValue(r *http.Request, header string) string {
 // nothing is dropped.
 func withoutReservedHeaders(headers []string) []string {
 	for i, h := range headers {
-		if !principal.IsEdgeReservedKey(metadataKeyFor(h)) {
+		if !neverForwarded(h) {
 			continue
 		}
 		kept := append(make([]string, 0, len(headers)-1), headers[:i]...)
 		for _, h := range headers[i:] {
-			if principal.IsEdgeReservedKey(metadataKeyFor(h)) {
+			if neverForwarded(h) {
 				logReservedMetadataKey("propagation header", h)
 				continue
 			}
@@ -298,8 +326,19 @@ func withoutReservedHeaders(headers []string) []string {
 	return headers
 }
 
+// neverForwarded reports whether the header h may never be forwarded to a
+// backend: its metadata key is the gateway's ([principal.IsEdgeReservedKey])
+// or the transport's (content-type, te, a grpc-* key: callmeta.
+// TransportKey — Host and User-Agent travel as x-forwarded-host and
+// x-forwarded-user-agent, [metadataKeyFor]), or it carries a credential
+// ([principal.IsCredentialHeader]).
+func neverForwarded(h string) bool {
+	k := metadataKeyFor(h)
+	return principal.IsEdgeReservedKey(k) || principal.IsCredentialHeader(h) || callmeta.TransportKey(k)
+}
+
 // logReservedMetadataKey reports a configuration entry that targets a
 // gateway-reserved metadata key and is therefore ignored.
 func logReservedMetadataKey(what, key string) {
-	log.Printf("restgw: metadata %s %q targets a gateway-reserved key and is ignored; x-w17-*, w17-label-*, the transaction keys and grpcgateway-* are set only by the gateway itself, never from a client header", what, key)
+	log.Printf("restgw: metadata %s %q targets a gateway-reserved key or a credential and is ignored; x-w17-*, w17-label-*, the transaction keys and grpcgateway-* are set only by the gateway itself, never from a client header, and a credential (authorization, cookie, dpop) is the gateway's to verify, never forwarded", what, key)
 }

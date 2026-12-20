@@ -306,3 +306,17 @@ def test_invalidate_events_are_bare_and_labelled(pool):
         ("conformance.v1", "Tag", [], {"tenant": "t"}),
     ]
     assert evs[0].DESCRIPTOR.full_name == "w17.InvalidateEvent"
+
+
+def test_the_envelope_is_the_same_whatever_the_transport():
+    # Report 01a280aa-0c94 (items 2, 3, 6): no transport key, no empty scope
+    # or label, the host and the audience as their readers read them.
+    ctx = Context(incoming=[
+        (":authority", "storage:50051"), ("content-type", "application/grpc"), ("user-agent", "grpc-python/1"),
+        ("te", "trailers"), ("grpc-accept-encoding", "gzip"),
+        ("x-w17-user", "u1"), ("x-w17-scope-org_id", ""), ("x-w17-scope-tenant_id", "t1"), ("w17-label-org", ""),
+        ("x-w17-host", " h.example "), ("x-w17-audience", "  "), ("x-forwarded-user-agent", "probe/1"),
+    ])
+    assert events.metadata_from_context(ctx) == {
+        "x-w17-user": "u1", "x-w17-scope-tenant_id": "t1", "x-w17-host": "h.example", "x-forwarded-user-agent": "probe/1",
+    }

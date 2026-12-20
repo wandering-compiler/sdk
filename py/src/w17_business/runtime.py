@@ -20,7 +20,9 @@ does what Go's generated business ``main`` does:
    file stores and store aliases (a second connection, also lazy);
 6. import ``register.module`` from ``--project-root`` and call
    ``register_business(cfg, registry, clients)`` (sync or async); every method
-   a plugin hook is bound to must then have a handler;
+   a plugin hook is bound to must then have a handler; then the load
+   reporter (``loadstat``) when ``W17_LOAD_DSN`` names a store: the tier's
+   CPU, memory and disk use, every second, under the bundle's name;
 7. serve h2c, or TLS with ``W17_INTERNAL_TLS``; ``grpc.health.v1``; reflection
    when ``<PREFIX>_GRPC_REFLECTION`` is ``1``/``true``;
 8. on SIGTERM/SIGINT: report NOT_SERVING, refuse new calls, give the
@@ -52,7 +54,7 @@ from grpclib.health.check import ServiceStatus
 from grpclib.health.service import OVERALL, Health
 from grpclib.server import Server
 
-from . import _grpclib, events, i18n, observability, principal, redact, sysevents, tlsconfig
+from . import _grpclib, events, i18n, loadstat, observability, principal, redact, sysevents, tlsconfig
 from . import _txscope as txscope
 from .client import CompanionConn, Conn, ServiceClient, TxCoordinator, TxOutcomeClient, parse_addr
 from .config import Config, ConfigError
@@ -293,6 +295,7 @@ class App:
         self.health_status = ServiceStatus()
         self.addr = ""
         self.port = 0
+        self.load: loadstat.Reporter | None = None
 
     # --- boot ----------------------------------------------------------------
 
@@ -331,6 +334,10 @@ class App:
             self.sysevents.recorder.start_background()
         self._check_events()
         await self._register()
+        # The process's load, reported for as long as it runs when
+        # W17_LOAD_DSN names a store (Go's bootstrap.Run starts
+        # loadstat.Start under the binary's service name).
+        self.load = loadstat.start(m.bundle, self.env)
 
     def _catalogs(self) -> None:
         d = self.env.get(f"{self.manifest.env_prefix}_I18N_DIR", "")
@@ -579,6 +586,9 @@ class App:
                 log.warning("eventbus close: %s", e)
         if self.clients is not None:
             self.clients.close()
+        if self.load is not None:
+            await self.load.stop(max(min(left(), 2.0), 0.001))
+            self.load = None
         if self.obs is not None:
             self.obs.shutdown()
 

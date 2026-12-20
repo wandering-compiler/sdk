@@ -75,6 +75,7 @@ import (
 
 	"github.com/wandering-compiler/sdk/go/internal/callmeta"
 	"github.com/wandering-compiler/sdk/go/internal/otelhook"
+	"github.com/wandering-compiler/sdk/go/lib/backendlimit"
 )
 
 // DefaultServiceConfig is the channel-level gRPC service config
@@ -260,6 +261,20 @@ func Dial(addr string, lookup LookupFunc, opts ...grpc.DialOption) (*grpc.Client
 	dialOpts = append(dialOpts, callmeta.DialOptions()...)
 	dialOpts = append(dialOpts, opts...)
 	return grpc.NewClient(addr, dialOpts...)
+}
+
+// BackendLimit is the dial options that put a gateway's calls to one of its
+// backends (tier STORAGE or BUSINESS, dialled at addr) under an adaptive
+// concurrency limit, configured from the gateway's environment
+// (`<prefix>_BACKEND_MAX_PARALLEL`, `_BACKEND_MAX_WAIT`,
+// `_BACKEND_LATENCY_TOLERANCE`, `_<tier>_LOAD_SERVICE`) — see package
+// backendlimit. A value that does not parse is an error; a limit turned off
+// is no option. Pass them to Dial: `Dial(addr, lookup, opts...)`.
+func BackendLimit(prefix, tier, addr string, lookup LookupFunc) ([]grpc.DialOption, error) {
+	if lookup == nil {
+		lookup = os.Getenv
+	}
+	return backendlimit.DialOptionsFromEnv(prefix, tier, addr, lookup)
 }
 
 // ExternalDialOptions are the dial options of a connection to ANOTHER

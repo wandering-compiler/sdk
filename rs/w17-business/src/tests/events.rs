@@ -61,6 +61,38 @@ fn credential_keys() {
     assert!(reserved_metadata_key("w17-origins") && reserved_metadata_key("W17-Origins"));
 }
 
+/// Report 01a280aa-0c94 (items 2, 3, 6): no transport key, no empty scope
+/// or label, the host and the audience as their readers read them.
+#[test]
+fn the_envelope_is_the_same_whatever_the_transport() {
+    let c = Ctx::background().with_incoming(Metadata::from_pairs([
+        (":authority", "storage:50051"),
+        ("content-type", "application/grpc"),
+        ("user-agent", "tonic/1"),
+        ("te", "trailers"),
+        ("grpc-accept-encoding", "gzip"),
+        ("x-w17-user", "u1"),
+        ("x-w17-scope-org_id", ""),
+        ("x-w17-scope-tenant_id", "t1"),
+        ("w17-label-org", ""),
+        ("x-w17-host", " h.example "),
+        ("x-w17-audience", "  "),
+        ("x-forwarded-user-agent", "probe/1"),
+    ]));
+    let md = metadata_from_context(&c).unwrap();
+    let mut got: Vec<(&str, &str)> = md.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    got.sort_unstable();
+    assert_eq!(
+        got,
+        vec![
+            ("x-forwarded-user-agent", "probe/1"),
+            ("x-w17-host", "h.example"),
+            ("x-w17-scope-tenant_id", "t1"),
+            ("x-w17-user", "u1"),
+        ]
+    );
+}
+
 #[test]
 fn channel_and_topic_names() {
     assert!(validate_channel("notes").is_ok());

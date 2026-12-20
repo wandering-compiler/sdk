@@ -90,7 +90,7 @@ func (h apiHost) Fetch(ctx context.Context, req ssr.HostRequest) (ssr.HostRespon
 }
 
 func TestFixtureBundlesRenderInWorkers(t *testing.T) {
-	for _, name := range []string{"react.js", "vue.js"} {
+	for _, name := range []string{"react.js", "vue.js", "svelte.js"} {
 		t.Run(name, func(t *testing.T) {
 			b := loadBundle(t, name)
 			e := newEngine(procengine.Options{})
@@ -158,7 +158,7 @@ const appShell = `<!doctype html><html><head><meta charset="utf-8"><title>Shell<
 // with the API's rows, Twitterbot only its head, a person the shell exactly
 // as without SSR.
 func TestThroughTheGatewayInWorkers(t *testing.T) {
-	for _, name := range []string{"react.js", "vue.js"} {
+	for _, name := range []string{"react.js", "vue.js", "svelte.js"} {
 		t.Run(name, func(t *testing.T) {
 			b := loadBundle(t, name)
 			api := &fixtureAPI{}

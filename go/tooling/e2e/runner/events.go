@@ -164,6 +164,7 @@ func (s *SSESubscriber) WithSigner(sg Signer) *SSESubscriber {
 // client — the stream is long-lived, so per-await deadlines (not a client
 // timeout) bound the wait.
 func NewSSESubscriber(baseURL string, client *http.Client) *SSESubscriber {
+	gateHost(baseURL)
 	if client == nil {
 		client = &http.Client{}
 	}

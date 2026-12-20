@@ -272,6 +272,10 @@ func (b *Builder) SetScopeOwned(wire string, list []string) *Builder {
 	if !ok || name == "" || len(list) == 0 {
 		panic("callmeta: SetScopeOwned needs a scope key and a value")
 	}
+	if NamedAbsent(list) {
+		b.m.scopes.del(name)
+		return b
+	}
 	b.m.scopes.set(name, wire, capped(list))
 	return b
 }
@@ -283,7 +287,7 @@ func (b *Builder) ClearScopes() *Builder { b.m.scopes = named{}; return b }
 func (b *Builder) ClearLabels() *Builder { b.m.labels = named{}; return b }
 
 func setNamed(v *named, prefix, name string, vals []string) {
-	if len(vals) == 0 {
+	if NamedAbsent(vals) {
 		v.del(name)
 		return
 	}
@@ -439,10 +443,19 @@ func (b *Builder) setWire(k string, vals []string) {
 		return
 	}
 	if n, ok := strings.CutPrefix(k, ScopePrefix); ok && n != "" {
+		// An empty first value names no scope (NamedAbsent): not kept.
+		if NamedAbsent(vals) {
+			b.m.scopes.del(n)
+			return
+		}
 		b.m.scopes.set(n, k, vals)
 		return
 	}
 	if n, ok := strings.CutPrefix(k, LabelPrefix); ok && n != "" {
+		if NamedAbsent(vals) {
+			b.m.labels.del(n)
+			return
+		}
 		b.m.labels.set(n, k, vals)
 		return
 	}
@@ -682,8 +695,14 @@ func validRequestID(id string) bool {
 // scope and label keys), credentials (authorization, cookie, dpop), the
 // transport's own keys (:authority, content-type, user-agent, te, grpc-*,
 // *-bin) and forwarding headers. Lists are copied.
+//
+// A traceparent sent more than once is dropped, and the tracestate with
+// it: W3C Trace Context has a receiver that cannot use the traceparent it
+// got start a new trace rather than fail the call, and a tracestate
+// belongs to the traceparent it came with.
 func ParseUntrusted(md metadata.MD) *Meta {
 	var b Builder
+	restart := len(md.Get("traceparent")) > 1
 	for k, vals := range md {
 		if len(vals) == 0 || len(vals) > MaxValues {
 			continue
@@ -699,6 +718,9 @@ func ParseUntrusted(md metadata.MD) *Meta {
 			continue
 		}
 		k = strings.ToLower(k)
+		if restart && (k == "traceparent" || k == "tracestate") {
+			continue
+		}
 		cp := capped(append([]string(nil), vals...))
 		if sk, sys := KeyOf(k); sys {
 			if ClientStatable(sk) || (sk == RequestID && len(cp) == 1 && validRequestID(cp[0])) {

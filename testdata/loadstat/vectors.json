@@ -1,0 +1,153 @@
+{
+  "env": "W17_LOAD_DSN",
+  "bucket": "w17_load",
+  "ttl_seconds": 10,
+  "interval_seconds": 1,
+  "replica_lag_saturated_seconds": 10,
+  "stream": {
+    "name": "KV_w17_load",
+    "description": "w17: the load of every live instance (loadstat)",
+    "subjects": ["$KV.w17_load.>"],
+    "retention": "limits",
+    "max_consumers": -1,
+    "max_msgs": -1,
+    "max_bytes": -1,
+    "max_age": 10000000000,
+    "max_msgs_per_subject": 1,
+    "max_msg_size": -1,
+    "discard": "new",
+    "storage": "memory",
+    "num_replicas": 1,
+    "duplicate_window": 10000000000,
+    "allow_rollup_hdrs": true,
+    "deny_delete": true,
+    "allow_direct": true
+  },
+  "samples": [
+    {
+      "name": "a business tier's sample",
+      "sample": {"service": "shop-business", "instance": "shop-business-1", "cpu": 0.25, "memory": 0.5, "disk": 0.8, "at_unix_nano": 1797588000123456789},
+      "json": "{\"service\":\"shop-business\",\"instance\":\"shop-business-1\",\"cpu\":0.25,\"memory\":0.5,\"disk\":0.8,\"at\":\"2026-12-18T10:00:00.123456789Z\"}",
+      "key": "shop-business.shop-business-1",
+      "pressure": 0.5
+    },
+    {
+      "name": "the first sample: CPU unknown, a whole second",
+      "sample": {"service": "shop-business", "instance": "b2", "cpu": -1, "memory": 0.125, "disk": -1, "at_unix_nano": 1797588001000000000},
+      "json": "{\"service\":\"shop-business\",\"instance\":\"b2\",\"cpu\":-1,\"memory\":0.125,\"disk\":-1,\"at\":\"2026-12-18T10:00:01Z\"}",
+      "key": "shop-business.b2",
+      "pressure": 0.125
+    },
+    {
+      "name": "nothing known but the disk: the disk does not count",
+      "sample": {"service": "shop-business", "instance": "b3", "cpu": -1, "memory": -1, "disk": 0.95, "at_unix_nano": 1797588001500000000},
+      "json": "{\"service\":\"shop-business\",\"instance\":\"b3\",\"cpu\":-1,\"memory\":-1,\"disk\":0.95,\"at\":\"2026-12-18T10:00:01.5Z\"}",
+      "key": "shop-business.b3",
+      "pressure": -1
+    },
+    {
+      "name": "numbers as Go writes them: shortest digits, an exponent below 1e-6",
+      "sample": {"service": "s", "instance": "i", "cpu": 0.30000000000000004, "memory": 5e-7, "disk": 0.00005, "at_unix_nano": 1797588002000000001},
+      "json": "{\"service\":\"s\",\"instance\":\"i\",\"cpu\":0.30000000000000004,\"memory\":5e-7,\"disk\":0.00005,\"at\":\"2026-12-18T10:00:02.000000001Z\"}",
+      "key": "s.i",
+      "pressure": 0.30000000000000004
+    },
+    {
+      "name": "saturated: a whole share is 1, an empty disk 0",
+      "sample": {"service": "s", "instance": "i", "cpu": 1, "memory": 0.999, "disk": 0, "at_unix_nano": 1797588002100000000},
+      "json": "{\"service\":\"s\",\"instance\":\"i\",\"cpu\":1,\"memory\":0.999,\"disk\":0,\"at\":\"2026-12-18T10:00:02.1Z\"}",
+      "key": "s.i",
+      "pressure": 1
+    },
+    {
+      "name": "a database's sample (a storage binary on swarm): connections count, active does not",
+      "sample": {"service": "app-postgres", "instance": "storage-1", "cpu": -1, "memory": -1, "disk": -1, "at_unix_nano": 1797588003000000000, "connections": 0.75, "active": 0.9, "replica_lag_s": 2.5},
+      "json": "{\"service\":\"app-postgres\",\"instance\":\"storage-1\",\"cpu\":-1,\"memory\":-1,\"disk\":-1,\"at\":\"2026-12-18T10:00:03Z\",\"connections\":0.75,\"active\":0.9,\"replica_lag_s\":2.5}",
+      "key": "app-postgres.storage-1",
+      "pressure": 0.75
+    },
+    {
+      "name": "a replica far behind is saturated",
+      "sample": {"service": "app-postgres", "instance": "storage-2", "cpu": -1, "memory": -1, "disk": -1, "at_unix_nano": 1797588003000000000, "connections": 0.2, "replica_lag_s": 20},
+      "json": "{\"service\":\"app-postgres\",\"instance\":\"storage-2\",\"cpu\":-1,\"memory\":-1,\"disk\":-1,\"at\":\"2026-12-18T10:00:03Z\",\"connections\":0.2,\"replica_lag_s\":20}",
+      "key": "app-postgres.storage-2",
+      "pressure": 1
+    },
+    {
+      "name": "a replica's lag over the saturation point, below the connections",
+      "sample": {"service": "app-postgres", "instance": "storage-3", "cpu": 0.1, "memory": -1, "disk": -1, "at_unix_nano": 1797588003000000000, "replica_lag_s": 4},
+      "json": "{\"service\":\"app-postgres\",\"instance\":\"storage-3\",\"cpu\":0.1,\"memory\":-1,\"disk\":-1,\"at\":\"2026-12-18T10:00:03Z\",\"replica_lag_s\":4}",
+      "key": "app-postgres.storage-3",
+      "pressure": 0.4
+    },
+    {
+      "name": "a key keeps only - _ = and ASCII letters and digits, one _ per character; the JSON escapes as Go's",
+      "sample": {"service": "my.svc/é", "instance": "h \"1\"\t<>& ", "cpu": 0.5, "memory": 0.25, "disk": 0.5, "at_unix_nano": 1797588004000000000},
+      "json": "{\"service\":\"my.svc/é\",\"instance\":\"h \\\"1\\\"\\t\\u003c\\u003e\\u0026\\u2028\",\"cpu\":0.5,\"memory\":0.25,\"disk\":0.5,\"at\":\"2026-12-18T10:00:04Z\"}",
+      "key": "my_svc__.h__1______",
+      "pressure": 0.5
+    }
+  ],
+  "decode": [
+    {
+      "name": "another zone's offset, fields in another order, an unknown field",
+      "json": "{\"at\":\"2026-12-18T11:00:00.25+01:00\",\"cpu\":0.5,\"memory\":0.75,\"disk\":0.1,\"instance\":\"x\",\"service\":\"y\",\"future\":true}",
+      "sample": {"service": "y", "instance": "x", "cpu": 0.5, "memory": 0.75, "disk": 0.1, "at_unix_nano": 1797588000250000000},
+      "pressure": 0.75
+    },
+    {
+      "name": "an older binary's sample: no database fields",
+      "json": "{\"service\":\"app-postgres\",\"instance\":\"s\",\"cpu\":-1,\"memory\":-1,\"disk\":-1,\"at\":\"2026-12-18T10:00:00Z\"}",
+      "sample": {"service": "app-postgres", "instance": "s", "cpu": -1, "memory": -1, "disk": -1, "at_unix_nano": 1797588000000000000},
+      "pressure": -1
+    }
+  ],
+  "sampler": [
+    {
+      "name": "CPU over the cgroup quota between two readings, memory over its limit",
+      "first": {"cpu.stat": "usage_usec 1000000\nuser_usec 600000\nsystem_usec 400000\n"},
+      "files": {"cpu.stat": "usage_usec 1500000\nuser_usec 900000\nsystem_usec 600000\n", "cpu.max": "200000 100000\n", "memory.current": "268435456\n", "memory.max": "1073741824\n"},
+      "elapsed_ns": 1000000000,
+      "cpu": 0.25,
+      "memory": 0.25
+    },
+    {
+      "name": "the first reading: CPU unknown; no memory limit: memory unknown",
+      "files": {"cpu.stat": "usage_usec 1500000\n", "cpu.max": "200000 100000\n", "memory.current": "268435456\n", "memory.max": "max\n"},
+      "cpu": -1,
+      "memory": -1
+    },
+    {
+      "name": "over the quota and over the limit: clamped to 1",
+      "first": {"cpu.stat": "usage_usec 0\n"},
+      "files": {"cpu.stat": "usage_usec 2000000\n", "cpu.max": "50000 100000\n", "memory.current": "2000\n", "memory.max": "1000\n"},
+      "elapsed_ns": 1000000000,
+      "cpu": 1,
+      "memory": 1
+    },
+    {
+      "name": "no quota: the CPUs the process may run on (cpu is cpu_cpus over them, clamped)",
+      "first": {"cpu.stat": "usage_usec 250000\n"},
+      "files": {"cpu.stat": "usage_usec 1000000\n", "cpu.max": "max 100000\n", "memory.current": "10\n", "memory.max": "40\n"},
+      "elapsed_ns": 500000000,
+      "cpu_cpus": 1.5,
+      "memory": 0.25
+    },
+    {
+      "name": "no cgroup files: nothing known",
+      "first": {},
+      "files": {},
+      "elapsed_ns": 1000000000,
+      "cpu": -1,
+      "memory": -1
+    },
+    {
+      "name": "a cpu.stat without usage_usec: CPU unknown",
+      "first": {"cpu.stat": "user_usec 1\n"},
+      "files": {"cpu.stat": "user_usec 2\n", "memory.current": "1\n", "memory.max": "4\n"},
+      "elapsed_ns": 1000000000,
+      "cpu": -1,
+      "memory": 0.25
+    }
+  ]
+}
