@@ -70,6 +70,15 @@ func (s *MDStamp) User(p reqmeta.Principal) {
 	s.SetPrincipal(userMetadataValue(p), p)
 }
 
+// Entry sets x-w17-entry (principal.EntryKey) to the entry of a call to the
+// public method this route serves, by its gRPC full method
+// ("/pkg.Service/Method"): the security contract's entry restriction reads
+// it in every tier the call reaches. A client's copy never gets here — the
+// edge strips every x-w17-* key — so the value is the route's own.
+func (s *MDStamp) Entry(fullMethod string) {
+	s.Set(principal.EntryKey, principal.EntryOfMethod(fullMethod))
+}
+
 // Device sets x-w17-device to id, or removes it for "", as
 // principal.SetDeviceID does.
 func (s *MDStamp) Device(id string) {

@@ -265,6 +265,12 @@ var reservedMetadataKeys = map[string]bool{
 	// The system events' chain (sysevents.OriginsKey): runtime plumbing,
 	// never an event's metadata.
 	"w17-origins": true,
+	// The entry point of the emitting call (principal.EntryKey). A
+	// subscriber is an entry of its own — the generated dispatch stamps it
+	// for each delivery — so the emitter's must never reach it: replayed, it
+	// would let a subscriber start a transition restricted to the method
+	// that emitted the event.
+	"x-w17-entry": true,
 }
 
 // credentialHeaders are request headers that carry a credential by

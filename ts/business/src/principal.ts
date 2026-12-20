@@ -54,6 +54,13 @@ export const PRINCIPAL_KIND_KEY = "x-w17-principal-kind";
 /** principal.KindSchedule: the deployment's scheduler started the call; no user, the run's organization range (or none, with schedule.once). */
 export const KIND_SCHEDULE = "schedule";
 const KINDS = new Set(["web", "bearer", "basic", "api_key", "url_token", KIND_SCHEDULE]);
+/**
+ * The entry point the call chain entered the deployment through
+ * (principal.EntryKey): stamped by the gateway, the event subscriber or the
+ * scheduler, relayed unchanged so a transition restricted to its entry points
+ * (Transition.entry) sees the entry of the call that reached this method.
+ */
+export const ENTRY_KEY = "x-w17-entry";
 
 export const DATA_SCOPE_OWNER = "owner";
 export const DATA_SCOPE_ORG = "org";
@@ -71,6 +78,7 @@ const RELAYED_EXACT = new Set([
   HOST_KEY,
   REST_PREFIX_KEY,
   PRINCIPAL_KIND_KEY,
+  ENTRY_KEY,
 ]);
 
 /** principal.gatewayOwnedPrefixes / gatewayOwnedKeys. */

@@ -55,6 +55,7 @@ __all__ = [
     "REST_PREFIX_KEY",
     "PRINCIPAL_KIND_KEY",
     "KIND_SCHEDULE",
+    "ENTRY_KEY",
     "DATA_SCOPE_OWNER",
     "DATA_SCOPE_ORG",
     "DATA_SCOPE_ALL",
@@ -96,6 +97,11 @@ PRINCIPAL_KIND_KEY = "x-w17-principal-kind"
 # the run's organization range (or none, with schedule.once).
 KIND_SCHEDULE = "schedule"
 _KINDS = frozenset({"web", "bearer", "basic", "api_key", "url_token", KIND_SCHEDULE})
+# The entry point the call chain entered the deployment through
+# (principal.EntryKey): stamped by the gateway, the event subscriber or the
+# scheduler, relayed unchanged so a transition restricted to its entry points
+# (Transition.entry) sees the entry of the call that reached this method.
+ENTRY_KEY = "x-w17-entry"
 
 DATA_SCOPE_OWNER = "owner"
 DATA_SCOPE_ORG = "org"
@@ -114,6 +120,7 @@ _RELAYED_EXACT = frozenset(
         HOST_KEY,
         REST_PREFIX_KEY,
         PRINCIPAL_KIND_KEY,
+        ENTRY_KEY,
     }
 )
 

@@ -149,7 +149,7 @@ func CalleeWith[T any](ctx context.Context, in *Meta) (context.Context, *T) {
 // (principal.ForwardToOutgoing's set).
 func Relayed(k Key) bool {
 	switch k {
-	case User, DataScope, Device, DPoPJKT, Audience, MembershipKinds, OrgFrom, Host, RestPrefix, Kind:
+	case User, DataScope, Device, DPoPJKT, Audience, MembershipKinds, OrgFrom, Host, RestPrefix, Kind, Entry:
 		return true
 	}
 	return false

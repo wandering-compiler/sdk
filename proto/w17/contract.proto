@@ -32,8 +32,8 @@ option go_package = "github.com/wandering-compiler/sdk/go/pb/w17;w17pb";
 // docs/specs/e2e/pentest.md.
 //
 // Extension numbers 51012–51014 (the schema range, proto/w17/README.md);
-// the contract's later additions (restricting a transition to the entry
-// methods that may start it) take fields inside these messages.
+// later additions take fields inside these messages, as Transition.entry
+// (restricting a transition to the entry points that may start it) did.
 
 extend google.protobuf.FieldOptions {
   // (w17.state) — this field is the row's state. Only on a storage model's
@@ -111,6 +111,44 @@ message Transition {
   // What a failed `require` answers (FAILED_PRECONDITION). Empty = the
   // catalogue's PRECONDITION_FAILED entry.
   ContractRefusal refusal = 7;
+
+  // The entry points that may start the transition. Unset = any: whoever
+  // the rest of the transition admits, whatever the call came in through.
+  // Set, the transition is made only by a call that ENTERED the deployment
+  // through one of the listed entry points (or by the calls that entry's
+  // code makes on its behalf); a call that entered anywhere else is refused
+  // with PERMISSION_DENIED, detail ENTRY_NOT_ALLOWED, before the row is read.
+  // `entry: {}` with nothing listed is refused at codegen.
+  //
+  // The entry is established by generated code, never by the client: the
+  // gateway stamps the method it serves (after it strips every
+  // client-supplied `x-w17-*` key), the event subscriber the subscription
+  // it delivers to, the scheduler the scheduled command it runs; every hop
+  // after that relays it unchanged, so a business method's storage calls
+  // keep the entry of the call that reached the business method.
+  TransitionEntry entry = 8;
+}
+
+// TransitionEntry — where a call that starts a transition may have entered.
+// Each name must resolve in the transition's domain at codegen; an unknown
+// one is refused.
+message TransitionEntry {
+  // Public methods, "<module>.<Service>.<Method>" (the spelling of REST refs
+  // and endpoint permissions): a call made to that method through a
+  // generated surface — REST, gRPC, MCP, the admin, a person's CLI command.
+  // An event subscriber's delivery or a scheduled run of the same method is
+  // NOT this entry: list it under `subscribers` / `schedules`.
+  repeated string methods = 1;
+
+  // Event subscriptions, by their handler "<module>.<Service>.<Method>" (a
+  // Subscription.handler of the domain's (w17.event_subscribers)): the
+  // subscriber's delivery of an event to that handler.
+  repeated string subscribers = 2;
+
+  // Scheduled CLI commands, by their method "<module>.<Service>.<Method>"
+  // (a method whose (w17.cli) declares a schedule): a scheduled run of that
+  // command.
+  repeated string schedules = 3;
 }
 
 // TransitionActor — rules about the caller of a transition.

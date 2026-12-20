@@ -62,6 +62,13 @@ const KINDS: &[&str] = &[
     KIND_SCHEDULE,
 ];
 
+/// The entry point the call chain entered the deployment through
+/// (principal.EntryKey): stamped by the gateway, the event subscriber or the
+/// scheduler, relayed unchanged so a transition restricted to its entry
+/// points (Transition.entry) sees the entry of the call that reached this
+/// method.
+pub const ENTRY_KEY: &str = "x-w17-entry";
+
 pub const DATA_SCOPE_OWNER: &str = "owner";
 pub const DATA_SCOPE_ORG: &str = "org";
 pub const DATA_SCOPE_ALL: &str = "all";
@@ -78,6 +85,7 @@ const RELAYED_EXACT: &[&str] = &[
     HOST_KEY,
     REST_PREFIX_KEY,
     PRINCIPAL_KIND_KEY,
+    ENTRY_KEY,
 ];
 
 /// principal.gatewayOwnedPrefixes / gatewayOwnedKeys.

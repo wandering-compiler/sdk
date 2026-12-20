@@ -54,6 +54,10 @@ const (
 	// step may make the transition (`same_as`), and the caller is not that
 	// actor, or the earlier actor is not recorded.
 	CodeSameActorRequired = "SAME_ACTOR_REQUIRED"
+	// CodeEntryNotAllowed — PERMISSION_DENIED: the call did not enter the
+	// deployment through an entry point the transition lists
+	// (`Transition.entry`; principal.EntryKey).
+	CodeEntryNotAllowed = "ENTRY_NOT_ALLOWED"
 )
 
 // The caller-facing sentences of those codes: the storage handler's own
@@ -64,13 +68,32 @@ const (
 	MsgidTransitionNotAllowed   = "This change is not possible in the item's current state."
 	MsgidDifferentActorRequired = "This step must be done by someone other than the person who did the earlier one."
 	MsgidSameActorRequired      = "Only the person who did the earlier step can do this."
+	MsgidEntryNotAllowed        = "This change cannot be made from here."
 )
 
 // Vocabulary is every msgid this package can put in front of a person
 // beyond grpcerr's own (whose Vocabulary carries the permission, not-found
 // and unauthenticated sentences these refusals reuse).
 func Vocabulary() []string {
-	return []string{MsgidDifferentActorRequired, MsgidSameActorRequired, MsgidTransitionNotAllowed}
+	return []string{MsgidDifferentActorRequired, MsgidEntryNotAllowed, MsgidSameActorRequired, MsgidTransitionNotAllowed}
+}
+
+// EntryNotAllowed is the refusal of a call that did not enter through an
+// entry point the transition lists.
+func EntryNotAllowed(ctx context.Context, method string) error {
+	return grpcerrgen.User(ctx, codes.PermissionDenied, method, CodeEntryNotAllowed, MsgidEntryNotAllowed)
+}
+
+// RequireEntry refuses a call whose chain did not enter the deployment
+// through one of allowed (principal.EntryIn): the entry the gateway, the
+// event subscriber or the scheduler stamped where the call entered, which a
+// client cannot supply (the edge strips every x-w17-* key). An unstamped
+// entry is in none — fail closed.
+func RequireEntry(ctx context.Context, method string, allowed ...string) error {
+	if !principal.EntryIn(ctx, allowed...) {
+		return EntryNotAllowed(ctx, method)
+	}
+	return nil
 }
 
 // TransitionNotAllowed is the refusal of a call whose row is not in a source

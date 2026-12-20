@@ -57,6 +57,10 @@ const (
 	PagingBoundaries
 	SortBy
 	RequestID
+	// Entry is the entry point the call chain entered the deployment
+	// through (principal.EntryKey): stamped by generated code only, relayed
+	// with the principal.
+	Entry
 	numKeys
 )
 
@@ -92,6 +96,7 @@ var wireName = [numKeys]string{ // #nosec G101 -- metadata key names, not creden
 	PagingBoundaries: "x-w17-paging-boundaries",
 	SortBy:           "x-w17-sort-by",
 	RequestID:        "x-request-id",
+	Entry:            "x-w17-entry",
 }
 
 // The namespaces of per-name system values.
