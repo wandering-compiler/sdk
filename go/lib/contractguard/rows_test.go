@@ -88,7 +88,7 @@ func newHarness(t *testing.T) *harness {
 	eitherRow := base
 	eitherRow.Method = either
 	eitherRow.Transitions = []contractguard.Transition{
-		{From: []string{"SUBMITTED"}, DistinctFrom: 0, SameAs: -1}, // approve: four eyes
+		{From: []string{"SUBMITTED"}, DistinctFrom: 0, SameAs: -1},  // approve: four eyes
 		{From: []string{"SUBMITTED"}, DistinctFrom: -1, SameAs: -1}, // reject: anyone
 	}
 	srv := contractguard.NewRowsServer(reg, approveRow, withdrawRow, lockedRow, existsRow, eitherRow)

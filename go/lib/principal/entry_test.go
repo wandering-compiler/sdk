@@ -15,9 +15,9 @@ func TestEntryOfMethod(t *testing.T) {
 	for in, want := range map[string]string{
 		"/app.expense.ExpenseMutation/SubmitExpense": "app.expense.ExpenseMutation.SubmitExpense",
 		"app.expense.ExpenseMutation.SubmitExpense":  "app.expense.ExpenseMutation.SubmitExpense",
-		"/app.Svc/":  "",
-		"//Method":   "",
-		"":           "",
+		"/app.Svc/": "",
+		"//Method":  "",
+		"":          "",
 	} {
 		if got := principal.EntryOfMethod(in); got != want {
 			t.Errorf("EntryOfMethod(%q) = %q, want %q", in, got, want)
