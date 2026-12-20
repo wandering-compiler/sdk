@@ -28,8 +28,7 @@ option go_package = "github.com/wandering-compiler/sdk/go/pb/w17;w17pb";
 // operator's correction is a declared transition like any other.
 //
 // The pentest plan reads the same declaration (W17-CONC-03, W17-AUTHZ-07,
-// W17-STATIC-05, AUTHZ on contracted business methods);
-// docs/specs/e2e/pentest.md.
+// W17-STATIC-05, AUTHZ on contracted business methods).
 //
 // Extension numbers 51012–51014 (the schema range, proto/w17/README.md);
 // the contract's later additions (restricting a transition to the entry

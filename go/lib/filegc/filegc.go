@@ -1,6 +1,5 @@
 // Package filegc deletes uploaded files no row references any more: the
-// storage binary's `gc` command (docs/decisions/unreferenced-uploads-are-
-// deleted-by-a-gc-job.md in the platform repository).
+// storage binary's `gc` command.
 //
 // A file field with a retention (`(w17.field).upload.retention`, or its
 // store's) is a GC column. The migration gives each table with one a trigger
