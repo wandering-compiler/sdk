@@ -22,6 +22,24 @@ func CallerUserID(ctx context.Context) string {
 	return callmeta.Incoming(ctx).Principal().UserID()
 }
 
+// CallerHasPermission reports whether the verified caller holds the
+// permission with that id — field 1 of the gateway-stamped `x-w17-user`
+// envelope (`repeated int32 permission_ids = 1`, fixed by contract:
+// docs/decisions/authresp-user-id-is-a-contract.md, "permission_ids = 1").
+// Read without the project's AuthResp type, for generated code that checks
+// a security-contract transition's `permission` in the storage tier and the
+// business wrapper.
+//
+// The value comes from the envelope the gateway stamped after it verified
+// the credential; the gateway strips every `x-w17-*` key a client sends
+// ([SanitizeGatewayMD]), so a client cannot supply it. Fails closed: no
+// envelope (an `exclude_auth` method, a direct call around the gateway) or
+// one that does not parse holds no permission. The id is domain-local, like
+// every ACL id (the domain's acl lock).
+func CallerHasPermission(ctx context.Context, id int32) bool {
+	return callmeta.Incoming(ctx).Principal().HasPermission(id)
+}
+
 // CallerLabels are the verified caller's broadcast labels — the gateway's
 // `w17-label-<name>` stamps on the incoming call, by name. nil when there
 // are none. Each key keeps its first value, as [Label] reads it.

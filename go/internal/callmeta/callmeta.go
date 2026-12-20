@@ -304,6 +304,82 @@ func (p Principal) OK() bool { return p.ok }
 // UserID is the auth response's user id (field 2), "" when none.
 func (p Principal) UserID() string { return p.userID }
 
+// HasPermission reports whether the auth response's permission ids (field 1,
+// `repeated int32 permission_ids = 1`, fixed by contract like user_id = 2:
+// docs/decisions/authresp-user-id-is-a-contract.md) hold id. It parses the
+// field on each call — the only callers are the security contract's checks —
+// and fails closed: no principal, an unparsable one, or a negative id
+// answer false.
+func (p Principal) HasPermission(id int32) bool {
+	if !p.ok || id <= 0 {
+		return false
+	}
+	found := false
+	if !eachPermissionID([]byte(p.raw), func(v int32) bool {
+		if v == id {
+			found = true
+			return false
+		}
+		return true
+	}) {
+		return false
+	}
+	return found
+}
+
+// eachPermissionID walks field 1 of a marshalled auth response, packed or
+// not, calling fn per id until it answers false. It reports false when the
+// message does not parse.
+func eachPermissionID(b []byte, fn func(int32) bool) bool {
+	off := 0
+	for off < len(b) {
+		num, typ, n := protowire.ConsumeTag(b[off:])
+		if n < 0 {
+			return false
+		}
+		off += n
+		if num == 1 {
+			switch typ {
+			case protowire.VarintType:
+				v, m := protowire.ConsumeVarint(b[off:])
+				if m < 0 {
+					return false
+				}
+				off += m
+				if !fn(int32(v)) {
+					return true
+				}
+				continue
+			case protowire.BytesType:
+				packed, m := protowire.ConsumeBytes(b[off:])
+				if m < 0 {
+					return false
+				}
+				off += m
+				for len(packed) > 0 {
+					v, k := protowire.ConsumeVarint(packed)
+					if k < 0 {
+						return false
+					}
+					packed = packed[k:]
+					if !fn(int32(v)) {
+						return true
+					}
+				}
+				continue
+			default:
+				return false
+			}
+		}
+		m := protowire.ConsumeFieldValue(num, typ, b[off:])
+		if m < 0 {
+			return false
+		}
+		off += m
+	}
+	return true
+}
+
 // Bytes is a copy of the marshalled auth response, nil when none.
 func (p Principal) Bytes() []byte {
 	if !p.ok {
