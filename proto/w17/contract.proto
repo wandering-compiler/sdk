@@ -87,7 +87,9 @@ message Transition {
   // it "<Model>.<name>" (the model's simple message name).
   string name = 1;
 
-  // Source states; "*" = every state except `to`. Required.
+  // Source states; "*" = every state except `to` and the `terminal` ones
+  // (a terminal state has no way out; naming one here explicitly is
+  // refused). Required.
   repeated string from = 2;
 
   // Target state. Must not be in `from`.
@@ -117,11 +119,14 @@ message TransitionActor {
   ActorKind kind = 1;
 
   // A column holding an earlier actor: the caller must be someone else
-  // (four eyes). Refused with DIFFERENT_ACTOR_REQUIRED.
+  // (four eyes). Refused with DIFFERENT_ACTOR_REQUIRED — also when the
+  // column is NULL: with no earlier actor recorded, four eyes cannot be
+  // shown, so the rule fails closed.
   string distinct_from = 2;
 
   // A column holding an earlier actor: the caller must be that user (only
-  // the submitter withdraws). Refused with SAME_ACTOR_REQUIRED.
+  // the submitter withdraws). Refused with SAME_ACTOR_REQUIRED, also when
+  // the column is NULL.
   string same_as = 3;
 
   // A column the caller's user id is written into when the transition
