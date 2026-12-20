@@ -2318,7 +2318,51 @@ type Table struct {
 	// SQLite, which cannot enforce it, and on a field that is not a RANGE.
 	// A violation is the constraint's error like a unique one
 	// (validation_messages names it by the constraint name).
-	NoOverlap     []*NoOverlap `protobuf:"bytes,14,rep,name=no_overlap,json=noOverlap,proto3" json:"no_overlap,omitempty"`
+	NoOverlap []*NoOverlap `protobuf:"bytes,14,rep,name=no_overlap,json=noOverlap,proto3" json:"no_overlap,omitempty"`
+	// Optimistic concurrency: the column (proto field name) that holds the
+	// row's version. Two people who load a row and both save it must not have
+	// the second save silently overwrite the first.
+	//
+	//   message Invoice {
+	//     option (w17.db.table) = { version_column: "version" };
+	//     int64 id      = 1 [(w17.field) = { pk: true }];
+	//     int64 version = 2;
+	//     …
+	//   }
+	//
+	// The column is a NOT NULL integer (int32 / int64, no `null`, not the
+	// primary key) that starts at 0 (implied `default_int: 0` when no default
+	// is declared, so a migration adds it to an existing table with every row
+	// at version 0). The server owns it: a create never asks for it, and no
+	// statement may assign it.
+	//
+	// Every generated write applies the check as ONE conditional statement:
+	//
+	//   - an UPDATE or DELETE that addresses one row by its primary key
+	//     (`WHERE id = :id …`) requires the caller's version — the method's
+	//     request must carry a field named like the column, and codegen
+	//     refuses the method otherwise — and runs as
+	//     `… WHERE id = :id AND version = :version`;
+	//   - every UPDATE (and an UPSERT's update side) sets
+	//     `version = version + 1`, so the next writer holding the old value
+	//     loses;
+	//   - a write that changes no row because the version was stale is
+	//     refused with ABORTED and the detail code `VERSION_CONFLICT` (the
+	//     caller reloads the row and tries again — gRPC's code for a failed
+	//     test-and-set). A row that is not there, or not the caller's to see,
+	//     stays NOT_FOUND exactly as before (W17-AUTHZ-04): the check that
+	//     tells the two apart reads the row through the same data scope.
+	//
+	// An UPDATE or DELETE that does not address one row by key (a bulk
+	// statement) bumps the version and asks for none. Refused: a column that
+	// does not exist, is not an integer, is nullable or is the key; a
+	// statement that writes the column itself; a key-value (Redis) table,
+	// which has no conditional write; and the write shapes the check is not
+	// generated for yet (batched and queued writes, a write across two
+	// connections, a statement RETURNING several rows), named in the
+	// refusal. The pentest reads it (`version_column` in pentest-plan.json,
+	// W17-CONC-03).
+	VersionColumn string `protobuf:"bytes,15,opt,name=version_column,json=versionColumn,proto3" json:"version_column,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2449,6 +2493,13 @@ func (x *Table) GetNoOverlap() []*NoOverlap {
 		return x.NoOverlap
 	}
 	return nil
+}
+
+func (x *Table) GetVersionColumn() string {
+	if x != nil {
+		return x.VersionColumn
+	}
+	return ""
 }
 
 // NoOverlap — see (w17.db.table).no_overlap.
@@ -3947,7 +3998,7 @@ const file_w17_db_proto_rawDesc = "" +
 	"\n" +
 	"error_code\x18\x02 \x01(\tR\terrorCode\x12\x18\n" +
 	"\amessage\x18\x03 \x01(\tR\amessage\x12\x14\n" +
-	"\x05field\x18\x04 \x01(\tR\x05field\"\xec\x04\n" +
+	"\x05field\x18\x04 \x01(\tR\x05field\"\x93\x05\n" +
 	"\x05Table\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12'\n" +
 	"\aindexes\x18\x02 \x03(\v2\r.w17.db.IndexR\aindexes\x12/\n" +
@@ -3968,7 +4019,8 @@ const file_w17_db_proto_rawDesc = "" +
 	"\x06checks\x18\f \x03(\v2\x12.w17.db.TableCheckR\x06checks\x12!\n" +
 	"\frenamed_from\x18\r \x01(\tR\vrenamedFrom\x120\n" +
 	"\n" +
-	"no_overlap\x18\x0e \x03(\v2\x11.w17.db.NoOverlapR\tnoOverlapB\t\n" +
+	"no_overlap\x18\x0e \x03(\v2\x11.w17.db.NoOverlapR\tnoOverlap\x12%\n" +
+	"\x0eversion_column\x18\x0f \x01(\tR\rversionColumnB\t\n" +
 	"\a_prefix\"G\n" +
 	"\tNoOverlap\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +

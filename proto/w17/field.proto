@@ -740,6 +740,74 @@ message Field {
   // something, and no HNSW / IVFFlat index can be built over it. pgvector
   // caps a column at 16000 dimensions and an indexed one at 2000.
   int32 dimensions = 41;
+
+  // --- URLs the server acts on (string carriers) ---
+  //
+  // Two labels for a URL the caller supplies and the SERVER then uses, which
+  // is what turns a plain string into an attack surface: a URL the server
+  // fetches can point it at its own network (server-side request forgery),
+  // and a URL the server redirects to can send a person who trusted the
+  // site to another one (an open redirect). A field carries at most one.
+  // Both refuse a value at validation, on every surface that takes the
+  // request (REST, rpc_api, MCP, CLI, the storage tier), with the field's
+  // own error (`INVALID_FETCHED_URL`, `INVALID_REDIRECT_TARGET`); an empty
+  // value is left to `required`. Codegen refuses either one on a field that
+  // is not a singular `string`, on a `type` other than URL or the inferred
+  // TEXT, and both on one field. The pentest reads them
+  // (`fetched_urls` / `redirect_targets` in pentest-plan.json, W17-INPUT-05).
+
+  // fetched_url — the server fetches this URL: a webhook it calls, an image
+  // or a feed it downloads, a document it imports.
+  //
+  // Validation refuses, before anything is stored or called:
+  //
+  //   - a scheme other than `http` or `https` (`file:`, `gopher:`, `ftp:`,
+  //     `data:` …), and a URL without a host;
+  //   - a credential in the URL (`https://user:pass@host/`);
+  //   - a host that is an IP literal in a range the server must not be sent
+  //     to — loopback, link-local (`169.254.169.254`, the cloud metadata
+  //     address), private (RFC 1918, RFC 4193 `fc00::/7`), carrier-grade NAT
+  //     (`100.64.0.0/10`), unspecified, multicast — in EVERY spelling a URL
+  //     parser accepts: dotted, decimal (`2130706433`), octal (`0177.0.0.1`),
+  //     hexadecimal (`0x7f.1`), shortened (`127.1`), IPv6 (`[::1]`), and
+  //     IPv4-mapped or -compatible IPv6 (`[::ffff:127.0.0.1]`);
+  //   - the names `localhost` and `*.localhost`.
+  //
+  // Validation sees only the text. A NAME can resolve to an internal address
+  // — today, or after the check (DNS rebinding) — and a public URL can
+  // redirect to one. So the fetch itself must go through the SDK's egress
+  // client declared with `per_call_destination: true` (w17/egress.proto):
+  // `egress.To(url)` hands it the destination, and it checks every address
+  // it dials, after resolution, refusing the same ranges unless the DSN
+  // allows them, and never follows a redirect. That is the documented way
+  // to fetch such a URL; an `http.Get` in hand-written code is not, and the
+  // pentest's static tier reports it.
+  bool fetched_url = 42;
+
+  // redirect_target — the server sends the caller's browser to this URL: a
+  // `return_to` after sign-in, a `next` after a payment, a link in a mail.
+  //
+  // Validation accepts only:
+  //
+  //   - a relative path on the same site: one that starts with a single `/`
+  //     (`/orders/42?tab=items`) — never `//host`, `/\host` or `/%2F…`,
+  //     which browsers read as another host;
+  //   - an absolute `https` URL (`http` only for a loopback host, the
+  //     development stack) whose host is on the environment's allow-list.
+  //
+  // Everything else is refused: another host, `//evil.example`,
+  // `https:evil.example`, `\\evil.example`, a backslash anywhere before the
+  // path, a credential in the URL, control characters, `javascript:` and
+  // every other scheme.
+  //
+  // The allow-list is the environment's own public hosts, the variable
+  // `W17_REDIRECT_HOSTS` (comma-separated host names; `*.example.com` admits
+  // the subdomains of example.com, not example.com itself). The deployment
+  // renderers fill it from the hosts the environment serves (its routes and
+  // frontends in w17/infra.yaml), so a redirect can land on any site of the
+  // environment and nowhere else; an operator may add a host. Unset, only
+  // relative paths pass: the check fails closed.
+  bool redirect_target = 43;
 }
 
 // AutoChoices — source for a computed CHECK IN (...) list, resolved
@@ -835,6 +903,8 @@ enum ValidationType {
   // READER for a value a previous writer stored). This rule is the
   // request-side half of closing that; the DDL CHECK is the other half.
   VALIDATION_JSON = 11;          // value is not a valid JSON document
+  VALIDATION_FETCHED_URL = 12;   // (w17.field).fetched_url: a URL the server may not fetch
+  VALIDATION_REDIRECT_TARGET = 13; // (w17.field).redirect_target: a target off the allow-list
 
   // Numeric rules.
   VALIDATION_GT = 20;            // value <= bound
