@@ -1,0 +1,193 @@
+syntax = "proto3";
+
+package w17;
+
+import "google/protobuf/descriptor.proto";
+
+option go_package = "github.com/wandering-compiler/sdk/go/pb/w17;w17pb";
+
+// w17/contract.proto — the security contract.
+//
+// A model's state field changes only through the transitions declared on it,
+// and a method states the caller context it needs and the transitions it
+// performs. Generated code enforces the contract:
+//
+//   - the storage handler writes a transition as ONE conditional statement in
+//     the write's own transaction, checked in the order context → permission
+//     → row → state → actor → condition, so another organization's row is
+//     still NOT_FOUND and of concurrent calls of one transition exactly one
+//     succeeds;
+//   - the gateway refuses a call without the declared context before it is
+//     dispatched, on every surface;
+//   - a business method with a contract is wrapped, so a refused call never
+//     runs its body.
+//
+// Hand-written business code reaches storage only through the generated
+// clients, and a storage write of a state column that is not bound to a
+// declared transition is refused at codegen; there is no bypass. An
+// operator's correction is a declared transition like any other.
+//
+// The pentest plan reads the same declaration (W17-CONC-03, W17-AUTHZ-07,
+// W17-STATIC-05, AUTHZ on contracted business methods);
+// docs/specs/e2e/pentest.md.
+//
+// Extension numbers 50200–50209 belong to the contract; 50203–50209 are
+// reserved for its later additions (restricting a transition to the entry
+// methods that may start it).
+
+extend google.protobuf.FieldOptions {
+  // (w17.state) — this field is the row's state. Only on a storage model's
+  // ENUM field (a proto enum, or `type: ENUM` with `choices`), NOT NULL, not
+  // repeated, not immutable. A state stored as free text is refused. States
+  // are enum value names, spelled as in EventFallback.from / to.
+  //
+  // Every storage write of this column must be bound to a transition
+  // (Contract.transitions); a whole-message `SET :doc` leaves the column out,
+  // with a warning, as it leaves out an immutable one.
+  StateMachine state = 50200;
+}
+
+extend google.protobuf.MethodOptions {
+  // (w17.contract) — what a storage or business method requires and which
+  // transitions it performs.
+  Contract contract = 50201;
+}
+
+extend google.protobuf.ServiceOptions {
+  // (w17.contract_service) — the context every method of the service
+  // requires. Joined with each method's own context: a method can add a
+  // requirement, never drop one.
+  ContractContext contract_service = 50202;
+}
+
+// StateMachine — the lifecycle of one state field.
+message StateMachine {
+  // States an insert may write. Required, non-empty. An insert that leaves
+  // the column unset takes the column default, which must be one of these.
+  repeated string initial = 1;
+
+  repeated Transition transitions = 2;
+
+  // States with no way out, by design. A non-initial state with no outgoing
+  // transition that is not listed here is a codegen warning.
+  repeated string terminal = 3;
+
+  // States in which the row may be deleted. Empty (and no_delete false):
+  // deletes are not guarded by state, and the pentest plan says so.
+  repeated string delete_in = 4;
+
+  // The row is never deleted. Not together with delete_in. Two fields
+  // because proto3 cannot tell an empty list from an omitted one.
+  bool no_delete = 5;
+}
+
+// Transition — one allowed change of state.
+message Transition {
+  // snake_case, unique across every state machine of the model. Methods name
+  // it "<Model>.<name>" (the model's simple message name).
+  string name = 1;
+
+  // Source states; "*" = every state except `to`. Required.
+  repeated string from = 2;
+
+  // Target state. Must not be in `from`.
+  string to = 3;
+
+  // An endpoint permission of this domain's catalogue
+  // ("<module>.<Service>.<Method>"). The storage handler checks it against
+  // the caller's permissions, whichever tier called. Empty = no permission
+  // check beyond the method's own.
+  string permission = 4;
+
+  // Who may make the transition.
+  TransitionActor actor = 5;
+
+  // A condition over the model's own columns, in DQL ("total > 0"), joined
+  // to the guarded write. No request parameters.
+  string require = 6;
+
+  // What a failed `require` answers (FAILED_PRECONDITION). Empty = the
+  // catalogue's PRECONDITION_FAILED entry.
+  ContractRefusal refusal = 7;
+}
+
+// TransitionActor — rules about the caller of a transition.
+message TransitionActor {
+  // UNSPECIFIED = ACTOR_USER.
+  ActorKind kind = 1;
+
+  // A column holding an earlier actor: the caller must be someone else
+  // (four eyes). Refused with DIFFERENT_ACTOR_REQUIRED.
+  string distinct_from = 2;
+
+  // A column holding an earlier actor: the caller must be that user (only
+  // the submitter withdraws). Refused with SAME_ACTOR_REQUIRED.
+  string same_as = 3;
+
+  // A column the caller's user id is written into when the transition
+  // succeeds. The request cannot supply it.
+  string stamp = 4;
+}
+
+enum ActorKind {
+  // = ACTOR_USER.
+  ACTOR_KIND_UNSPECIFIED = 0;
+
+  // A verified user. A call without one is refused (UNAUTHENTICATED).
+  ACTOR_USER = 1;
+
+  // Also a call with no user: an event subscriber, a scheduled run, a
+  // service behind a private surface. Not together with distinct_from,
+  // same_as or stamp.
+  ACTOR_ANY = 2;
+}
+
+// ContractRefusal — the error a failed condition answers.
+message ContractRefusal {
+  // UPPER_SNAKE; ErrorDetail.code.
+  string error_code = 1;
+
+  // msgid; {column} placeholders name model columns.
+  string message = 2;
+}
+
+// Contract — a method's requirements and transitions.
+message Contract {
+  ContractContext context = 1;
+
+  // Transitions this method performs, "<Model>.<name>". On a storage method,
+  // codegen matches each write of the state column to one of them; on a
+  // business method, a storage method of the domain must perform each.
+  repeated string transitions = 2;
+
+  // The row the call acts on. Business methods only: a storage method's row
+  // comes from its DQL. The generated wrapper reads it in the caller's scope
+  // before the body runs (another organization's row is NOT_FOUND) and
+  // checks the state and actor rules of `transitions` on it.
+  ContractRow row = 3;
+
+  // Business methods with `row` only: the wrapper opens a distributed
+  // transaction, reads the row FOR UPDATE, runs the body inside it and
+  // commits on success, so the check and the write are atomic and nothing
+  // the body does happens for a refused call.
+  bool lock_row = 4;
+}
+
+// ContractContext — what a call must carry.
+message ContractContext {
+  // A verified user (UNAUTHENTICATED otherwise).
+  bool require_identity = 1;
+
+  // Every organization-axis scope of the domain present and non-empty
+  // (PERMISSION_DENIED otherwise, as a missing scope is).
+  bool require_org = 2;
+}
+
+// ContractRow — the row a business method acts on.
+message ContractRow {
+  // Simple message name of a storage model of the domain.
+  string model = 1;
+
+  // The request field holding the row's primary key.
+  string id_field = 2;
+}
