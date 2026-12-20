@@ -31,9 +31,9 @@ option go_package = "github.com/wandering-compiler/sdk/go/pb/w17;w17pb";
 // W17-STATIC-05, AUTHZ on contracted business methods);
 // docs/specs/e2e/pentest.md.
 //
-// Extension numbers 50200–50209 belong to the contract; 50203–50209 are
-// reserved for its later additions (restricting a transition to the entry
-// methods that may start it).
+// Extension numbers 51012–51014 (the schema range, proto/w17/README.md);
+// the contract's later additions (restricting a transition to the entry
+// methods that may start it) take fields inside these messages.
 
 extend google.protobuf.FieldOptions {
   // (w17.state) — this field is the row's state. Only on a storage model's
@@ -44,20 +44,20 @@ extend google.protobuf.FieldOptions {
   // Every storage write of this column must be bound to a transition
   // (Contract.transitions); a whole-message `SET :doc` leaves the column out,
   // with a warning, as it leaves out an immutable one.
-  StateMachine state = 50200;
+  StateMachine state = 51012;
 }
 
 extend google.protobuf.MethodOptions {
   // (w17.contract) — what a storage or business method requires and which
   // transitions it performs.
-  Contract contract = 50201;
+  Contract contract = 51013;
 }
 
 extend google.protobuf.ServiceOptions {
   // (w17.contract_service) — the context every method of the service
   // requires. Joined with each method's own context: a method can add a
   // requirement, never drop one.
-  ContractContext contract_service = 50202;
+  ContractContext contract_service = 51014;
 }
 
 // StateMachine — the lifecycle of one state field.
@@ -113,7 +113,7 @@ message Transition {
 
 // TransitionActor — rules about the caller of a transition.
 message TransitionActor {
-  // UNSPECIFIED = ACTOR_USER.
+  // UNSPECIFIED = ACTOR_KIND_USER.
   ActorKind kind = 1;
 
   // A column holding an earlier actor: the caller must be someone else
@@ -130,16 +130,16 @@ message TransitionActor {
 }
 
 enum ActorKind {
-  // = ACTOR_USER.
+  // = ACTOR_KIND_USER.
   ACTOR_KIND_UNSPECIFIED = 0;
 
   // A verified user. A call without one is refused (UNAUTHENTICATED).
-  ACTOR_USER = 1;
+  ACTOR_KIND_USER = 1;
 
   // Also a call with no user: an event subscriber, a scheduled run, a
   // service behind a private surface. Not together with distinct_from,
   // same_as or stamp.
-  ACTOR_ANY = 2;
+  ACTOR_KIND_ANY = 2;
 }
 
 // ContractRefusal — the error a failed condition answers.

@@ -60,7 +60,7 @@ not the name, so a number never changes and never passes to another option.
 | range | holder |
 |---|---|
 | 50100–50199 | surfaces and cross-cutting options: MCP, REST, gRPC, CLI, private surfaces, events, the client cache, ACL, admin, lock, egress, request events, audiences, packages |
-| 51000–51099 | schema: tables, fields, methods, modules, domains, plugin features (`w17.contrib`), and the per-dialect field options |
+| 51000–51099 | schema: tables, fields, methods, modules, domains, plugin features (`w17.contrib`), the security contract (`w17/contract.proto`), and the per-dialect field options |
 | 51100–51299 | the per-dialect module and project options (`w17.pg.*`) |
 | 51300–59999 | reserved for future w17 vocabulary |
 | 60000–60999 | **reserved for plugins.** A plugin that declares options of its own takes a block of 50 from here, recorded in this table before the plugin ships; w17 never allocates in it |
@@ -135,6 +135,9 @@ when this table and the vocabulary disagree):
 | 51009 | `MessageOptions` | `(w17.db.scope)` | `w17/db.proto` |
 | 51010 | `MethodOptions` | `(w17.db.bypass_scope)` | `w17/db.proto` |
 | 51011 | `ServiceOptions` | `(w17.db.bypass_scope_service)` | `w17/db.proto` |
+| 51012 | `FieldOptions` | `(w17.state)` | `w17/contract.proto` |
+| 51013 | `MethodOptions` | `(w17.contract)` | `w17/contract.proto` |
+| 51014 | `ServiceOptions` | `(w17.contract_service)` | `w17/contract.proto` |
 | 51020 | `FileOptions` | `(w17.module)` | `w17/module.proto` |
 | 51021 | `FileOptions` | `(w17.domain)` | `w17/domain.proto` |
 | 51022 | `MessageOptions` | `(w17.contrib.extends)` | `w17/contrib.proto` |

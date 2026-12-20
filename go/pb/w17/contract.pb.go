@@ -25,27 +25,27 @@ const (
 type ActorKind int32
 
 const (
-	// = ACTOR_USER.
+	// = ACTOR_KIND_USER.
 	ActorKind_ACTOR_KIND_UNSPECIFIED ActorKind = 0
 	// A verified user. A call without one is refused (UNAUTHENTICATED).
-	ActorKind_ACTOR_USER ActorKind = 1
+	ActorKind_ACTOR_KIND_USER ActorKind = 1
 	// Also a call with no user: an event subscriber, a scheduled run, a
 	// service behind a private surface. Not together with distinct_from,
 	// same_as or stamp.
-	ActorKind_ACTOR_ANY ActorKind = 2
+	ActorKind_ACTOR_KIND_ANY ActorKind = 2
 )
 
 // Enum value maps for ActorKind.
 var (
 	ActorKind_name = map[int32]string{
 		0: "ACTOR_KIND_UNSPECIFIED",
-		1: "ACTOR_USER",
-		2: "ACTOR_ANY",
+		1: "ACTOR_KIND_USER",
+		2: "ACTOR_KIND_ANY",
 	}
 	ActorKind_value = map[string]int32{
 		"ACTOR_KIND_UNSPECIFIED": 0,
-		"ACTOR_USER":             1,
-		"ACTOR_ANY":              2,
+		"ACTOR_KIND_USER":        1,
+		"ACTOR_KIND_ANY":         2,
 	}
 )
 
@@ -270,7 +270,7 @@ func (x *Transition) GetRefusal() *ContractRefusal {
 // TransitionActor — rules about the caller of a transition.
 type TransitionActor struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// UNSPECIFIED = ACTOR_USER.
+	// UNSPECIFIED = ACTOR_KIND_USER.
 	Kind ActorKind `protobuf:"varint,1,opt,name=kind,proto3,enum=w17.ActorKind" json:"kind,omitempty"`
 	// A column holding an earlier actor: the caller must be someone else
 	// (four eyes). Refused with DIFFERENT_ACTOR_REQUIRED.
@@ -593,25 +593,25 @@ var file_w17_contract_proto_extTypes = []protoimpl.ExtensionInfo{
 	{
 		ExtendedType:  (*descriptorpb.FieldOptions)(nil),
 		ExtensionType: (*StateMachine)(nil),
-		Field:         50200,
+		Field:         51012,
 		Name:          "w17.state",
-		Tag:           "bytes,50200,opt,name=state",
+		Tag:           "bytes,51012,opt,name=state",
 		Filename:      "w17/contract.proto",
 	},
 	{
 		ExtendedType:  (*descriptorpb.MethodOptions)(nil),
 		ExtensionType: (*Contract)(nil),
-		Field:         50201,
+		Field:         51013,
 		Name:          "w17.contract",
-		Tag:           "bytes,50201,opt,name=contract",
+		Tag:           "bytes,51013,opt,name=contract",
 		Filename:      "w17/contract.proto",
 	},
 	{
 		ExtendedType:  (*descriptorpb.ServiceOptions)(nil),
 		ExtensionType: (*ContractContext)(nil),
-		Field:         50202,
+		Field:         51014,
 		Name:          "w17.contract_service",
-		Tag:           "bytes,50202,opt,name=contract_service",
+		Tag:           "bytes,51014,opt,name=contract_service",
 		Filename:      "w17/contract.proto",
 	},
 }
@@ -627,7 +627,7 @@ var (
 	// (Contract.transitions); a whole-message `SET :doc` leaves the column out,
 	// with a warning, as it leaves out an immutable one.
 	//
-	// optional w17.StateMachine state = 50200;
+	// optional w17.StateMachine state = 51012;
 	E_State = &file_w17_contract_proto_extTypes[0]
 )
 
@@ -636,7 +636,7 @@ var (
 	// (w17.contract) — what a storage or business method requires and which
 	// transitions it performs.
 	//
-	// optional w17.Contract contract = 50201;
+	// optional w17.Contract contract = 51013;
 	E_Contract = &file_w17_contract_proto_extTypes[1]
 )
 
@@ -646,7 +646,7 @@ var (
 	// requires. Joined with each method's own context: a method can add a
 	// requirement, never drop one.
 	//
-	// optional w17.ContractContext contract_service = 50202;
+	// optional w17.ContractContext contract_service = 51014;
 	E_ContractService = &file_w17_contract_proto_extTypes[2]
 )
 
@@ -692,15 +692,14 @@ const file_w17_contract_proto_rawDesc = "" +
 	"requireOrg\">\n" +
 	"\vContractRow\x12\x14\n" +
 	"\x05model\x18\x01 \x01(\tR\x05model\x12\x19\n" +
-	"\bid_field\x18\x02 \x01(\tR\aidField*F\n" +
+	"\bid_field\x18\x02 \x01(\tR\aidField*P\n" +
 	"\tActorKind\x12\x1a\n" +
-	"\x16ACTOR_KIND_UNSPECIFIED\x10\x00\x12\x0e\n" +
-	"\n" +
-	"ACTOR_USER\x10\x01\x12\r\n" +
-	"\tACTOR_ANY\x10\x02:H\n" +
-	"\x05state\x12\x1d.google.protobuf.FieldOptions\x18\x98\x88\x03 \x01(\v2\x11.w17.StateMachineR\x05state:K\n" +
-	"\bcontract\x12\x1e.google.protobuf.MethodOptions\x18\x99\x88\x03 \x01(\v2\r.w17.ContractR\bcontract:b\n" +
-	"\x10contract_service\x12\x1f.google.protobuf.ServiceOptions\x18\x9a\x88\x03 \x01(\v2\x14.w17.ContractContextR\x0fcontractServiceB3Z1github.com/wandering-compiler/sdk/go/pb/w17;w17pbb\x06proto3"
+	"\x16ACTOR_KIND_UNSPECIFIED\x10\x00\x12\x13\n" +
+	"\x0fACTOR_KIND_USER\x10\x01\x12\x12\n" +
+	"\x0eACTOR_KIND_ANY\x10\x02:H\n" +
+	"\x05state\x12\x1d.google.protobuf.FieldOptions\x18Ď\x03 \x01(\v2\x11.w17.StateMachineR\x05state:K\n" +
+	"\bcontract\x12\x1e.google.protobuf.MethodOptions\x18Ŏ\x03 \x01(\v2\r.w17.ContractR\bcontract:b\n" +
+	"\x10contract_service\x12\x1f.google.protobuf.ServiceOptions\x18Ǝ\x03 \x01(\v2\x14.w17.ContractContextR\x0fcontractServiceB3Z1github.com/wandering-compiler/sdk/go/pb/w17;w17pbb\x06proto3"
 
 var (
 	file_w17_contract_proto_rawDescOnce sync.Once
