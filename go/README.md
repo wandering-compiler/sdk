@@ -145,7 +145,9 @@ sdk/go/
 │   ├── mcp/         MCP server runtime (w17's own; both MCP surfaces run on it).
 │   ├── protojsonx/  the w17 JSON dialect (discriminated-union oneof reshape).
 │   ├── randstr/     random-id helper (Token) for generated INSERT defaults.
-│   └── typere/      typed-regex validation used by generated validators.
+│   ├── typere/      typed-regex validation used by generated validators.
+│   └── urlguard/    the checks for a URL the server fetches (fetched_url) or
+│                    redirects to (redirect_target, W17_REDIRECT_HOSTS).
 │
 ├── tooling/    ← build/deploy tooling: what w17ctl + the generated e2erunner
 │   │             drive. Not imported by a running service.
@@ -212,6 +214,7 @@ hand-written client or tool) may import:**
 | `lib/paging` | cursors a handler reads or writes |
 | `core/grpcerr` | `grpcerr.User` and the `Code*` / `Msgid*` vocabulary (not `grpcerr/gen`) |
 | `lib/i18n`, `lib/typere`, `lib/randstr` | translation, typed regexes, random ids |
+| `lib/urlguard` | `Fetchable` / `RedirectTarget`: the same checks `(w17.field).fetched_url` / `redirect_target` generate, for a URL a handler takes from elsewhere |
 | `lib/storage` | named stores and aliases |
 | `core/grpcx`, `core/observx` (`ReportError` and kin), `core/tracectx` | dialling, error reporting, the trace of a call |
 | `service/runtime`, `service/bootstrap` | standing up a binary by hand |
