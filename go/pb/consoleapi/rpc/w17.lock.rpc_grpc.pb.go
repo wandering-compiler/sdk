@@ -19,6 +19,7 @@ import (
 	applyfetch "github.com/wandering-compiler/sdk/go/pb/applyfetch"
 	auth "github.com/wandering-compiler/sdk/go/pb/consoleapi/auth"
 	checkpoints "github.com/wandering-compiler/sdk/go/pb/consoleapi/checkpoints"
+	deploy "github.com/wandering-compiler/sdk/go/pb/consoleapi/deploy"
 	initiatives "github.com/wandering-compiler/sdk/go/pb/consoleapi/initiatives"
 	review "github.com/wandering-compiler/sdk/go/pb/consoleapi/review"
 	secrets "github.com/wandering-compiler/sdk/go/pb/consoleapi/secrets"
@@ -2136,6 +2137,146 @@ var FixtureFetch_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "RenderFixtureSeed",
 			Handler:    _FixtureFetch_RenderFixtureSeed_Handler,
+		},
+	},
+	Streams:  []grpc.StreamDesc{},
+	Metadata: "domains/console/w17.lock.rpc.proto",
+}
+
+const (
+	ReleaseGate_Check_FullMethodName  = "/w17lock.console.rpc.ReleaseGate/Check"
+	ReleaseGate_Record_FullMethodName = "/w17lock.console.rpc.ReleaseGate/Record"
+)
+
+// ReleaseGateClient is the client API for ReleaseGate service.
+//
+// For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
+type ReleaseGateClient interface {
+	Check(ctx context.Context, in *deploy.ReleaseCheckReq, opts ...grpc.CallOption) (*deploy.ReleaseCheckResp, error)
+	Record(ctx context.Context, in *deploy.ReleaseRecordReq, opts ...grpc.CallOption) (*deploy.ReleaseRecordResp, error)
+}
+
+type releaseGateClient struct {
+	cc grpc.ClientConnInterface
+}
+
+func NewReleaseGateClient(cc grpc.ClientConnInterface) ReleaseGateClient {
+	return &releaseGateClient{cc}
+}
+
+func (c *releaseGateClient) Check(ctx context.Context, in *deploy.ReleaseCheckReq, opts ...grpc.CallOption) (*deploy.ReleaseCheckResp, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(deploy.ReleaseCheckResp)
+	err := c.cc.Invoke(ctx, ReleaseGate_Check_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *releaseGateClient) Record(ctx context.Context, in *deploy.ReleaseRecordReq, opts ...grpc.CallOption) (*deploy.ReleaseRecordResp, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(deploy.ReleaseRecordResp)
+	err := c.cc.Invoke(ctx, ReleaseGate_Record_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// ReleaseGateServer is the server API for ReleaseGate service.
+// All implementations must embed UnimplementedReleaseGateServer
+// for forward compatibility.
+type ReleaseGateServer interface {
+	Check(context.Context, *deploy.ReleaseCheckReq) (*deploy.ReleaseCheckResp, error)
+	Record(context.Context, *deploy.ReleaseRecordReq) (*deploy.ReleaseRecordResp, error)
+	mustEmbedUnimplementedReleaseGateServer()
+}
+
+// UnimplementedReleaseGateServer must be embedded to have
+// forward compatible implementations.
+//
+// NOTE: this should be embedded by value instead of pointer to avoid a nil
+// pointer dereference when methods are called.
+type UnimplementedReleaseGateServer struct{}
+
+func (UnimplementedReleaseGateServer) Check(context.Context, *deploy.ReleaseCheckReq) (*deploy.ReleaseCheckResp, error) {
+	return nil, status.Error(codes.Unimplemented, "method Check not implemented")
+}
+func (UnimplementedReleaseGateServer) Record(context.Context, *deploy.ReleaseRecordReq) (*deploy.ReleaseRecordResp, error) {
+	return nil, status.Error(codes.Unimplemented, "method Record not implemented")
+}
+func (UnimplementedReleaseGateServer) mustEmbedUnimplementedReleaseGateServer() {}
+func (UnimplementedReleaseGateServer) testEmbeddedByValue()                     {}
+
+// UnsafeReleaseGateServer may be embedded to opt out of forward compatibility for this service.
+// Use of this interface is not recommended, as added methods to ReleaseGateServer will
+// result in compilation errors.
+type UnsafeReleaseGateServer interface {
+	mustEmbedUnimplementedReleaseGateServer()
+}
+
+func RegisterReleaseGateServer(s grpc.ServiceRegistrar, srv ReleaseGateServer) {
+	// If the following call panics, it indicates UnimplementedReleaseGateServer was
+	// embedded by pointer and is nil.  This will cause panics if an
+	// unimplemented method is ever invoked, so we test this at initialization
+	// time to prevent it from happening at runtime later due to I/O.
+	if t, ok := srv.(interface{ testEmbeddedByValue() }); ok {
+		t.testEmbeddedByValue()
+	}
+	s.RegisterService(&ReleaseGate_ServiceDesc, srv)
+}
+
+func _ReleaseGate_Check_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(deploy.ReleaseCheckReq)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ReleaseGateServer).Check(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ReleaseGate_Check_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ReleaseGateServer).Check(ctx, req.(*deploy.ReleaseCheckReq))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ReleaseGate_Record_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(deploy.ReleaseRecordReq)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ReleaseGateServer).Record(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ReleaseGate_Record_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ReleaseGateServer).Record(ctx, req.(*deploy.ReleaseRecordReq))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+// ReleaseGate_ServiceDesc is the grpc.ServiceDesc for ReleaseGate service.
+// It's only intended for direct use with grpc.RegisterService,
+// and not to be introspected or modified (even as a copy)
+var ReleaseGate_ServiceDesc = grpc.ServiceDesc{
+	ServiceName: "w17lock.console.rpc.ReleaseGate",
+	HandlerType: (*ReleaseGateServer)(nil),
+	Methods: []grpc.MethodDesc{
+		{
+			MethodName: "Check",
+			Handler:    _ReleaseGate_Check_Handler,
+		},
+		{
+			MethodName: "Record",
+			Handler:    _ReleaseGate_Record_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},
