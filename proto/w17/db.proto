@@ -1219,6 +1219,51 @@ message Table {
   // A violation is the constraint's error like a unique one
   // (validation_messages names it by the constraint name).
   repeated NoOverlap no_overlap = 14;
+
+  // Optimistic concurrency: the column (proto field name) that holds the
+  // row's version. Two people who load a row and both save it must not have
+  // the second save silently overwrite the first.
+  //
+  //   message Invoice {
+  //     option (w17.db.table) = { version_column: "version" };
+  //     int64 id      = 1 [(w17.field) = { pk: true }];
+  //     int64 version = 2;
+  //     …
+  //   }
+  //
+  // The column is a NOT NULL integer (int32 / int64, no `null`, not the
+  // primary key) that starts at 0 (implied `default_int: 0` when no default
+  // is declared, so a migration adds it to an existing table with every row
+  // at version 0). The server owns it: a create never asks for it, and no
+  // statement may assign it.
+  //
+  // Every generated write applies the check as ONE conditional statement:
+  //
+  //   - an UPDATE or DELETE that addresses one row by its primary key
+  //     (`WHERE id = :id …`) requires the caller's version — the method's
+  //     request must carry a field named like the column, and codegen
+  //     refuses the method otherwise — and runs as
+  //     `… WHERE id = :id AND version = :version`;
+  //   - every UPDATE (and an UPSERT's update side) sets
+  //     `version = version + 1`, so the next writer holding the old value
+  //     loses;
+  //   - a write that changes no row because the version was stale is
+  //     refused with ABORTED and the detail code `VERSION_CONFLICT` (the
+  //     caller reloads the row and tries again — gRPC's code for a failed
+  //     test-and-set). A row that is not there, or not the caller's to see,
+  //     stays NOT_FOUND exactly as before (W17-AUTHZ-04): the check that
+  //     tells the two apart reads the row through the same data scope.
+  //
+  // An UPDATE or DELETE that does not address one row by key (a bulk
+  // statement) bumps the version and asks for none. Refused: a column that
+  // does not exist, is not an integer, is nullable or is the key; a
+  // statement that writes the column itself; a key-value (Redis) table,
+  // which has no conditional write; and the write shapes the check is not
+  // generated for yet (batched and queued writes, a write across two
+  // connections, a statement RETURNING several rows), named in the
+  // refusal. The pentest reads it (`version_column` in pentest-plan.json,
+  // W17-CONC-03).
+  string version_column = 15;
 }
 
 // NoOverlap — see (w17.db.table).no_overlap.

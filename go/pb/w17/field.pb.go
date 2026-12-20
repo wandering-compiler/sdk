@@ -212,7 +212,9 @@ const (
 	// table for every caller (PG 22P02 → InvalidArgument, blaming the
 	// READER for a value a previous writer stored). This rule is the
 	// request-side half of closing that; the DDL CHECK is the other half.
-	ValidationType_VALIDATION_JSON ValidationType = 11 // value is not a valid JSON document
+	ValidationType_VALIDATION_JSON            ValidationType = 11 // value is not a valid JSON document
+	ValidationType_VALIDATION_FETCHED_URL     ValidationType = 12 // (w17.field).fetched_url: a URL the server may not fetch
+	ValidationType_VALIDATION_REDIRECT_TARGET ValidationType = 13 // (w17.field).redirect_target: a target off the allow-list
 	// Numeric rules.
 	ValidationType_VALIDATION_GT                ValidationType = 20 // value <= bound
 	ValidationType_VALIDATION_GTE               ValidationType = 21 // value < bound
@@ -255,6 +257,8 @@ var (
 		9:  "VALIDATION_IP",
 		10: "VALIDATION_MAC_ADDRESS",
 		11: "VALIDATION_JSON",
+		12: "VALIDATION_FETCHED_URL",
+		13: "VALIDATION_REDIRECT_TARGET",
 		20: "VALIDATION_GT",
 		21: "VALIDATION_GTE",
 		22: "VALIDATION_LT",
@@ -286,6 +290,8 @@ var (
 		"VALIDATION_IP":                9,
 		"VALIDATION_MAC_ADDRESS":       10,
 		"VALIDATION_JSON":              11,
+		"VALIDATION_FETCHED_URL":       12,
+		"VALIDATION_REDIRECT_TARGET":   13,
 		"VALIDATION_GT":                20,
 		"VALIDATION_GTE":               21,
 		"VALIDATION_LT":                22,
@@ -1795,9 +1801,60 @@ type Field struct {
 	// different models land side by side and compare as if they meant
 	// something, and no HNSW / IVFFlat index can be built over it. pgvector
 	// caps a column at 16000 dimensions and an indexed one at 2000.
-	Dimensions    int32 `protobuf:"varint,41,opt,name=dimensions,proto3" json:"dimensions,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Dimensions int32 `protobuf:"varint,41,opt,name=dimensions,proto3" json:"dimensions,omitempty"`
+	// fetched_url — the server fetches this URL: a webhook it calls, an image
+	// or a feed it downloads, a document it imports.
+	//
+	// Validation refuses, before anything is stored or called:
+	//
+	//   - a scheme other than `http` or `https` (`file:`, `gopher:`, `ftp:`,
+	//     `data:` …), and a URL without a host;
+	//   - a credential in the URL (`https://user:pass@host/`);
+	//   - a host that is an IP literal in a range the server must not be sent
+	//     to — loopback, link-local (`169.254.169.254`, the cloud metadata
+	//     address), private (RFC 1918, RFC 4193 `fc00::/7`), carrier-grade NAT
+	//     (`100.64.0.0/10`), unspecified, multicast — in EVERY spelling a URL
+	//     parser accepts: dotted, decimal (`2130706433`), octal (`0177.0.0.1`),
+	//     hexadecimal (`0x7f.1`), shortened (`127.1`), IPv6 (`[::1]`), and
+	//     IPv4-mapped or -compatible IPv6 (`[::ffff:127.0.0.1]`);
+	//   - the names `localhost` and `*.localhost`.
+	//
+	// Validation sees only the text. A NAME can resolve to an internal address
+	// — today, or after the check (DNS rebinding) — and a public URL can
+	// redirect to one. So the fetch itself must go through the SDK's egress
+	// client declared with `per_call_destination: true` (w17/egress.proto):
+	// `egress.To(url)` hands it the destination, and it checks every address
+	// it dials, after resolution, refusing the same ranges unless the DSN
+	// allows them, and never follows a redirect. That is the documented way
+	// to fetch such a URL; an `http.Get` in hand-written code is not, and the
+	// pentest's static tier reports it.
+	FetchedUrl bool `protobuf:"varint,42,opt,name=fetched_url,json=fetchedUrl,proto3" json:"fetched_url,omitempty"`
+	// redirect_target — the server sends the caller's browser to this URL: a
+	// `return_to` after sign-in, a `next` after a payment, a link in a mail.
+	//
+	// Validation accepts only:
+	//
+	//   - a relative path on the same site: one that starts with a single `/`
+	//     (`/orders/42?tab=items`) — never `//host`, `/\host` or `/%2F…`,
+	//     which browsers read as another host;
+	//   - an absolute `https` URL (`http` only for a loopback host, the
+	//     development stack) whose host is on the environment's allow-list.
+	//
+	// Everything else is refused: another host, `//evil.example`,
+	// `https:evil.example`, `\\evil.example`, a backslash anywhere before the
+	// path, a credential in the URL, control characters, `javascript:` and
+	// every other scheme.
+	//
+	// The allow-list is the environment's own public hosts, the variable
+	// `W17_REDIRECT_HOSTS` (comma-separated host names; `*.example.com` admits
+	// the subdomains of example.com, not example.com itself). The deployment
+	// renderers fill it from the hosts the environment serves (its routes and
+	// frontends in w17/infra.yaml), so a redirect can land on any site of the
+	// environment and nowhere else; an operator may add a host. Unset, only
+	// relative paths pass: the check fails closed.
+	RedirectTarget bool `protobuf:"varint,43,opt,name=redirect_target,json=redirectTarget,proto3" json:"redirect_target,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *Field) Reset() {
@@ -2130,6 +2187,20 @@ func (x *Field) GetDimensions() int32 {
 		return x.Dimensions
 	}
 	return 0
+}
+
+func (x *Field) GetFetchedUrl() bool {
+	if x != nil {
+		return x.FetchedUrl
+	}
+	return false
+}
+
+func (x *Field) GetRedirectTarget() bool {
+	if x != nil {
+		return x.RedirectTarget
+	}
+	return false
 }
 
 type isField_Default interface {
@@ -2780,7 +2851,7 @@ const file_w17_field_proto_rawDesc = "" +
 	"\x0eagainst_fields\x18\b \x03(\tR\ragainstFields\x12\x18\n" +
 	"\apattern\x18\t \x01(\tR\apattern\x12\x18\n" +
 	"\amessage\x18\n" +
-	" \x01(\tR\amessage\"\x89\v\n" +
+	" \x01(\tR\amessage\"\xd3\v\n" +
 	"\x05Field\x12\x1d\n" +
 	"\x04type\x18\x01 \x01(\x0e2\t.w17.TypeR\x04type\x12\x0e\n" +
 	"\x02pk\x18\x02 \x01(\bR\x02pk\x12\x1c\n" +
@@ -2829,7 +2900,10 @@ const file_w17_field_proto_rawDesc = "" +
 	"\x04srid\x18( \x01(\x05R\x04srid\x12\x1e\n" +
 	"\n" +
 	"dimensions\x18) \x01(\x05R\n" +
-	"dimensionsB\t\n" +
+	"dimensions\x12\x1f\n" +
+	"\vfetched_url\x18* \x01(\bR\n" +
+	"fetchedUrl\x12'\n" +
+	"\x0fredirect_target\x18+ \x01(\bR\x0eredirectTargetB\t\n" +
 	"\adefaultB\v\n" +
 	"\t_requiredB\n" +
 	"\n" +
@@ -2896,7 +2970,7 @@ const file_w17_field_proto_rawDesc = "" +
 	"\x1cAUTO_CHOICES_ACL_PERMISSIONS\x10\x01\x12#\n" +
 	"\x1fAUTO_CHOICES_ACL_PERMISSION_IDS\x10\x02\x12\x13\n" +
 	"\x0fACL_PERMISSIONS\x10\x01\x12\x16\n" +
-	"\x12ACL_PERMISSION_IDS\x10\x02\x1a\x02\x10\x01*\xde\x05\n" +
+	"\x12ACL_PERMISSION_IDS\x10\x02\x1a\x02\x10\x01*\x9a\x06\n" +
 	"\x0eValidationType\x12\x1f\n" +
 	"\x1bVALIDATION_TYPE_UNSPECIFIED\x10\x00\x12\x17\n" +
 	"\x13VALIDATION_REQUIRED\x10\x01\x12\x14\n" +
@@ -2910,7 +2984,9 @@ const file_w17_field_proto_rawDesc = "" +
 	"\rVALIDATION_IP\x10\t\x12\x1a\n" +
 	"\x16VALIDATION_MAC_ADDRESS\x10\n" +
 	"\x12\x13\n" +
-	"\x0fVALIDATION_JSON\x10\v\x12\x11\n" +
+	"\x0fVALIDATION_JSON\x10\v\x12\x1a\n" +
+	"\x16VALIDATION_FETCHED_URL\x10\f\x12\x1e\n" +
+	"\x1aVALIDATION_REDIRECT_TARGET\x10\r\x12\x11\n" +
 	"\rVALIDATION_GT\x10\x14\x12\x12\n" +
 	"\x0eVALIDATION_GTE\x10\x15\x12\x11\n" +
 	"\rVALIDATION_LT\x10\x16\x12\x12\n" +
