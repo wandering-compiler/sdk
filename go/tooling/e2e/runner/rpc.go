@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"strings"
 
 	"google.golang.org/grpc"
@@ -181,6 +183,71 @@ func (c *RPCCaller) Call(ctx context.Context, ep Endpoint, input map[string]any,
 		ctx = metadata.NewOutgoingContext(ctx, md)
 	}
 	if err := c.conn.Invoke(ctx, ep.FullMethod, req, resp); err != nil {
+		return nil, rpcCallError(op, err)
+	}
+	out, err := rpcMarshal.Marshal(resp)
+	if err != nil {
+		return nil, fmt.Errorf("%s: answer: %w", op, err)
+	}
+	m := map[string]any{}
+	if err := json.Unmarshal(out, &m); err != nil {
+		return nil, fmt.Errorf("%s: answer: %w", op, err)
+	}
+	return m, nil
+}
+
+// OpenStream opens a streaming method of the RPC surface (server, client
+// or bidi streaming), sends input as its one request message, half-closes
+// and reads the first answer: the first message, or the status the stream
+// ended with. It is the transport of a probe that asks whether a stream is
+// admitted at all — the credential and permission checks run before the
+// first message — and drives no conversation. io.EOF before any message
+// is a stream that ended OK with nothing to say (nil, nil).
+func (c *RPCCaller) OpenStream(ctx context.Context, ep Endpoint, input map[string]any, token string, headers map[string]string, credential string) (map[string]any, error) {
+	op := "rpc stream " + ep.FullMethod
+	req, err := c.message(ep.RPCRequest)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.message(ep.RPCResponse)
+	if err != nil {
+		return nil, err
+	}
+	if len(input) > 0 {
+		raw, err := json.Marshal(input)
+		if err != nil {
+			return nil, fmt.Errorf("%s: input: %w", op, err)
+		}
+		if err := rpcUnmarshal.Unmarshal(raw, req); err != nil {
+			return nil, fmt.Errorf("%s: input does not fit %s: %w", op, ep.RPCRequest, err)
+		}
+	}
+	md := rpcHeaders(headers)
+	switch {
+	case credential != "":
+		md.Set("authorization", credential)
+	case token != "" && ep.AuthRequired && !ep.CredentialInURL && !ep.Mint:
+		md.Set("authorization", "Bearer "+token)
+	}
+	if len(md) > 0 {
+		ctx = metadata.NewOutgoingContext(ctx, md)
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	cs, err := c.conn.NewStream(ctx, &grpc.StreamDesc{ServerStreams: true, ClientStreams: true}, ep.FullMethod)
+	if err != nil {
+		return nil, rpcCallError(op, err)
+	}
+	if err := cs.SendMsg(req); err != nil && !errors.Is(err, io.EOF) {
+		return nil, rpcCallError(op, err)
+	}
+	if err := cs.CloseSend(); err != nil {
+		return nil, rpcCallError(op, err)
+	}
+	if err := cs.RecvMsg(resp); err != nil {
+		if errors.Is(err, io.EOF) {
+			return nil, nil
+		}
 		return nil, rpcCallError(op, err)
 	}
 	out, err := rpcMarshal.Marshal(resp)
