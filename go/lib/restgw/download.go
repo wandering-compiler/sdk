@@ -16,6 +16,7 @@ import (
 	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 	"github.com/wandering-compiler/sdk/go/lib/imagevariant"
 	"github.com/wandering-compiler/sdk/go/lib/kvfs"
+	"github.com/wandering-compiler/sdk/go/lib/secheaders"
 )
 
 // DownloadConfig drives one Slice C download endpoint. The
@@ -323,6 +324,8 @@ func serveDownload(w http.ResponseWriter, r *http.Request, cfg DownloadConfig, g
 	// Setting Content-Type before ServeContent also stops it sniffing.
 	header[httpheader.ContentType] = []string{contentType}
 	header[httpheader.XContentTypeOptions] = []string{"nosniff"}
+	// No other site embeds or opens the file into its own context.
+	secheaders.ForFileBody(header)
 
 	// http.ServeContent handles If-None-Match (against ETag) +
 	// If-Modified-Since (against ModTime) automatically.
@@ -531,6 +534,7 @@ func serveVariant(w http.ResponseWriter, r *http.Request, cfg DownloadConfig, fi
 	}
 	header[httpheader.ContentType] = []string{contentType}
 	header[httpheader.XContentTypeOptions] = []string{"nosniff"}
+	secheaders.ForFileBody(header)
 	http.ServeContent(w, r, "", info.ModTime, body)
 }
 

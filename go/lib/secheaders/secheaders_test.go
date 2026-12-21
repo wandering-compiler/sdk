@@ -109,3 +109,20 @@ func TestForAPIBody_DropsOnlyFrameOptions(t *testing.T) {
 		t.Errorf("X-Frame-Options = %q on a response that did not call ForAPIBody, want DENY", got)
 	}
 }
+
+// A served file is isolated from other sites: CORP same-site, COOP
+// same-origin; a handler adding to one gets its own slice, never changing
+// the next response's.
+func TestForFileBody(t *testing.T) {
+	h := http.Header{}
+	secheaders.ForFileBody(h)
+	if c, o := h.Get("Cross-Origin-Resource-Policy"), h.Get("Cross-Origin-Opener-Policy"); c != "same-site" || o != "same-origin" {
+		t.Fatalf("CORP %q COOP %q, want same-site / same-origin", c, o)
+	}
+	h.Add("Cross-Origin-Resource-Policy", "cross-origin")
+	next := http.Header{}
+	secheaders.ForFileBody(next)
+	if v := next.Values("Cross-Origin-Resource-Policy"); len(v) != 1 || v[0] != "same-site" {
+		t.Fatalf("an Add on one response changed the next one's: %q", v)
+	}
+}

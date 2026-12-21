@@ -81,6 +81,34 @@ func Middleware(next http.Handler) http.Handler {
 	})
 }
 
+// The cross-origin isolation values of a served file ([ForFileBody]): shared,
+// never-mutated one-element slices.
+var (
+	fileCOOP = []string{"same-origin"}[:1:1]
+	fileCORP = []string{"same-site"}[:1:1]
+)
+
+// ForFileBody sets the cross-origin isolation headers on h, the header of a
+// response whose body is a stored file — an upload the gateway serves back
+// (lib/restgw's downloads), bytes a user chose:
+//
+//   - Cross-Origin-Resource-Policy: same-site — a page of another site
+//     cannot load the file as a no-cors subresource (an <img>, a <script>,
+//     a <video>), so it cannot pull a caller's private file into its own
+//     process (Spectre-class reads) or probe for it; the project's own
+//     frontend, on the same site (app.example beside api.example), still
+//     embeds it.
+//   - Cross-Origin-Opener-Policy: same-origin — a file opened as a
+//     top-level document shares no browsing-context group with a
+//     cross-origin opener: neither holds a window reference to the other.
+//
+// A JSON API body needs neither (it is read with CORS, never embedded);
+// HTML pages set their own policy.
+func ForFileBody(h http.Header) {
+	h[httpheader.CrossOriginResourcePolicy] = fileCORP
+	h[httpheader.CrossOriginOpenerPolicy] = fileCOOP
+}
+
 // ForAPIBody removes X-Frame-Options from h, the header of a response whose
 // body is a JSON or protobuf API message. A browser never renders such a body
 // as a page, so framing it is no attack; `Content-Security-Policy:

@@ -65,6 +65,14 @@ func TestServeDownload_NoContentSniffXSS(t *testing.T) {
 	if ns := rec.Header().Get("X-Content-Type-Options"); ns != "nosniff" {
 		t.Errorf("X-Content-Type-Options = %q, want nosniff", ns)
 	}
+	// No other site loads the file as a subresource, nor shares a
+	// browsing-context group with it when it is opened.
+	if v := rec.Header().Get("Cross-Origin-Resource-Policy"); v != "same-site" {
+		t.Errorf("Cross-Origin-Resource-Policy = %q, want same-site", v)
+	}
+	if v := rec.Header().Get("Cross-Origin-Opener-Policy"); v != "same-origin" {
+		t.Errorf("Cross-Origin-Opener-Policy = %q, want same-origin", v)
+	}
 }
 
 func TestServeDownload_ServesObject(t *testing.T) {
