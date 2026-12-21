@@ -1,6 +1,5 @@
 // Package filegc deletes uploaded files no row references any more: the
-// storage binary's `gc` command (docs/decisions/unreferenced-uploads-are-
-// deleted-by-a-gc-job.md in the platform repository).
+// storage binary's `gc` command.
 //
 // A file field with a retention (`(w17.field).upload.retention`, or its
 // store's) is a GC column. The migration gives each table with one a trigger
@@ -322,7 +321,7 @@ func (r *runner) due(ctx context.Context, f Field, after int64) ([]queued, error
 	if err != nil {
 		return nil, fmt.Errorf("connection %s: read %s: %w", r.conn.Name, Table, err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []queued
 	for rows.Next() {
 		var q queued
@@ -392,7 +391,7 @@ func (r *runner) releasesSettled(ctx context.Context, store, key string) (bool, 
 	if err != nil {
 		return false, fmt.Errorf("connection %s: read the releases of a handle in %s: %w", r.conn.Name, Table, err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	settled := true
 	for rows.Next() {
 		var table, column string
@@ -440,16 +439,12 @@ func (r *runner) store(ctx context.Context, store string) *storeState {
 	}
 	st := &storeState{}
 	r.stores[store] = st
-	switch {
-	case r.open == nil:
+	if r.open == nil {
 		st.broken = fmt.Errorf("store %s: no opener", store)
-	default:
-		d, err := r.open(ctx, store)
-		if err != nil {
-			st.broken = fmt.Errorf("store %s: %w", store, err)
-		} else {
-			st.d = d
-		}
+	} else if d, err := r.open(ctx, store); err != nil {
+		st.broken = fmt.Errorf("store %s: %w", store, err)
+	} else {
+		st.d = d
 	}
 	if st.broken != nil {
 		r.opts.Log("gc: %s: %v — its rows are not tried again this run", r.conn.Name, st.broken)
@@ -522,7 +517,7 @@ func (r *runner) pendingUnknown(ctx context.Context, fields []Field) (int, error
 	if err != nil {
 		return 0, fmt.Errorf("connection %s: count pending %s: %w", r.conn.Name, Table, err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	n := 0
 	for rows.Next() {
 		var store, table, column string
