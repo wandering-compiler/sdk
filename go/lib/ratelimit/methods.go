@@ -47,11 +47,20 @@ type Methods struct {
 // it in force.
 func NewMethods(prefix, scope, transport string, methods ...Method) *Methods {
 	sc := FromEnvScope(prefix, scope, transport)
-	m := &Methods{scope: sc, byKey: make(map[string]*Limiter, len(methods)), streams: New(sc)}
+	m := &Methods{scope: sc, byKey: make(map[string]*Limiter, len(methods)), streams: New(streamsConfig(sc))}
 	for _, meth := range methods {
 		m.byKey[meth.Key] = New(methodConfig(sc, prefix+"_"+scope+"_RATELIMIT_"+meth.Key, meth))
 	}
 	return m
+}
+
+// streamsConfig is the config of the scope's stream cap: the scope's, with
+// [DefaultMaxStreams] when the environment stated no MAX_STREAMS.
+func streamsConfig(sc Config) Config {
+	if !sc.maxStreamsSet {
+		sc.MaxStreams = DefaultMaxStreams
+	}
+	return sc
 }
 
 // methodConfig is one method's config in the order NewMethods documents.
@@ -93,7 +102,8 @@ func (m *Methods) For(key string) *Limiter {
 
 // Streams is the limiter whose [Limiter.OpenStream] caps the streams one
 // client holds open across every public stream of the transport
-// ([Config.MaxStreams], off unless set). It spends no method's tokens, and
+// ([Config.MaxStreams]; [DefaultMaxStreams] unless the environment states
+// another value, `0` switching it off). It spends no method's tokens, and
 // the cap holds whether or not the scope's per-minute limit is on ([New]).
 func (m *Methods) Streams() *Limiter {
 	if m == nil {
