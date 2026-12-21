@@ -24,8 +24,8 @@ func CallerUserID(ctx context.Context) string {
 
 // CallerHasPermission reports whether the verified caller holds the
 // permission with that id — field 1 of the gateway-stamped `x-w17-user`
-// envelope (`repeated int32 permission_ids = 1`, fixed by contract:
-// docs/decisions/authresp-user-id-is-a-contract.md, "permission_ids = 1").
+// envelope (`repeated int32 permission_ids = 1`, fixed by contract like
+// user_id = 2: every auth plugin's AuthResp keeps both field numbers).
 // Read without the project's AuthResp type, for generated code that checks
 // a security-contract transition's `permission` in the storage tier and the
 // business wrapper.

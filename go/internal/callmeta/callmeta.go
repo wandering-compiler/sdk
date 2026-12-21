@@ -310,8 +310,8 @@ func (p Principal) OK() bool { return p.ok }
 func (p Principal) UserID() string { return p.userID }
 
 // HasPermission reports whether the auth response's permission ids (field 1,
-// `repeated int32 permission_ids = 1`, fixed by contract like user_id = 2:
-// docs/decisions/authresp-user-id-is-a-contract.md) hold id. It parses the
+// `repeated int32 permission_ids = 1`, fixed by contract like user_id = 2 —
+// every auth plugin's AuthResp keeps both numbers) hold id. It parses the
 // field on each call — the only callers are the security contract's checks —
 // and fails closed: no principal, an unparsable one, or a negative id
 // answer false.
