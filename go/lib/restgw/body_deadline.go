@@ -44,6 +44,122 @@ func BodyReadDeadline(d time.Duration) func(http.Handler) http.Handler {
 	}
 }
 
+// DefaultResponseWriteTimeout is the bound [ResponseWriteDeadline] puts on
+// the whole answer to one request: from the moment the handler starts to the
+// last byte of its response. It matches the admin listener's WriteTimeout. It
+// is generous on purpose — it counts the backend call too, not only the
+// write — because what it is for is the client that never reads: without it,
+// a response larger than the socket buffers holds the handler goroutine and
+// its connection for as long as that client keeps the TCP connection open.
+const DefaultResponseWriteTimeout = 5 * time.Minute
+
+// minDownloadRate is the slowest reader a download is waited on for: a
+// file's write deadline is DefaultResponseWriteTimeout plus its size at this
+// rate (see liftForDownload).
+const minDownloadRate = 16 << 10 // bytes per second
+
+// ResponseWriteDeadline returns a middleware that bounds how long the answer
+// to a request may take to write: the connection's write deadline is set to
+// now+d before the handler runs, so a client that stops reading is cut at d
+// instead of pinning the handler on a blocked write. http.Server.WriteTimeout
+// would do the same for every request — and cut every stream with it, which
+// is why the listener cannot use it.
+//
+// A stream is never bounded by it: a WebSocket upgrade, and a request that
+// asks for an event stream (Accept: text/event-stream), get their write
+// deadline LIFTED instead — a keep-alive connection can carry the deadline of
+// an earlier request on it. A per-RPC stream whose client did not say so is
+// lifted where it starts (WriteSSEHeaders, AcceptWebSocket), and each of its
+// frames carries its own write deadline (WriteSSEEventWithTimeout,
+// WSWriteProtoWithTimeout). A download extends it by its size
+// (ServeDownload).
+//
+// No allocation on the request path: the writer that sets the deadline is
+// found down the Unwrap chain like http.ResponseController finds it, without
+// building one. d <= 0 disables it.
+func ResponseWriteDeadline(d time.Duration) func(http.Handler) http.Handler {
+	return ResponseWriteDeadlineExcept(d, isStreamRequest)
+}
+
+// ResponseWriteDeadlineExcept is [ResponseWriteDeadline] with the listener's
+// own rule for which requests are streams: isStream answers true for a
+// request whose write deadline is lifted instead of set. The MCP listener
+// uses it — its POSTs accept text/event-stream by protocol, and its stream
+// is the GET.
+func ResponseWriteDeadlineExcept(d time.Duration, isStream func(*http.Request) bool) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		if d <= 0 {
+			return next
+		}
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if isStream(r) {
+				setWriteDeadline(w, time.Time{})
+			} else {
+				setWriteDeadline(w, time.Now().Add(d))
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+// LiftWriteDeadline removes the write deadline [ResponseWriteDeadline] set,
+// for a handler that turns out to answer with a stream it bounds frame by
+// frame itself. Best effort, like the deadline it lifts.
+func LiftWriteDeadline(w http.ResponseWriter) { setWriteDeadline(w, time.Time{}) }
+
+// liftForDownload replaces the request's write deadline with one sized for a
+// file of n bytes: the default budget plus the time the file takes at
+// minDownloadRate. A slow link still finishes a large file; a reader that
+// stops altogether is still cut. The deadline stays one deadline (no
+// per-write wrapper), so http.ServeContent keeps its sendfile path.
+func liftForDownload(w http.ResponseWriter, n int64) {
+	if n < 0 {
+		n = 0
+	}
+	extra := time.Duration(n/minDownloadRate+1) * time.Second
+	setWriteDeadline(w, time.Now().Add(DefaultResponseWriteTimeout+extra))
+}
+
+// isStreamRequest reports a request whose answer is a long-lived stream: a
+// WebSocket upgrade, or one that accepts text/event-stream.
+func isStreamRequest(r *http.Request) bool {
+	if strings.EqualFold(httpheader.First(r.Header, httpheader.Upgrade), "websocket") {
+		return true
+	}
+	return containsFold(httpheader.First(r.Header, httpheader.Accept), "text/event-stream")
+}
+
+// containsFold is strings.Contains under ASCII case folding, without
+// lower-casing (and so copying) the header.
+func containsFold(s, sub string) bool {
+	for i := 0; i+len(sub) <= len(s); i++ {
+		if strings.EqualFold(s[i:i+len(sub)], sub) {
+			return true
+		}
+	}
+	return false
+}
+
+// writeDeadliner is a writer that sets its connection's write deadline
+// itself: net/http's own (HTTP/1 and HTTP/2) are.
+type writeDeadliner interface{ SetWriteDeadline(time.Time) error }
+
+// setWriteDeadline is http.NewResponseController(w).SetWriteDeadline(t),
+// best effort, without the controller's allocation (see setReadDeadline).
+func setWriteDeadline(w http.ResponseWriter, t time.Time) {
+	for {
+		switch rw := w.(type) {
+		case writeDeadliner:
+			_ = rw.SetWriteDeadline(t)
+			return
+		case interface{ Unwrap() http.ResponseWriter }:
+			w = rw.Unwrap()
+		default:
+			return
+		}
+	}
+}
+
 // hasWholeBody reports a request with a body the gateway reads in one go.
 func hasWholeBody(r *http.Request) bool {
 	if r.Body == nil || r.Body == http.NoBody || r.ContentLength == 0 {

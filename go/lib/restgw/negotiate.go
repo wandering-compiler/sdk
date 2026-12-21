@@ -1,6 +1,7 @@
 package restgw
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -53,10 +54,10 @@ const (
 
 // RequestFormat picks the decode format for an inbound request
 // body from its Content-Type header. Anything that isn't the
-// protobuf media type (including an empty header, `application/
-// json`, or form types) decodes as JSON — so GET requests and
-// legacy JSON callers are unaffected; a form body is first turned
-// into a JSON object of its fields (DecodeRequest).
+// protobuf media type answers WireJSON — so GET requests and
+// JSON callers are unaffected; a form body is first turned into a
+// JSON object of its fields, and a body of any other media type is
+// refused before it is read (DecodeRequest, checkBodyMedia).
 func RequestFormat(r *http.Request) WireFormat {
 	if r == nil {
 		return WireJSON
@@ -231,4 +232,69 @@ func mediaType(v string) string {
 // recognised protobuf spellings.
 func isProtobufMedia(mt string) bool {
 	return mt == MIMEProtobuf || mt == MIMEProtobufXAlt
+}
+
+// isJSONMedia reports a bare media type the JSON decoder is for:
+// application/json itself and every structured-syntax `+json` type under
+// application/ (RFC 6839 — application/merge-patch+json,
+// application/vnd.acme+json).
+func isJSONMedia(mt string) bool {
+	return mt == MIMEJSON || (strings.HasPrefix(mt, "application/") && strings.HasSuffix(mt, "+json") && len(mt) > len("application/+json"))
+}
+
+// UnsupportedMediaTypeError is the decode refusal of a request body whose
+// Content-Type names no format the gateway decodes. [WriteDecodeError]
+// answers it with 415 Unsupported Media Type.
+//
+// MediaType is the bare, lower-cased media type the request named ("" when
+// it named none). It is for the operator's report; the client's envelope
+// does not echo it.
+type UnsupportedMediaTypeError struct{ MediaType string }
+
+func (e *UnsupportedMediaTypeError) Error() string {
+	if e.MediaType == "" {
+		return "unsupported media type: a request body without a Content-Type"
+	}
+	// Quoted: the header's bytes must not reach a log line raw.
+	return "unsupported media type " + strconv.Quote(e.MediaType)
+}
+
+// IsUnsupportedMediaType reports a decode error that is an
+// [UnsupportedMediaTypeError] — for a generated surface that writes its own
+// envelope for every other decode error (the admin).
+func IsUnsupportedMediaType(err error) bool {
+	var me *UnsupportedMediaTypeError
+	return errors.As(err, &me)
+}
+
+// checkBodyMedia refuses a request body whose Content-Type the gateway does
+// not decode. It runs BEFORE the body is read.
+//
+// Decoded: JSON (application/json, application/*+json), protobuf
+// (application/protobuf, application/x-protobuf) and an HTML form
+// (application/x-www-form-urlencoded, which enters the JSON path as an object
+// of its fields). Everything else is refused, and so is a body that names no
+// Content-Type at all.
+//
+// Why a refusal and not "read it as JSON anyway", which is what the decoder
+// did before: text/plain, and a body with no type at all (a fetch of an
+// untyped Blob), are CORS-simple requests — a browser sends them cross-origin
+// with no preflight. A gateway that decodes them as JSON accepts a
+// state-changing JSON request forged from any page; refusing them leaves JSON
+// reachable only by a request a preflight has gated. It also gives a caller
+// that sent XML or YAML an answer that names the problem (415) instead of a
+// JSON syntax error about a body that was never JSON.
+//
+// A request with no body (Content-Length 0) carries nothing to decode and is
+// never refused, whatever its header says: a GET, a DELETE, a POST of an empty
+// request.
+func checkBodyMedia(r *http.Request) error {
+	if r.ContentLength == 0 || r.Body == nil || r.Body == http.NoBody {
+		return nil
+	}
+	mt := mediaType(httpheader.First(r.Header, httpheader.ContentType))
+	if isJSONMedia(mt) || isProtobufMedia(mt) || isFormMedia(mt) {
+		return nil
+	}
+	return &UnsupportedMediaTypeError{MediaType: mt}
 }

@@ -808,6 +808,53 @@ message Field {
   // environment and nowhere else; an operator may add a host. Unset, only
   // relative paths pass: the check fails closed.
   bool redirect_target = 43;
+
+  // identifier — the value names someone or something, and two spellings a
+  // person cannot tell apart must be the same value: a sign-in name, an
+  // email used to sign in, a username, a handle, a slug.
+  //
+  //   string username = 3 [(w17.field) = { type: CHAR, max_len: 64, unique: true, identifier: true }];
+  //
+  // Generated code stores and compares the value in its CANONICAL form,
+  // computed by the SDK (lib/identfold) wherever the field is validated: in
+  // the storage handler of every write that sets the column (the request
+  // field inherits the column's annotation), and on any request field that
+  // declares `identifier: true` itself — which is how a lookup parameter
+  // (`WHERE username = :username`, a sign-in's name) is compared in the same
+  // form; a WHERE parameter does not inherit it yet. The canonical form:
+  //
+  //   1. Unicode NFKC, case folding and NFKC again (Unicode's NFKC_Casefold):
+  //      `ALICE@EXAMPLE.COM`, `Ａlice` (fullwidth) and `alice` are one value;
+  //   2. default-ignorable code points removed — zero-width space, joiners,
+  //      soft hyphen, variation selectors: `al​ice` is `alice`;
+  //   3. surrounding white space trimmed.
+  //
+  // A value whose letters mix writing systems is refused
+  // (INVALID_IDENTIFIER): Latin with a Cyrillic `а` or a Greek `ο` in it is
+  // how a look-alike of an existing name is made. One script is accepted,
+  // and so are the mixes a language writes with (Japanese: Han, Hiragana,
+  // Katakana and Latin; Chinese: Han, Bopomofo and Latin; Korean: Han,
+  // Hangul and Latin). Digits and punctuation belong to every script.
+  //
+  // With `unique: true` the existing UNIQUE index therefore compares
+  // canonical forms on every dialect (PG, MySQL, SQLite) — no
+  // dialect-specific collation or expression index is involved — so a
+  // folded, NFKC-equivalent or zero-width variant of a stored value cannot
+  // create a second row, and a lookup whose parameter is declared an
+  // identifier finds the row whatever spelling of it the caller typed. The value is stored canonical: what a person typed
+  // is not kept. A project that must show the typed spelling keeps it in a
+  // second, non-identifier column.
+  //
+  // String fields only (CHAR, SLUG, EMAIL, TEXT and untyped strings).
+  // Refused at codegen on any other type, on a secret, password or token
+  // field, and with `json`.
+  //
+  // Turning it on for a column that already holds rows does not rewrite
+  // them: rows written before keep their spelling, and a lookup by the
+  // canonical form no longer finds a row stored differently. Canonicalise
+  // the column first (a data migration), and resolve the duplicates it
+  // reveals — never by deleting a row — before enabling it.
+  bool identifier = 44;
 }
 
 // AutoChoices — source for a computed CHECK IN (...) list, resolved
@@ -905,6 +952,7 @@ enum ValidationType {
   VALIDATION_JSON = 11;          // value is not a valid JSON document
   VALIDATION_FETCHED_URL = 12;   // (w17.field).fetched_url: a URL the server may not fetch
   VALIDATION_REDIRECT_TARGET = 13; // (w17.field).redirect_target: a target off the allow-list
+  VALIDATION_IDENTIFIER = 14;    // (w17.field).identifier: letters of more than one writing system
 
   // Numeric rules.
   VALIDATION_GT = 20;            // value <= bound

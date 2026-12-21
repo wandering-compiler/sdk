@@ -149,7 +149,9 @@ var MaxRequestBodyBytes int64 = 10 << 20
 //
 // The body format is negotiated from Content-Type: a
 // protobuf media type decodes via binary proto.Unmarshal,
-// everything else (the default) via the JSON path. An
+// application/json and application/*+json via the JSON path, and
+// any other media type — or a body with none — is refused with an
+// *UnsupportedMediaTypeError (415) before the body is read. An
 // application/x-www-form-urlencoded body — what a browser's HTML
 // form POSTs, the way an OAuth provider with response_mode
 // form_post comes back — enters the JSON path as an object of its
@@ -178,6 +180,11 @@ func DecodeRequest(r *http.Request, msg proto.Message) error {
 //
 // A nil rewrite makes this identical to [DecodeRequest].
 func DecodeRequestRewrite(r *http.Request, msg proto.Message, rewriteJSON func([]byte) []byte) error {
+	// A body in a format no decoder here is for is refused before a byte
+	// of it is read (415 through WriteDecodeError; see checkBodyMedia).
+	if err := checkBodyMedia(r); err != nil {
+		return err
+	}
 	buf := readBufPool.Get().(*bytes.Buffer)
 	buf.Reset()
 	defer readBufPool.Put(buf)

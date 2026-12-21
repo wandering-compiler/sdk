@@ -531,6 +531,10 @@ func (s *Server) ServeStdio(ctx context.Context) error {
 	}))
 }
 
+// isNotificationStream reports the streamable transport's long-lived GET
+// (the server-to-client notification stream), whose write deadline is lifted.
+func isNotificationStream(r *http.Request) bool { return r.Method == http.MethodGet }
+
 // EndpointPath is the HTTP path the streamable transport serves the MCP
 // endpoint on. It is stated here rather than left to mcp-go's default
 // because we now own the routing (see [Server.ServeStreamableHTTP]) — and
@@ -621,7 +625,13 @@ func (s *Server) ServeStreamableHTTP(ctx context.Context, addr string) error {
 			PerMinute: ratelimit.DefaultPerMinute, Burst: ratelimit.DefaultBurst, TrustedProxies: s.trustedProxies,
 		})
 	}
-	httpSrv.Handler = secheaders.Middleware(gate.Wrap(restgw.BodyReadDeadline(restgw.DefaultBodyReadTimeout)(mux)))
+	// The whole answer to a POST (one JSON-RPC message, answered as JSON or
+	// as a short event stream of its own progress) and a DELETE is bounded
+	// by restgw.ResponseWriteDeadline, so a client that stops reading is cut
+	// instead of pinning the handler on a blocked write. The GET is the
+	// session's notification stream: its deadline is lifted, never set.
+	writeBound := restgw.ResponseWriteDeadlineExcept(restgw.DefaultResponseWriteTimeout, isNotificationStream)
+	httpSrv.Handler = secheaders.Middleware(gate.Wrap(writeBound(restgw.BodyReadDeadline(restgw.DefaultBodyReadTimeout)(mux))))
 
 	s.transport.Store(srv)
 	// Idle sessions end through the transport itself (sessions.go).

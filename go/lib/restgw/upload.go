@@ -17,7 +17,9 @@
 //      part exceeding its own MaxSizeBytes cap is rejected
 //      (ErrUploadTooLarge) — a tighter, per-field bound than
 //      the body-level MaxBytesReader, which only caps the sum.
-//   3. Validates the extension against the allowlist.
+//   3. Validates the extension against the allowlist, and the
+//      content's first bytes against that extension (magic-byte
+//      sniffing, upload_sniff.go: ErrUploadContentMismatch).
 //   4. Names the object: the content hash plus a per-upload
 //      random suffix (see kvfs.ObjectKey), then derives the
 //      hash-based sub-bucket path from that name.
@@ -150,6 +152,11 @@ func ProcessFilePart(ctx context.Context, r *http.Request, cfg FilePartConfig) (
 	if err := validateExtension(header, cfg.AllowedExtensions); err != nil {
 		return "", err
 	}
+	// The name passed; now the bytes must be what the name says
+	// (upload_sniff.go). Read in place: the stream below starts at 0.
+	if err := sniffUpload(file, uploadExt(header), cfg.AllowedExtensions); err != nil {
+		return "", err
+	}
 
 	stageDir, err := resolveStagingDir(cfg)
 	if err != nil {
@@ -272,6 +279,20 @@ func validateExtension(header *multipart.FileHeader, allowed []string) error {
 		}
 	}
 	return fmt.Errorf("%w: filename %q (extension %q not in allowlist %v)", ErrUploadBadExt, header.Filename, got, allowed)
+}
+
+// uploadExt is the lower-case extension of the multipart filename without
+// the dot, as validateExtension reads it ("" when there is none).
+func uploadExt(header *multipart.FileHeader) string {
+	if header == nil {
+		return ""
+	}
+	name := strings.ToLower(filepath.Base(header.Filename))
+	dot := strings.LastIndex(name, ".")
+	if dot < 0 {
+		return ""
+	}
+	return name[dot+1:]
 }
 
 // Sentences for the upload refusals. They name what the person can act on —

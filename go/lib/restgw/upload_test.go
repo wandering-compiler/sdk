@@ -22,7 +22,7 @@ import (
 func TestProcessFilePart_HappyPath(t *testing.T) {
 	d := memdriver.New()
 	body, contentType := buildMultipart(t, map[string]string{
-		"file": "alice.pdf=hello world",
+		"file": "alice.pdf=%PDF-hello world",
 		"meta": "json={\"x\":1}",
 	})
 	req := httptest.NewRequest(http.MethodPost, "/u", body)
@@ -57,8 +57,37 @@ func TestProcessFilePart_HappyPath(t *testing.T) {
 	}
 	defer func() { _ = rc.Close() }()
 	got, _ := io.ReadAll(rc)
-	if string(got) != "hello world" {
-		t.Errorf("stored body = %q, want %q", got, "hello world")
+	if string(got) != "%PDF-hello world" {
+		t.Errorf("stored body = %q, want %q", got, "%PDF-hello world")
+	}
+}
+
+// An HTML page named and admitted as a PDF is refused at the door, stores
+// nothing, and is answered like a type the field does not take (400).
+func TestProcessFilePart_RefusesContentThatIsNotItsExtension(t *testing.T) {
+	d := memdriver.New()
+	body, contentType := buildMultipart(t, map[string]string{
+		"file": "invoice.pdf=<!doctype html><script>alert(document.domain)</script>",
+	})
+	req := httptest.NewRequest(http.MethodPost, "/u", body)
+	req.Header.Set("Content-Type", contentType)
+	if err := req.ParseMultipartForm(32 << 20); err != nil {
+		t.Fatalf("ParseMultipartForm: %v", err)
+	}
+	_, err := restgw.ProcessFilePart(context.Background(), req, restgw.FilePartConfig{
+		FormName: "file", Driver: d, BucketPath: "/x", ExpectedObjects: 1, MaxPerBucket: 1,
+		MaxSizeBytes: 1024, AllowedExtensions: []string{"pdf"},
+	})
+	if !errors.Is(err, restgw.ErrUploadContentMismatch) {
+		t.Fatalf("err = %v, want ErrUploadContentMismatch", err)
+	}
+	if keys := d.Keys(); len(keys) != 0 {
+		t.Fatalf("the refused upload was stored: %v", keys)
+	}
+	w := httptest.NewRecorder()
+	restgw.WriteUploadErrorCtx(context.Background(), w, err)
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), restgw.MsgidUploadBadType) {
+		t.Fatalf("answer %d %s, want 400 with %q", w.Code, w.Body, restgw.MsgidUploadBadType)
 	}
 }
 
@@ -90,7 +119,7 @@ func TestProcessFilePart_TooLarge(t *testing.T) {
 	d := memdriver.New()
 	big := strings.Repeat("X", 2048)
 	body, contentType := buildMultipart(t, map[string]string{
-		"file": "big.pdf=" + big,
+		"file": "big.pdf=%PDF-" + big,
 	})
 	req := httptest.NewRequest(http.MethodPost, "/u", body)
 	req.Header.Set("Content-Type", contentType)
@@ -178,7 +207,7 @@ func TestProcessFilePart_IdenticalBodiesGetDistinctObjects(t *testing.T) {
 		t.Errorf("driver keys = %d, want 2 (one object per upload)", got)
 	}
 	// The key still starts from the content hash, so it stays traceable.
-	want := kvfs.HashKey([]byte("same-bytes"))
+	want := kvfs.HashKey([]byte("%PDF-same-bytes"))
 	for _, h := range []string{h1, h2} {
 		if !strings.Contains(h, want+"-") {
 			t.Errorf("handle %q does not carry the content hash %s", h, want)
@@ -269,7 +298,7 @@ func sameBytesConfig(d kvfs.Driver) restgw.FilePartConfig {
 // body "same-bytes" under filename.
 func sameBytesRequest(t *testing.T, filename string) *http.Request {
 	t.Helper()
-	body, ct := buildMultipart(t, map[string]string{"file": filename + "=same-bytes"})
+	body, ct := buildMultipart(t, map[string]string{"file": filename + "=%PDF-same-bytes"})
 	r := httptest.NewRequest(http.MethodPost, "/u", body)
 	r.Header.Set("Content-Type", ct)
 	if err := r.ParseMultipartForm(32 << 20); err != nil {
@@ -298,7 +327,7 @@ func uploadSameBytes(t *testing.T, cfg restgw.FilePartConfig, filename string) s
 func TestProcessFilePart_MaxSizeZero_Unlimited(t *testing.T) {
 	d := memdriver.New()
 	body, contentType := buildMultipart(t, map[string]string{
-		"file": "doc.pdf=" + strings.Repeat("Z", 4096),
+		"file": "doc.pdf=%PDF-" + strings.Repeat("Z", 4096),
 	})
 	req := httptest.NewRequest(http.MethodPost, "/u", body)
 	req.Header.Set("Content-Type", contentType)
@@ -332,7 +361,7 @@ func TestProcessFilePart_RemovesTempFileOnCopyDriver(t *testing.T) {
 	tmpDir := t.TempDir()
 	d := &copyLeaveDriver{Driver: memdriver.New()}
 	body, contentType := buildMultipart(t, map[string]string{
-		"file": "doc.pdf=payload-bytes",
+		"file": "doc.pdf=%PDF-payload-bytes",
 	})
 	req := httptest.NewRequest(http.MethodPost, "/u", body)
 	req.Header.Set("Content-Type", contentType)

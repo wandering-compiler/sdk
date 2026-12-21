@@ -63,6 +63,9 @@ func WriteSSEHeaders(w http.ResponseWriter) (http.Flusher, bool) {
 	if !ok {
 		return nil, false
 	}
+	// A stream outlives the whole-answer deadline ResponseWriteDeadline
+	// put on the request; its frames carry their own.
+	setWriteDeadline(w, time.Time{})
 	w.Header()[httpheader.ContentType] = []string{"text/event-stream"}
 	w.Header()[httpheader.CacheControl] = []string{"no-cache"}
 	w.Header()[httpheader.Connection] = []string{"keep-alive"}
@@ -251,6 +254,10 @@ func WriteSSEGRPCErrorCtxWithTimeout(ctx context.Context, w http.ResponseWriter,
 // further writes.
 func AcceptWebSocket(w http.ResponseWriter, r *http.Request) (*websocket.Conn, error) {
 	origins := wsOriginsFrom(r.Context())
+	// The hijacked connection keeps whatever write deadline it carries;
+	// the whole-answer one (ResponseWriteDeadline) would cut the stream.
+	// Frames carry their own (WSWriteProtoWithTimeout).
+	setWriteDeadline(w, time.Time{})
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
 		CompressionMode: websocket.CompressionDisabled,
 		Subprotocols:    []string{wsSubprotocolPB, wsSubprotocolJSON},
