@@ -14,8 +14,13 @@ import (
 	"github.com/wandering-compiler/sdk/go/lib/adaptive"
 )
 
-// call runs n calls through l with the given concurrency; each takes rtt
-// and ends with err. It returns the most calls ever in flight.
+// call runs n calls through l with the given concurrency; the limiter sees
+// each take rtt and end with err. It returns the most calls ever in flight.
+//
+// The latency is injected (adaptive.DoneTook), not measured: on a loaded
+// machine a 1 ms sleep runs for tens of milliseconds, and the latency rule
+// then reads a healthy run as an overloaded one. Each call still holds its
+// slot for a moment of real time, so the calls overlap as they would.
 func call(t *testing.T, l *adaptive.Limiter, n, workers int, rtt func(int) time.Duration, err func(int) error) int {
 	t.Helper()
 	var inflight, peak atomic.Int64
@@ -42,15 +47,19 @@ func call(t *testing.T, l *adaptive.Limiter, n, workers int, rtt func(int) time.
 						break
 					}
 				}
-				time.Sleep(rtt(i))
+				time.Sleep(hold)
 				inflight.Add(-1)
-				tok.Done(err(i))
+				adaptive.DoneTook(tok, rtt(i), err(i))
 			}
 		}()
 	}
 	wg.Wait()
 	return int(peak.Load())
 }
+
+// hold is how long each call keeps its slot in real time: long enough that
+// the workers overlap, and irrelevant to what the limiter measures.
+const hold = 100 * time.Microsecond
 
 func fixed(d time.Duration) func(int) time.Duration { return func(int) time.Duration { return d } }
 func ok(int) error                                  { return nil }
@@ -69,12 +78,11 @@ func TestLimiter_Bounds(t *testing.T) {
 	}
 }
 
-// Healthy calls with the limit in use raise it, one step per round. The
-// latency rule is off: a loaded machine stretches a 1 ms sleep well past
-// Tolerance × the fastest call, and those "slow" calls would back the limit
-// off — the rule TestLimiter_BacksOffOnLatency covers (report 01a28bed).
+// Healthy calls with the limit in use raise it, one step per round — with
+// the latency rule on, as a limit runs by default: the calls' latency is
+// injected, so a loaded machine cannot make them look slow.
 func TestLimiter_IncreasesWhileHealthy(t *testing.T) {
-	l := adaptive.New(adaptive.Config{Name: "t", Min: 1, Max: 16, Initial: 2, IgnoreLatency: true})
+	l := adaptive.New(adaptive.Config{Name: "t", Min: 1, Max: 16, Initial: 2})
 	call(t, l, 400, 32, fixed(time.Millisecond), ok)
 	if l.Limit() <= 2 {
 		t.Fatalf("limit stayed at %d after 400 healthy saturated calls", l.Limit())
@@ -89,9 +97,7 @@ func TestLimiter_BacksOffOnOverload(t *testing.T) {
 		t.Fatalf("limit %d after a run of UNAVAILABLE calls, want it backed off", l.Limit())
 	}
 
-	// Latency off for the same reason as in TestLimiter_IncreasesWhileHealthy:
-	// only the errors may move this limit.
-	l2 := adaptive.New(adaptive.Config{Name: "t", Min: 1, Max: 32, IgnoreLatency: true})
+	l2 := adaptive.New(adaptive.Config{Name: "t", Min: 1, Max: 32})
 	call(t, l2, 300, 32, fixed(time.Millisecond), func(int) error { return status.Error(codes.InvalidArgument, "bad row") })
 	if l2.Limit() != 32 {
 		t.Fatalf("limit %d after the calls' own errors, want it untouched at 32", l2.Limit())
@@ -103,11 +109,11 @@ func TestLimiter_BacksOffOnLatency(t *testing.T) {
 	l := adaptive.New(adaptive.Config{Name: "t", Min: 1, Max: 32, Tolerance: 3})
 	call(t, l, 64, 8, fixed(time.Millisecond), ok)
 	before := l.Limit()
+	if before != 32 {
+		t.Fatalf("limit %d after a baseline of equal calls, want it untouched at 32", before)
+	}
 	call(t, l, 200, 32, fixed(15*time.Millisecond), ok)
-	// A loaded machine may have backed the limit off to Min already in the
-	// baseline round (its 1 ms sleeps ran slow); then there is no lower
-	// limit to reach and the slow round can only keep it there.
-	if before > 1 && l.Limit() >= before {
+	if l.Limit() >= before {
 		t.Fatalf("limit %d → %d while calls ran 15× slower than the baseline", before, l.Limit())
 	}
 }

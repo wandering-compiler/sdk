@@ -370,7 +370,7 @@ func scheduledRecord(stderr []byte, command []string, exit int) (map[string]any,
 	outcome, code := "finished", 0
 	if strings.HasPrefix(string(end[0][1]), "failed") {
 		outcome = "failed"
-		fmt.Sscan(string(end[0][2]), &code)
+		_, _ = fmt.Sscan(string(end[0][2]), &code)
 	}
 	if code != exit {
 		return nil, fmt.Errorf("the scheduled run's record says exit %d and the process exited %d", code, exit)

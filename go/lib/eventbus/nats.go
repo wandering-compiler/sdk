@@ -1417,7 +1417,7 @@ func (s *natsSubscriber) Subscribe(ctx context.Context, topicFilter string, h Ha
 	// from it. Used once here and again by recoverConsumer when the broker
 	// has lost the consumer.
 	var startConsume func(context.Context) (jetstream.ConsumeContext, error)
-	var recovering atomic.Bool
+	var recovery recoveryGate
 	// THE CONSUME LOOP'S OWN FAILURES, which are otherwise discarded.
 	//
 	// Consume retries internally and reports what it hit here. With no
@@ -1428,16 +1428,21 @@ func (s *natsSubscriber) Subscribe(ctx context.Context, topicFilter string, h Ha
 	//
 	// Reported, and — when the error says the consumer may be gone — handed
 	// to recoverConsumer, which re-creates the stream and the consumer and
-	// restarts the pull loop. One recovery at a time per subscription.
+	// restarts the pull loop. One recovery at a time per subscription — and
+	// an error that arrives while one runs is not dropped: the recovery runs
+	// again once it is done. Dropped, it was the end of the subscription:
+	// a missed heartbeat on a loaded machine started a recovery that found
+	// the consumer still there, the "no responders" of the stream deleted a
+	// moment later arrived while it ran, and the pull loop reported nothing
+	// after that — delivery stopped for good.
 	errHandler := jetstream.ConsumeErrHandler(func(_ jetstream.ConsumeContext, cerr error) {
 		reportBusFailure("consume", s.channel, consumerName, cerr)
-		if !natsConsumerMaybeLost(cerr) || !recovering.CompareAndSwap(false, true) {
+		if !natsConsumerMaybeLost(cerr) {
 			return
 		}
-		go func() {
-			defer recovering.Store(false)
-			s.recoverConsumer(bgCtx, handle, consumerName, errors.Is(cerr, jetstream.ErrConsumerDeleted), startConsume)
-		}()
+		recovery.signal(errors.Is(cerr, jetstream.ErrConsumerDeleted), func(stopped bool) {
+			s.recoverConsumer(bgCtx, handle, consumerName, stopped, startConsume)
+		})
 	})
 	startConsume = func(ctx context.Context) (jetstream.ConsumeContext, error) {
 		consumer, err := s.bus.js.CreateOrUpdateConsumer(ctx, s.channel, consumerCfg)
@@ -1576,8 +1581,41 @@ func natsConsumerMaybeLost(err error) bool {
 		errors.Is(err, natsgo.ErrNoResponders)
 }
 
+// recoveryGate runs one recovery at a time per subscription without losing a
+// signal: one that arrives while a recovery runs makes it run once more when
+// it is done (instead of being dropped, which left a subscription whose
+// recovery had found nothing wrong a moment too early with none at all).
+type recoveryGate struct {
+	running atomic.Bool // a recovery goroutine is running
+	again   atomic.Bool // a signal came since the current run started
+	deleted atomic.Bool // one of those signals said the consumer was deleted
+}
+
+// signal asks for a recovery; run is called on a goroutine of its own, with
+// whether any signal since the last run said the consumer was deleted.
+func (g *recoveryGate) signal(deleted bool, run func(deleted bool)) {
+	if deleted {
+		g.deleted.Store(true)
+	}
+	g.again.Store(true)
+	if !g.running.CompareAndSwap(false, true) {
+		return
+	}
+	go func() {
+		for {
+			g.again.Store(false)
+			run(g.deleted.Swap(false))
+			g.running.Store(false)
+			if !g.again.Load() || !g.running.CompareAndSwap(false, true) {
+				return
+			}
+		}
+	}()
+}
+
 // natsRecoverBackoff spaces the attempts to re-create a lost consumer while
-// the broker is still unreachable.
+// the broker is still unreachable, and is how long the first attempt waits
+// for a deletion under way to finish (recoverConsumer).
 const natsRecoverBackoff = time.Second
 
 // recoverConsumer re-establishes a subscription whose consumer the broker
@@ -1610,6 +1648,22 @@ func (s *natsSubscriber) recoverConsumer(ctx context.Context, handle *natsConsum
 			if !errors.Is(err, jetstream.ErrConsumerNotFound) && !errors.Is(err, jetstream.ErrStreamNotFound) {
 				// Cannot tell (broker unreachable): the loop reports again
 				// and a later error retries the check.
+				cancel()
+				return
+			}
+		}
+		if attempt == 0 {
+			// Not at once: the loss is usually a deletion still under way.
+			// The broker drops the stream from its account first, stops
+			// the consumers (which is how this loop heard of it) and only
+			// then removes the stream's files — by its NAME. A stream
+			// re-created in between gets its directory moved away and
+			// deleted with the old one: it exists, takes publishes and
+			// never acknowledges them, so every emit on the channel timed
+			// out (for the whole minute of the test that found it). Waiting
+			// out the deletion first costs one backoff on a rare path.
+			sleepCtx(opCtx, natsRecoverBackoff)
+			if s.isDraining() || s.bus.isClosed() {
 				cancel()
 				return
 			}
