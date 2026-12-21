@@ -1,6 +1,12 @@
 package ratelimit
 
-import "testing"
+import (
+	"context"
+	"net"
+	"testing"
+
+	"google.golang.org/grpc/peer"
+)
 
 // openPrincipal opens n streams as principal from remote and reports how
 // many were admitted; the release funcs are returned so a test can close
@@ -113,6 +119,52 @@ func TestOpenPrincipalStream_CollapsedAddressCapsPerPrincipalOnly(t *testing.T) 
 	ok2, _ := l.OpenPrincipalStream("u4", r2)
 	if !ok1 || ok2 {
 		t.Errorf("forwarded address 203.0.113.50 holds 2 (u3's, u4's first): u4's second must be refused, got %v %v", ok1, ok2)
+	}
+}
+
+func grpcPeer(ip string) context.Context {
+	return peer.NewContext(context.Background(), &peer.Peer{Addr: &net.TCPAddr{IP: net.ParseIP(ip), Port: 1}})
+}
+
+// gRPC streams are capped like REST ones: the gateway's rpc transport had no
+// stream cap at all, for anonymous or signed-in callers. OpenStreamCtx caps
+// a call's client address (the public set's cap, DefaultMaxStreams by
+// default); OpenPrincipalStreamCtx caps a signed-in caller per principal and
+// per address.
+func TestStreamCapsOverGRPC(t *testing.T) {
+	pub := NewMethods("SVCG", "PUBLIC", "RPC")
+	opened := 0
+	var rels []func()
+	for range DefaultMaxStreams + 3 {
+		if ok, rel := pub.Streams().OpenStreamCtx(grpcPeer("203.0.113.9")); ok {
+			opened++
+			rels = append(rels, rel)
+		}
+	}
+	if opened != DefaultMaxStreams {
+		t.Errorf("anonymous gRPC streams from one address: %d opened, want %d", opened, DefaultMaxStreams)
+	}
+	if ok, _ := pub.Streams().OpenStreamCtx(grpcPeer("198.51.100.1")); !ok {
+		t.Error("another address was refused")
+	}
+	rels[0]()
+	if ok, _ := pub.Streams().OpenStreamCtx(grpcPeer("203.0.113.9")); !ok {
+		t.Error("a closed stream did not free its slot")
+	}
+
+	t.Setenv("SVCG_PRINCIPAL_RATELIMIT_RPC_MAX_STREAMS", "2")
+	pl := NewPrincipal("SVCG", "RPC", 0, 0)
+	ok1, _ := pl.OpenPrincipalStreamCtx(grpcPeer("203.0.113.9"), "u1")
+	ok2, _ := pl.OpenPrincipalStreamCtx(grpcPeer("203.0.113.9"), "u1")
+	ok3, _ := pl.OpenPrincipalStreamCtx(grpcPeer("198.51.100.2"), "u1")
+	ok4, _ := pl.OpenPrincipalStreamCtx(grpcPeer("203.0.113.9"), "u2")
+	ok5, _ := pl.OpenPrincipalStreamCtx(grpcPeer("198.51.100.3"), "u3")
+	if !ok1 || !ok2 || ok3 || ok4 || !ok5 {
+		t.Errorf("signed-in gRPC streams: got %v %v %v %v %v, want true true false (principal full) false (address full) true", ok1, ok2, ok3, ok4, ok5)
+	}
+	var nl *Limiter
+	if ok, _ := nl.OpenStreamCtx(grpcPeer("203.0.113.9")); !ok {
+		t.Error("nil limiter refused")
 	}
 }
 

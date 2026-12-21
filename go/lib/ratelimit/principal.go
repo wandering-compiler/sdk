@@ -1,6 +1,7 @@
 package ratelimit
 
 import (
+	"context"
 	"log"
 	"math"
 	"net/http"
@@ -113,17 +114,54 @@ func (l *Limiter) OpenPrincipalStream(principal string, r *http.Request) (ok boo
 	if l == nil || l.cfg.MaxStreams <= 0 {
 		return true, func() {}
 	}
+	var addr string
+	var st keyState
+	if r != nil {
+		addr, st = l.requestKey(r)
+	}
+	return l.openPrincipal(principal, addr, st, r != nil)
+}
+
+// OpenPrincipalStreamCtx is [Limiter.OpenPrincipalStream] for a gRPC stream:
+// the client address is the call's peer (and, from a trusted proxy, its
+// x-forwarded-for metadata), as [Limiter.Allow] reads it.
+func (l *Limiter) OpenPrincipalStreamCtx(ctx context.Context, principal string) (ok bool, release func()) {
+	if l == nil || l.cfg.MaxStreams <= 0 {
+		return true, func() {}
+	}
+	addr, st := l.clientKey(ctx)
+	return l.openPrincipal(principal, addr, st, true)
+}
+
+// openPrincipal counts one stream under the principal and the address key
+// (skipped when there is none, or it is a collapsed terminator's).
+func (l *Limiter) openPrincipal(principal, addr string, st keyState, hasAddr bool) (bool, func()) {
 	keys := make([]string, 0, 2)
 	if principal != "" {
 		keys = append(keys, "p:"+principal)
 	}
-	if r != nil {
-		key, st := l.requestKey(r)
-		key = l.resolve(key, st)
-		if st != keyCollapsed && key != "" {
-			keys = append(keys, "a:"+key)
+	if hasAddr {
+		addr = l.resolve(addr, st)
+		if st != keyCollapsed && addr != "" {
+			keys = append(keys, "a:"+addr)
 		}
 	}
+	return l.openKeys(keys)
+}
+
+// OpenStreamCtx is [Limiter.OpenStream] for a gRPC stream: it counts one
+// more stream open for the call's client address against
+// [Config.MaxStreams].
+func (l *Limiter) OpenStreamCtx(ctx context.Context) (ok bool, release func()) {
+	if l == nil || l.cfg.MaxStreams <= 0 {
+		return true, func() {}
+	}
+	return l.openKeys([]string{l.resolve(l.clientKey(ctx))})
+}
+
+// openKeys admits a stream when every key is below the cap, counting it
+// under each; release undoes that once.
+func (l *Limiter) openKeys(keys []string) (bool, func()) {
 	if len(keys) == 0 {
 		return true, func() {}
 	}
