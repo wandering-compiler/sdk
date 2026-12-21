@@ -167,13 +167,22 @@ func TestCLICaller_UsageErrorAssertedByExitCode(t *testing.T) {
 func TestCLICaller_RefusesWhatACLIStepCannotCarry(t *testing.T) {
 	c := helperCLI(t, "count", false)
 	for name, call := range map[string]func() error{
-		"headers":    func() error { _, err := c.Call(context.Background(), countEP, nil, "", map[string]string{"x": "y"}, "", nil); return err },
-		"credential": func() error { _, err := c.Call(context.Background(), countEP, nil, "", nil, "Bearer x", nil); return err },
+		"headers": func() error {
+			_, err := c.Call(context.Background(), countEP, nil, "", map[string]string{"x": "y"}, "", nil)
+			return err
+		},
+		"credential": func() error {
+			_, err := c.Call(context.Background(), countEP, nil, "", nil, "Bearer x", nil)
+			return err
+		},
 		"files": func() error {
 			_, err := c.Call(context.Background(), countEP, nil, "", nil, "", []FilePart{{Part: "f"}})
 			return err
 		},
-		"unknown input": func() error { _, err := c.Call(context.Background(), countEP, map[string]any{"limit": 5}, "", nil, "", nil); return err },
+		"unknown input": func() error {
+			_, err := c.Call(context.Background(), countEP, map[string]any{"limit": 5}, "", nil, "", nil)
+			return err
+		},
 		"args not a list": func() error {
 			_, err := c.Call(context.Background(), countEP, map[string]any{"args": "x"}, "", nil, "", nil)
 			return err

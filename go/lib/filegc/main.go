@@ -141,6 +141,6 @@ func runConnection(ctx context.Context, c Connection, open func(context.Context,
 	if err != nil {
 		return Report{Connection: c.Name}, fmt.Errorf("connection %s: %w", c.Name, err)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	return Run(ctx, db, c, open, opts)
 }
