@@ -30,9 +30,9 @@ func TestEventbusEventSource_ResumesAfterTheBrokerLosesTheStream_Embedded(t *tes
 	opts.StoreDir = t.TempDir()
 	srv := natsserver.RunServer(&opts)
 	t.Cleanup(srv.Shutdown)
-	// A short publish timeout: the dispatch after the loss is retried below
-	// rather than given one long attempt (report 01a28656).
-	bus, err := eventbus.NewNatsBus(eventbus.NatsBusOptions{DSN: srv.ClientURL(), DurablePrefix: "hub", PublishTimeout: 3 * time.Second})
+	// A publish timeout no loaded machine reaches: a healthy acknowledgement
+	// takes milliseconds, and a stream that never acknowledges fails anyway.
+	bus, err := eventbus.NewNatsBus(eventbus.NatsBusOptions{DSN: srv.ClientURL(), DurablePrefix: "hub", PublishTimeout: 30 * time.Second})
 	if err != nil {
 		t.Fatalf("NewNatsBus: %v", err)
 	}
@@ -43,7 +43,11 @@ func TestEventbusEventSource_ResumesAfterTheBrokerLosesTheStream_Embedded(t *tes
 	}))
 	t.Cleanup(ts.Close)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	// The one bound of the test: every wait below is for an event (a frame,
+	// the hub's consumer coming back) and ends with it, not with a budget of
+	// its own that a loaded machine can outrun. A passing run takes a second
+	// or two (the hub waits out the deletion); this only stops a broken one.
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+"/v1/w17-events?topics=a.b", nil)
 	resp, err := http.DefaultClient.Do(req)
@@ -67,7 +71,6 @@ func TestEventbusEventSource_ResumesAfterTheBrokerLosesTheStream_Embedded(t *tes
 	}()
 	await := func(want string) {
 		t.Helper()
-		deadline := time.After(30 * time.Second)
 		for {
 			select {
 			case f, ok := <-frames:
@@ -77,7 +80,7 @@ func TestEventbusEventSource_ResumesAfterTheBrokerLosesTheStream_Embedded(t *tes
 				if strings.Contains(f, want) {
 					return
 				}
-			case <-deadline:
+			case <-ctx.Done():
 				t.Fatalf("%q never reached the SSE client", want)
 			}
 		}
@@ -95,8 +98,8 @@ func TestEventbusEventSource_ResumesAfterTheBrokerLosesTheStream_Embedded(t *tes
 			}
 		case <-time.After(200 * time.Millisecond):
 		}
-		if i > 50 {
-			t.Fatal("the hub never delivered an event before the loss")
+		if ctx.Err() != nil {
+			t.Fatalf("the hub never delivered an event before the loss (%d dispatches)", i+1)
 		}
 	}
 connected:
@@ -109,20 +112,36 @@ connected:
 	if err := js.DeleteStream(ctx, "hubch"); err != nil {
 		t.Fatalf("DeleteStream: %v", err)
 	}
-	// The first publish after the deletion can race the broker tearing the
-	// stream down: on a loaded machine its acknowledgement may never come
-	// and the attempt times out. What this test proves is that the channel
-	// recovers without a restart, so it dispatches until one is accepted
-	// (bounded by ctx), not that the very first attempt wins the race.
-	for attempt := 1; ; attempt++ {
-		err := bus.Dispatch(ctx, "hubch", "a.b", wrapperspb.String("after-loss"))
-		if err == nil {
-			break
+	// The hub's subscriber hears of the loss and re-creates the stream and
+	// its consumer; wait for that to happen rather than for a while. Once
+	// the consumer is back one dispatch must be accepted and delivered. It
+	// used to take several attempts and could take none: the subscriber
+	// re-created the stream while the broker was still deleting it, the
+	// broker then removed the new stream's files with the old one's, and
+	// the stream accepted publishes it never acknowledged.
+	for !hubConsumerIsBack(ctx, js, "hubch") {
+		select {
+		case <-ctx.Done():
+			t.Fatal("the hub never re-created its consumer after the loss")
+		case <-time.After(20 * time.Millisecond):
 		}
-		if ctx.Err() != nil {
-			t.Fatalf("Dispatch after the loss never succeeded (%d attempts): %v", attempt, err)
-		}
-		t.Logf("Dispatch after the loss, attempt %d: %v", attempt, err)
+	}
+	if err := bus.Dispatch(ctx, "hubch", "a.b", wrapperspb.String("after-loss")); err != nil {
+		t.Fatalf("Dispatch after the loss: %v", err)
 	}
 	await("after-loss")
+}
+
+// hubConsumerIsBack reports whether stream holds a consumer again.
+func hubConsumerIsBack(ctx context.Context, js jetstream.JetStream, stream string) bool {
+	st, err := js.Stream(ctx, stream)
+	if err != nil {
+		return false
+	}
+	names := st.ConsumerNames(ctx)
+	back := false
+	for range names.Name() {
+		back = true
+	}
+	return back && names.Err() == nil
 }
