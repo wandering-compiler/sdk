@@ -561,10 +561,13 @@ func requestContext(rOpt []*http.Request) context.Context {
 // A negotiated response says so with `Vary: Accept`, whichever format won:
 // the body depends on the request's Accept, and a shared cache that did not
 // know that would serve one client's protobuf to the next client's JSON
-// request for the same URL.
+// request for the same URL. The answer to a credentialed request is marked
+// private to its caller as well ([privateAnswer]).
 func responseFormatOpt(w http.ResponseWriter, rOpt []*http.Request) WireFormat {
 	if len(rOpt) > 0 && rOpt[0] != nil {
-		addVary(w.Header(), httpheader.Accept)
+		h := w.Header()
+		addVary(h, httpheader.Accept)
+		privateAnswer(h, rOpt[0])
 		return ResponseFormat(rOpt[0])
 	}
 	return WireJSON
