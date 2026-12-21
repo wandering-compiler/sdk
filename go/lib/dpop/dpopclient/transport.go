@@ -259,9 +259,25 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	return resp, nil
 }
 
+// proofTarget is the URI a proof's htu names for a request to u. A request
+// whose path is sent byte for byte (url.URL.Opaque holding an absolute path:
+// net/http writes it as the request target unchanged) prints as
+// "scheme:/path" — no host, which is no htu; its target is scheme://host
+// followed by that path, as the server rebuilds it.
+func proofTarget(u *url.URL) string {
+	if u.Opaque != "" && strings.HasPrefix(u.Opaque, "/") && !strings.HasPrefix(u.Opaque, "//") {
+		target := u.Scheme + "://" + u.Host + u.Opaque
+		if u.RawQuery != "" {
+			target += "?" + u.RawQuery
+		}
+		return target
+	}
+	return u.String()
+}
+
 // prepare clones req with body and the DPoP headers for one attempt.
 func (t *Transport) prepare(req *http.Request, body io.ReadCloser, token, nonce string) (*http.Request, error) {
-	proof, err := dpop.NewProof(t.Signer, req.Method, req.URL.String(), token, nonce)
+	proof, err := dpop.NewProof(t.Signer, req.Method, proofTarget(req.URL), token, nonce)
 	if err != nil {
 		return nil, err
 	}
