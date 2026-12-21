@@ -213,7 +213,9 @@ func (a *Applier) execBody(ctx context.Context, body string) error {
 		return fmt.Errorf("acquire conn: %w", err)
 	}
 	defer func() { _ = conn.Close() }()
-	if _, err := conn.ExecContext(ctx, body); err != nil {
+	// One connection for the whole body, its identifier fold steps included
+	// (migrate.ExecBody): they read and write inside the body's transaction.
+	if err := migrate.ExecBody(ctx, migrate.SQLConnBody{Conn: conn}, body); err != nil {
 		_ = conn.Raw(func(any) error { return driver.ErrBadConn })
 		return err
 	}

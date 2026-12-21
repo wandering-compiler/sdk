@@ -816,12 +816,16 @@ message Field {
   //   string username = 3 [(w17.field) = { type: CHAR, max_len: 64, unique: true, identifier: true }];
   //
   // Generated code stores and compares the value in its CANONICAL form,
-  // computed by the SDK (lib/identfold) wherever the field is validated: in
-  // the storage handler of every write that sets the column (the request
-  // field inherits the column's annotation), and on any request field that
-  // declares `identifier: true` itself — which is how a lookup parameter
-  // (`WHERE username = :username`, a sign-in's name) is compared in the same
-  // form; a WHERE parameter does not inherit it yet. The canonical form:
+  // computed by the SDK (lib/identfold): in the storage handler of every
+  // write that sets the column (the request field inherits the column's
+  // annotation), on any request field that declares `identifier: true`
+  // itself, and on every value a query compares with the column — a
+  // parameter or a literal in `=`, `<>`, `IN`, `LIKE`, `IS DISTINCT FROM`
+  // (`WHERE username = :username`, a sign-in's name) is bound folded, with
+  // nothing declared on the request field. On PostgreSQL, which binds one
+  // value per parameter, a parameter compared both with an identifier
+  // column and with a plain one is refused at codegen (give each use its
+  // own parameter). The canonical form:
   //
   //   1. Unicode NFKC, case folding and NFKC again (Unicode's NFKC_Casefold):
   //      `ALICE@EXAMPLE.COM`, `Ａlice` (fullwidth) and `alice` are one value;
@@ -840,8 +844,8 @@ message Field {
   // canonical forms on every dialect (PG, MySQL, SQLite) — no
   // dialect-specific collation or expression index is involved — so a
   // folded, NFKC-equivalent or zero-width variant of a stored value cannot
-  // create a second row, and a lookup whose parameter is declared an
-  // identifier finds the row whatever spelling of it the caller typed. The value is stored canonical: what a person typed
+  // create a second row, and a lookup finds the row whatever spelling of it
+  // the caller typed. The value is stored canonical: what a person typed
   // is not kept. A project that must show the typed spelling keeps it in a
   // second, non-identifier column.
   //
@@ -849,11 +853,17 @@ message Field {
   // Refused at codegen on any other type, on a secret, password or token
   // field, and with `json`.
   //
-  // Turning it on for a column that already holds rows does not rewrite
-  // them: rows written before keep their spelling, and a lookup by the
-  // canonical form no longer finds a row stored differently. Canonicalise
-  // the column first (a data migration), and resolve the duplicates it
-  // reveals — never by deleting a row — before enabling it.
+  // Turning it on for a column that already holds rows (PostgreSQL, MySQL,
+  // SQLite) plans a fold of the stored values, run first in the migration by
+  // the migration applier, and a minted migration asks the identifier_fold
+  // decision first (needs_confirm, or custom: with SQL that runs right before
+  // the fold). Two rows of one unique key whose values fold to the same one —
+  // or a folded value longer than the column — stop the migration with
+  // nothing changed, naming the rows by primary key: they are settled by a
+  // person, never merged or deleted by the migration. Refused in place on a
+  // primary key, a foreign key or a column one refers to, a generated
+  // column, a column whose type changes in the same migration, and on a KV,
+  // queue or object connection (add a new identifier field there instead).
   bool identifier = 44;
 }
 

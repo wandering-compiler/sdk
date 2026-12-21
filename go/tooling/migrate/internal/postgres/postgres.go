@@ -19,6 +19,7 @@ package postgres
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"github.com/wandering-compiler/sdk/go/lib/dbsession"
@@ -347,11 +348,54 @@ func (a *Applier) Apply(ctx context.Context, m *applyfetchpb.Migration) error {
 			}
 		}
 	}
-	if _, err := a.conn.Exec(ctx, m.GetUpSql(), pgx.QueryExecModeSimpleProtocol); err != nil {
+	if err := migrate.ExecBody(ctx, pgBody{a.conn}, m.GetUpSql()); err != nil {
 		a.abandonOpenTx()
 		return fmt.Errorf("postgres apply up_sql: %w", err)
 	}
 	return a.applyPostTx(ctx, m, false)
+}
+
+// pgBody adapts the applier's session to migrate.BodyExecer: everything on
+// the simple protocol, as the body always ran — the values bind as literals
+// the server types from their column, so a key read as text (`id::text`)
+// addresses a uuid or an integer key alike.
+type pgBody struct{ conn *pgx.Conn }
+
+func (b pgBody) ExecScript(ctx context.Context, q string) error {
+	_, err := b.conn.Exec(ctx, q, pgx.QueryExecModeSimpleProtocol)
+	return err
+}
+
+func (b pgBody) Exec(ctx context.Context, q string, args ...any) error {
+	_, err := b.conn.Exec(ctx, q, append([]any{pgx.QueryExecModeSimpleProtocol}, args...)...)
+	return err
+}
+
+func (b pgBody) QueryText(ctx context.Context, q string) ([][]sql.NullString, error) {
+	rows, err := b.conn.Query(ctx, q, pgx.QueryExecModeSimpleProtocol)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out [][]sql.NullString
+	for rows.Next() {
+		vals, err := rows.Values()
+		if err != nil {
+			return nil, err
+		}
+		row := make([]sql.NullString, len(vals))
+		for i, v := range vals {
+			switch t := v.(type) {
+			case nil:
+			case string:
+				row[i] = sql.NullString{String: t, Valid: true}
+			default:
+				row[i] = sql.NullString{String: fmt.Sprint(t), Valid: true}
+			}
+		}
+		out = append(out, row)
+	}
+	return out, rows.Err()
 }
 
 // completingUpdateRe matches the statement that ends a two-phase skirt: the

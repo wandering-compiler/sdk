@@ -110,6 +110,56 @@ func ignorable(r rune) bool {
 	return false
 }
 
+// Lookup is the value a query binds where it compares s with an identifier
+// column (generated storage code calls it on every such bind): the canonical
+// form, so a lookup finds the stored row whatever spelling the caller typed.
+//
+// A value that is not empty but folds to nothing (only zero-width or other
+// default-ignorable code points) is returned as sent, the same rule the
+// write path applies before refusing it: folded, it would compare equal to
+// an empty stored value — a match the write side never allowed.
+func Lookup(s string) string {
+	c := Canonical(s)
+	if c == "" {
+		return s
+	}
+	return c
+}
+
+// LookupPtr is [Lookup] for a presence-bearing value: nil stays nil (SQL
+// NULL), and a set value is folded. An already canonical value is returned
+// as the same pointer, without allocating.
+func LookupPtr(s *string) *string {
+	if s == nil {
+		return nil
+	}
+	if c := Lookup(*s); c != *s {
+		folded := c // only a folded value escapes (a canonical one costs nothing)
+		return &folded
+	}
+	return s
+}
+
+// LookupAll is [Lookup] over a list — an `IN (:list)` of identifiers. The
+// input is never modified: a list that is already canonical is returned as
+// is, and one that is not is copied before any element is folded.
+func LookupAll(ss []string) []string {
+	for i, s := range ss {
+		c := Lookup(s)
+		if c == s {
+			continue
+		}
+		out := make([]string, len(ss))
+		copy(out, ss[:i])
+		out[i] = c
+		for j := i + 1; j < len(ss); j++ {
+			out[j] = Lookup(ss[j])
+		}
+		return out
+	}
+	return ss
+}
+
 // Valid reports whether s is an acceptable identifier: not empty once
 // canonical, and its letters written in one script or in one of the mixes a
 // language writes with. Digits, punctuation, symbols and combining marks

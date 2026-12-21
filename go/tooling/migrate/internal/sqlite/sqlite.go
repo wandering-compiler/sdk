@@ -140,7 +140,7 @@ func (a *Applier) Apply(ctx context.Context, m *applyfetchpb.Migration) error {
 	if err != nil {
 		return fmt.Errorf("sqlite apply (migration %s): %w", m.GetId(), err)
 	}
-	if _, err := conn.ExecContext(ctx, m.GetUpSql()); err != nil {
+	if err := migrate.ExecBody(ctx, migrate.SQLConnBody{Conn: conn}, m.GetUpSql()); err != nil {
 		abandonOpenTx(conn)
 		return fmt.Errorf("sqlite apply up_sql: %w", err)
 	}
