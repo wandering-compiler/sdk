@@ -3,6 +3,9 @@ package mcp
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -107,7 +110,47 @@ type liveSession struct {
 	addr    string
 	last    time.Time
 	streams int // notification streams (GETs) open on it
+	// cred is the fingerprint of the credential the session was opened
+	// with (credentialFingerprint): a request naming the session with
+	// another credential is answered as if the session did not exist.
+	cred credFingerprint
 }
+
+// credFingerprint is a SHA-256 over the credential headers of a request.
+type credFingerprint [sha256.Size]byte
+
+// boundCredentialHeaders are the request headers a session is bound to:
+// the credentials that stay the same from request to request. DPoP is a
+// credential too, but a fresh proof signs every request — the token it
+// proves is bound by Authorization already. W17-Basic-Auth is the
+// environment gate's, not the caller's identity.
+var boundCredentialHeaders = []string{httpheader.Authorization, "Proxy-Authorization", "Cookie"}
+
+// credentialFingerprint binds a session to the credential of the request
+// that opened it (MCP specification, security best practices: "session
+// hijacking" — a server binds a session id to the user it was issued to).
+// A session id leaked to, or guessed by, another caller is then worth
+// nothing to it: its requests on that session are refused as on an unknown
+// one. Only a digest is kept, never the credential. A client whose token is
+// refreshed mid-session is answered 404 for the old session and
+// re-initializes, as the specification has a client do on a 404.
+func credentialFingerprint(h http.Header) credFingerprint {
+	d := sha256.New()
+	for _, name := range boundCredentialHeaders {
+		for _, v := range h.Values(name) {
+			_, _ = io.WriteString(d, name)
+			_, _ = d.Write([]byte{0})
+			_, _ = io.WriteString(d, v)
+			_, _ = d.Write([]byte{0})
+		}
+		_, _ = d.Write([]byte{1})
+	}
+	var fp credFingerprint
+	d.Sum(fp[:0])
+	return fp
+}
+
+type credCtxKey struct{}
 
 func newSessionGuard() *sessionGuard {
 	return &sessionGuard{byAddr: map[string]int{}, live: map[string]*liveSession{}, now: time.Now}
@@ -118,13 +161,14 @@ type sessionReservation struct {
 	stream bool   // a GET: the session lives while the request runs
 	id     string // set when a session took it
 	used   bool
+	cred   credFingerprint
 }
 
 type reservationCtxKey struct{}
 
 // reserve takes a slot for addr; ok=false when a cap is reached, perAddr
 // telling which one.
-func (g *sessionGuard) reserve(addr string, stream bool) (res *sessionReservation, ok, perAddr bool) {
+func (g *sessionGuard) reserve(addr string, stream bool, cred credFingerprint) (res *sessionReservation, ok, perAddr bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.byAddr[addr] >= g.perAddr {
@@ -135,7 +179,7 @@ func (g *sessionGuard) reserve(addr string, stream bool) (res *sessionReservatio
 	}
 	g.total++
 	g.byAddr[addr]++
-	return &sessionReservation{addr: addr, stream: stream}, true, false
+	return &sessionReservation{addr: addr, stream: stream, cred: cred}, true, false
 }
 
 // settle gives back a reservation no session took, and ends the stream a GET
@@ -161,20 +205,25 @@ func (g *sessionGuard) releaseLocked(addr string) {
 }
 
 // touch records a request on a live session and reports whether it is live.
-// A GET (stream) keeps the session busy until done is called.
-func (g *sessionGuard) touch(id string, stream bool) (live bool, done func()) {
+// A GET (stream) keeps the session busy until done is called. foreign
+// reports a live session opened with another credential than cred: the
+// request is not the session's, and nothing is recorded.
+func (g *sessionGuard) touch(id string, stream bool, cred credFingerprint) (live, foreign bool, done func()) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	ls, ok := g.live[id]
 	if !ok {
-		return false, func() {}
+		return false, false, func() {}
+	}
+	if subtle.ConstantTimeCompare(ls.cred[:], cred[:]) != 1 {
+		return false, true, func() {}
 	}
 	ls.last = g.now()
 	if !stream {
-		return true, func() {}
+		return true, false, func() {}
 	}
 	ls.streams++
-	return true, func() {
+	return true, false, func() {
 		g.mu.Lock()
 		defer g.mu.Unlock()
 		if ls, ok := g.live[id]; ok {
@@ -198,12 +247,19 @@ func (g *sessionGuard) registered(ctx context.Context, session mcpserver.ClientS
 	ls := &liveSession{last: g.now()}
 	if res, ok := ctx.Value(reservationCtxKey{}).(*sessionReservation); ok && !res.used {
 		res.used, res.id = true, id
-		ls.addr = res.addr
+		ls.addr, ls.cred = res.addr, res.cred
 		if res.stream {
 			ls.streams = 1
 		}
 	} else {
 		ls.addr, _ = ctx.Value(clientAddrCtxKey{}).(string)
+		if cred, ok := ctx.Value(credCtxKey{}).(credFingerprint); ok {
+			ls.cred = cred
+		} else {
+			// No request credential to bind to: a session no request can
+			// match, never one every request matches.
+			_, _ = rand.Read(ls.cred[:])
+		}
 		g.total++
 		g.byAddr[ls.addr]++
 	}
@@ -266,40 +322,56 @@ func (g *sessionGuard) sweep(ctx context.Context, ttl time.Duration, end func(id
 // middleware refuses a session-creating request past a cap: 429 when the
 // caller's address holds its share, 503 when the process is full; both with
 // Retry-After and a JSON-RPC error body. Requests on a live session pass and
-// count as activity.
+// count as activity — when they carry the credential the session was opened
+// with; with another one (or none) they are answered 404, as on a session
+// that does not exist, whatever the method: a caller holding another's
+// session id can neither use it, nor read its notification stream, nor end
+// it with DELETE, nor learn that it is live.
 func (g *sessionGuard) middleware(next http.Handler, addrOf func(*http.Request) string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		stream := r.Method == http.MethodGet
+		cred := credentialFingerprint(r.Header)
 		if id := r.Header.Get(mcpserver.HeaderKeySessionID); id != "" {
-			if live, done := g.touch(id, stream); live {
+			live, foreign, done := g.touch(id, stream, cred)
+			if foreign {
+				writeJSONRPCError(w, http.StatusNotFound, "session not found")
+				return
+			}
+			if live {
 				defer done()
 				next.ServeHTTP(w, r)
 				return
 			}
 		}
+		ctx := context.WithValue(r.Context(), credCtxKey{}, cred)
 		if !mayCreateSession(r) {
-			next.ServeHTTP(w, r)
+			next.ServeHTTP(w, r.WithContext(ctx))
 			return
 		}
-		res, ok, perAddr := g.reserve(addrOf(r), stream)
+		res, ok, perAddr := g.reserve(addrOf(r), stream, cred)
 		if !ok {
 			code, msg := http.StatusServiceUnavailable, "too many MCP sessions on this server"
 			if perAddr {
 				code, msg = http.StatusTooManyRequests, "too many MCP sessions from this address"
 			}
-			w.Header()[httpheader.ContentType] = []string{"application/json"}
 			w.Header()[httpheader.RetryAfter] = []string{"60"}
-			w.WriteHeader(code)
-			body, _ := json.Marshal(map[string]any{
-				"jsonrpc": "2.0", "id": nil,
-				"error": map[string]any{"code": -32000, "message": msg},
-			})
-			_, _ = w.Write(body)
+			writeJSONRPCError(w, code, msg)
 			return
 		}
 		defer g.settle(res)
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), reservationCtxKey{}, res)))
+		next.ServeHTTP(w, r.WithContext(context.WithValue(ctx, reservationCtxKey{}, res)))
 	})
+}
+
+// writeJSONRPCError answers code with a JSON-RPC error body.
+func writeJSONRPCError(w http.ResponseWriter, code int, msg string) {
+	w.Header()[httpheader.ContentType] = []string{"application/json"}
+	w.WriteHeader(code)
+	body, _ := json.Marshal(map[string]any{
+		"jsonrpc": "2.0", "id": nil,
+		"error": map[string]any{"code": -32000, "message": msg},
+	})
+	_, _ = w.Write(body)
 }
 
 // mayCreateSession reports whether mcp-go could register a new session for a
