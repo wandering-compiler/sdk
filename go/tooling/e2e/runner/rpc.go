@@ -3,10 +3,12 @@ package runner
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"strings"
 
 	"google.golang.org/grpc"
@@ -49,6 +51,26 @@ type RPCCaller struct {
 // stack's listener serves it; `grpcs://host:port` dials TLS, verified against
 // the system roots, for an rpc port behind a TLS front.
 func NewRPCCaller(target string, descriptors []byte) (*RPCCaller, error) {
+	return NewRPCCallerWith(target, descriptors, RPCDial{})
+}
+
+// RPCDial says how [NewRPCCallerWith] reaches the listener, for a caller
+// that addresses it by a public name it must not resolve (a test that maps
+// the environment's host names to a local edge). The zero value is
+// [NewRPCCaller]'s: the name resolved, a grpcs:// target verified against
+// the system roots.
+type RPCDial struct {
+	// Dial, when set, opens every connection to addr (host:port as the
+	// target names it); no name is resolved. The TLS server name stays the
+	// target's host.
+	Dial func(ctx context.Context, addr string) (net.Conn, error)
+	// RootCAs, when set, are what a grpcs:// target's certificate is
+	// verified against instead of the system roots.
+	RootCAs *x509.CertPool
+}
+
+// NewRPCCallerWith is [NewRPCCaller] reaching the listener as d says.
+func NewRPCCallerWith(target string, descriptors []byte, d RPCDial) (*RPCCaller, error) {
 	set := &descriptorpb.FileDescriptorSet{}
 	if err := proto.Unmarshal(descriptors, set); err != nil {
 		return nil, fmt.Errorf("rpc: the baked descriptors: %w", err)
@@ -59,9 +81,22 @@ func NewRPCCaller(target string, descriptors []byte) (*RPCCaller, error) {
 	}
 	creds := insecure.NewCredentials()
 	if rest, ok := strings.CutPrefix(target, "grpcs://"); ok {
-		target, creds = rest, credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS12})
+		target, creds = rest, credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS12, RootCAs: d.RootCAs})
 	}
-	conn, err := grpc.NewClient(target, append([]grpc.DialOption{grpc.WithTransportCredentials(creds)}, gateDialOptions(target)...)...)
+	opts := append([]grpc.DialOption{grpc.WithTransportCredentials(creds)}, gateDialOptions(target)...)
+	dialTarget := target
+	if d.Dial != nil {
+		// passthrough: the dialer gets the target's host:port, and grpc
+		// resolves nothing; the authority (the TLS server name) stays the
+		// target's host. A target naming no port gets gRPC's default
+		// (443), as the dns resolver would give it.
+		if _, _, err := net.SplitHostPort(target); err != nil {
+			target = net.JoinHostPort(target, "443")
+		}
+		opts = append(opts, grpc.WithContextDialer(d.Dial))
+		dialTarget = "passthrough:///" + target
+	}
+	conn, err := grpc.NewClient(dialTarget, opts...)
 	if err != nil {
 		return nil, fmt.Errorf("rpc: dial %s: %w", target, err)
 	}

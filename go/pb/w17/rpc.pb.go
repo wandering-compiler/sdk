@@ -170,9 +170,19 @@ type RpcApi struct {
 	// another list. The rules are the lists' own: `ref` must be picked on
 	// this surface and appear once (in `methods` and the old lists
 	// together), and the settings combine as on REST.
-	Methods       []*RpcMethod `protobuf:"bytes,16,rep,name=methods,proto3" json:"methods,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Methods []*RpcMethod `protobuf:"bytes,16,rep,name=methods,proto3" json:"methods,omitempty"`
+	// The largest message the listener accepts, and the largest answer it
+	// sends, in bytes. Zero (the default) is gRPC's own 4 MiB, which a
+	// surface keeps unless a call it serves carries more in one message: the
+	// receive limit bounds what one call makes the server allocate before
+	// any handler or permission check runs, so it is raised only for a
+	// surface that needs it, and stated here where review sees it (the
+	// pentest's W17-STATIC-03 reads it: more than 64 MiB is no limit). The
+	// console's own surface sets it, for the compiler calls that carry a
+	// whole proto tree in one message.
+	MaxMessageBytes uint32 `protobuf:"varint,17,opt,name=max_message_bytes,json=maxMessageBytes,proto3" json:"max_message_bytes,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *RpcApi) Reset() {
@@ -315,6 +325,13 @@ func (x *RpcApi) GetMethods() []*RpcMethod {
 		return x.Methods
 	}
 	return nil
+}
+
+func (x *RpcApi) GetMaxMessageBytes() uint32 {
+	if x != nil {
+		return x.MaxMessageBytes
+	}
+	return 0
 }
 
 // RpcMethod is one method's settings on a gRPC surface — `RpcApi.methods`.
@@ -825,7 +842,7 @@ var File_w17_rpc_proto protoreflect.FileDescriptor
 
 const file_w17_rpc_proto_rawDesc = "" +
 	"\n" +
-	"\rw17/rpc.proto\x12\x03w17\x1a google/protobuf/descriptor.proto\x1a\x12w17/audience.proto\x1a\x18w17/request_events.proto\x1a\x0ew17/rest.proto\"\xb5\x05\n" +
+	"\rw17/rpc.proto\x12\x03w17\x1a google/protobuf/descriptor.proto\x1a\x12w17/audience.proto\x1a\x18w17/request_events.proto\x1a\x0ew17/rest.proto\"\xe1\x05\n" +
 	"\x06RpcApi\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\tR\aversion\x12 \n" +
@@ -846,7 +863,8 @@ const file_w17_rpc_proto_rawDesc = "" +
 	"\x03geo\x18\x0e \x01(\v2\x0e.w17.GeoPolicyR\x03geo\x12,\n" +
 	"\vgeo_methods\x18\x0f \x03(\v2\v.w17.RpcGeoR\n" +
 	"geoMethods\x12(\n" +
-	"\amethods\x18\x10 \x03(\v2\x0e.w17.RpcMethodR\amethods\"\x9b\x02\n" +
+	"\amethods\x18\x10 \x03(\v2\x0e.w17.RpcMethodR\amethods\x12*\n" +
+	"\x11max_message_bytes\x18\x11 \x01(\rR\x0fmaxMessageBytes\"\x9b\x02\n" +
 	"\tRpcMethod\x12\x10\n" +
 	"\x03ref\x18\x01 \x01(\tR\x03ref\x12!\n" +
 	"\fexclude_auth\x18\x02 \x01(\bR\vexcludeAuth\x123\n" +

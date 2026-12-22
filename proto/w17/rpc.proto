@@ -263,6 +263,17 @@ message RpcApi {
   // this surface and appear once (in `methods` and the old lists
   // together), and the settings combine as on REST.
   repeated RpcMethod methods = 16;
+
+  // The largest message the listener accepts, and the largest answer it
+  // sends, in bytes. Zero (the default) is gRPC's own 4 MiB, which a
+  // surface keeps unless a call it serves carries more in one message: the
+  // receive limit bounds what one call makes the server allocate before
+  // any handler or permission check runs, so it is raised only for a
+  // surface that needs it, and stated here where review sees it (the
+  // pentest's W17-STATIC-03 reads it: more than 64 MiB is no limit). The
+  // console's own surface sets it, for the compiler calls that carry a
+  // whole proto tree in one message.
+  uint32 max_message_bytes = 17;
 }
 
 // RpcMethod is one method's settings on a gRPC surface — `RpcApi.methods`.

@@ -50,6 +50,19 @@ func (c *MCPCaller) WithOAuth(o MCPOAuth) *MCPCaller {
 	return c
 }
 
+// AccessToken is the MCP access token the caller exchanges session for
+// (WithOAuth): obtained on first use, then kept for the caller's life. A
+// caller without WithOAuth has none to give.
+func (c *MCPCaller) AccessToken(ctx context.Context, session string) (string, error) {
+	if c.oauth == nil {
+		return "", fmt.Errorf("mcp oauth: the caller exchanges no session (WithOAuth)")
+	}
+	if session == "" {
+		return "", fmt.Errorf("mcp oauth: no session to exchange")
+	}
+	return c.oauth.accessToken(ctx, c.Endpoint, session)
+}
+
 type mcpOAuthState struct {
 	cfg MCPOAuth
 
