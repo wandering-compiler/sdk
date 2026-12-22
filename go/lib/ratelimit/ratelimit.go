@@ -46,6 +46,7 @@ import (
 
 	"github.com/wandering-compiler/sdk/go/internal/callmeta"
 	"github.com/wandering-compiler/sdk/go/lib/httpheader"
+	"github.com/wandering-compiler/sdk/go/lib/replicaswitch"
 )
 
 // Defaults. Generous on purpose: this guards a human action (signing in),
@@ -429,6 +430,10 @@ type Limiter struct {
 	// must stay counted until it closes.
 	streamsMu sync.Mutex
 	streams   map[string]int
+
+	// switchedDown: the pentest replica's switch had the limiter's state
+	// down at the last request (followReplicaSwitch).
+	switchedDown bool
 }
 
 // New builds a Limiter, or returns nil when the config disables it: no
@@ -677,7 +682,28 @@ func (l *Limiter) chargeable(ctx context.Context, key string) (bool, func()) {
 }
 
 func (l *Limiter) allowKey(key string) bool {
+	l.followReplicaSwitch()
 	return l.bucketFor(key).take(l.now(), l.perSec, l.cfg.Burst)
+}
+
+// followReplicaSwitch is the pentest replica's dependency switch
+// (lib/replicaswitch, W17-ABUSE-04): taking the limiter's state down loses
+// every bucket at once, as a restart or a lost store would, and the limiter
+// then goes on limiting from fresh buckets — whether it still refuses a
+// burst is what the probe judges. Off (no I/O at all) in every process the
+// replica did not start.
+func (l *Limiter) followReplicaSwitch() {
+	if !replicaswitch.Enabled() {
+		return
+	}
+	down := replicaswitch.Down(replicaswitch.RateLimit)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if down && !l.switchedDown {
+		l.buckets = make(map[string]*bucket)
+		l.newest, l.oldest = nil, nil
+	}
+	l.switchedDown = down
 }
 
 // bucketFor returns the per-key token bucket, creating it on first use.
