@@ -142,6 +142,44 @@ func TestRPCCaller(t *testing.T) {
 	}
 }
 
+// A caller whose dialer maps a public name to the listener reaches it
+// without resolving the name: the dialer is handed the target's host:port,
+// and every connection goes where it says.
+func TestRPCCallerWith_DialsThroughTheDialer(t *testing.T) {
+	addr, desc := rpcServer(t)
+	var asked []string
+	d := &net.Dialer{}
+	c, err := NewRPCCallerWith("api.unresolvable.invalid:443", desc, RPCDial{Dial: func(ctx context.Context, a string) (net.Conn, error) {
+		asked = append(asked, a)
+		return d.DialContext(ctx, "tcp", addr)
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.Close() }()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := c.Call(ctx, getOrder, map[string]any{"id": "o-1"}, "tok", nil, "", nil); err != nil {
+		t.Fatalf("a call through the dialer: %v", err)
+	}
+	if len(asked) == 0 || asked[0] != "api.unresolvable.invalid:443" {
+		t.Errorf("the dialer was asked %v, want the target's host:port", asked)
+	}
+	// A target naming no port is dialled at gRPC's default, 443.
+	asked = nil
+	c2, err := NewRPCCallerWith("api.unresolvable.invalid", desc, RPCDial{Dial: func(ctx context.Context, a string) (net.Conn, error) {
+		asked = append(asked, a)
+		return d.DialContext(ctx, "tcp", addr)
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c2.Close() }()
+	if _, err := c2.Call(ctx, getOrder, map[string]any{"id": "o-1"}, "tok", nil, "", nil); err != nil || len(asked) == 0 || asked[0] != "api.unresolvable.invalid:443" {
+		t.Errorf("no port: asked %v, %v", asked, err)
+	}
+}
+
 // A grpcs:// target dials TLS: against the plaintext listener the call fails
 // at the handshake instead of reaching the method.
 func TestRPCCaller_GrpcsDialsTLS(t *testing.T) {
