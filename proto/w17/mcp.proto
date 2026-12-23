@@ -52,6 +52,14 @@ extend google.protobuf.MethodOptions {
   // session-scope hint, appended to the description as
   // "Available in: <scope>". Empty = no scope line.
   string mcp_scope = 50110;
+
+  // (w17.mcp_tool_hints) — COMPILER-STAMPED like `mcp_name`, refused
+  // when written by hand: the author writes `McpTool.title` and the
+  // `McpTool` hints. The tool's display title and its behaviour
+  // annotations as the compiler settled them (the declared values, then
+  // the defaults of the tier the method is on), sent with the tool in
+  // `tools/list`. Absent = no title and no annotations.
+  McpToolHints mcp_tool_hints = 50197;
 }
 
 extend google.protobuf.FileOptions {
@@ -187,6 +195,14 @@ message McpApi {
   // `PrivateInclude`, so a per-plugin setting can be added later.
   // Empty = no plugin tools (the default).
   repeated McpInclude includes = 12;
+
+  // Refuse, at codegen, a tool of this surface that has no `title` or
+  // leaves `read_only`, `destructive` or `open_world` unsettled (neither
+  // declared nor given by its tier's default). The directories of MCP
+  // servers (Claude's, ChatGPT's) require all of them on every tool; this
+  // catches a new tool before their review does. Default false: a missing
+  // title or hint is then simply not sent.
+  bool require_tool_hints = 13;
 }
 
 // McpInclude opts one plugin activation's MCP preset tools into a surface.
@@ -235,4 +251,37 @@ message McpTool {
   // "chat sessions only" / "background worker sessions only".
   // Empty = no scope line.
   string scope = 4;
+
+  // Human-readable display name of the tool ("Record consent answers"),
+  // shown by a client in place of the snake_case name. Sent as the tool's
+  // `title`. Empty = no title.
+  string title = 5;
+
+  // The tool's behaviour annotations (MCP `ToolAnnotations`), each a hint
+  // a client uses to decide how to ask the user before a call. Unset = the
+  // default of the tier the referenced method is on: a Query method is
+  // read-only, not destructive, idempotent and closed-world; a Mutation is
+  // not read-only and closed-world; a Service or Facade method has none.
+  //
+  // read_only — the tool changes nothing (`readOnlyHint`).
+  optional bool read_only = 6;
+  // destructive — the tool may delete or overwrite data, rather than only
+  // add to it (`destructiveHint`). Meaningful only when not read-only.
+  optional bool destructive = 7;
+  // idempotent — calling it again with the same arguments has no further
+  // effect (`idempotentHint`).
+  optional bool idempotent = 8;
+  // open_world — the tool reaches entities outside the deployment: the
+  // web, a third-party API, e-mail (`openWorldHint`).
+  optional bool open_world = 9;
+}
+
+// McpToolHints is the stamped form of a tool's title and annotations
+// (`(w17.mcp_tool_hints)`): the values a renderer sends, defaults applied.
+message McpToolHints {
+  string title = 1;
+  optional bool read_only = 2;
+  optional bool destructive = 3;
+  optional bool idempotent = 4;
+  optional bool open_world = 5;
 }

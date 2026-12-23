@@ -114,9 +114,16 @@ type McpApi struct {
 	// like REST's `PluginInclude` and the private surface's
 	// `PrivateInclude`, so a per-plugin setting can be added later.
 	// Empty = no plugin tools (the default).
-	Includes      []*McpInclude `protobuf:"bytes,12,rep,name=includes,proto3" json:"includes,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Includes []*McpInclude `protobuf:"bytes,12,rep,name=includes,proto3" json:"includes,omitempty"`
+	// Refuse, at codegen, a tool of this surface that has no `title` or
+	// leaves `read_only`, `destructive` or `open_world` unsettled (neither
+	// declared nor given by its tier's default). The directories of MCP
+	// servers (Claude's, ChatGPT's) require all of them on every tool; this
+	// catches a new tool before their review does. Default false: a missing
+	// title or hint is then simply not sent.
+	RequireToolHints bool `protobuf:"varint,13,opt,name=require_tool_hints,json=requireToolHints,proto3" json:"require_tool_hints,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *McpApi) Reset() {
@@ -231,6 +238,13 @@ func (x *McpApi) GetIncludes() []*McpInclude {
 		return x.Includes
 	}
 	return nil
+}
+
+func (x *McpApi) GetRequireToolHints() bool {
+	if x != nil {
+		return x.RequireToolHints
+	}
+	return false
 }
 
 // McpInclude opts one plugin activation's MCP preset tools into a surface.
@@ -356,7 +370,28 @@ type McpTool struct {
 	// types may invoke the tool. Example: "any session" /
 	// "chat sessions only" / "background worker sessions only".
 	// Empty = no scope line.
-	Scope         string `protobuf:"bytes,4,opt,name=scope,proto3" json:"scope,omitempty"`
+	Scope string `protobuf:"bytes,4,opt,name=scope,proto3" json:"scope,omitempty"`
+	// Human-readable display name of the tool ("Record consent answers"),
+	// shown by a client in place of the snake_case name. Sent as the tool's
+	// `title`. Empty = no title.
+	Title string `protobuf:"bytes,5,opt,name=title,proto3" json:"title,omitempty"`
+	// The tool's behaviour annotations (MCP `ToolAnnotations`), each a hint
+	// a client uses to decide how to ask the user before a call. Unset = the
+	// default of the tier the referenced method is on: a Query method is
+	// read-only, not destructive, idempotent and closed-world; a Mutation is
+	// not read-only and closed-world; a Service or Facade method has none.
+	//
+	// read_only — the tool changes nothing (`readOnlyHint`).
+	ReadOnly *bool `protobuf:"varint,6,opt,name=read_only,json=readOnly,proto3,oneof" json:"read_only,omitempty"`
+	// destructive — the tool may delete or overwrite data, rather than only
+	// add to it (`destructiveHint`). Meaningful only when not read-only.
+	Destructive *bool `protobuf:"varint,7,opt,name=destructive,proto3,oneof" json:"destructive,omitempty"`
+	// idempotent — calling it again with the same arguments has no further
+	// effect (`idempotentHint`).
+	Idempotent *bool `protobuf:"varint,8,opt,name=idempotent,proto3,oneof" json:"idempotent,omitempty"`
+	// open_world — the tool reaches entities outside the deployment: the
+	// web, a third-party API, e-mail (`openWorldHint`).
+	OpenWorld     *bool `protobuf:"varint,9,opt,name=open_world,json=openWorld,proto3,oneof" json:"open_world,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -419,6 +454,119 @@ func (x *McpTool) GetScope() string {
 	return ""
 }
 
+func (x *McpTool) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *McpTool) GetReadOnly() bool {
+	if x != nil && x.ReadOnly != nil {
+		return *x.ReadOnly
+	}
+	return false
+}
+
+func (x *McpTool) GetDestructive() bool {
+	if x != nil && x.Destructive != nil {
+		return *x.Destructive
+	}
+	return false
+}
+
+func (x *McpTool) GetIdempotent() bool {
+	if x != nil && x.Idempotent != nil {
+		return *x.Idempotent
+	}
+	return false
+}
+
+func (x *McpTool) GetOpenWorld() bool {
+	if x != nil && x.OpenWorld != nil {
+		return *x.OpenWorld
+	}
+	return false
+}
+
+// McpToolHints is the stamped form of a tool's title and annotations
+// (`(w17.mcp_tool_hints)`): the values a renderer sends, defaults applied.
+type McpToolHints struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Title         string                 `protobuf:"bytes,1,opt,name=title,proto3" json:"title,omitempty"`
+	ReadOnly      *bool                  `protobuf:"varint,2,opt,name=read_only,json=readOnly,proto3,oneof" json:"read_only,omitempty"`
+	Destructive   *bool                  `protobuf:"varint,3,opt,name=destructive,proto3,oneof" json:"destructive,omitempty"`
+	Idempotent    *bool                  `protobuf:"varint,4,opt,name=idempotent,proto3,oneof" json:"idempotent,omitempty"`
+	OpenWorld     *bool                  `protobuf:"varint,5,opt,name=open_world,json=openWorld,proto3,oneof" json:"open_world,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *McpToolHints) Reset() {
+	*x = McpToolHints{}
+	mi := &file_w17_mcp_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *McpToolHints) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*McpToolHints) ProtoMessage() {}
+
+func (x *McpToolHints) ProtoReflect() protoreflect.Message {
+	mi := &file_w17_mcp_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use McpToolHints.ProtoReflect.Descriptor instead.
+func (*McpToolHints) Descriptor() ([]byte, []int) {
+	return file_w17_mcp_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *McpToolHints) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *McpToolHints) GetReadOnly() bool {
+	if x != nil && x.ReadOnly != nil {
+		return *x.ReadOnly
+	}
+	return false
+}
+
+func (x *McpToolHints) GetDestructive() bool {
+	if x != nil && x.Destructive != nil {
+		return *x.Destructive
+	}
+	return false
+}
+
+func (x *McpToolHints) GetIdempotent() bool {
+	if x != nil && x.Idempotent != nil {
+		return *x.Idempotent
+	}
+	return false
+}
+
+func (x *McpToolHints) GetOpenWorld() bool {
+	if x != nil && x.OpenWorld != nil {
+		return *x.OpenWorld
+	}
+	return false
+}
+
 var file_w17_mcp_proto_extTypes = []protoimpl.ExtensionInfo{
 	{
 		ExtendedType:  (*descriptorpb.MethodOptions)(nil),
@@ -450,6 +598,14 @@ var file_w17_mcp_proto_extTypes = []protoimpl.ExtensionInfo{
 		Field:         50110,
 		Name:          "w17.mcp_scope",
 		Tag:           "bytes,50110,opt,name=mcp_scope",
+		Filename:      "w17/mcp.proto",
+	},
+	{
+		ExtendedType:  (*descriptorpb.MethodOptions)(nil),
+		ExtensionType: (*McpToolHints)(nil),
+		Field:         50197,
+		Name:          "w17.mcp_tool_hints",
+		Tag:           "bytes,50197,opt,name=mcp_tool_hints",
 		Filename:      "w17/mcp.proto",
 	},
 	{
@@ -497,6 +653,15 @@ var (
 	//
 	// optional string mcp_scope = 50110;
 	E_McpScope = &file_w17_mcp_proto_extTypes[3]
+	// (w17.mcp_tool_hints) — COMPILER-STAMPED like `mcp_name`, refused
+	// when written by hand: the author writes `McpTool.title` and the
+	// `McpTool` hints. The tool's display title and its behaviour
+	// annotations as the compiler settled them (the declared values, then
+	// the defaults of the tier the method is on), sent with the tool in
+	// `tools/list`. Absent = no title and no annotations.
+	//
+	// optional w17.McpToolHints mcp_tool_hints = 50197;
+	E_McpToolHints = &file_w17_mcp_proto_extTypes[4]
 )
 
 // Extension fields to descriptorpb.FileOptions.
@@ -529,14 +694,14 @@ var (
 	// `audience` set; see `w17/audience.proto`.
 	//
 	// optional w17.McpApi mcp_api = 50109;
-	E_McpApi = &file_w17_mcp_proto_extTypes[4]
+	E_McpApi = &file_w17_mcp_proto_extTypes[5]
 )
 
 var File_w17_mcp_proto protoreflect.FileDescriptor
 
 const file_w17_mcp_proto_rawDesc = "" +
 	"\n" +
-	"\rw17/mcp.proto\x12\x03w17\x1a google/protobuf/descriptor.proto\x1a\x12w17/audience.proto\x1a\x18w17/request_events.proto\x1a\x0ew17/rest.proto\"\xce\x03\n" +
+	"\rw17/mcp.proto\x12\x03w17\x1a google/protobuf/descriptor.proto\x1a\x12w17/audience.proto\x1a\x18w17/request_events.proto\x1a\x0ew17/rest.proto\"\xfc\x03\n" +
 	"\x06McpApi\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\tR\aversion\x12 \n" +
@@ -550,22 +715,51 @@ const file_w17_mcp_proto_rawDesc = "" +
 	"\x0funauthenticated\x18\n" +
 	" \x01(\bR\x0funauthenticated\x12 \n" +
 	"\x03geo\x18\v \x01(\v2\x0e.w17.GeoPolicyR\x03geo\x12+\n" +
-	"\bincludes\x18\f \x03(\v2\x0f.w17.McpIncludeR\bincludes\"$\n" +
+	"\bincludes\x18\f \x03(\v2\x0f.w17.McpIncludeR\bincludes\x12,\n" +
+	"\x12require_tool_hints\x18\r \x01(\bR\x10requireToolHints\"$\n" +
 	"\n" +
 	"McpInclude\x12\x16\n" +
 	"\x06plugin\x18\x01 \x01(\tR\x06plugin\"+\n" +
 	"\bMcpOAuth\x12\x1f\n" +
 	"\vauth_domain\x18\x01 \x01(\tR\n" +
-	"authDomain\"\x89\x01\n" +
+	"authDomain\"\xed\x02\n" +
 	"\aMcpTool\x12\x10\n" +
 	"\x03ref\x18\x01 \x01(\tR\x03ref\x12#\n" +
 	"\rname_override\x18\x02 \x01(\tR\fnameOverride\x121\n" +
 	"\x14description_override\x18\x03 \x01(\tR\x13descriptionOverride\x12\x14\n" +
-	"\x05scope\x18\x04 \x01(\tR\x05scope:2\n" +
+	"\x05scope\x18\x04 \x01(\tR\x05scope\x12\x14\n" +
+	"\x05title\x18\x05 \x01(\tR\x05title\x12 \n" +
+	"\tread_only\x18\x06 \x01(\bH\x00R\breadOnly\x88\x01\x01\x12%\n" +
+	"\vdestructive\x18\a \x01(\bH\x01R\vdestructive\x88\x01\x01\x12#\n" +
+	"\n" +
+	"idempotent\x18\b \x01(\bH\x02R\n" +
+	"idempotent\x88\x01\x01\x12\"\n" +
+	"\n" +
+	"open_world\x18\t \x01(\bH\x03R\topenWorld\x88\x01\x01B\f\n" +
+	"\n" +
+	"_read_onlyB\x0e\n" +
+	"\f_destructiveB\r\n" +
+	"\v_idempotentB\r\n" +
+	"\v_open_world\"\xf2\x01\n" +
+	"\fMcpToolHints\x12\x14\n" +
+	"\x05title\x18\x01 \x01(\tR\x05title\x12 \n" +
+	"\tread_only\x18\x02 \x01(\bH\x00R\breadOnly\x88\x01\x01\x12%\n" +
+	"\vdestructive\x18\x03 \x01(\bH\x01R\vdestructive\x88\x01\x01\x12#\n" +
+	"\n" +
+	"idempotent\x18\x04 \x01(\bH\x02R\n" +
+	"idempotent\x88\x01\x01\x12\"\n" +
+	"\n" +
+	"open_world\x18\x05 \x01(\bH\x03R\topenWorld\x88\x01\x01B\f\n" +
+	"\n" +
+	"_read_onlyB\x0e\n" +
+	"\f_destructiveB\r\n" +
+	"\v_idempotentB\r\n" +
+	"\v_open_world:2\n" +
 	"\x03mcp\x12\x1e.google.protobuf.MethodOptions\x18\xbb\x87\x03 \x01(\bR\x03mcp:I\n" +
 	"\x0fmcp_description\x12\x1e.google.protobuf.MethodOptions\x18\xbc\x87\x03 \x01(\tR\x0emcpDescription:;\n" +
 	"\bmcp_name\x12\x1e.google.protobuf.MethodOptions\x18\xbd\x87\x03 \x01(\tR\amcpName:=\n" +
-	"\tmcp_scope\x12\x1e.google.protobuf.MethodOptions\x18\xbe\x87\x03 \x01(\tR\bmcpScope:D\n" +
+	"\tmcp_scope\x12\x1e.google.protobuf.MethodOptions\x18\xbe\x87\x03 \x01(\tR\bmcpScope:Y\n" +
+	"\x0emcp_tool_hints\x12\x1e.google.protobuf.MethodOptions\x18\x95\x88\x03 \x01(\v2\x11.w17.McpToolHintsR\fmcpToolHints:D\n" +
 	"\amcp_api\x12\x1c.google.protobuf.FileOptions\x18\xbd\x87\x03 \x01(\v2\v.w17.McpApiR\x06mcpApiB3Z1github.com/wandering-compiler/sdk/go/pb/w17;w17pbb\x06proto3"
 
 var (
@@ -580,37 +774,40 @@ func file_w17_mcp_proto_rawDescGZIP() []byte {
 	return file_w17_mcp_proto_rawDescData
 }
 
-var file_w17_mcp_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
+var file_w17_mcp_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
 var file_w17_mcp_proto_goTypes = []any{
 	(*McpApi)(nil),                     // 0: w17.McpApi
 	(*McpInclude)(nil),                 // 1: w17.McpInclude
 	(*McpOAuth)(nil),                   // 2: w17.McpOAuth
 	(*McpTool)(nil),                    // 3: w17.McpTool
-	(*RequestEvents)(nil),              // 4: w17.RequestEvents
-	(*Audience)(nil),                   // 5: w17.Audience
-	(*AuthMethod)(nil),                 // 6: w17.AuthMethod
-	(*GeoPolicy)(nil),                  // 7: w17.GeoPolicy
-	(*descriptorpb.MethodOptions)(nil), // 8: google.protobuf.MethodOptions
-	(*descriptorpb.FileOptions)(nil),   // 9: google.protobuf.FileOptions
+	(*McpToolHints)(nil),               // 4: w17.McpToolHints
+	(*RequestEvents)(nil),              // 5: w17.RequestEvents
+	(*Audience)(nil),                   // 6: w17.Audience
+	(*AuthMethod)(nil),                 // 7: w17.AuthMethod
+	(*GeoPolicy)(nil),                  // 8: w17.GeoPolicy
+	(*descriptorpb.MethodOptions)(nil), // 9: google.protobuf.MethodOptions
+	(*descriptorpb.FileOptions)(nil),   // 10: google.protobuf.FileOptions
 }
 var file_w17_mcp_proto_depIdxs = []int32{
 	3,  // 0: w17.McpApi.tools:type_name -> w17.McpTool
-	4,  // 1: w17.McpApi.request_events:type_name -> w17.RequestEvents
+	5,  // 1: w17.McpApi.request_events:type_name -> w17.RequestEvents
 	2,  // 2: w17.McpApi.oauth:type_name -> w17.McpOAuth
-	5,  // 3: w17.McpApi.audience:type_name -> w17.Audience
-	6,  // 4: w17.McpApi.auth_methods:type_name -> w17.AuthMethod
-	7,  // 5: w17.McpApi.geo:type_name -> w17.GeoPolicy
+	6,  // 3: w17.McpApi.audience:type_name -> w17.Audience
+	7,  // 4: w17.McpApi.auth_methods:type_name -> w17.AuthMethod
+	8,  // 5: w17.McpApi.geo:type_name -> w17.GeoPolicy
 	1,  // 6: w17.McpApi.includes:type_name -> w17.McpInclude
-	8,  // 7: w17.mcp:extendee -> google.protobuf.MethodOptions
-	8,  // 8: w17.mcp_description:extendee -> google.protobuf.MethodOptions
-	8,  // 9: w17.mcp_name:extendee -> google.protobuf.MethodOptions
-	8,  // 10: w17.mcp_scope:extendee -> google.protobuf.MethodOptions
-	9,  // 11: w17.mcp_api:extendee -> google.protobuf.FileOptions
-	0,  // 12: w17.mcp_api:type_name -> w17.McpApi
-	13, // [13:13] is the sub-list for method output_type
-	13, // [13:13] is the sub-list for method input_type
-	12, // [12:13] is the sub-list for extension type_name
-	7,  // [7:12] is the sub-list for extension extendee
+	9,  // 7: w17.mcp:extendee -> google.protobuf.MethodOptions
+	9,  // 8: w17.mcp_description:extendee -> google.protobuf.MethodOptions
+	9,  // 9: w17.mcp_name:extendee -> google.protobuf.MethodOptions
+	9,  // 10: w17.mcp_scope:extendee -> google.protobuf.MethodOptions
+	9,  // 11: w17.mcp_tool_hints:extendee -> google.protobuf.MethodOptions
+	10, // 12: w17.mcp_api:extendee -> google.protobuf.FileOptions
+	4,  // 13: w17.mcp_tool_hints:type_name -> w17.McpToolHints
+	0,  // 14: w17.mcp_api:type_name -> w17.McpApi
+	15, // [15:15] is the sub-list for method output_type
+	15, // [15:15] is the sub-list for method input_type
+	13, // [13:15] is the sub-list for extension type_name
+	7,  // [7:13] is the sub-list for extension extendee
 	0,  // [0:7] is the sub-list for field type_name
 }
 
@@ -622,14 +819,16 @@ func file_w17_mcp_proto_init() {
 	file_w17_audience_proto_init()
 	file_w17_request_events_proto_init()
 	file_w17_rest_proto_init()
+	file_w17_mcp_proto_msgTypes[3].OneofWrappers = []any{}
+	file_w17_mcp_proto_msgTypes[4].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_w17_mcp_proto_rawDesc), len(file_w17_mcp_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   4,
-			NumExtensions: 5,
+			NumMessages:   5,
+			NumExtensions: 6,
 			NumServices:   0,
 		},
 		GoTypes:           file_w17_mcp_proto_goTypes,
