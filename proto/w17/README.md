@@ -121,6 +121,7 @@ when this table and the vocabulary disagree):
 | 50190 | `MethodOptions` | `(w17.request_events)` | `w17/request_events.proto` |
 | 50195 | `MethodOptions` | `(w17.widen_scope)` | `w17/audience.proto` |
 | 50196 | `FileOptions` | `(w17.packages)` | `w17/packages.proto` |
+| 50197 | `MethodOptions` | `(w17.mcp_tool_hints)` | `w17/mcp.proto` |
 | 51000 | `MessageOptions` | `(w17.db.table)` | `w17/db.proto` |
 | 51001 | `FieldOptions` | `(w17.field)` | `w17/field.proto` |
 | 51002 | `FieldOptions` | `(w17.db.column)` | `w17/db.proto` |
