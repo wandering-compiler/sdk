@@ -10,6 +10,7 @@ import (
 	"github.com/wandering-compiler/sdk/go/core/tracectx"
 	"github.com/wandering-compiler/sdk/go/internal/callmeta"
 	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
+	"github.com/wandering-compiler/sdk/go/lib/eventbus"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 	"github.com/wandering-compiler/sdk/go/lib/schedrun"
 	authpb "github.com/wandering-compiler/sdk/go/pb/consoleapi/auth"
@@ -67,6 +68,34 @@ func TestAnOrganizationsRunHoldsItsWholeRange(t *testing.T) {
 	// The run's own context is unchanged: the next organization starts clean.
 	if got := callmeta.Incoming(delivered(ctx)).Lookup(principal.ScopeKey("org_id")); len(got) != 0 {
 		t.Errorf("the run's context carries %v", got)
+	}
+}
+
+// An organization's run labels what it emits with that organization (under
+// every organization scope name), replacing the last one: a hub that
+// partitions by label delivers its events to the organization's members.
+// A run without an organization carries no labels.
+func TestAnOrganizationsRunLabelsItsEvents(t *testing.T) {
+	ctx, _, err := schedrun.Start(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := eventbus.LabelsFromContext(delivered(ctx)); got != nil {
+		t.Errorf("a run without an organization carries labels %v", got)
+	}
+	octx, err := schedrun.Organization(ctx, "org-a", []string{"org_id", "Tenant_ID"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	octx, err = schedrun.Organization(octx, "org-b", []string{"org_id", "Tenant_ID"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]context.Context{"the run's own emit": octx, "its callee's emit": delivered(octx)} {
+		got := eventbus.LabelsFromContext(c)
+		if len(got) != 2 || got["org_id"] != "org-b" || got["tenant_id"] != "org-b" {
+			t.Errorf("%s: labels %v, want org_id and tenant_id = org-b", name, got)
+		}
 	}
 }
 
