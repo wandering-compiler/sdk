@@ -2,9 +2,10 @@ package dialect
 
 import (
 	"errors"
+	"reflect"
+	"strconv"
 
 	"github.com/jackc/pgx/v5/pgconn"
-	"reflect"
 )
 
 // ParsePg normalises a PG driver error into a
@@ -53,6 +54,12 @@ type PgServerError struct {
 	// (never translated). lib/pq names the message field `Message` too.
 	Message string
 	Routine string
+	// Position is the 1-based character offset in the STATEMENT TEXT the
+	// error points at, 0 when it points at none. A value the server could
+	// not read (22P02 and its kin) has one only when the value is a literal
+	// written in the statement, never when it came in a bound parameter:
+	// the statement is wrong, not the request.
+	Position int
 }
 
 // PgSQLError finds a PostgreSQL server error in err's chain: pgx's
@@ -66,7 +73,7 @@ func PgSQLError(err error) (PgServerError, bool) {
 	var pgxErr *pgconn.PgError
 	if errors.As(err, &pgxErr) {
 		return PgServerError{Code: pgxErr.Code, Constraint: pgxErr.ConstraintName, Table: pgxErr.TableName, Column: pgxErr.ColumnName,
-			Message: pgxErr.Message, Routine: pgxErr.Routine}, true
+			Message: pgxErr.Message, Routine: pgxErr.Routine, Position: int(pgxErr.Position)}, true
 	}
 	var st interface{ SQLState() string }
 	if !errors.As(err, &st) {
@@ -86,6 +93,7 @@ func PgSQLError(err error) (PgServerError, bool) {
 		}
 		out.Constraint, out.Table, out.Column = field("Constraint"), field("Table"), field("Column")
 		out.Message, out.Routine = field("Message"), field("Routine")
+		out.Position, _ = strconv.Atoi(field("Position"))
 	}
 	return out, out.Code != ""
 }
