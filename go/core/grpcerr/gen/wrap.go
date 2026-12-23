@@ -571,7 +571,10 @@ func isDataException(err error, d Dialect) bool {
 	switch d {
 	case DialectPostgres:
 		if pe, ok := dialect.PgSQLError(err); ok {
-			return isPgDataException(pe.Code)
+			// With a position the value is a literal in the statement
+			// itself (COALESCE(uuid_col, '')): no request can fix it, so
+			// it is not the caller's. It goes the internal way, reported.
+			return isPgDataException(pe.Code) && pe.Position == 0
 		}
 	case DialectMySQL:
 		var me *mysql.MySQLError

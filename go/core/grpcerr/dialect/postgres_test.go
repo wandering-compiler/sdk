@@ -122,3 +122,26 @@ func TestParsePg_NilError(t *testing.T) {
 		t.Error("nil should fall through ok=false")
 	}
 }
+
+// pqPositionedError has lib/pq's Position field, a string.
+type pqPositionedError struct {
+	Code, Position string
+}
+
+func (e *pqPositionedError) Error() string    { return "pq: " + e.Code }
+func (e *pqPositionedError) SQLState() string { return e.Code }
+
+// The position in the statement text reaches PgServerError from either
+// driver: it is how a bad literal in the statement is told from a bad
+// value the caller bound.
+func TestPgSQLError_Position(t *testing.T) {
+	if pe, _ := PgSQLError(&pgconn.PgError{Code: "22P02", Position: 26}); pe.Position != 26 {
+		t.Errorf("pgx: Position = %d, want 26", pe.Position)
+	}
+	if pe, _ := PgSQLError(&pqPositionedError{Code: "22P02", Position: "26"}); pe.Position != 26 {
+		t.Errorf("lib/pq: Position = %d, want 26", pe.Position)
+	}
+	if pe, _ := PgSQLError(&pgconn.PgError{Code: "22P02"}); pe.Position != 0 {
+		t.Errorf("no position: Position = %d, want 0", pe.Position)
+	}
+}
