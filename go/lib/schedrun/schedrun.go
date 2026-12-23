@@ -65,7 +65,12 @@ func Start(ctx context.Context) (context.Context, *Run, error) {
 
 // Organization is a run's ctx holding organization org's whole range: the
 // data scope "org" and org under every organization scope name of the
-// domain (scopes: `org_id`, …), replacing any organization it held. Refused
+// domain (scopes: `org_id`, …), replacing any organization it held. The
+// same names carry org as broadcast labels (`w17-label-org_id`), so an
+// event the run emits — and one its subscribers emit in turn — is labelled
+// with the organization it belongs to: a hub that partitions its events by
+// label delivers it to that organization's members, where an unlabelled
+// event reaches nobody (restgw's entitled rule). Refused
 // on a ctx [Start] did not return, on one that serves a call, and for an
 // empty org.
 func Organization(ctx context.Context, org string, scopes []string) (context.Context, error) {
@@ -84,6 +89,7 @@ func Organization(ctx context.Context, org string, scopes []string) (context.Con
 		list := []string{org} // shared by every scope: never written again
 		for _, s := range scopes {
 			b.SetScopeOwned(strings.ToLower(principal.ScopeKey(s)), list)
+			b.SetLabel(strings.ToLower(s), org)
 		}
 		return nil
 	})
