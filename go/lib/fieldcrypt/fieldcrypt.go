@@ -195,12 +195,17 @@ type keyset struct {
 // anyone, so a deployment that inherited the development default must not
 // start. This was documented as the generated boot's job and nothing did it,
 // so a host that called Init itself booted on the public key.
-func FromEnv() (*Keyring, error) {
-	kr, err := Parse(os.Getenv(EnvKeys))
+func FromEnv() (*Keyring, error) { return FromLookup(os.LookupEnv) }
+
+// FromLookup is [FromEnv] reading the environment through lookup (a host
+// with an injected environment, a test).
+func FromLookup(lookup func(string) (string, bool)) (*Keyring, error) {
+	get := func(k string) string { v, _ := lookup(k); return v }
+	kr, err := Parse(get(EnvKeys))
 	if err != nil {
 		return nil, err
 	}
-	if kr.devKey && os.Getenv(EnvEnvironment) != DevEnvironment {
+	if kr.devKey && get(EnvEnvironment) != DevEnvironment {
 		return nil, fmt.Errorf("%w: it is public, so values encrypted with it protect nothing; it is accepted only with %s=%s — "+
 			"generate a deployment key (fieldcrypt.NewKeySpec, or `w17ctl secrets`) and set %s to it", ErrDevKeys, EnvEnvironment, DevEnvironment, EnvKeys)
 	}

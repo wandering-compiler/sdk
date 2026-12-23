@@ -10,7 +10,7 @@ Packages: `go/lib/dbsession`, `go/lib/pgdsn`, `go/lib/dbwait`, `go/service/tx/di
 `go/lib/dqlbind`, `go/lib/paging`, `go/lib/listsort`, `go/lib/materialize`,
 `go/lib/sqlitecollate`, `go/lib/kvfs`, `go/lib/storage` (with `go/lib/storage/system` and
 `go/lib/storage/storagegrpc`), `go/lib/kvhash`, `go/lib/kvposture`,
-`go/lib/fieldcrypt`, `go/service/secret`, `go/lib/secretseal`, `go/lib/redis`.
+`go/lib/fieldcrypt`, `go/service/secret`, `go/lib/secretseal`, `go/lib/redis`, `go/lib/kvfs/crypted`.
 
 ## Features
 
@@ -37,6 +37,7 @@ Packages: `go/lib/dbsession`, `go/lib/pgdsn`, `go/lib/dbwait`, `go/service/tx/di
 | D19 | Named stores and aliases | `go/lib/storage` — `Open`, `Registry`, `ObjectReader`, `ObjectWriter`, `KVReader`, `KVWriter`; `go/lib/storage/system` — `Open` |
 | D20 | Business companion store server | `go/lib/storage/storagegrpc` — `NewServer`, `Placement`; `go/service/companion` — `StoreSection` |
 | D21 | Redis client from a DSN | `go/lib/redis` — `Open`, `IsCluster`, `Client`; `go/internal/redisclient` — `Parse`, `Driver` |
+| D22 | Encrypted object store (upload `crypted`) | `go/lib/kvfs/crypted` — `Wrap`, `Encrypt`, `PlainSize`, `StoredSize`; `go/lib/kvfs/put.go` — `KeyFor`; `go/lib/storage` — `StoreSpec.Crypted` |
 
 ## D1. Per-dialect session pins
 
@@ -494,7 +495,7 @@ Stamp table: `w17_collation`.
 | D13.7 | Keys MUST NOT carry a leading `/`, so upload and download paths agree across drivers. | `kvfs_test.go` |
 | D13.8 | The published mode MUST NOT depend on which publish branch ran. | `TestPutFromTempFile_PublishedModeIsBranchIndependent` |
 | D13.9 | A connection has ONE writer: the gateway for an upload connection, the business tier for one whose fields declare `upload.writer: BUSINESS`. Every other holder MUST receive only the `Reader` half. | `TestReader_CarriesNoWriteMethod` (the interface; the generated business `ClientSet` is not covered here) |
-| D13.10 | `Put` MUST store the body under `BuildKey(placement.BucketPath, ObjectKey(sha256), …)` — the key an upload of the same field gets — and return that handle; two puts of one body MUST be two objects. | `TestPut_PlacesUnderTheFieldsLayoutAndReadsBack`, `TestPut_IdenticalBodiesAreDistinctObjects` |
+| D13.10 | `Put` MUST store the body under `BuildKey(placement.BucketPath, KeyFor(driver, sha256), …)` — `ObjectKey(sha256)`, or for an encrypting store (D22) a random value in the hash's place; the key an upload of the same field gets — and return that handle; two puts of one body MUST be two objects. | `TestPut_PlacesUnderTheFieldsLayoutAndReadsBack`, `TestPut_IdenticalBodiesAreDistinctObjects` |
 | D13.11 | A body past `MaxSizeBytes`, or a failing driver, MUST store nothing and leave no staging file. | `TestPut_TooLargeStoresNothing`, `TestPut_DriverErrorCleansUp` |
 | D13.12 | `Put`'s commit MUST be its own: a context that ends before it stores nothing, and once it returned a handle the object is stored whatever happens to the caller's distributed transaction afterwards (see the limits). | `TestPut_CancelledBeforeCommitStoresNothing` |
 | D13.13 | `store.Open` MUST pick the driver from the URL alone and refuse anything else; a reader (`ensure` false) is refused a directory that does not exist rather than creating an empty one; no error repeats the URL's credentials. | `TestOpen_PicksTheDriverByURL`, `TestOpen_Refuses`, `TestParseDSN`, `TestParseDSN_Refuses` |
@@ -691,6 +692,7 @@ SSR page cache, the GeoIP cache) receive their alias's raw driver client by feat
 | `StoreSpec.DevOptional` + `Config.Dev` | Under `W17_ENV=dev` the store may stay unset; its system alias answers `ErrNotConfigured` | outside dev, as any unset store |
 | `Config.ProjectStores` | Every store name of the project, the implicit `w17-dpop` included: a `W17_STORE_*` variable naming none of them is logged once with the declared names | a list without `w17-dpop` logs a shared env file's `W17_STORE_W17_DPOP_DSN` as a typo in every tier that does not open it |
 | `AliasSpec.DefaultTTL` | A KV alias's `default_ttl` | on an object alias → refused |
+| `StoreSpec.Crypted` + `Config.Keys` | The object store keeps every object encrypted (D22) with the field keyring: `Config.Keys`, else `W17_FIELD_KEYS` read through `Config.LookupEnv` (D16's rules, the development key only under `W17_ENV=dev`) | no keyring, or the development key outside dev → the boot is refused naming the store; on a KV store → refused |
 
 **What codegen resolves before it builds a `Config`.** A tier's `Config` carries exactly the aliases
 that tier opens, so the feature resolution happens in codegen, not here: per feature the domain's
@@ -752,6 +754,7 @@ keeps serving 0.2 upload connections. The companion opens the registry from the 
 
 **Configuration.** `NewServer(reg, placements, opts...)` with `WithMaxPutBytes(n)`; the manifest's
 `companion.stores` (`service`, `project_stores`, `stores[]` with `kind`, `eviction`, `legacy_env`,
+`crypted` (the store's files kept encrypted with the field keyring, `W17_FIELD_KEYS`),
 `aliases[]` with `kind`, `writable`, `default_ttl_ms`, `placements[]` with `bucket_path` under the
 alias's path), which requires `"stores"` in the manifest's `requires`.
 
@@ -834,3 +837,37 @@ Each connection has 128 KiB read and write buffers. Client-side caching is off.
   slots; every multi-key command the SDK and the generated code send is same-slot by construction
   (hash tags), each package's `…SameSlot…` test runs its commands through a cluster client.
 - No Sentinel, no Unix socket.
+
+## D22. Encrypted object store (upload `crypted`)
+
+**Code.** `go/lib/kvfs/crypted/crypted.go` — `Wrap`, `Driver`, `Encrypt`, `PlainSize`, `StoredSize`,
+`ErrCorrupt`; `go/lib/kvfs/put.go` — `KeyFor`, `ContentBlindKeyer`; `go/lib/storage/registry.go` —
+`StoreSpec.Crypted`, `Config.Keys`; `go/service/companion` — `StoreEntry.Crypted`.
+
+**Purpose.** Keep a store's objects encrypted, so that the bucket or the volume alone, without the
+field keyring (D16), yields nothing. A process holding the keyring reads and writes through the
+wrapper as through any driver (D13): uploads, downloads with Range, image variants, `Put`, the
+companion's store server (D20).
+
+**Format** (`W17CF1`). A 256-byte header — magic `W17CF1\n\0`, the length and text of the object's
+random 256-bit data key sealed by the keyring (D16 randomised), an 8-byte random nonce base, zero
+padding — then AES-256-GCM chunks of 64 KiB plaintext (the last shorter, possibly empty), nonce =
+base ‖ uint32 index, additional data = sha256(header) ‖ uint32 index ‖ final flag.
+
+**Guarantees.**
+
+| ID | Guarantee | Test |
+|---|---|---|
+| D22.1 | What a put stores MUST read back byte for byte (empty, one byte, chunk boundaries, several chunks); the store MUST hold no plaintext; `Stat`, `List` and `PlainSize` MUST report the plaintext size and `StoredSize` the stored one. | `TestDriver_RoundTripAndTheStoreHoldsNoPlaintext` |
+| D22.2 | `OpenSeekable` and `OpenSeekableSized` (which takes the plaintext size) MUST seek to any offset without reading the chunks before it, and serve `http.ServeContent` Range requests. | `TestDriver_SeeksAndRanges` |
+| D22.3 | A flipped byte, a cut-off last chunk, swapped chunks, another object's header, an extended object and a plain object MUST fail to read rather than return bytes. | `TestDriver_AnAlteredObjectIsRefused` |
+| D22.4 | An object MUST open only with a keyring holding its key version; a rotated keyring MUST read old objects and seal new ones under its newest version. | `TestDriver_KeysAndRotation` |
+| D22.5 | `PutFromTempFile` MUST remove the plaintext staging file only after a successful store, leave it after a failure, and leave no ciphertext staging file either way. | `TestDriver_AFailedPutLeavesTheStagingFile` |
+| D22.6 | A key from `KeyFor` for an encrypting store, through the registry's confinement too, MUST carry nothing of the content's hash. | `TestKeyFor_ACryptedStoreGetsContentBlindKeys`, `TestOpen_ACryptedStoreKeepsItsFilesEncrypted` |
+| D22.7 | `storage.Open` MUST open a `Crypted` store encrypted for a writer and a reader alike, and refuse the boot without a usable keyring, naming the store. | `TestOpen_ACryptedStoreKeepsItsFilesEncrypted`, `TestOpen_ACryptedStoreNeedsTheKeyring` |
+
+**Deliberate limits.**
+- A compromised process that holds the keyring reads everything, as with D16.
+- A store is encrypted as a whole: a plain object put into it by other means does not open (D22.3),
+  and nothing re-encrypts objects on a rotation.
+- The object's size, its modification time and its key's bucket layout stay visible in the store.

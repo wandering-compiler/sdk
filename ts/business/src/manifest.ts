@@ -220,6 +220,8 @@ export interface StoreEntry {
   readonly eviction: string;
   /** The 0.2 variables the companion reads when `W17_STORE_<NAME>_DSN` is unset. */
   readonly legacyEnv: readonly string[];
+  /** The companion keeps the store's files encrypted (upload `crypted`). */
+  readonly crypted: boolean;
 }
 
 /** One store alias the business tier may open (`companion.stores.aliases[]`). */
@@ -484,7 +486,7 @@ const PLACEMENT_KEYS: ReadonlySet<string> = new Set([
   "field", "name", "connection", "bucket_path", "expected_objects", "max_per_bucket", "max_size_bytes",
 ]);
 const STORES_KEYS: ReadonlySet<string> = new Set(["service", "project_stores", "stores", "aliases", "placements"]);
-const STORE_KEYS: ReadonlySet<string> = new Set(["name", "kind", "eviction", "legacy_env"]);
+const STORE_KEYS: ReadonlySet<string> = new Set(["name", "kind", "eviction", "legacy_env", "crypted"]);
 const ALIAS_KEYS: ReadonlySet<string> = new Set(["key", "store", "path", "kind", "writable", "default_ttl_ms"]);
 const STORE_PLACEMENT_KEYS: ReadonlySet<string> = new Set([
   "field", "alias", "bucket_path", "expected_objects", "max_per_bucket", "max_size_bytes",
@@ -698,7 +700,7 @@ function storesOf(c: Obj): StoreSection | null {
   const stores: StoreEntry[] = objects(s, "stores", `${at}.`).map((x) => {
     const w = `${at}.stores[].`;
     exactKeys(x, STORE_KEYS, `${at}.stores[]`);
-    const e = { name: cstr(x, "name", w), kind: cstr(x, "kind", w), eviction: cstr(x, "eviction", w), legacyEnv: cstrs(x, "legacy_env", w) };
+    const e = { name: cstr(x, "name", w), kind: cstr(x, "kind", w), eviction: cstr(x, "eviction", w), legacyEnv: cstrs(x, "legacy_env", w), crypted: bool(x, "crypted", w) };
     if (e.name === "") throw new ManifestError(`manifest: ${at}.stores[]: name is required`);
     if (reservedStoreName(e.name)) {
       throw new ManifestError(`manifest: ${at}.stores: ${e.name} is a reserved name: names starting with w17 are the platform's`);

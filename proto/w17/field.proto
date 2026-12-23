@@ -1113,6 +1113,30 @@ message Upload {
   //
   //   upload: { store: "app-uploads", path: "attachments", retention: "14d" }
   string retention = 12;
+
+  // The files are sensitive: the store keeps them encrypted, never as they
+  // were uploaded (0.3 store form only — `store` + `path` or `alias`). The
+  // key is the project's field keyring, the one CRYPTED_SECRET columns use
+  // (W17_FIELD_KEYS, `w17ctl secrets field-key`): every binary that writes
+  // or reads the store's files carries it and refuses to start without it.
+  // Each file has its own data key, sealed by the keyring, and is encrypted
+  // in 64 KiB chunks (AES-256-GCM, kvfs/crypted): a download still streams
+  // and serves ranges, an image's variants are rendered in the process and
+  // stored encrypted too, and an object that was altered in the bucket does
+  // not open. Object keys carry nothing of the content.
+  //
+  // What it buys: someone who takes the bucket (a leaked policy, a copied
+  // backup, the provider's breach) and not the application's keys reads
+  // nothing. It does not defend against a compromised process that holds
+  // the keys.
+  //
+  // Every file field of one store agrees on it (the store's objects are all
+  // encrypted or none are). A public download (`exclude_auth`) of such a
+  // field is refused. Turning it on or off for a store that already holds
+  // files is refused: the files stored before would stay as they were.
+  //
+  //   upload: { store: "statements", path: "csv", crypted: true }
+  bool crypted = 13;
 }
 
 // Type — semantic subtype refining the proto carrier into a SQL column type

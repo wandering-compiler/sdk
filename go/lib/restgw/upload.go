@@ -161,11 +161,11 @@ func ProcessFilePart(ctx context.Context, r *http.Request, cfg FilePartConfig) (
 		return "", err
 	}
 
-	// kvfs.ObjectKey — the derivation every writer of a connection shares,
+	// kvfs.KeyFor — the derivation every writer of a connection shares,
 	// so a file the business tier puts (kvfs.Put) is keyed like an upload.
 	// The key names the content and nothing else: who may download it is
 	// decided by the record that references it (restgw.ServeDownloadGated).
-	objectKey, err := kvfs.ObjectKey(hash)
+	objectKey, err := kvfs.KeyFor(cfg.Driver, hash)
 	if err != nil {
 		_ = os.Remove(tmpPath)
 		return "", err
