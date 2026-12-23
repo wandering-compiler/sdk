@@ -17,7 +17,9 @@ import (
 
 	"github.com/wandering-compiler/sdk/go/internal/redisclient"
 	"github.com/wandering-compiler/sdk/go/lib/dsnredact"
+	"github.com/wandering-compiler/sdk/go/lib/fieldcrypt"
 	"github.com/wandering-compiler/sdk/go/lib/kvfs"
+	"github.com/wandering-compiler/sdk/go/lib/kvfs/crypted"
 	kvfsstore "github.com/wandering-compiler/sdk/go/lib/kvfs/store"
 	"github.com/wandering-compiler/sdk/go/lib/storage/internal/sysaccess"
 )
@@ -40,6 +42,11 @@ type StoreSpec struct {
 	// replay store's in-memory store on a dev process). Outside dev an
 	// unset store refuses the boot as any other.
 	DevOptional bool
+	// Crypted keeps every object of this (object) store encrypted with the
+	// project's field keyring (kvfs/crypted): its file fields are declared
+	// `crypted`. The tier then needs the keyring (Config.Keys, else
+	// W17_FIELD_KEYS) and refuses to boot without it.
+	Crypted bool
 }
 
 // AliasSpec is an alias the tier may open.
@@ -80,6 +87,10 @@ type Config struct {
 	Environ   func() []string
 	// Logger receives the boot's warnings (default slog.Default()).
 	Logger *slog.Logger
+	// Keys is the field keyring a Crypted store encrypts with (default
+	// fieldcrypt.FromEnv: W17_FIELD_KEYS, the public development key only
+	// under W17_ENV=dev).
+	Keys crypted.Keys
 }
 
 // Registry is one tier's opened aliases.
@@ -330,9 +341,23 @@ func (r *Registry) openStore(ctx context.Context, cfg Config, spec StoreSpec, al
 		if err != nil {
 			return nil, storeErr(spec.Name, o.from, dsn, err)
 		}
+		if spec.Crypted {
+			keys := cfg.Keys
+			if keys == nil {
+				kr, err := fieldcrypt.FromLookup(cfg.LookupEnv)
+				if err != nil {
+					return nil, fmt.Errorf("storage: store %q keeps its files encrypted (upload `crypted`), and the %s tier has no field keyring: %w", spec.Name, cfg.Tier, err)
+				}
+				keys = kr
+			}
+			d = crypted.Wrap(d, keys)
+		}
 		o.object = d
 		o.local = localDir(dsn)
 	case KindKV:
+		if spec.Crypted {
+			return nil, fmt.Errorf("storage: store %q is a KV store and cannot be crypted (only an object store's files are)", spec.Name)
+		}
 		c, err := redisclient.OpenDriver(dsn)
 		if err != nil {
 			return nil, storeErr(spec.Name, o.from, dsn, err)

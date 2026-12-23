@@ -268,6 +268,7 @@ class StoreEntry:
     kind: str  # OBJECT | KV
     eviction: str = ""  # "" | NONE | ALLOWED (ALLOWED on a KV store only)
     legacy_env: tuple[str, ...] = ()  # read by the companion, not here
+    crypted: bool = False  # the companion keeps its files encrypted; not read here
 
 
 @dataclass(frozen=True)
@@ -465,7 +466,7 @@ _CONNECTION_KEYS = frozenset(("name", "root_env", "default_root", "writable"))
 _PLACEMENT_KEYS = frozenset((
     "field", "name", "connection", "bucket_path", "expected_objects", "max_per_bucket", "max_size_bytes"))
 _STORES_KEYS = frozenset(("service", "project_stores", "stores", "aliases", "placements"))
-_STORE_KEYS = frozenset(("name", "kind", "eviction", "legacy_env"))
+_STORE_KEYS = frozenset(("name", "kind", "eviction", "legacy_env", "crypted"))
 _ALIAS_KEYS = frozenset(("key", "store", "path", "kind", "writable", "default_ttl_ms"))
 _STORE_PLACEMENT_KEYS = frozenset((
     "field", "alias", "bucket_path", "expected_objects", "max_per_bucket", "max_size_bytes"))
@@ -595,7 +596,8 @@ def _stores(c: dict) -> StoreSection | None:
         _keys(x, _STORE_KEYS, "companion.stores.stores[]")
         ww = w + "stores[]."
         entries.append(StoreEntry(name=_str(x, "name", ww), kind=_str(x, "kind", ww),
-                                  eviction=_str(x, "eviction", ww), legacy_env=_strings(x, "legacy_env", ww)))
+                                  eviction=_str(x, "eviction", ww), legacy_env=_strings(x, "legacy_env", ww),
+                                  crypted=_bool(x, "crypted", ww)))
     aliases = []
     for x in _objects(s, "aliases", w):
         _keys(x, _ALIAS_KEYS, "companion.stores.aliases[]")
