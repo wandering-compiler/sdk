@@ -157,13 +157,21 @@ func TestRunLock_CheckReportsALostLockSession_Live(t *testing.T) {
 	}
 
 	// Kill the session that holds it, and let a second run take it.
-	var holder int64
-	if err := admin.QueryRowContext(ctx, `SELECT IS_USED_LOCK(lock_name) FROM (
-		SELECT object_name AS lock_name FROM performance_schema.metadata_locks
-		WHERE object_type = 'USER LEVEL LOCK') l LIMIT 1`).Scan(&holder); err != nil {
+	//
+	// The holder is found by THIS run's lock name. The live MySQL is shared:
+	// `go test ./...` runs other packages' run-lock tests against it at the
+	// same time, and "the first user lock on the server" killed one of
+	// theirs — their release failed on a bad connection, and this test's
+	// own holder lived on, so the second acquire below never got the lock.
+	var holder sql.NullInt64
+	name := mysql.RunLockNameForTest(strings.TrimPrefix(mustURL(t, dsn).Path, "/"))
+	if err := admin.QueryRowContext(ctx, "SELECT IS_USED_LOCK(?)", name).Scan(&holder); err != nil {
 		t.Fatalf("find the lock session: %v", err)
 	}
-	if _, err := admin.ExecContext(ctx, fmt.Sprintf("KILL %d", holder)); err != nil {
+	if !holder.Valid {
+		t.Fatalf("no session holds %s, which this run acquired", name)
+	}
+	if _, err := admin.ExecContext(ctx, fmt.Sprintf("KILL %d", holder.Int64)); err != nil {
 		t.Fatalf("KILL: %v", err)
 	}
 	b, err := mysql.New(ctx, dsn)
