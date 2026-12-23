@@ -23,6 +23,7 @@ type tokenServer struct {
 	mu      sync.Mutex
 	forms   []url.Values
 	basics  []string
+	headers []http.Header
 	replies []reply
 	gate    chan struct{} // when set, every request waits for it
 }
@@ -37,6 +38,7 @@ func (ts *tokenServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ts.mu.Lock()
 	ts.forms = append(ts.forms, f)
 	ts.basics = append(ts.basics, u+":"+p)
+	ts.headers = append(ts.headers, r.Header.Clone())
 	n := len(ts.forms)
 	rep := reply{status: 200, body: `{"access_token":"tok` + strconv.Itoa(n) + `","token_type":"Bearer","expires_in":3600}`}
 	if len(ts.replies) > 0 {

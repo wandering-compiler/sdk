@@ -427,6 +427,7 @@ func (c *caller) attempt(ctx context.Context, m *method, target *url.URL, header
 		return 0, nil, "", 0, stop(callError(codes.InvalidArgument, c.client, ReasonBadRequest, transportText(err), nil))
 	}
 	r.Header = header.Clone()
+	c.dsn.applyHeaders(r.Header)
 	if wire.IsSOAP(m.call) {
 		r.Header.Set(httpheader.Accept, "text/xml, application/soap+xml")
 	} else {
