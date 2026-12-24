@@ -279,6 +279,17 @@ message PushSchemaRequest {
   // repo or against a console whose initiative is not materialized. Those
   // migrations are simply not in any CR's range, which is the truth.
   string initiative_id = 7;
+  // base_migration_ids (DRY_RUN only) are the migrations the client's lock
+  // pins, one per connection: the console plans against the schema the
+  // project was left at by the push that stored the newest of them, not
+  // against its newest schema. A release line answers for its own lock: a
+  // branch behind another line that minted later (main behind next) is not
+  // told to drop what that line added. Every pin must be its connection's
+  // last migration in that push's history, or the dry run is refused. Empty
+  // = the newest schema, as before. A console that predates the field
+  // ignores it and plans against its newest schema. Refused outside DRY_RUN:
+  // a real push always builds on the newest schema.
+  repeated string base_migration_ids = 8;
 }
 
 message PushSchemaResponse {
