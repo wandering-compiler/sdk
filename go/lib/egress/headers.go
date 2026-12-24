@@ -44,6 +44,10 @@ func (d *DSN) parseHeaders(q url.Values, allowed map[string]bool) error {
 		if d.Auth == AuthAPIKey && !d.KeyInQuery && !d.KeyInPath && name == http.CanonicalHeaderKey(d.KeyName) {
 			return fmt.Errorf("egress DSN: %s — %s carries the API key (key=)", k, name)
 		}
+		if d.Auth == AuthAWSSigV4 && strings.HasPrefix(name, "X-Amz-") {
+			// X-Amz-Date and X-Amz-Security-Token are the signature's.
+			return fmt.Errorf("egress DSN: %s — the AWS signature writes the X-Amz- headers (auth=aws_sigv4)", k)
+		}
 		for _, v := range vs {
 			if v == "" || !validHeaderValue(v) {
 				return fmt.Errorf("egress DSN: %s has an empty value or one with a control character", k)
