@@ -117,6 +117,25 @@ func TestCLICaller_TokenGoesInTheEnvironmentNotOnTheCommandLine(t *testing.T) {
 	}
 }
 
+// A step with input.org runs the command in that organization: `--org <org>`
+// before the command, as an operator runs a command over organization-scoped
+// models (the CLI reads no W17-Org header).
+func TestCLICaller_OrgRunsTheCommandInOneOrganization(t *testing.T) {
+	c := helperCLI(t, "count", false)
+	resp, err := c.Call(context.Background(), countEP, map[string]any{"org": "acme", "args": []any{"--limit", 5}}, "", nil, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "argv: ops-gateway cli --org acme job count --limit 5"; !strings.Contains(resp["stderr"].(string), want) {
+		t.Fatalf("stderr %q does not hold %q", resp["stderr"], want)
+	}
+	for _, bad := range []any{"", "  ", 7} {
+		if _, err := c.Call(context.Background(), countEP, map[string]any{"org": bad}, "", nil, "", nil); err == nil || !strings.Contains(err.Error(), "input.org") {
+			t.Errorf("org %#v: err = %v, want input.org refused", bad, err)
+		}
+	}
+}
+
 func TestCLICaller_Stdin(t *testing.T) {
 	c := helperCLI(t, "stdin", false)
 	resp, err := c.Call(context.Background(), countEP, map[string]any{"stdin": "hello"}, "", nil, "", nil)
@@ -298,6 +317,9 @@ func TestCLICaller_ScheduledTakesNoArgs(t *testing.T) {
 	c := helperCLI(t, "scheduled", true)
 	if _, err := c.Call(context.Background(), schedEP, map[string]any{"args": []any{"x"}}, "", nil, "", nil); err == nil {
 		t.Fatal("a scheduled step ran with args")
+	}
+	if _, err := c.Call(context.Background(), schedEP, map[string]any{"org": "acme"}, "", nil, "", nil); err == nil {
+		t.Fatal("a scheduled step ran with an org")
 	}
 	if _, err := c.Call(context.Background(), countEP, nil, "", nil, "", nil); err == nil {
 		t.Fatal("a scheduled step ran a command with no schedule")

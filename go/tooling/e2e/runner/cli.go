@@ -35,8 +35,12 @@ import (
 //     into the response.
 //
 // A step's input is `args` (what follows the command: positionals, then
-// flags, as strings) and `stdin`; a "schedule" step takes neither, since the
-// job passes nothing else. The response is
+// flags, as strings), `stdin`, and `org`: an organization's id or slug,
+// which runs the command in that organization alone (`cli --org <org>
+// <command> <args>`, the run a scheduled job makes for it) — what a command
+// over organization-scoped models needs, since the CLI reads no W17-Org
+// header. A "schedule" step takes none of them, since the job passes nothing
+// else. The response is
 //
 //	exit_code    the process's exit code
 //	stdout       the one JSON document the command printed, decoded (absent
@@ -158,14 +162,14 @@ func (c *CLICaller) Call(ctx context.Context, ep Endpoint, input map[string]any,
 	case c.Scheduled && ep.Schedule == nil:
 		return nil, fmt.Errorf("%s: %s has no schedule — run it under tests/cli/", op, ep.Ref)
 	}
-	args, stdin, err := cliInput(input)
+	args, stdin, org, err := cliInput(input)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", op, err)
 	}
-	if c.Scheduled && (len(args) > 0 || stdin != "") {
-		return nil, fmt.Errorf("%s: a scheduled run takes no args or stdin — its job passes the schedule's own (schedule.args), and the step runs it as the job does", op)
+	if c.Scheduled && (len(args) > 0 || stdin != "" || org != "") {
+		return nil, fmt.Errorf("%s: a scheduled run takes no args, stdin or org — its job passes the schedule's own (schedule.args) and runs once per organization, and the step runs it as the job does", op)
 	}
-	run, err := c.run(ctx, ep, args, stdin, token)
+	run, err := c.run(ctx, ep, args, stdin, org, token)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", op, err)
 	}
@@ -184,7 +188,7 @@ func (c *CLICaller) Call(ctx context.Context, ep Endpoint, input map[string]any,
 }
 
 // argv is the command line the step runs.
-func (c *CLICaller) argv(ep Endpoint, args []string, token string) []string {
+func (c *CLICaller) argv(ep Endpoint, args []string, org, token string) []string {
 	out := slices.Clone(c.Exec)
 	if token != "" {
 		// The name alone: docker takes the value from its own environment,
@@ -217,17 +221,20 @@ func (c *CLICaller) argv(ep Endpoint, args []string, token string) []string {
 		out = append(out, ep.Command...)
 		return append(out, ep.Schedule.Args...)
 	}
+	if org != "" {
+		out = append(out, "--org", org)
+	}
 	out = append(out, ep.Command...)
 	return append(out, args...)
 }
 
-func (c *CLICaller) run(ctx context.Context, ep Endpoint, args []string, stdin, token string) (cliRun, error) {
+func (c *CLICaller) run(ctx context.Context, ep Endpoint, args []string, stdin, org, token string) (cliRun, error) {
 	if len(c.Exec) == 0 || c.Service == "" {
 		return cliRun{}, errors.New("no CLI configured (" + CLIEnv + ")")
 	}
 	ctx, cancel := context.WithTimeout(ctx, CLIStepTimeout)
 	defer cancel()
-	argv := c.argv(ep, args, token)
+	argv := c.argv(ep, args, org, token)
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Env = os.Environ()
 	if token != "" {
@@ -260,33 +267,40 @@ type eofReader struct{}
 
 func (eofReader) Read([]byte) (int, error) { return 0, io.EOF }
 
-// cliInput reads a step's input: `args`, a list of scalars, and `stdin`.
-func cliInput(input map[string]any) (args []string, stdin string, err error) {
+// cliInput reads a step's input: `args`, a list of scalars, `stdin`, and
+// `org`, the organization to run in.
+func cliInput(input map[string]any) (args []string, stdin, org string, err error) {
 	for k, v := range input {
 		switch k {
 		case "args":
 			list, ok := v.([]any)
 			if !ok {
-				return nil, "", fmt.Errorf("input.args is %T — give a list of the arguments that follow the command", v)
+				return nil, "", "", fmt.Errorf("input.args is %T — give a list of the arguments that follow the command", v)
 			}
 			for i, a := range list {
 				switch a.(type) {
 				case map[string]any, []any, nil:
-					return nil, "", fmt.Errorf("input.args[%d] is %T — an argument is a scalar (a message-valued flag takes its JSON as a string)", i, a)
+					return nil, "", "", fmt.Errorf("input.args[%d] is %T — an argument is a scalar (a message-valued flag takes its JSON as a string)", i, a)
 				}
 				args = append(args, runtime.Text(a))
 			}
 		case "stdin":
 			s, ok := v.(string)
 			if !ok {
-				return nil, "", fmt.Errorf("input.stdin is %T — give the text the command reads", v)
+				return nil, "", "", fmt.Errorf("input.stdin is %T — give the text the command reads", v)
 			}
 			stdin = s
+		case "org":
+			s, ok := v.(string)
+			if !ok || strings.TrimSpace(s) == "" {
+				return nil, "", "", fmt.Errorf("input.org is %T %v — give the id or slug of the organization the command runs in", v, v)
+			}
+			org = s
 		default:
-			return nil, "", fmt.Errorf("input.%s: a CLI step's input is `args` and `stdin`", k)
+			return nil, "", "", fmt.Errorf("input.%s: a CLI step's input is `args`, `stdin` and `org`", k)
 		}
 	}
-	return args, stdin, nil
+	return args, stdin, org, nil
 }
 
 // cliResponse is a run as the response a step matches.
