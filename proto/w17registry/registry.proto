@@ -339,6 +339,13 @@ message PushSchemaResponse {
   // a floor the project requires and refuses below it; it never interprets
   // the number. See Migration.planner_version.
   uint32 planner_version = 7;
+  // planned_at_lock (DRY_RUN only): the console planned against the schema
+  // the request's base_migration_ids name, not its newest. Only then may a
+  // client accept a lock that pins less than the console's latest migration:
+  // a console that predates base_migration_ids ignores them, plans against
+  // its newest schema, and leaves this false — and a lock behind it then
+  // still means a generate whose lock was not committed.
+  bool planned_at_lock = 8;
 }
 
 // Finding is one unresolved planner decision, flattened from
