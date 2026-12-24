@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
@@ -99,6 +100,10 @@ type DSN struct {
 	// DefaultMaxParallel. Unlimited: `max_parallel=0`, no limit at all.
 	MaxParallel int
 	Unlimited   bool
+	// Headers are fixed request headers (`header.<Name>=<value>`), sent on
+	// every call and on the oauth2_cc token request (headers.go).
+	Headers http.Header
+
 	// LoadService names the upstream as the load store knows it
 	// (`load_service=`, e.g. another w17 binary): when this process reports
 	// its load, that service's pressure holds the limit too, so calls back
@@ -208,6 +213,9 @@ func ParseDSN(s string) (*DSN, error) {
 		}
 	default:
 		return nil, fmt.Errorf("egress DSN: auth=%q, want none, bearer, basic, api_key or oauth2_cc", d.Auth)
+	}
+	if err := d.parseHeaders(q, allowed); err != nil {
+		return nil, err
 	}
 	if u.User != nil && d.Auth != AuthBasic {
 		return nil, fmt.Errorf("egress DSN: userinfo in the URL is basic auth — set auth=basic")

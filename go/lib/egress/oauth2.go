@@ -187,6 +187,7 @@ func (c *caller) fetchToken(ctx context.Context, cv callEnv) (string, time.Durat
 	if err != nil {
 		return "", 0, stop(callError(codes.Internal, c.client, ReasonTokenRefused, "token request: "+transportText(err), nil))
 	}
+	c.dsn.applyHeaders(r.Header)
 	r.Header.Set(httpheader.ContentType, "application/x-www-form-urlencoded")
 	r.Header.Set(httpheader.Accept, "application/json")
 	if !c.dsn.ClientAuthInBody {
