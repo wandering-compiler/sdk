@@ -340,6 +340,16 @@ func (k *checker) credential(ctx context.Context, r *checkRun, c *caller) error 
 	case dsn.CertPerCall:
 		r.note("auth: the TLS client certificate comes with each call — none to present")
 		return nil
+	case dsn.Auth == AuthAWSSigV4:
+		// An AWS endpoint answers a request for no action 403 (or 404)
+		// however well it is signed, so a HEAD of the base URL would fail a
+		// good key. What the check can prove is that there is one to sign
+		// with.
+		if err := c.awsCredentials(ctx); err != nil {
+			return failed("aws_sigv4: %v", err)
+		}
+		r.note("aws_sigv4: AWS credentials resolved (%s) — signing for %s in %s; no request sent", c.awsSource(), dsn.Service, dsn.Region)
+		return nil
 	}
 	cv, err := c.resolve(ctx)
 	if err != nil {

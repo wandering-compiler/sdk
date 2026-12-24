@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"encoding/hex"
 	"errors"
+	"github.com/aws/aws-sdk-go-v2/aws"
 	"io"
 	"maps"
 	"net/http"
@@ -72,6 +73,10 @@ type caller struct {
 	// tokens holds the client-credentials grant's tokens; nil for every
 	// other auth scheme.
 	tokens *tokenCache
+	// aws signs every request of an auth=aws_sigv4 client (sigv4.go);
+	// awsErr is why there is no provider (the default chain did not load).
+	aws    aws.CredentialsProvider
+	awsErr error
 	// certs are the clients presenting the certificates calls brought, for
 	// a DSN with tls_cert=per_call; nil otherwise (tlscert.go).
 	certs *certClients
@@ -139,6 +144,9 @@ func newCaller(client string, dsn *DSN, rt http.RoundTripper, tlsConf *tls.Confi
 	}
 	if dsn.Auth == AuthOAuth2CC {
 		c.tokens = newTokenCache()
+	}
+	if dsn.Auth == AuthAWSSigV4 {
+		c.aws, c.awsErr = sigv4Credentials(dsn)
 	}
 	c.limits = newLimiters(client, dsn)
 	if dsn.CertPerCall {
@@ -451,6 +459,13 @@ func (c *caller) attempt(ctx context.Context, m *method, target *url.URL, header
 	for _, h := range hooksFor(&before, m) {
 		if err := h(ctx, r); err != nil {
 			return 0, nil, "", 0, stop(callError(codes.Internal, c.client, "HOOK_REFUSED", "before-request hook: "+err.Error(), nil))
+		}
+	}
+	if c.dsn.Auth == AuthAWSSigV4 {
+		// Last, after the hooks: the signature covers what is sent, and each
+		// attempt is signed afresh (a signature is valid for 15 minutes).
+		if err := c.signSigV4(ctx, r, body); err != nil {
+			return 0, nil, "", 0, stop(callError(codes.Internal, c.client, ReasonUnconfigured, err.Error(), nil))
 		}
 	}
 	resp, err := cv.http.Do(r)

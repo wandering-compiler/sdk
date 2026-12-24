@@ -25,6 +25,11 @@ const (
 	// bearer token, which oauth2.go caches, renews ahead of expiry and
 	// replaces once on a 401.
 	AuthOAuth2CC Auth = "oauth2_cc"
+	// AuthAWSSigV4 signs every request with AWS Signature Version 4
+	// (sigv4.go): region= and service= name the scope, and the key is the
+	// DSN's (access_key_id=, secret_access_key=, optional session_token=)
+	// or else the default AWS credential chain, as ses:// mail finds it.
+	AuthAWSSigV4 Auth = "aws_sigv4"
 )
 
 // DSN is a client's connection string, parsed:
@@ -62,6 +67,11 @@ type DSN struct {
 	Scope, Audience        string
 	TokenParams            url.Values
 	ClientAuthInBody       bool
+
+	// AWS Signature Version 4 (auth=aws_sigv4): the signing scope, and the
+	// key when the DSN carries one (empty: the default AWS credential chain).
+	Region, Service                            string
+	AccessKeyID, SecretAccessKey, SessionToken string
 
 	// Timeout bounds one attempt; zero = the default.
 	Timeout time.Duration
@@ -211,8 +221,15 @@ func ParseDSN(s string) (*DSN, error) {
 		if err := d.parseOAuth2CC(q, allowed); err != nil {
 			return nil, err
 		}
+	case AuthAWSSigV4:
+		for _, k := range []string{"region", "service", "access_key_id", "secret_access_key", "session_token"} {
+			allowed[k] = true
+		}
+		if err := d.parseSigV4(q); err != nil {
+			return nil, err
+		}
 	default:
-		return nil, fmt.Errorf("egress DSN: auth=%q, want none, bearer, basic, api_key or oauth2_cc", d.Auth)
+		return nil, fmt.Errorf("egress DSN: auth=%q, want none, bearer, basic, api_key, oauth2_cc or aws_sigv4", d.Auth)
 	}
 	if err := d.parseHeaders(q, allowed); err != nil {
 		return nil, err
