@@ -641,9 +641,20 @@ type PushSchemaRequest struct {
 	// before this field existed reads that way, as does one made outside a git
 	// repo or against a console whose initiative is not materialized. Those
 	// migrations are simply not in any CR's range, which is the truth.
-	InitiativeId  string `protobuf:"bytes,7,opt,name=initiative_id,json=initiativeId,proto3" json:"initiative_id,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	InitiativeId string `protobuf:"bytes,7,opt,name=initiative_id,json=initiativeId,proto3" json:"initiative_id,omitempty"`
+	// base_migration_ids (DRY_RUN only) are the migrations the client's lock
+	// pins, one per connection: the console plans against the schema the
+	// project was left at by the push that stored the newest of them, not
+	// against its newest schema. A release line answers for its own lock: a
+	// branch behind another line that minted later (main behind next) is not
+	// told to drop what that line added. Every pin must be its connection's
+	// last migration in that push's history, or the dry run is refused. Empty
+	// = the newest schema, as before. A console that predates the field
+	// ignores it and plans against its newest schema. Refused outside DRY_RUN:
+	// a real push always builds on the newest schema.
+	BaseMigrationIds []string `protobuf:"bytes,8,rep,name=base_migration_ids,json=baseMigrationIds,proto3" json:"base_migration_ids,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *PushSchemaRequest) Reset() {
@@ -725,6 +736,13 @@ func (x *PushSchemaRequest) GetInitiativeId() string {
 	return ""
 }
 
+func (x *PushSchemaRequest) GetBaseMigrationIds() []string {
+	if x != nil {
+		return x.BaseMigrationIds
+	}
+	return nil
+}
+
 type PushSchemaResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// migrations stored by this push (one per affected connection), apply order.
@@ -773,8 +791,15 @@ type PushSchemaResponse struct {
 	// a floor the project requires and refuses below it; it never interprets
 	// the number. See Migration.planner_version.
 	PlannerVersion uint32 `protobuf:"varint,7,opt,name=planner_version,json=plannerVersion,proto3" json:"planner_version,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// planned_at_lock (DRY_RUN only): the console planned against the schema
+	// the request's base_migration_ids name, not its newest. Only then may a
+	// client accept a lock that pins less than the console's latest migration:
+	// a console that predates base_migration_ids ignores them, plans against
+	// its newest schema, and leaves this false — and a lock behind it then
+	// still means a generate whose lock was not committed.
+	PlannedAtLock bool `protobuf:"varint,8,opt,name=planned_at_lock,json=plannedAtLock,proto3" json:"planned_at_lock,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *PushSchemaResponse) Reset() {
@@ -854,6 +879,13 @@ func (x *PushSchemaResponse) GetPlannerVersion() uint32 {
 		return x.PlannerVersion
 	}
 	return 0
+}
+
+func (x *PushSchemaResponse) GetPlannedAtLock() bool {
+	if x != nil {
+		return x.PlannedAtLock
+	}
+	return false
 }
 
 // Finding is one unresolved planner decision, flattened from
@@ -2281,7 +2313,7 @@ const file_w17registry_registry_proto_rawDesc = "" +
 	"\x16ListMigrationsResponse\x127\n" +
 	"\n" +
 	"migrations\x18\x01 \x03(\v2\x17.w17.registry.MigrationR\n" +
-	"migrations\"\xf6\x02\n" +
+	"migrations\"\xa4\x03\n" +
 	"\x11PushSchemaRequest\x12\x1d\n" +
 	"\n" +
 	"project_id\x18\x01 \x01(\tR\tprojectId\x12\x0e\n" +
@@ -2290,10 +2322,11 @@ const file_w17registry_registry_proto_rawDesc = "" +
 	"\rforce_initial\x18\x04 \x01(\bR\fforceInitial\x12\x16\n" +
 	"\x06decide\x18\x05 \x03(\tR\x06decide\x12`\n" +
 	"\x11decide_custom_sql\x18\x06 \x03(\v24.w17.registry.PushSchemaRequest.DecideCustomSqlEntryR\x0fdecideCustomSql\x12#\n" +
-	"\rinitiative_id\x18\a \x01(\tR\finitiativeId\x1aB\n" +
+	"\rinitiative_id\x18\a \x01(\tR\finitiativeId\x12,\n" +
+	"\x12base_migration_ids\x18\b \x03(\tR\x10baseMigrationIds\x1aB\n" +
 	"\x14DecideCustomSqlEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xd6\x02\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xfe\x02\n" +
 	"\x12PushSchemaResponse\x127\n" +
 	"\n" +
 	"migrations\x18\x01 \x03(\v2\x17.w17.registry.MigrationR\n" +
@@ -2303,7 +2336,8 @@ const file_w17registry_registry_proto_rawDesc = "" +
 	"\x10unused_decisions\x18\x04 \x03(\tR\x0funusedDecisions\x12/\n" +
 	"\x13changed_connections\x18\x05 \x03(\tR\x12changedConnections\x12\x12\n" +
 	"\x04base\x18\x06 \x01(\tR\x04base\x12'\n" +
-	"\x0fplanner_version\x18\a \x01(\rR\x0eplannerVersion\"\x9c\x03\n" +
+	"\x0fplanner_version\x18\a \x01(\rR\x0eplannerVersion\x12&\n" +
+	"\x0fplanned_at_lock\x18\b \x01(\bR\rplannedAtLock\"\x9c\x03\n" +
 	"\aFinding\x12\x1d\n" +
 	"\n" +
 	"table_name\x18\x01 \x01(\tR\ttableName\x12\x1f\n" +
