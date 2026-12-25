@@ -25,8 +25,8 @@ import (
 	w17pb "github.com/wandering-compiler/sdk/go/pb/w17"
 )
 
-// The call policy's defaults. A DSN overrides the attempt timeout and the
-// attempt count; the rest is fixed.
+// The call policy's defaults. A DSN overrides the attempt timeout, the
+// attempt count and the whole call's deadline; the rest is fixed.
 const (
 	DefaultTimeout     = 10 * time.Second
 	DefaultMaxAttempts = 3
@@ -261,7 +261,7 @@ func (c *caller) do(ctx context.Context, m *method, in, out proto.Message) error
 }
 
 func (c *caller) attempts(ctx context.Context, span *sysevents.Outbound, m *method, in, out proto.Message, cv callEnv) error {
-	ctx, cancel := context.WithTimeout(ctx, TotalTimeout)
+	ctx, cancel := context.WithTimeout(ctx, c.dsn.CallDeadline())
 	defer cancel()
 
 	soap := wire.IsSOAP(m.call)
