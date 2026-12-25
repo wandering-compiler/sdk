@@ -38,7 +38,7 @@ message GetDailyResponse {
 }
 
 message Rates {
-  repeated Day cube = 1 [(w17.egress_field) = { name: "Cube" }];
+  repeated Day days = 1 [(w17.egress_field) = { name: "days", xml_name: "Cube" }];
 }
 
 message Day {

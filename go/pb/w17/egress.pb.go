@@ -881,6 +881,11 @@ type EgressField struct {
 	// arrives as the service sent it. A field of another kind (a number, a
 	// date, an enum) is always read collapsed.
 	XmlWhitespace EgressXmlWhitespace `protobuf:"varint,8,opt,name=xml_whitespace,json=xmlWhitespace,proto3,enum=w17.EgressXmlWhitespace" json:"xml_whitespace,omitempty"`
+	// Plain XML: the element or attribute name when it differs from `name`
+	// (an OpenAPI property's `xml.name`, or its array items'). `name` stays
+	// the JSON key, so one schema serves an API that answers both. Empty:
+	// `name`.
+	XmlName       string `protobuf:"bytes,9,opt,name=xml_name,json=xmlName,proto3" json:"xml_name,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -969,6 +974,13 @@ func (x *EgressField) GetXmlWhitespace() EgressXmlWhitespace {
 		return x.XmlWhitespace
 	}
 	return EgressXmlWhitespace_EGRESS_XML_WHITESPACE_UNSPECIFIED
+}
+
+func (x *EgressField) GetXmlName() string {
+	if x != nil {
+		return x.XmlName
+	}
+	return ""
 }
 
 // EgressUnion — a oneof that is an OpenAPI union.
@@ -1166,7 +1178,7 @@ const file_w17_egress_proto_rawDesc = "" +
 	" \x01(\tR\x0fresponseElement\x12#\n" +
 	"\rxml_namespace\x18\v \x01(\tR\fxmlNamespace\x12#\n" +
 	"\raccept_status\x18\f \x03(\rR\facceptStatus\x12@\n" +
-	"\x11response_encoding\x18\r \x01(\x0e2\x13.w17.EgressEncodingR\x10responseEncoding\"\x94\x02\n" +
+	"\x11response_encoding\x18\r \x01(\x0e2\x13.w17.EgressEncodingR\x10responseEncoding\"\xaf\x02\n" +
 	"\vEgressField\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1d\n" +
 	"\x02in\x18\x02 \x01(\x0e2\r.w17.EgressInR\x02in\x12\x1a\n" +
@@ -1175,7 +1187,8 @@ const file_w17_egress_proto_rawDesc = "" +
 	"\rxml_namespace\x18\x05 \x01(\tR\fxmlNamespace\x12#\n" +
 	"\rxml_attribute\x18\x06 \x01(\bR\fxmlAttribute\x12\x19\n" +
 	"\bxml_text\x18\a \x01(\bR\axmlText\x12?\n" +
-	"\x0exml_whitespace\x18\b \x01(\x0e2\x18.w17.EgressXmlWhitespaceR\rxmlWhitespace\"3\n" +
+	"\x0exml_whitespace\x18\b \x01(\x0e2\x18.w17.EgressXmlWhitespaceR\rxmlWhitespace\x12\x19\n" +
+	"\bxml_name\x18\t \x01(\tR\axmlName\"3\n" +
 	"\vEgressUnion\x12$\n" +
 	"\rdiscriminator\x18\x01 \x01(\tR\rdiscriminator*\x92\x01\n" +
 	"\x0fEgressCheckMode\x12!\n" +

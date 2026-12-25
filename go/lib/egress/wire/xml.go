@@ -46,3 +46,12 @@ func UnmarshalXML(call *w17pb.EgressCall, raw []byte, out proto.Message) error {
 		return decodeInto(d, se, out.ProtoReflect())
 	}
 }
+
+// xmlName is a field's XML local name: xml_name when the client states one
+// apart from the JSON key, else name.
+func xmlName(o *w17pb.EgressField) string {
+	if n := o.GetXmlName(); n != "" {
+		return n
+	}
+	return o.GetName()
+}

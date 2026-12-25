@@ -328,6 +328,12 @@ message EgressField {
   // arrives as the service sent it. A field of another kind (a number, a
   // date, an enum) is always read collapsed.
   EgressXmlWhitespace xml_whitespace = 8;
+
+  // Plain XML: the element or attribute name when it differs from `name`
+  // (an OpenAPI property's `xml.name`, or its array items'). `name` stays
+  // the JSON key, so one schema serves an API that answers both. Empty:
+  // `name`.
+  string xml_name = 9;
 }
 
 // EgressXmlWhitespace — an XSD whiteSpace facet.

@@ -136,7 +136,7 @@ func (w *xmlWriter) element(ns, local string, m protoreflect.Message) error {
 		if err != nil {
 			return err
 		}
-		w.buf.WriteString(" " + w.qname(o.GetXmlNamespace(), o.GetName()) + `="`)
+		w.buf.WriteString(" " + w.qname(o.GetXmlNamespace(), xmlName(o)) + `="`)
 		w.escape(text)
 		w.buf.WriteString(`"`)
 	}
@@ -182,13 +182,13 @@ func (w *xmlWriter) field(o *w17pb.EgressField, fd protoreflect.FieldDescriptor,
 
 func (w *xmlWriter) value(o *w17pb.EgressField, fd protoreflect.FieldDescriptor, v protoreflect.Value) error {
 	if fd.Kind() == protoreflect.MessageKind && fd.Message().FullName() != timestampName {
-		return w.element(o.GetXmlNamespace(), o.GetName(), v.Message())
+		return w.element(o.GetXmlNamespace(), xmlName(o), v.Message())
 	}
 	text, err := xmlText(fd, v)
 	if err != nil {
 		return err
 	}
-	name := w.qname(o.GetXmlNamespace(), o.GetName())
+	name := w.qname(o.GetXmlNamespace(), xmlName(o))
 	w.buf.WriteString("<" + name + ">")
 	w.escape(text)
 	w.buf.WriteString("</" + name + ">")
@@ -418,9 +418,9 @@ func xmlFields(md protoreflect.MessageDescriptor) (elems, attrs map[string]proto
 		case o.GetXmlText():
 			text = fd
 		case o.GetXmlAttribute():
-			attrs[o.GetName()] = fd
+			attrs[xmlName(o)] = fd
 		default:
-			elems[o.GetName()] = fd
+			elems[xmlName(o)] = fd
 		}
 	}
 	return elems, attrs, text

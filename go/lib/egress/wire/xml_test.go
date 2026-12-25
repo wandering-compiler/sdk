@@ -49,7 +49,7 @@ func TestUnmarshalXML_ECBDaily(t *testing.T) {
 	if got := f(out, "date").String(); got != "" {
 		t.Errorf("date (a header field) = %q, want it untouched by the body", got)
 	}
-	days := f(f(out, "cube").Message(), "cube").List()
+	days := f(f(out, "cube").Message(), "days").List()
 	if days.Len() != 2 {
 		t.Fatalf("days = %d, want 2", days.Len())
 	}

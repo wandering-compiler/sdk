@@ -57,7 +57,7 @@ func TestCall_PlainXMLResponse(t *testing.T) {
 	if got := get(out, "date").String(); got != "Wed, 23 Dec 2026 15:00:00 GMT" {
 		t.Errorf("date header field = %q", got)
 	}
-	day := get(get(out, "cube").Message(), "cube").List().Get(0).Message()
+	day := get(get(out, "cube").Message(), "days").List().Get(0).Message()
 	usd := get(day, "cube").List().Get(0).Message()
 	if get(usd, "rate").Float() != 1.0678 {
 		t.Errorf("USD rate = %v", get(usd, "rate").Float())
