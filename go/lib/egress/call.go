@@ -438,6 +438,8 @@ func (c *caller) attempt(ctx context.Context, m *method, target *url.URL, header
 	c.dsn.applyHeaders(r.Header)
 	if wire.IsSOAP(m.call) {
 		r.Header.Set(httpheader.Accept, "text/xml, application/soap+xml")
+	} else if wire.IsXMLResponse(m.call) {
+		r.Header.Set(httpheader.Accept, "application/xml, text/xml")
 	} else {
 		r.Header.Set(httpheader.Accept, "application/json")
 	}
@@ -528,6 +530,16 @@ func (c *caller) attempt(ctx context.Context, m *method, target *url.URL, header
 				map[string]string{"http_status": strconv.Itoa(resp.StatusCode), "body": truncate(raw, maxErrorBody)}))
 		}
 		return resp.StatusCode, nil, "", 0, nil
+	}
+	if wire.IsXMLResponse(m.call) {
+		if len(bytes.TrimSpace(raw)) > 0 {
+			if err := wire.UnmarshalXML(m.call, raw, out); err != nil {
+				return 0, nil, "", 0, stop(callError(codes.Internal, c.client, ReasonUndecodable,
+					"upstream success body does not decode: "+err.Error(),
+					map[string]string{"http_status": strconv.Itoa(resp.StatusCode), "body": truncate(raw, maxErrorBody)}))
+			}
+		}
+		return resp.StatusCode, nil, "", 0, c.fillMeta(out, resp)
 	}
 	if len(bytes.TrimSpace(raw)) > 0 {
 		span := sysevents.OutboundFromContext(ctx)
@@ -679,6 +691,9 @@ func encodeRequest(call *w17pb.EgressCall, in proto.Message) (*wire.Request, []b
 func encodeBody(call *w17pb.EgressCall, req *wire.Request) ([]byte, string, error) {
 	if !req.HasBody() {
 		return nil, "", nil
+	}
+	if call.GetRequestEncoding() == w17pb.EgressEncoding_EGRESS_ENCODING_XML {
+		return nil, "", errors.New("a plain-XML request body is not supported (only a plain-XML response is) — regenerate the client")
 	}
 	if call.GetRequestEncoding() == w17pb.EgressEncoding_EGRESS_ENCODING_FORM {
 		vals, err := req.Form()

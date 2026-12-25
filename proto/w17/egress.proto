@@ -267,6 +267,7 @@ message EgressCall {
 
   // SOAP document/literal: the qualified name of the element the request
   // message becomes inside soap:Body, and of the one the response comes in.
+  // A plain-XML response (response_encoding XML): its root element's.
   string request_element = 9;
   string response_element = 10;
   // Their namespace (the schema's targetNamespace).
@@ -279,6 +280,14 @@ message EgressCall {
   // success; its body is not decoded. A redirect is never followed, listed
   // or not. Empty: any 2xx is the success, anything else an error.
   repeated uint32 accept_status = 12;
+
+  // How the success response body is encoded: UNSPECIFIED is JSON (a SOAP
+  // call's envelope follows from its kind), EGRESS_ENCODING_XML a plain-XML
+  // document — no envelope; its root element's content decodes into the
+  // response message, every field by its (w17.egress_field) XML identity as
+  // for SOAP. `response_element` and `xml_namespace` name the root when the
+  // document does (OpenAPI `xml.name` / `xml.namespace`).
+  EgressEncoding response_encoding = 13;
 }
 
 // EgressField — one field's wire identity.
@@ -302,15 +311,15 @@ message EgressField {
   // selects this arm.
   string tag = 4;
 
-  // SOAP: the XML namespace the element or attribute is qualified with —
+  // SOAP and plain XML: the XML namespace the element or attribute is qualified with —
   // empty for an unqualified one (an XSD's elementFormDefault).
   string xml_namespace = 5;
 
-  // SOAP: the field is an XML attribute of its parent element rather than
+  // SOAP and plain XML: the field is an XML attribute of its parent element rather than
   // a child element.
   bool xml_attribute = 6;
 
-  // SOAP: the field is the text content of its parent element (an XSD
+  // SOAP and plain XML: the field is the text content of its parent element (an XSD
   // simpleContent: a value with attributes).
   bool xml_text = 7;
 
@@ -374,4 +383,7 @@ enum EgressEncoding {
   EGRESS_ENCODING_SOAP11 = 3;
   // A SOAP 1.2 envelope (application/soap+xml; action=…), document/literal.
   EGRESS_ENCODING_SOAP12 = 4;
+  // application/xml, a plain-XML document (no SOAP envelope). A response
+  // encoding only (EgressCall.response_encoding).
+  EGRESS_ENCODING_XML = 5;
 }

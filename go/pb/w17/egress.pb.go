@@ -286,6 +286,9 @@ const (
 	EgressEncoding_EGRESS_ENCODING_SOAP11 EgressEncoding = 3
 	// A SOAP 1.2 envelope (application/soap+xml; action=…), document/literal.
 	EgressEncoding_EGRESS_ENCODING_SOAP12 EgressEncoding = 4
+	// application/xml, a plain-XML document (no SOAP envelope). A response
+	// encoding only (EgressCall.response_encoding).
+	EgressEncoding_EGRESS_ENCODING_XML EgressEncoding = 5
 )
 
 // Enum value maps for EgressEncoding.
@@ -296,6 +299,7 @@ var (
 		2: "EGRESS_ENCODING_FORM",
 		3: "EGRESS_ENCODING_SOAP11",
 		4: "EGRESS_ENCODING_SOAP12",
+		5: "EGRESS_ENCODING_XML",
 	}
 	EgressEncoding_value = map[string]int32{
 		"EGRESS_ENCODING_UNSPECIFIED": 0,
@@ -303,6 +307,7 @@ var (
 		"EGRESS_ENCODING_FORM":        2,
 		"EGRESS_ENCODING_SOAP11":      3,
 		"EGRESS_ENCODING_SOAP12":      4,
+		"EGRESS_ENCODING_XML":         5,
 	}
 )
 
@@ -700,6 +705,7 @@ type EgressCall struct {
 	Idempotent bool `protobuf:"varint,8,opt,name=idempotent,proto3" json:"idempotent,omitempty"`
 	// SOAP document/literal: the qualified name of the element the request
 	// message becomes inside soap:Body, and of the one the response comes in.
+	// A plain-XML response (response_encoding XML): its root element's.
 	RequestElement  string `protobuf:"bytes,9,opt,name=request_element,json=requestElement,proto3" json:"request_element,omitempty"`
 	ResponseElement string `protobuf:"bytes,10,opt,name=response_element,json=responseElement,proto3" json:"response_element,omitempty"`
 	// Their namespace (the schema's targetNamespace).
@@ -710,9 +716,16 @@ type EgressCall struct {
 	// and status fields (`EGRESS_IN_HEADER`, `EGRESS_IN_STATUS`) and answers
 	// success; its body is not decoded. A redirect is never followed, listed
 	// or not. Empty: any 2xx is the success, anything else an error.
-	AcceptStatus  []uint32 `protobuf:"varint,12,rep,packed,name=accept_status,json=acceptStatus,proto3" json:"accept_status,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	AcceptStatus []uint32 `protobuf:"varint,12,rep,packed,name=accept_status,json=acceptStatus,proto3" json:"accept_status,omitempty"`
+	// How the success response body is encoded: UNSPECIFIED is JSON (a SOAP
+	// call's envelope follows from its kind), EGRESS_ENCODING_XML a plain-XML
+	// document — no envelope; its root element's content decodes into the
+	// response message, every field by its (w17.egress_field) XML identity as
+	// for SOAP. `response_element` and `xml_namespace` name the root when the
+	// document does (OpenAPI `xml.name` / `xml.namespace`).
+	ResponseEncoding EgressEncoding `protobuf:"varint,13,opt,name=response_encoding,json=responseEncoding,proto3,enum=w17.EgressEncoding" json:"response_encoding,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *EgressCall) Reset() {
@@ -829,6 +842,13 @@ func (x *EgressCall) GetAcceptStatus() []uint32 {
 	return nil
 }
 
+func (x *EgressCall) GetResponseEncoding() EgressEncoding {
+	if x != nil {
+		return x.ResponseEncoding
+	}
+	return EgressEncoding_EGRESS_ENCODING_UNSPECIFIED
+}
+
 // EgressField — one field's wire identity.
 type EgressField struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -847,13 +867,13 @@ type EgressField struct {
 	// On a oneof arm of a discriminated union: the discriminator value that
 	// selects this arm.
 	Tag string `protobuf:"bytes,4,opt,name=tag,proto3" json:"tag,omitempty"`
-	// SOAP: the XML namespace the element or attribute is qualified with —
+	// SOAP and plain XML: the XML namespace the element or attribute is qualified with —
 	// empty for an unqualified one (an XSD's elementFormDefault).
 	XmlNamespace string `protobuf:"bytes,5,opt,name=xml_namespace,json=xmlNamespace,proto3" json:"xml_namespace,omitempty"`
-	// SOAP: the field is an XML attribute of its parent element rather than
+	// SOAP and plain XML: the field is an XML attribute of its parent element rather than
 	// a child element.
 	XmlAttribute bool `protobuf:"varint,6,opt,name=xml_attribute,json=xmlAttribute,proto3" json:"xml_attribute,omitempty"`
-	// SOAP: the field is the text content of its parent element (an XSD
+	// SOAP and plain XML: the field is the text content of its parent element (an XSD
 	// simpleContent: a value with attributes).
 	XmlText bool `protobuf:"varint,7,opt,name=xml_text,json=xmlText,proto3" json:"xml_text,omitempty"`
 	// SOAP: what the decoder does to a string field's text, from the XSD
@@ -1127,7 +1147,7 @@ const file_w17_egress_proto_rawDesc = "" +
 	"\atimeout\x18\x03 \x01(\tR\atimeout\"2\n" +
 	"\x11PerCallCredential\x12\x1d\n" +
 	"\n" +
-	"path_param\x18\x01 \x01(\tR\tpathParam\"\xd0\x03\n" +
+	"path_param\x18\x01 \x01(\tR\tpathParam\"\x92\x04\n" +
 	"\n" +
 	"EgressCall\x12\x16\n" +
 	"\x06method\x18\x01 \x01(\tR\x06method\x12\x12\n" +
@@ -1145,7 +1165,8 @@ const file_w17_egress_proto_rawDesc = "" +
 	"\x10response_element\x18\n" +
 	" \x01(\tR\x0fresponseElement\x12#\n" +
 	"\rxml_namespace\x18\v \x01(\tR\fxmlNamespace\x12#\n" +
-	"\raccept_status\x18\f \x03(\rR\facceptStatus\"\x94\x02\n" +
+	"\raccept_status\x18\f \x03(\rR\facceptStatus\x12@\n" +
+	"\x11response_encoding\x18\r \x01(\x0e2\x13.w17.EgressEncodingR\x10responseEncoding\"\x94\x02\n" +
 	"\vEgressField\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1d\n" +
 	"\x02in\x18\x02 \x01(\x0e2\r.w17.EgressInR\x02in\x12\x1a\n" +
@@ -1178,13 +1199,14 @@ const file_w17_egress_proto_rawDesc = "" +
 	"\x0fEGRESS_IN_QUERY\x10\x02\x12\x14\n" +
 	"\x10EGRESS_IN_HEADER\x10\x03\x12\x12\n" +
 	"\x0eEGRESS_IN_BODY\x10\x04\x12\x14\n" +
-	"\x10EGRESS_IN_STATUS\x10\x05*\x9d\x01\n" +
+	"\x10EGRESS_IN_STATUS\x10\x05*\xb6\x01\n" +
 	"\x0eEgressEncoding\x12\x1f\n" +
 	"\x1bEGRESS_ENCODING_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14EGRESS_ENCODING_JSON\x10\x01\x12\x18\n" +
 	"\x14EGRESS_ENCODING_FORM\x10\x02\x12\x1a\n" +
 	"\x16EGRESS_ENCODING_SOAP11\x10\x03\x12\x1a\n" +
-	"\x16EGRESS_ENCODING_SOAP12\x10\x04:V\n" +
+	"\x16EGRESS_ENCODING_SOAP12\x10\x04\x12\x17\n" +
+	"\x13EGRESS_ENCODING_XML\x10\x05:V\n" +
 	"\regress_client\x12\x1c.google.protobuf.FileOptions\x18\x84\x88\x03 \x01(\v2\x11.w17.EgressClientR\fegressClient:R\n" +
 	"\vegress_call\x12\x1e.google.protobuf.MethodOptions\x18\x85\x88\x03 \x01(\v2\x0f.w17.EgressCallR\n" +
 	"egressCall:T\n" +
@@ -1230,22 +1252,23 @@ var file_w17_egress_proto_depIdxs = []int32{
 	6,  // 2: w17.EgressClient.check:type_name -> w17.EgressCheck
 	0,  // 3: w17.EgressCheck.mode:type_name -> w17.EgressCheckMode
 	4,  // 4: w17.EgressCall.request_encoding:type_name -> w17.EgressEncoding
-	3,  // 5: w17.EgressField.in:type_name -> w17.EgressIn
-	2,  // 6: w17.EgressField.xml_whitespace:type_name -> w17.EgressXmlWhitespace
-	11, // 7: w17.egress_client:extendee -> google.protobuf.FileOptions
-	12, // 8: w17.egress_call:extendee -> google.protobuf.MethodOptions
-	13, // 9: w17.egress_field:extendee -> google.protobuf.FieldOptions
-	14, // 10: w17.egress_union:extendee -> google.protobuf.OneofOptions
-	15, // 11: w17.egress_enum_value:extendee -> google.protobuf.EnumValueOptions
-	5,  // 12: w17.egress_client:type_name -> w17.EgressClient
-	8,  // 13: w17.egress_call:type_name -> w17.EgressCall
-	9,  // 14: w17.egress_field:type_name -> w17.EgressField
-	10, // 15: w17.egress_union:type_name -> w17.EgressUnion
-	16, // [16:16] is the sub-list for method output_type
-	16, // [16:16] is the sub-list for method input_type
-	12, // [12:16] is the sub-list for extension type_name
-	7,  // [7:12] is the sub-list for extension extendee
-	0,  // [0:7] is the sub-list for field type_name
+	4,  // 5: w17.EgressCall.response_encoding:type_name -> w17.EgressEncoding
+	3,  // 6: w17.EgressField.in:type_name -> w17.EgressIn
+	2,  // 7: w17.EgressField.xml_whitespace:type_name -> w17.EgressXmlWhitespace
+	11, // 8: w17.egress_client:extendee -> google.protobuf.FileOptions
+	12, // 9: w17.egress_call:extendee -> google.protobuf.MethodOptions
+	13, // 10: w17.egress_field:extendee -> google.protobuf.FieldOptions
+	14, // 11: w17.egress_union:extendee -> google.protobuf.OneofOptions
+	15, // 12: w17.egress_enum_value:extendee -> google.protobuf.EnumValueOptions
+	5,  // 13: w17.egress_client:type_name -> w17.EgressClient
+	8,  // 14: w17.egress_call:type_name -> w17.EgressCall
+	9,  // 15: w17.egress_field:type_name -> w17.EgressField
+	10, // 16: w17.egress_union:type_name -> w17.EgressUnion
+	17, // [17:17] is the sub-list for method output_type
+	17, // [17:17] is the sub-list for method input_type
+	13, // [13:17] is the sub-list for extension type_name
+	8,  // [8:13] is the sub-list for extension extendee
+	0,  // [0:8] is the sub-list for field type_name
 }
 
 func init() { file_w17_egress_proto_init() }
