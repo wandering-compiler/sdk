@@ -556,18 +556,25 @@ func (StreamTransport) EnumDescriptor() ([]byte, []int) {
 // at one prefix, with its own identity (name + version), its
 // own auth method, and a tree of grouped endpoints / streams.
 //
-// One surface per DOMAIN AND AUDIENCE: every domain may publish its
-// own, served by that domain's own gateway (`<domain>-gateway`). A
+// One MAIN surface per DOMAIN AND AUDIENCE: every domain may publish
+// its own, served by that domain's own gateway (`<domain>-gateway`). A
 // domain with several audiences publishes one per audience
 // (`rest_<audience>.proto`, `audience` set), each served by its own
-// gateway (`<domain>-gateway-<audience>`); a second `(w17.rest_api)`
-// for the SAME audience is a hard error. See `w17/audience.proto`.
+// gateway (`<domain>-gateway-<audience>`). See `w17/audience.proto`.
+//
+// Beside its main surface an audience (or a domain without audiences)
+// may publish FURTHER REST surfaces — a partner API beside the app API,
+// a v2 beside v1 — each in `rest[_<audience>].<name>.proto`, with `name`
+// set to the file's `<name>` and a `prefix` of its own. They are served
+// by the same gateway, under the same audience, on its own origin.
 type RestApi struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Logical name of the surface — "public" / "admin" /
-	// "partner" / "internal". Surfaces in tooling
-	// (catalog / OpenAPI summary) and in error diagnostics. Must
-	// be a snake_case identifier.
+	// Logical name of the surface — "app" / "partner_v1". Surfaces in
+	// tooling (catalog / OpenAPI summary) and in error diagnostics. Must
+	// be a snake_case identifier. A further surface's name is its file's
+	// (`rest.partner_v1.proto` → "partner_v1"). Every REST surface is
+	// public: the one non-public surface is the private one
+	// (`w17/private.proto`).
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	// Version of this surface — "v1" / "v2" / "2026-05-07". Free-
 	// form string; surfaces in OpenAPI's `info.version`. Used
