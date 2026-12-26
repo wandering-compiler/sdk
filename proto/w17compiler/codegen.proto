@@ -1158,6 +1158,17 @@ message AddClientStubIntent {
   // ClientStub.server in the lock proto). TypeScript core or react clients
   // on the 0.3 codegen line only; the server validates.
   string server = 6;
+  // apis are the app APIs the client covers, each
+  // `<domain>[/<audience>][.<surface>]` (ClientStub.apis in the lock proto).
+  // Empty: every app API of the project, the shape before the field. Not
+  // with rest_surface; the server validates.
+  repeated string apis = 7;
+}
+
+// ClientApis is a client's apis list as an edit sets it: present replaces the
+// list, an empty one clears it (a repeated field alone cannot say "unset").
+message ClientApis {
+  repeated string apis = 1;
 }
 
 // RemoveClientStubIntent drops the generated_code.clients[] entry at
@@ -1180,6 +1191,9 @@ message SetClientStubIntent {
   optional string wire = 5;
   // server: the AddClientStubIntent token; "" (set) removes the handler.
   optional string server = 6;
+  // apis: present replaces the client's apis (AddClientStubIntent.apis);
+  // present and empty clears them.
+  ClientApis apis = 7;
 }
 
 // BootstrapLockIntent builds a brand-new project lock from the `w17ctl init`
@@ -1803,6 +1817,9 @@ message LockClientStub {
   string rest_surface = 5;
   // server is the server-side handler the client ships ("" none, "next").
   string server = 6;
+  // apis are the app APIs the client covers (empty = every app API of the
+  // project); `client list` shows them.
+  repeated string apis = 7;
 }
 
 message LockConnection {
