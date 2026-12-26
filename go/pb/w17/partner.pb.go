@@ -83,6 +83,11 @@ type PartnerApi struct {
 	// start. Its OpenAPI `info.description`; the proto comments describe each
 	// call.
 	Description string `protobuf:"bytes,2,opt,name=description,proto3" json:"description,omitempty"`
+	// docs is the API's documentation site, written by codegen as
+	// `docs/index.html` in the API's directory: every call with its purpose,
+	// parameters, responses and errors, how to authenticate, the schemas, the
+	// contact and terms. Unset: written, and served by a REST API's gateway.
+	Docs *PartnerDocs `protobuf:"bytes,3,opt,name=docs,proto3" json:"docs,omitempty"`
 	// schemas are messages no call of the API carries that still belong to its
 	// contract — the records of a file a partner uploads, say — each written
 	// as a JSON Schema into the API's `schemas/`.
@@ -141,6 +146,13 @@ func (x *PartnerApi) GetDescription() string {
 	return ""
 }
 
+func (x *PartnerApi) GetDocs() *PartnerDocs {
+	if x != nil {
+		return x.Docs
+	}
+	return nil
+}
+
 func (x *PartnerApi) GetSchemas() []*PartnerSchema {
 	if x != nil {
 		return x.Schemas
@@ -158,6 +170,67 @@ func (x *PartnerApi) GetContact() string {
 func (x *PartnerApi) GetTermsUrl() string {
 	if x != nil {
 		return x.TermsUrl
+	}
+	return ""
+}
+
+// PartnerDocs is how a partner API's documentation site is published.
+type PartnerDocs struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// serve: a REST partner API's gateway serves the site at `<prefix>/docs/`
+	// (the `path` below), its contract at `<prefix>/openapi.json` and its
+	// schemas at `<prefix>/schemas/`, without a credential. Unset: true for a
+	// REST API; false keeps the site in the repository only, for a project
+	// that publishes it elsewhere. A gRPC API has no HTTP route to serve it
+	// on: true is refused there.
+	Serve *bool `protobuf:"varint,1,opt,name=serve,proto3,oneof" json:"serve,omitempty"`
+	// path is the site's segment under the API's prefix, one snake_case or
+	// kebab-case segment ("reference"). Empty: "docs".
+	Path          string `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PartnerDocs) Reset() {
+	*x = PartnerDocs{}
+	mi := &file_w17_partner_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PartnerDocs) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PartnerDocs) ProtoMessage() {}
+
+func (x *PartnerDocs) ProtoReflect() protoreflect.Message {
+	mi := &file_w17_partner_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PartnerDocs.ProtoReflect.Descriptor instead.
+func (*PartnerDocs) Descriptor() ([]byte, []int) {
+	return file_w17_partner_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *PartnerDocs) GetServe() bool {
+	if x != nil && x.Serve != nil {
+		return *x.Serve
+	}
+	return false
+}
+
+func (x *PartnerDocs) GetPath() string {
+	if x != nil {
+		return x.Path
 	}
 	return ""
 }
@@ -182,7 +255,7 @@ type PartnerSchema struct {
 
 func (x *PartnerSchema) Reset() {
 	*x = PartnerSchema{}
-	mi := &file_w17_partner_proto_msgTypes[1]
+	mi := &file_w17_partner_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -194,7 +267,7 @@ func (x *PartnerSchema) String() string {
 func (*PartnerSchema) ProtoMessage() {}
 
 func (x *PartnerSchema) ProtoReflect() protoreflect.Message {
-	mi := &file_w17_partner_proto_msgTypes[1]
+	mi := &file_w17_partner_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -207,7 +280,7 @@ func (x *PartnerSchema) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PartnerSchema.ProtoReflect.Descriptor instead.
 func (*PartnerSchema) Descriptor() ([]byte, []int) {
-	return file_w17_partner_proto_rawDescGZIP(), []int{1}
+	return file_w17_partner_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *PartnerSchema) GetMessage() string {
@@ -235,14 +308,19 @@ var File_w17_partner_proto protoreflect.FileDescriptor
 
 const file_w17_partner_proto_rawDesc = "" +
 	"\n" +
-	"\x11w17/partner.proto\x12\x03w17\"\xa9\x01\n" +
+	"\x11w17/partner.proto\x12\x03w17\"\xcf\x01\n" +
 	"\n" +
 	"PartnerApi\x12\x14\n" +
 	"\x05title\x18\x01 \x01(\tR\x05title\x12 \n" +
-	"\vdescription\x18\x02 \x01(\tR\vdescription\x12,\n" +
+	"\vdescription\x18\x02 \x01(\tR\vdescription\x12$\n" +
+	"\x04docs\x18\x03 \x01(\v2\x10.w17.PartnerDocsR\x04docs\x12,\n" +
 	"\aschemas\x18\x05 \x03(\v2\x12.w17.PartnerSchemaR\aschemas\x12\x18\n" +
 	"\acontact\x18\x06 \x01(\tR\acontact\x12\x1b\n" +
-	"\tterms_url\x18\a \x01(\tR\btermsUrl\"j\n" +
+	"\tterms_url\x18\a \x01(\tR\btermsUrl\"F\n" +
+	"\vPartnerDocs\x12\x19\n" +
+	"\x05serve\x18\x01 \x01(\bH\x00R\x05serve\x88\x01\x01\x12\x12\n" +
+	"\x04path\x18\x02 \x01(\tR\x04pathB\b\n" +
+	"\x06_serve\"j\n" +
 	"\rPartnerSchema\x12\x18\n" +
 	"\amessage\x18\x01 \x01(\tR\amessage\x12\x0e\n" +
 	"\x02id\x18\x02 \x01(\tR\x02id\x12/\n" +
@@ -264,20 +342,22 @@ func file_w17_partner_proto_rawDescGZIP() []byte {
 }
 
 var file_w17_partner_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_w17_partner_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
+var file_w17_partner_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
 var file_w17_partner_proto_goTypes = []any{
 	(SchemaEncoding)(0),   // 0: w17.SchemaEncoding
 	(*PartnerApi)(nil),    // 1: w17.PartnerApi
-	(*PartnerSchema)(nil), // 2: w17.PartnerSchema
+	(*PartnerDocs)(nil),   // 2: w17.PartnerDocs
+	(*PartnerSchema)(nil), // 3: w17.PartnerSchema
 }
 var file_w17_partner_proto_depIdxs = []int32{
-	2, // 0: w17.PartnerApi.schemas:type_name -> w17.PartnerSchema
-	0, // 1: w17.PartnerSchema.encoding:type_name -> w17.SchemaEncoding
-	2, // [2:2] is the sub-list for method output_type
-	2, // [2:2] is the sub-list for method input_type
-	2, // [2:2] is the sub-list for extension type_name
-	2, // [2:2] is the sub-list for extension extendee
-	0, // [0:2] is the sub-list for field type_name
+	2, // 0: w17.PartnerApi.docs:type_name -> w17.PartnerDocs
+	3, // 1: w17.PartnerApi.schemas:type_name -> w17.PartnerSchema
+	0, // 2: w17.PartnerSchema.encoding:type_name -> w17.SchemaEncoding
+	3, // [3:3] is the sub-list for method output_type
+	3, // [3:3] is the sub-list for method input_type
+	3, // [3:3] is the sub-list for extension type_name
+	3, // [3:3] is the sub-list for extension extendee
+	0, // [0:3] is the sub-list for field type_name
 }
 
 func init() { file_w17_partner_proto_init() }
@@ -285,13 +365,14 @@ func file_w17_partner_proto_init() {
 	if File_w17_partner_proto != nil {
 		return
 	}
+	file_w17_partner_proto_msgTypes[1].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_w17_partner_proto_rawDesc), len(file_w17_partner_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   2,
+			NumMessages:   3,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
