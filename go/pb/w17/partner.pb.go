@@ -88,6 +88,12 @@ type PartnerApi struct {
 	// parameters, responses and errors, how to authenticate, the schemas, the
 	// contact and terms. Unset: written, and served by a REST API's gateway.
 	Docs *PartnerDocs `protobuf:"bytes,3,opt,name=docs,proto3" json:"docs,omitempty"`
+	// sdks are the languages of the SDKs generated for a partner to download:
+	// the source in the API's directory (`sdk/<language>/`), and, where the
+	// gateway serves the documentation, `<prefix>/sdk/<language>.tar.gz`.
+	// `"typescript"` (a REST API's). Empty: none. A gRPC API's SDK is its
+	// self-contained `.proto` contract, which its directory always carries.
+	Sdks []string `protobuf:"bytes,4,rep,name=sdks,proto3" json:"sdks,omitempty"`
 	// schemas are messages no call of the API carries that still belong to its
 	// contract — the records of a file a partner uploads, say — each written
 	// as a JSON Schema into the API's `schemas/`.
@@ -149,6 +155,13 @@ func (x *PartnerApi) GetDescription() string {
 func (x *PartnerApi) GetDocs() *PartnerDocs {
 	if x != nil {
 		return x.Docs
+	}
+	return nil
+}
+
+func (x *PartnerApi) GetSdks() []string {
+	if x != nil {
+		return x.Sdks
 	}
 	return nil
 }
@@ -308,12 +321,13 @@ var File_w17_partner_proto protoreflect.FileDescriptor
 
 const file_w17_partner_proto_rawDesc = "" +
 	"\n" +
-	"\x11w17/partner.proto\x12\x03w17\"\xcf\x01\n" +
+	"\x11w17/partner.proto\x12\x03w17\"\xe3\x01\n" +
 	"\n" +
 	"PartnerApi\x12\x14\n" +
 	"\x05title\x18\x01 \x01(\tR\x05title\x12 \n" +
 	"\vdescription\x18\x02 \x01(\tR\vdescription\x12$\n" +
-	"\x04docs\x18\x03 \x01(\v2\x10.w17.PartnerDocsR\x04docs\x12,\n" +
+	"\x04docs\x18\x03 \x01(\v2\x10.w17.PartnerDocsR\x04docs\x12\x12\n" +
+	"\x04sdks\x18\x04 \x03(\tR\x04sdks\x12,\n" +
 	"\aschemas\x18\x05 \x03(\v2\x12.w17.PartnerSchemaR\aschemas\x12\x18\n" +
 	"\acontact\x18\x06 \x01(\tR\acontact\x12\x1b\n" +
 	"\tterms_url\x18\a \x01(\tR\btermsUrl\"F\n" +

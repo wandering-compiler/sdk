@@ -37,7 +37,12 @@ message PartnerApi {
   // contact and terms. Unset: written, and served by a REST API's gateway.
   PartnerDocs docs = 3;
 
-  // Field 4 is kept for the SDKs to download.
+  // sdks are the languages of the SDKs generated for a partner to download:
+  // the source in the API's directory (`sdk/<language>/`), and, where the
+  // gateway serves the documentation, `<prefix>/sdk/<language>.tar.gz`.
+  // `"typescript"` (a REST API's). Empty: none. A gRPC API's SDK is its
+  // self-contained `.proto` contract, which its directory always carries.
+  repeated string sdks = 4;
 
   // schemas are messages no call of the API carries that still belong to its
   // contract — the records of a file a partner uploads, say — each written
