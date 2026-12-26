@@ -409,7 +409,7 @@ func (x CodegenNotice_Kind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use CodegenNotice_Kind.Descriptor instead.
 func (CodegenNotice_Kind) EnumDescriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{62, 0}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{64, 0}
 }
 
 type SignRequest_Kind int32
@@ -456,7 +456,7 @@ func (x SignRequest_Kind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use SignRequest_Kind.Descriptor instead.
 func (SignRequest_Kind) EnumDescriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{66, 0}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{68, 0}
 }
 
 type CatalogBake_Shape int32
@@ -519,7 +519,7 @@ func (x CatalogBake_Shape) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use CatalogBake_Shape.Descriptor instead.
 func (CatalogBake_Shape) EnumDescriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{121, 0}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{123, 0}
 }
 
 // GuideRequest carries no project input — the platform description is derived
@@ -1237,6 +1237,8 @@ type LockEditIntent struct {
 	//	*LockEditIntent_SetCodegenVersion
 	//	*LockEditIntent_RemovePbStub
 	//	*LockEditIntent_AddFrontend
+	//	*LockEditIntent_PublishPartnerApi
+	//	*LockEditIntent_RetirePartnerApi
 	Intent        isLockEditIntent_Intent `protobuf_oneof:"intent"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1576,6 +1578,24 @@ func (x *LockEditIntent) GetAddFrontend() *AddFrontendIntent {
 	return nil
 }
 
+func (x *LockEditIntent) GetPublishPartnerApi() *PublishPartnerApiIntent {
+	if x != nil {
+		if x, ok := x.Intent.(*LockEditIntent_PublishPartnerApi); ok {
+			return x.PublishPartnerApi
+		}
+	}
+	return nil
+}
+
+func (x *LockEditIntent) GetRetirePartnerApi() *RetirePartnerApiIntent {
+	if x != nil {
+		if x, ok := x.Intent.(*LockEditIntent_RetirePartnerApi); ok {
+			return x.RetirePartnerApi
+		}
+	}
+	return nil
+}
+
 type isLockEditIntent_Intent interface {
 	isLockEditIntent_Intent()
 }
@@ -1712,6 +1732,14 @@ type LockEditIntent_AddFrontend struct {
 	AddFrontend *AddFrontendIntent `protobuf:"bytes,33,opt,name=add_frontend,json=addFrontend,proto3,oneof"`
 }
 
+type LockEditIntent_PublishPartnerApi struct {
+	PublishPartnerApi *PublishPartnerApiIntent `protobuf:"bytes,34,opt,name=publish_partner_api,json=publishPartnerApi,proto3,oneof"`
+}
+
+type LockEditIntent_RetirePartnerApi struct {
+	RetirePartnerApi *RetirePartnerApiIntent `protobuf:"bytes,35,opt,name=retire_partner_api,json=retirePartnerApi,proto3,oneof"`
+}
+
 func (*LockEditIntent_AddConnection) isLockEditIntent_Intent() {}
 
 func (*LockEditIntent_SetDefaultConnection) isLockEditIntent_Intent() {}
@@ -1778,6 +1806,118 @@ func (*LockEditIntent_RemovePbStub) isLockEditIntent_Intent() {}
 
 func (*LockEditIntent_AddFrontend) isLockEditIntent_Intent() {}
 
+func (*LockEditIntent_PublishPartnerApi) isLockEditIntent_Intent() {}
+
+func (*LockEditIntent_RetirePartnerApi) isLockEditIntent_Intent() {}
+
+// PublishPartnerApiIntent records a partner API's current contract in the
+// lock (`partner_contracts`, `w17ctl api publish`): what its partners are
+// promised from now on. The console compares it with the last published one,
+// refuses a breaking change, and notes what was added (EditLockResponse.
+// notes); codegen then holds the API to it.
+type PublishPartnerApiIntent struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// api names the API as its directory under api/ does:
+	// `<domain>/<surface>`, or `<domain>/<audience>.<surface>`.
+	Api string `protobuf:"bytes,1,opt,name=api,proto3" json:"api,omitempty"`
+	// files are the `.json` files codegen wrote into that directory and its
+	// schemas/, by their paths in it, verbatim: the client reads none of them.
+	Files         []*ProtoFile `protobuf:"bytes,2,rep,name=files,proto3" json:"files,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PublishPartnerApiIntent) Reset() {
+	*x = PublishPartnerApiIntent{}
+	mi := &file_w17compiler_codegen_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PublishPartnerApiIntent) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PublishPartnerApiIntent) ProtoMessage() {}
+
+func (x *PublishPartnerApiIntent) ProtoReflect() protoreflect.Message {
+	mi := &file_w17compiler_codegen_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PublishPartnerApiIntent.ProtoReflect.Descriptor instead.
+func (*PublishPartnerApiIntent) Descriptor() ([]byte, []int) {
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *PublishPartnerApiIntent) GetApi() string {
+	if x != nil {
+		return x.Api
+	}
+	return ""
+}
+
+func (x *PublishPartnerApiIntent) GetFiles() []*ProtoFile {
+	if x != nil {
+		return x.Files
+	}
+	return nil
+}
+
+// RetirePartnerApiIntent drops a partner API's record from the lock
+// (`w17ctl api retire`): the project no longer holds the API to what it
+// published, so its surface can be removed. Refused when there is no record.
+type RetirePartnerApiIntent struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Api           string                 `protobuf:"bytes,1,opt,name=api,proto3" json:"api,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RetirePartnerApiIntent) Reset() {
+	*x = RetirePartnerApiIntent{}
+	mi := &file_w17compiler_codegen_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RetirePartnerApiIntent) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RetirePartnerApiIntent) ProtoMessage() {}
+
+func (x *RetirePartnerApiIntent) ProtoReflect() protoreflect.Message {
+	mi := &file_w17compiler_codegen_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RetirePartnerApiIntent.ProtoReflect.Descriptor instead.
+func (*RetirePartnerApiIntent) Descriptor() ([]byte, []int) {
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *RetirePartnerApiIntent) GetApi() string {
+	if x != nil {
+		return x.Api
+	}
+	return ""
+}
+
 // SetCodegenVersionIntent sets (or clears) `lock.codegen_version` — the codegen
 // engine the project generates with. A console routes each run to the engine
 // the pin resolves to, among the engines it carries.
@@ -1801,7 +1941,7 @@ type SetCodegenVersionIntent struct {
 
 func (x *SetCodegenVersionIntent) Reset() {
 	*x = SetCodegenVersionIntent{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[10]
+	mi := &file_w17compiler_codegen_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1813,7 +1953,7 @@ func (x *SetCodegenVersionIntent) String() string {
 func (*SetCodegenVersionIntent) ProtoMessage() {}
 
 func (x *SetCodegenVersionIntent) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[10]
+	mi := &file_w17compiler_codegen_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1826,7 +1966,7 @@ func (x *SetCodegenVersionIntent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetCodegenVersionIntent.ProtoReflect.Descriptor instead.
 func (*SetCodegenVersionIntent) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{10}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *SetCodegenVersionIntent) GetVersion() string {
@@ -1853,7 +1993,7 @@ type SetInfraIntent struct {
 
 func (x *SetInfraIntent) Reset() {
 	*x = SetInfraIntent{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[11]
+	mi := &file_w17compiler_codegen_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1865,7 +2005,7 @@ func (x *SetInfraIntent) String() string {
 func (*SetInfraIntent) ProtoMessage() {}
 
 func (x *SetInfraIntent) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[11]
+	mi := &file_w17compiler_codegen_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1878,7 +2018,7 @@ func (x *SetInfraIntent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetInfraIntent.ProtoReflect.Descriptor instead.
 func (*SetInfraIntent) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{11}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *SetInfraIntent) GetInfra() *LockInfra {
@@ -1913,7 +2053,7 @@ type EditInfraIntent struct {
 
 func (x *EditInfraIntent) Reset() {
 	*x = EditInfraIntent{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[12]
+	mi := &file_w17compiler_codegen_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1925,7 +2065,7 @@ func (x *EditInfraIntent) String() string {
 func (*EditInfraIntent) ProtoMessage() {}
 
 func (x *EditInfraIntent) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[12]
+	mi := &file_w17compiler_codegen_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1938,7 +2078,7 @@ func (x *EditInfraIntent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EditInfraIntent.ProtoReflect.Descriptor instead.
 func (*EditInfraIntent) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{12}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *EditInfraIntent) GetSet() []*InfraValue {
@@ -1965,7 +2105,7 @@ type InfraValue struct {
 
 func (x *InfraValue) Reset() {
 	*x = InfraValue{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[13]
+	mi := &file_w17compiler_codegen_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1977,7 +2117,7 @@ func (x *InfraValue) String() string {
 func (*InfraValue) ProtoMessage() {}
 
 func (x *InfraValue) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[13]
+	mi := &file_w17compiler_codegen_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1990,7 +2130,7 @@ func (x *InfraValue) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InfraValue.ProtoReflect.Descriptor instead.
 func (*InfraValue) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{13}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *InfraValue) GetPath() string {
@@ -2021,7 +2161,7 @@ type LockInfra struct {
 
 func (x *LockInfra) Reset() {
 	*x = LockInfra{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[14]
+	mi := &file_w17compiler_codegen_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2033,7 +2173,7 @@ func (x *LockInfra) String() string {
 func (*LockInfra) ProtoMessage() {}
 
 func (x *LockInfra) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[14]
+	mi := &file_w17compiler_codegen_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2046,7 +2186,7 @@ func (x *LockInfra) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LockInfra.ProtoReflect.Descriptor instead.
 func (*LockInfra) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{14}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *LockInfra) GetTarget() string {
@@ -2082,7 +2222,7 @@ type LockInfraCI struct {
 
 func (x *LockInfraCI) Reset() {
 	*x = LockInfraCI{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[15]
+	mi := &file_w17compiler_codegen_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2094,7 +2234,7 @@ func (x *LockInfraCI) String() string {
 func (*LockInfraCI) ProtoMessage() {}
 
 func (x *LockInfraCI) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[15]
+	mi := &file_w17compiler_codegen_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2107,7 +2247,7 @@ func (x *LockInfraCI) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LockInfraCI.ProtoReflect.Descriptor instead.
 func (*LockInfraCI) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{15}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *LockInfraCI) GetProvider() string {
@@ -2167,7 +2307,7 @@ type LockInfraEnvironment struct {
 
 func (x *LockInfraEnvironment) Reset() {
 	*x = LockInfraEnvironment{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[16]
+	mi := &file_w17compiler_codegen_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2179,7 +2319,7 @@ func (x *LockInfraEnvironment) String() string {
 func (*LockInfraEnvironment) ProtoMessage() {}
 
 func (x *LockInfraEnvironment) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[16]
+	mi := &file_w17compiler_codegen_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2192,7 +2332,7 @@ func (x *LockInfraEnvironment) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LockInfraEnvironment.ProtoReflect.Descriptor instead.
 func (*LockInfraEnvironment) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{16}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *LockInfraEnvironment) GetTarget() string {
@@ -2303,7 +2443,7 @@ type LockInfraPluginDeploy struct {
 
 func (x *LockInfraPluginDeploy) Reset() {
 	*x = LockInfraPluginDeploy{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[17]
+	mi := &file_w17compiler_codegen_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2315,7 +2455,7 @@ func (x *LockInfraPluginDeploy) String() string {
 func (*LockInfraPluginDeploy) ProtoMessage() {}
 
 func (x *LockInfraPluginDeploy) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[17]
+	mi := &file_w17compiler_codegen_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2328,7 +2468,7 @@ func (x *LockInfraPluginDeploy) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LockInfraPluginDeploy.ProtoReflect.Descriptor instead.
 func (*LockInfraPluginDeploy) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{17}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *LockInfraPluginDeploy) GetActivation() string {
@@ -2359,7 +2499,7 @@ type LockInfraAdopterService struct {
 
 func (x *LockInfraAdopterService) Reset() {
 	*x = LockInfraAdopterService{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[18]
+	mi := &file_w17compiler_codegen_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2371,7 +2511,7 @@ func (x *LockInfraAdopterService) String() string {
 func (*LockInfraAdopterService) ProtoMessage() {}
 
 func (x *LockInfraAdopterService) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[18]
+	mi := &file_w17compiler_codegen_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2384,7 +2524,7 @@ func (x *LockInfraAdopterService) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LockInfraAdopterService.ProtoReflect.Descriptor instead.
 func (*LockInfraAdopterService) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{18}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *LockInfraAdopterService) GetBundle() string {
@@ -2443,7 +2583,7 @@ type LockInfraBackups struct {
 
 func (x *LockInfraBackups) Reset() {
 	*x = LockInfraBackups{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[19]
+	mi := &file_w17compiler_codegen_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2455,7 +2595,7 @@ func (x *LockInfraBackups) String() string {
 func (*LockInfraBackups) ProtoMessage() {}
 
 func (x *LockInfraBackups) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[19]
+	mi := &file_w17compiler_codegen_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2468,7 +2608,7 @@ func (x *LockInfraBackups) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LockInfraBackups.ProtoReflect.Descriptor instead.
 func (*LockInfraBackups) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{19}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *LockInfraBackups) GetEnabled() bool {
@@ -2525,7 +2665,7 @@ type LockInfraHost struct {
 
 func (x *LockInfraHost) Reset() {
 	*x = LockInfraHost{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[20]
+	mi := &file_w17compiler_codegen_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2537,7 +2677,7 @@ func (x *LockInfraHost) String() string {
 func (*LockInfraHost) ProtoMessage() {}
 
 func (x *LockInfraHost) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[20]
+	mi := &file_w17compiler_codegen_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2550,7 +2690,7 @@ func (x *LockInfraHost) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LockInfraHost.ProtoReflect.Descriptor instead.
 func (*LockInfraHost) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{20}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *LockInfraHost) GetInstallDocker() bool {
@@ -2591,7 +2731,7 @@ type LockInfraCloud struct {
 
 func (x *LockInfraCloud) Reset() {
 	*x = LockInfraCloud{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[21]
+	mi := &file_w17compiler_codegen_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2603,7 +2743,7 @@ func (x *LockInfraCloud) String() string {
 func (*LockInfraCloud) ProtoMessage() {}
 
 func (x *LockInfraCloud) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[21]
+	mi := &file_w17compiler_codegen_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2616,7 +2756,7 @@ func (x *LockInfraCloud) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LockInfraCloud.ProtoReflect.Descriptor instead.
 func (*LockInfraCloud) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{21}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *LockInfraCloud) GetRegion() string {
@@ -2679,7 +2819,7 @@ type AdoptProjectIntent struct {
 
 func (x *AdoptProjectIntent) Reset() {
 	*x = AdoptProjectIntent{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[22]
+	mi := &file_w17compiler_codegen_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2691,7 +2831,7 @@ func (x *AdoptProjectIntent) String() string {
 func (*AdoptProjectIntent) ProtoMessage() {}
 
 func (x *AdoptProjectIntent) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[22]
+	mi := &file_w17compiler_codegen_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2704,7 +2844,7 @@ func (x *AdoptProjectIntent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AdoptProjectIntent.ProtoReflect.Descriptor instead.
 func (*AdoptProjectIntent) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{22}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *AdoptProjectIntent) GetProjectId() string {
@@ -2743,7 +2883,7 @@ type InstallPluginIntent struct {
 
 func (x *InstallPluginIntent) Reset() {
 	*x = InstallPluginIntent{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[23]
+	mi := &file_w17compiler_codegen_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2755,7 +2895,7 @@ func (x *InstallPluginIntent) String() string {
 func (*InstallPluginIntent) ProtoMessage() {}
 
 func (x *InstallPluginIntent) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[23]
+	mi := &file_w17compiler_codegen_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2768,7 +2908,7 @@ func (x *InstallPluginIntent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InstallPluginIntent.ProtoReflect.Descriptor instead.
 func (*InstallPluginIntent) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{23}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *InstallPluginIntent) GetName() string {
@@ -2822,7 +2962,7 @@ type PluginGitPin struct {
 
 func (x *PluginGitPin) Reset() {
 	*x = PluginGitPin{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[24]
+	mi := &file_w17compiler_codegen_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2834,7 +2974,7 @@ func (x *PluginGitPin) String() string {
 func (*PluginGitPin) ProtoMessage() {}
 
 func (x *PluginGitPin) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[24]
+	mi := &file_w17compiler_codegen_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2847,7 +2987,7 @@ func (x *PluginGitPin) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PluginGitPin.ProtoReflect.Descriptor instead.
 func (*PluginGitPin) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{24}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *PluginGitPin) GetRepo() string {
@@ -2903,7 +3043,7 @@ type SetSdkVersionIntent struct {
 
 func (x *SetSdkVersionIntent) Reset() {
 	*x = SetSdkVersionIntent{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[25]
+	mi := &file_w17compiler_codegen_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2915,7 +3055,7 @@ func (x *SetSdkVersionIntent) String() string {
 func (*SetSdkVersionIntent) ProtoMessage() {}
 
 func (x *SetSdkVersionIntent) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[25]
+	mi := &file_w17compiler_codegen_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2928,7 +3068,7 @@ func (x *SetSdkVersionIntent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetSdkVersionIntent.ProtoReflect.Descriptor instead.
 func (*SetSdkVersionIntent) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{25}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *SetSdkVersionIntent) GetVersion() string {
@@ -2947,7 +3087,7 @@ type SetPluginVersionsIntent struct {
 
 func (x *SetPluginVersionsIntent) Reset() {
 	*x = SetPluginVersionsIntent{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[26]
+	mi := &file_w17compiler_codegen_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2959,7 +3099,7 @@ func (x *SetPluginVersionsIntent) String() string {
 func (*SetPluginVersionsIntent) ProtoMessage() {}
 
 func (x *SetPluginVersionsIntent) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[26]
+	mi := &file_w17compiler_codegen_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2972,7 +3112,7 @@ func (x *SetPluginVersionsIntent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetPluginVersionsIntent.ProtoReflect.Descriptor instead.
 func (*SetPluginVersionsIntent) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{26}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *SetPluginVersionsIntent) GetPlugins() []*PluginVersion {
@@ -2998,7 +3138,7 @@ type PluginVersion struct {
 
 func (x *PluginVersion) Reset() {
 	*x = PluginVersion{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[27]
+	mi := &file_w17compiler_codegen_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3010,7 +3150,7 @@ func (x *PluginVersion) String() string {
 func (*PluginVersion) ProtoMessage() {}
 
 func (x *PluginVersion) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[27]
+	mi := &file_w17compiler_codegen_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3023,7 +3163,7 @@ func (x *PluginVersion) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PluginVersion.ProtoReflect.Descriptor instead.
 func (*PluginVersion) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{27}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *PluginVersion) GetName() string {
@@ -3069,7 +3209,7 @@ type PinTargetsIntent struct {
 
 func (x *PinTargetsIntent) Reset() {
 	*x = PinTargetsIntent{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[28]
+	mi := &file_w17compiler_codegen_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3081,7 +3221,7 @@ func (x *PinTargetsIntent) String() string {
 func (*PinTargetsIntent) ProtoMessage() {}
 
 func (x *PinTargetsIntent) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[28]
+	mi := &file_w17compiler_codegen_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3094,7 +3234,7 @@ func (x *PinTargetsIntent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PinTargetsIntent.ProtoReflect.Descriptor instead.
 func (*PinTargetsIntent) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{28}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *PinTargetsIntent) GetProjectId() string {
@@ -3122,7 +3262,7 @@ type PinTarget struct {
 
 func (x *PinTarget) Reset() {
 	*x = PinTarget{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[29]
+	mi := &file_w17compiler_codegen_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3134,7 +3274,7 @@ func (x *PinTarget) String() string {
 func (*PinTarget) ProtoMessage() {}
 
 func (x *PinTarget) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[29]
+	mi := &file_w17compiler_codegen_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3147,7 +3287,7 @@ func (x *PinTarget) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PinTarget.ProtoReflect.Descriptor instead.
 func (*PinTarget) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{29}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *PinTarget) GetConnection() string {
@@ -3185,7 +3325,7 @@ type AddConnectionIntent struct {
 
 func (x *AddConnectionIntent) Reset() {
 	*x = AddConnectionIntent{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[30]
+	mi := &file_w17compiler_codegen_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3197,7 +3337,7 @@ func (x *AddConnectionIntent) String() string {
 func (*AddConnectionIntent) ProtoMessage() {}
 
 func (x *AddConnectionIntent) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[30]
+	mi := &file_w17compiler_codegen_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3210,7 +3350,7 @@ func (x *AddConnectionIntent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AddConnectionIntent.ProtoReflect.Descriptor instead.
 func (*AddConnectionIntent) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{30}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *AddConnectionIntent) GetName() string {
@@ -3238,7 +3378,7 @@ type SetDefaultConnectionIntent struct {
 
 func (x *SetDefaultConnectionIntent) Reset() {
 	*x = SetDefaultConnectionIntent{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[31]
+	mi := &file_w17compiler_codegen_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3250,7 +3390,7 @@ func (x *SetDefaultConnectionIntent) String() string {
 func (*SetDefaultConnectionIntent) ProtoMessage() {}
 
 func (x *SetDefaultConnectionIntent) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[31]
+	mi := &file_w17compiler_codegen_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3263,7 +3403,7 @@ func (x *SetDefaultConnectionIntent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetDefaultConnectionIntent.ProtoReflect.Descriptor instead.
 func (*SetDefaultConnectionIntent) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{31}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *SetDefaultConnectionIntent) GetName() string {
@@ -3285,7 +3425,7 @@ type SetSecretsBackendIntent struct {
 
 func (x *SetSecretsBackendIntent) Reset() {
 	*x = SetSecretsBackendIntent{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[32]
+	mi := &file_w17compiler_codegen_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3297,7 +3437,7 @@ func (x *SetSecretsBackendIntent) String() string {
 func (*SetSecretsBackendIntent) ProtoMessage() {}
 
 func (x *SetSecretsBackendIntent) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[32]
+	mi := &file_w17compiler_codegen_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3310,7 +3450,7 @@ func (x *SetSecretsBackendIntent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetSecretsBackendIntent.ProtoReflect.Descriptor instead.
 func (*SetSecretsBackendIntent) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{32}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *SetSecretsBackendIntent) GetBackend() string {
@@ -3334,7 +3474,7 @@ type InitSecretsAgeIntent struct {
 
 func (x *InitSecretsAgeIntent) Reset() {
 	*x = InitSecretsAgeIntent{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[33]
+	mi := &file_w17compiler_codegen_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3346,7 +3486,7 @@ func (x *InitSecretsAgeIntent) String() string {
 func (*InitSecretsAgeIntent) ProtoMessage() {}
 
 func (x *InitSecretsAgeIntent) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[33]
+	mi := &file_w17compiler_codegen_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3359,7 +3499,7 @@ func (x *InitSecretsAgeIntent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InitSecretsAgeIntent.ProtoReflect.Descriptor instead.
 func (*InitSecretsAgeIntent) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{33}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *InitSecretsAgeIntent) GetRecipient() string {
@@ -3382,7 +3522,7 @@ type SetReplicasIntent struct {
 
 func (x *SetReplicasIntent) Reset() {
 	*x = SetReplicasIntent{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[34]
+	mi := &file_w17compiler_codegen_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3394,7 +3534,7 @@ func (x *SetReplicasIntent) String() string {
 func (*SetReplicasIntent) ProtoMessage() {}
 
 func (x *SetReplicasIntent) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[34]
+	mi := &file_w17compiler_codegen_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3407,7 +3547,7 @@ func (x *SetReplicasIntent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetReplicasIntent.ProtoReflect.Descriptor instead.
 func (*SetReplicasIntent) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{34}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *SetReplicasIntent) GetService() string {
@@ -3435,7 +3575,7 @@ type UnsetReplicasIntent struct {
 
 func (x *UnsetReplicasIntent) Reset() {
 	*x = UnsetReplicasIntent{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[35]
+	mi := &file_w17compiler_codegen_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3447,7 +3587,7 @@ func (x *UnsetReplicasIntent) String() string {
 func (*UnsetReplicasIntent) ProtoMessage() {}
 
 func (x *UnsetReplicasIntent) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[35]
+	mi := &file_w17compiler_codegen_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3460,7 +3600,7 @@ func (x *UnsetReplicasIntent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UnsetReplicasIntent.ProtoReflect.Descriptor instead.
 func (*UnsetReplicasIntent) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{35}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *UnsetReplicasIntent) GetService() string {
@@ -3484,7 +3624,7 @@ type AddGrpcClientIntent struct {
 
 func (x *AddGrpcClientIntent) Reset() {
 	*x = AddGrpcClientIntent{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[36]
+	mi := &file_w17compiler_codegen_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3496,7 +3636,7 @@ func (x *AddGrpcClientIntent) String() string {
 func (*AddGrpcClientIntent) ProtoMessage() {}
 
 func (x *AddGrpcClientIntent) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[36]
+	mi := &file_w17compiler_codegen_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3509,7 +3649,7 @@ func (x *AddGrpcClientIntent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AddGrpcClientIntent.ProtoReflect.Descriptor instead.
 func (*AddGrpcClientIntent) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{36}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *AddGrpcClientIntent) GetLanguage() string {
@@ -3539,7 +3679,7 @@ type RemoveGrpcClientIntent struct {
 
 func (x *RemoveGrpcClientIntent) Reset() {
 	*x = RemoveGrpcClientIntent{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[37]
+	mi := &file_w17compiler_codegen_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3551,7 +3691,7 @@ func (x *RemoveGrpcClientIntent) String() string {
 func (*RemoveGrpcClientIntent) ProtoMessage() {}
 
 func (x *RemoveGrpcClientIntent) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[37]
+	mi := &file_w17compiler_codegen_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3564,7 +3704,7 @@ func (x *RemoveGrpcClientIntent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveGrpcClientIntent.ProtoReflect.Descriptor instead.
 func (*RemoveGrpcClientIntent) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{37}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *RemoveGrpcClientIntent) GetOutputRoot() string {
@@ -3587,7 +3727,7 @@ type RemoveBusinessBundleIntent struct {
 
 func (x *RemoveBusinessBundleIntent) Reset() {
 	*x = RemoveBusinessBundleIntent{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[38]
+	mi := &file_w17compiler_codegen_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3599,7 +3739,7 @@ func (x *RemoveBusinessBundleIntent) String() string {
 func (*RemoveBusinessBundleIntent) ProtoMessage() {}
 
 func (x *RemoveBusinessBundleIntent) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[38]
+	mi := &file_w17compiler_codegen_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3612,7 +3752,7 @@ func (x *RemoveBusinessBundleIntent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveBusinessBundleIntent.ProtoReflect.Descriptor instead.
 func (*RemoveBusinessBundleIntent) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{38}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *RemoveBusinessBundleIntent) GetDomain() string {
@@ -3655,7 +3795,7 @@ type ComposeBinaryIntent struct {
 
 func (x *ComposeBinaryIntent) Reset() {
 	*x = ComposeBinaryIntent{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[39]
+	mi := &file_w17compiler_codegen_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3667,7 +3807,7 @@ func (x *ComposeBinaryIntent) String() string {
 func (*ComposeBinaryIntent) ProtoMessage() {}
 
 func (x *ComposeBinaryIntent) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[39]
+	mi := &file_w17compiler_codegen_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3680,7 +3820,7 @@ func (x *ComposeBinaryIntent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ComposeBinaryIntent.ProtoReflect.Descriptor instead.
 func (*ComposeBinaryIntent) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{39}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *ComposeBinaryIntent) GetDomain() string {
@@ -3722,7 +3862,7 @@ type DecomposeBinaryIntent struct {
 
 func (x *DecomposeBinaryIntent) Reset() {
 	*x = DecomposeBinaryIntent{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[40]
+	mi := &file_w17compiler_codegen_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3734,7 +3874,7 @@ func (x *DecomposeBinaryIntent) String() string {
 func (*DecomposeBinaryIntent) ProtoMessage() {}
 
 func (x *DecomposeBinaryIntent) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[40]
+	mi := &file_w17compiler_codegen_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3747,7 +3887,7 @@ func (x *DecomposeBinaryIntent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DecomposeBinaryIntent.ProtoReflect.Descriptor instead.
 func (*DecomposeBinaryIntent) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{40}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *DecomposeBinaryIntent) GetDomain() string {
@@ -3777,7 +3917,7 @@ type AddBusinessBundleIntent struct {
 
 func (x *AddBusinessBundleIntent) Reset() {
 	*x = AddBusinessBundleIntent{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[41]
+	mi := &file_w17compiler_codegen_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3789,7 +3929,7 @@ func (x *AddBusinessBundleIntent) String() string {
 func (*AddBusinessBundleIntent) ProtoMessage() {}
 
 func (x *AddBusinessBundleIntent) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[41]
+	mi := &file_w17compiler_codegen_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3802,7 +3942,7 @@ func (x *AddBusinessBundleIntent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AddBusinessBundleIntent.ProtoReflect.Descriptor instead.
 func (*AddBusinessBundleIntent) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{41}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *AddBusinessBundleIntent) GetDomain() string {
@@ -3846,7 +3986,7 @@ type AddCiConfigIntent struct {
 
 func (x *AddCiConfigIntent) Reset() {
 	*x = AddCiConfigIntent{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[42]
+	mi := &file_w17compiler_codegen_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3858,7 +3998,7 @@ func (x *AddCiConfigIntent) String() string {
 func (*AddCiConfigIntent) ProtoMessage() {}
 
 func (x *AddCiConfigIntent) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[42]
+	mi := &file_w17compiler_codegen_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3871,7 +4011,7 @@ func (x *AddCiConfigIntent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AddCiConfigIntent.ProtoReflect.Descriptor instead.
 func (*AddCiConfigIntent) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{42}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *AddCiConfigIntent) GetProvider() string {
@@ -3892,7 +4032,7 @@ type RemoveCiConfigIntent struct {
 
 func (x *RemoveCiConfigIntent) Reset() {
 	*x = RemoveCiConfigIntent{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[43]
+	mi := &file_w17compiler_codegen_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3904,7 +4044,7 @@ func (x *RemoveCiConfigIntent) String() string {
 func (*RemoveCiConfigIntent) ProtoMessage() {}
 
 func (x *RemoveCiConfigIntent) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[43]
+	mi := &file_w17compiler_codegen_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3917,7 +4057,7 @@ func (x *RemoveCiConfigIntent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveCiConfigIntent.ProtoReflect.Descriptor instead.
 func (*RemoveCiConfigIntent) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{43}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *RemoveCiConfigIntent) GetProvider() string {
@@ -3943,7 +4083,7 @@ type AddDeployTargetIntent struct {
 
 func (x *AddDeployTargetIntent) Reset() {
 	*x = AddDeployTargetIntent{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[44]
+	mi := &file_w17compiler_codegen_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3955,7 +4095,7 @@ func (x *AddDeployTargetIntent) String() string {
 func (*AddDeployTargetIntent) ProtoMessage() {}
 
 func (x *AddDeployTargetIntent) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[44]
+	mi := &file_w17compiler_codegen_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3968,7 +4108,7 @@ func (x *AddDeployTargetIntent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AddDeployTargetIntent.ProtoReflect.Descriptor instead.
 func (*AddDeployTargetIntent) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{44}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *AddDeployTargetIntent) GetTarget() string {
@@ -3991,7 +4131,7 @@ type RemoveDeployTargetIntent struct {
 
 func (x *RemoveDeployTargetIntent) Reset() {
 	*x = RemoveDeployTargetIntent{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[45]
+	mi := &file_w17compiler_codegen_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4003,7 +4143,7 @@ func (x *RemoveDeployTargetIntent) String() string {
 func (*RemoveDeployTargetIntent) ProtoMessage() {}
 
 func (x *RemoveDeployTargetIntent) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[45]
+	mi := &file_w17compiler_codegen_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4016,7 +4156,7 @@ func (x *RemoveDeployTargetIntent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveDeployTargetIntent.ProtoReflect.Descriptor instead.
 func (*RemoveDeployTargetIntent) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{45}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *RemoveDeployTargetIntent) GetTarget() string {
@@ -4092,7 +4232,7 @@ type AddFrontendIntent struct {
 
 func (x *AddFrontendIntent) Reset() {
 	*x = AddFrontendIntent{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[46]
+	mi := &file_w17compiler_codegen_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4104,7 +4244,7 @@ func (x *AddFrontendIntent) String() string {
 func (*AddFrontendIntent) ProtoMessage() {}
 
 func (x *AddFrontendIntent) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[46]
+	mi := &file_w17compiler_codegen_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4117,7 +4257,7 @@ func (x *AddFrontendIntent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AddFrontendIntent.ProtoReflect.Descriptor instead.
 func (*AddFrontendIntent) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{46}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *AddFrontendIntent) GetName() string {
@@ -4229,7 +4369,7 @@ type FrontendScaffold struct {
 
 func (x *FrontendScaffold) Reset() {
 	*x = FrontendScaffold{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[47]
+	mi := &file_w17compiler_codegen_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4241,7 +4381,7 @@ func (x *FrontendScaffold) String() string {
 func (*FrontendScaffold) ProtoMessage() {}
 
 func (x *FrontendScaffold) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[47]
+	mi := &file_w17compiler_codegen_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4254,7 +4394,7 @@ func (x *FrontendScaffold) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FrontendScaffold.ProtoReflect.Descriptor instead.
 func (*FrontendScaffold) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{47}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *FrontendScaffold) GetFiles() []*GeneratedFile {
@@ -4332,7 +4472,7 @@ type AddClientStubIntent struct {
 
 func (x *AddClientStubIntent) Reset() {
 	*x = AddClientStubIntent{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[48]
+	mi := &file_w17compiler_codegen_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4344,7 +4484,7 @@ func (x *AddClientStubIntent) String() string {
 func (*AddClientStubIntent) ProtoMessage() {}
 
 func (x *AddClientStubIntent) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[48]
+	mi := &file_w17compiler_codegen_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4357,7 +4497,7 @@ func (x *AddClientStubIntent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AddClientStubIntent.ProtoReflect.Descriptor instead.
 func (*AddClientStubIntent) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{48}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *AddClientStubIntent) GetFramework() string {
@@ -4420,7 +4560,7 @@ type ClientApis struct {
 
 func (x *ClientApis) Reset() {
 	*x = ClientApis{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[49]
+	mi := &file_w17compiler_codegen_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4432,7 +4572,7 @@ func (x *ClientApis) String() string {
 func (*ClientApis) ProtoMessage() {}
 
 func (x *ClientApis) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[49]
+	mi := &file_w17compiler_codegen_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4445,7 +4585,7 @@ func (x *ClientApis) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ClientApis.ProtoReflect.Descriptor instead.
 func (*ClientApis) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{49}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *ClientApis) GetApis() []string {
@@ -4467,7 +4607,7 @@ type RemoveClientStubIntent struct {
 
 func (x *RemoveClientStubIntent) Reset() {
 	*x = RemoveClientStubIntent{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[50]
+	mi := &file_w17compiler_codegen_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4479,7 +4619,7 @@ func (x *RemoveClientStubIntent) String() string {
 func (*RemoveClientStubIntent) ProtoMessage() {}
 
 func (x *RemoveClientStubIntent) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[50]
+	mi := &file_w17compiler_codegen_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4492,7 +4632,7 @@ func (x *RemoveClientStubIntent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveClientStubIntent.ProtoReflect.Descriptor instead.
 func (*RemoveClientStubIntent) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{50}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *RemoveClientStubIntent) GetOutputRoot() string {
@@ -4525,7 +4665,7 @@ type SetClientStubIntent struct {
 
 func (x *SetClientStubIntent) Reset() {
 	*x = SetClientStubIntent{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[51]
+	mi := &file_w17compiler_codegen_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4537,7 +4677,7 @@ func (x *SetClientStubIntent) String() string {
 func (*SetClientStubIntent) ProtoMessage() {}
 
 func (x *SetClientStubIntent) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[51]
+	mi := &file_w17compiler_codegen_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4550,7 +4690,7 @@ func (x *SetClientStubIntent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetClientStubIntent.ProtoReflect.Descriptor instead.
 func (*SetClientStubIntent) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{51}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *SetClientStubIntent) GetOutputRoot() string {
@@ -4633,7 +4773,7 @@ type SetPbStubIntent struct {
 
 func (x *SetPbStubIntent) Reset() {
 	*x = SetPbStubIntent{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[52]
+	mi := &file_w17compiler_codegen_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4645,7 +4785,7 @@ func (x *SetPbStubIntent) String() string {
 func (*SetPbStubIntent) ProtoMessage() {}
 
 func (x *SetPbStubIntent) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[52]
+	mi := &file_w17compiler_codegen_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4658,7 +4798,7 @@ func (x *SetPbStubIntent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetPbStubIntent.ProtoReflect.Descriptor instead.
 func (*SetPbStubIntent) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{52}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *SetPbStubIntent) GetLanguage() string {
@@ -4697,7 +4837,7 @@ type RemovePbStubIntent struct {
 
 func (x *RemovePbStubIntent) Reset() {
 	*x = RemovePbStubIntent{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[53]
+	mi := &file_w17compiler_codegen_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4709,7 +4849,7 @@ func (x *RemovePbStubIntent) String() string {
 func (*RemovePbStubIntent) ProtoMessage() {}
 
 func (x *RemovePbStubIntent) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[53]
+	mi := &file_w17compiler_codegen_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4722,7 +4862,7 @@ func (x *RemovePbStubIntent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemovePbStubIntent.ProtoReflect.Descriptor instead.
 func (*RemovePbStubIntent) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{53}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *RemovePbStubIntent) GetLanguage() string {
@@ -4766,7 +4906,7 @@ type SetDirLayoutIntent struct {
 
 func (x *SetDirLayoutIntent) Reset() {
 	*x = SetDirLayoutIntent{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[54]
+	mi := &file_w17compiler_codegen_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4778,7 +4918,7 @@ func (x *SetDirLayoutIntent) String() string {
 func (*SetDirLayoutIntent) ProtoMessage() {}
 
 func (x *SetDirLayoutIntent) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[54]
+	mi := &file_w17compiler_codegen_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4791,7 +4931,7 @@ func (x *SetDirLayoutIntent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetDirLayoutIntent.ProtoReflect.Descriptor instead.
 func (*SetDirLayoutIntent) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{54}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *SetDirLayoutIntent) GetProtoDir() string {
@@ -4847,7 +4987,7 @@ type SetBusinessBundleIntent struct {
 
 func (x *SetBusinessBundleIntent) Reset() {
 	*x = SetBusinessBundleIntent{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[55]
+	mi := &file_w17compiler_codegen_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4859,7 +4999,7 @@ func (x *SetBusinessBundleIntent) String() string {
 func (*SetBusinessBundleIntent) ProtoMessage() {}
 
 func (x *SetBusinessBundleIntent) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[55]
+	mi := &file_w17compiler_codegen_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4872,7 +5012,7 @@ func (x *SetBusinessBundleIntent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetBusinessBundleIntent.ProtoReflect.Descriptor instead.
 func (*SetBusinessBundleIntent) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{55}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *SetBusinessBundleIntent) GetDomain() string {
@@ -4929,7 +5069,7 @@ type BootstrapLockIntent struct {
 
 func (x *BootstrapLockIntent) Reset() {
 	*x = BootstrapLockIntent{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[56]
+	mi := &file_w17compiler_codegen_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4941,7 +5081,7 @@ func (x *BootstrapLockIntent) String() string {
 func (*BootstrapLockIntent) ProtoMessage() {}
 
 func (x *BootstrapLockIntent) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[56]
+	mi := &file_w17compiler_codegen_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4954,7 +5094,7 @@ func (x *BootstrapLockIntent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BootstrapLockIntent.ProtoReflect.Descriptor instead.
 func (*BootstrapLockIntent) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{56}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *BootstrapLockIntent) GetProjectId() string {
@@ -5048,7 +5188,7 @@ type EditLockRequest struct {
 
 func (x *EditLockRequest) Reset() {
 	*x = EditLockRequest{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[57]
+	mi := &file_w17compiler_codegen_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5060,7 +5200,7 @@ func (x *EditLockRequest) String() string {
 func (*EditLockRequest) ProtoMessage() {}
 
 func (x *EditLockRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[57]
+	mi := &file_w17compiler_codegen_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5073,7 +5213,7 @@ func (x *EditLockRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EditLockRequest.ProtoReflect.Descriptor instead.
 func (*EditLockRequest) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{57}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{59}
 }
 
 func (x *EditLockRequest) GetLock() []byte {
@@ -5116,7 +5256,7 @@ type EditLockResponse struct {
 
 func (x *EditLockResponse) Reset() {
 	*x = EditLockResponse{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[58]
+	mi := &file_w17compiler_codegen_proto_msgTypes[60]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5128,7 +5268,7 @@ func (x *EditLockResponse) String() string {
 func (*EditLockResponse) ProtoMessage() {}
 
 func (x *EditLockResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[58]
+	mi := &file_w17compiler_codegen_proto_msgTypes[60]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5141,7 +5281,7 @@ func (x *EditLockResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EditLockResponse.ProtoReflect.Descriptor instead.
 func (*EditLockResponse) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{58}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{60}
 }
 
 func (x *EditLockResponse) GetLock() []byte {
@@ -5199,7 +5339,7 @@ type PlaceGenerateRequest struct {
 
 func (x *PlaceGenerateRequest) Reset() {
 	*x = PlaceGenerateRequest{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[59]
+	mi := &file_w17compiler_codegen_proto_msgTypes[61]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5211,7 +5351,7 @@ func (x *PlaceGenerateRequest) String() string {
 func (*PlaceGenerateRequest) ProtoMessage() {}
 
 func (x *PlaceGenerateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[59]
+	mi := &file_w17compiler_codegen_proto_msgTypes[61]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5224,7 +5364,7 @@ func (x *PlaceGenerateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlaceGenerateRequest.ProtoReflect.Descriptor instead.
 func (*PlaceGenerateRequest) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{59}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{61}
 }
 
 func (x *PlaceGenerateRequest) GetStep() isPlaceGenerateRequest_Step {
@@ -5308,7 +5448,7 @@ type PlaceGenerateStart struct {
 
 func (x *PlaceGenerateStart) Reset() {
 	*x = PlaceGenerateStart{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[60]
+	mi := &file_w17compiler_codegen_proto_msgTypes[62]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5320,7 +5460,7 @@ func (x *PlaceGenerateStart) String() string {
 func (*PlaceGenerateStart) ProtoMessage() {}
 
 func (x *PlaceGenerateStart) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[60]
+	mi := &file_w17compiler_codegen_proto_msgTypes[62]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5333,7 +5473,7 @@ func (x *PlaceGenerateStart) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlaceGenerateStart.ProtoReflect.Descriptor instead.
 func (*PlaceGenerateStart) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{60}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{62}
 }
 
 func (x *PlaceGenerateStart) GetLock() []byte {
@@ -5412,7 +5552,7 @@ type CodegenEnvelope struct {
 
 func (x *CodegenEnvelope) Reset() {
 	*x = CodegenEnvelope{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[61]
+	mi := &file_w17compiler_codegen_proto_msgTypes[63]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5424,7 +5564,7 @@ func (x *CodegenEnvelope) String() string {
 func (*CodegenEnvelope) ProtoMessage() {}
 
 func (x *CodegenEnvelope) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[61]
+	mi := &file_w17compiler_codegen_proto_msgTypes[63]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5437,7 +5577,7 @@ func (x *CodegenEnvelope) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CodegenEnvelope.ProtoReflect.Descriptor instead.
 func (*CodegenEnvelope) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{61}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{63}
 }
 
 func (x *CodegenEnvelope) GetEngineVersion() string {
@@ -5496,7 +5636,7 @@ type CodegenNotice struct {
 
 func (x *CodegenNotice) Reset() {
 	*x = CodegenNotice{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[62]
+	mi := &file_w17compiler_codegen_proto_msgTypes[64]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5508,7 +5648,7 @@ func (x *CodegenNotice) String() string {
 func (*CodegenNotice) ProtoMessage() {}
 
 func (x *CodegenNotice) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[62]
+	mi := &file_w17compiler_codegen_proto_msgTypes[64]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5521,7 +5661,7 @@ func (x *CodegenNotice) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CodegenNotice.ProtoReflect.Descriptor instead.
 func (*CodegenNotice) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{62}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{64}
 }
 
 func (x *CodegenNotice) GetKind() CodegenNotice_Kind {
@@ -5557,7 +5697,7 @@ type PlaceGeneratePoll struct {
 
 func (x *PlaceGeneratePoll) Reset() {
 	*x = PlaceGeneratePoll{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[63]
+	mi := &file_w17compiler_codegen_proto_msgTypes[65]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5569,7 +5709,7 @@ func (x *PlaceGeneratePoll) String() string {
 func (*PlaceGeneratePoll) ProtoMessage() {}
 
 func (x *PlaceGeneratePoll) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[63]
+	mi := &file_w17compiler_codegen_proto_msgTypes[65]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5582,7 +5722,7 @@ func (x *PlaceGeneratePoll) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlaceGeneratePoll.ProtoReflect.Descriptor instead.
 func (*PlaceGeneratePoll) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{63}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{65}
 }
 
 func (x *PlaceGeneratePoll) GetReservation() string {
@@ -5616,7 +5756,7 @@ type PlaceGenerateResponse struct {
 
 func (x *PlaceGenerateResponse) Reset() {
 	*x = PlaceGenerateResponse{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[64]
+	mi := &file_w17compiler_codegen_proto_msgTypes[66]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5628,7 +5768,7 @@ func (x *PlaceGenerateResponse) String() string {
 func (*PlaceGenerateResponse) ProtoMessage() {}
 
 func (x *PlaceGenerateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[64]
+	mi := &file_w17compiler_codegen_proto_msgTypes[66]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5641,7 +5781,7 @@ func (x *PlaceGenerateResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlaceGenerateResponse.ProtoReflect.Descriptor instead.
 func (*PlaceGenerateResponse) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{64}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{66}
 }
 
 func (x *PlaceGenerateResponse) GetState() isPlaceGenerateResponse_State {
@@ -5720,7 +5860,7 @@ type PlaceGenerateQueued struct {
 
 func (x *PlaceGenerateQueued) Reset() {
 	*x = PlaceGenerateQueued{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[65]
+	mi := &file_w17compiler_codegen_proto_msgTypes[67]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5732,7 +5872,7 @@ func (x *PlaceGenerateQueued) String() string {
 func (*PlaceGenerateQueued) ProtoMessage() {}
 
 func (x *PlaceGenerateQueued) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[65]
+	mi := &file_w17compiler_codegen_proto_msgTypes[67]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5745,7 +5885,7 @@ func (x *PlaceGenerateQueued) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlaceGenerateQueued.ProtoReflect.Descriptor instead.
 func (*PlaceGenerateQueued) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{65}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{67}
 }
 
 func (x *PlaceGenerateQueued) GetReservation() string {
@@ -5787,7 +5927,7 @@ type SignRequest struct {
 
 func (x *SignRequest) Reset() {
 	*x = SignRequest{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[66]
+	mi := &file_w17compiler_codegen_proto_msgTypes[68]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5799,7 +5939,7 @@ func (x *SignRequest) String() string {
 func (*SignRequest) ProtoMessage() {}
 
 func (x *SignRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[66]
+	mi := &file_w17compiler_codegen_proto_msgTypes[68]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5812,7 +5952,7 @@ func (x *SignRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SignRequest.ProtoReflect.Descriptor instead.
 func (*SignRequest) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{66}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{68}
 }
 
 func (x *SignRequest) GetKind() SignRequest_Kind {
@@ -5862,7 +6002,7 @@ type SignAclLockRequest struct {
 
 func (x *SignAclLockRequest) Reset() {
 	*x = SignAclLockRequest{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[67]
+	mi := &file_w17compiler_codegen_proto_msgTypes[69]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5874,7 +6014,7 @@ func (x *SignAclLockRequest) String() string {
 func (*SignAclLockRequest) ProtoMessage() {}
 
 func (x *SignAclLockRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[67]
+	mi := &file_w17compiler_codegen_proto_msgTypes[69]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5887,7 +6027,7 @@ func (x *SignAclLockRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SignAclLockRequest.ProtoReflect.Descriptor instead.
 func (*SignAclLockRequest) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{67}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{69}
 }
 
 func (x *SignAclLockRequest) GetLock() []byte {
@@ -5928,7 +6068,7 @@ type SignAclLockResponse struct {
 
 func (x *SignAclLockResponse) Reset() {
 	*x = SignAclLockResponse{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[68]
+	mi := &file_w17compiler_codegen_proto_msgTypes[70]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5940,7 +6080,7 @@ func (x *SignAclLockResponse) String() string {
 func (*SignAclLockResponse) ProtoMessage() {}
 
 func (x *SignAclLockResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[68]
+	mi := &file_w17compiler_codegen_proto_msgTypes[70]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5953,7 +6093,7 @@ func (x *SignAclLockResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SignAclLockResponse.ProtoReflect.Descriptor instead.
 func (*SignAclLockResponse) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{68}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{70}
 }
 
 func (x *SignAclLockResponse) GetSigned() []byte {
@@ -6021,7 +6161,7 @@ type GenerateEgressClientRequest struct {
 
 func (x *GenerateEgressClientRequest) Reset() {
 	*x = GenerateEgressClientRequest{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[69]
+	mi := &file_w17compiler_codegen_proto_msgTypes[71]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6033,7 +6173,7 @@ func (x *GenerateEgressClientRequest) String() string {
 func (*GenerateEgressClientRequest) ProtoMessage() {}
 
 func (x *GenerateEgressClientRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[69]
+	mi := &file_w17compiler_codegen_proto_msgTypes[71]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6046,7 +6186,7 @@ func (x *GenerateEgressClientRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GenerateEgressClientRequest.ProtoReflect.Descriptor instead.
 func (*GenerateEgressClientRequest) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{69}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{71}
 }
 
 func (x *GenerateEgressClientRequest) GetLock() []byte {
@@ -6178,7 +6318,7 @@ type GenerateEgressClientResponse struct {
 
 func (x *GenerateEgressClientResponse) Reset() {
 	*x = GenerateEgressClientResponse{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[70]
+	mi := &file_w17compiler_codegen_proto_msgTypes[72]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6190,7 +6330,7 @@ func (x *GenerateEgressClientResponse) String() string {
 func (*GenerateEgressClientResponse) ProtoMessage() {}
 
 func (x *GenerateEgressClientResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[70]
+	mi := &file_w17compiler_codegen_proto_msgTypes[72]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6203,7 +6343,7 @@ func (x *GenerateEgressClientResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GenerateEgressClientResponse.ProtoReflect.Descriptor instead.
 func (*GenerateEgressClientResponse) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{70}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{72}
 }
 
 func (x *GenerateEgressClientResponse) GetName() string {
@@ -6289,7 +6429,7 @@ type VerifyEgressClientRequest struct {
 
 func (x *VerifyEgressClientRequest) Reset() {
 	*x = VerifyEgressClientRequest{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[71]
+	mi := &file_w17compiler_codegen_proto_msgTypes[73]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6301,7 +6441,7 @@ func (x *VerifyEgressClientRequest) String() string {
 func (*VerifyEgressClientRequest) ProtoMessage() {}
 
 func (x *VerifyEgressClientRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[71]
+	mi := &file_w17compiler_codegen_proto_msgTypes[73]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6314,7 +6454,7 @@ func (x *VerifyEgressClientRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VerifyEgressClientRequest.ProtoReflect.Descriptor instead.
 func (*VerifyEgressClientRequest) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{71}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{73}
 }
 
 func (x *VerifyEgressClientRequest) GetLock() []byte {
@@ -6372,7 +6512,7 @@ type PlaceGenerateGranted struct {
 
 func (x *PlaceGenerateGranted) Reset() {
 	*x = PlaceGenerateGranted{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[72]
+	mi := &file_w17compiler_codegen_proto_msgTypes[74]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6384,7 +6524,7 @@ func (x *PlaceGenerateGranted) String() string {
 func (*PlaceGenerateGranted) ProtoMessage() {}
 
 func (x *PlaceGenerateGranted) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[72]
+	mi := &file_w17compiler_codegen_proto_msgTypes[74]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6397,7 +6537,7 @@ func (x *PlaceGenerateGranted) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlaceGenerateGranted.ProtoReflect.Descriptor instead.
 func (*PlaceGenerateGranted) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{72}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{74}
 }
 
 func (x *PlaceGenerateGranted) GetAddress() string {
@@ -6443,7 +6583,7 @@ type DescribeLockRequest struct {
 
 func (x *DescribeLockRequest) Reset() {
 	*x = DescribeLockRequest{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[73]
+	mi := &file_w17compiler_codegen_proto_msgTypes[75]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6455,7 +6595,7 @@ func (x *DescribeLockRequest) String() string {
 func (*DescribeLockRequest) ProtoMessage() {}
 
 func (x *DescribeLockRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[73]
+	mi := &file_w17compiler_codegen_proto_msgTypes[75]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6468,7 +6608,7 @@ func (x *DescribeLockRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DescribeLockRequest.ProtoReflect.Descriptor instead.
 func (*DescribeLockRequest) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{73}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{75}
 }
 
 func (x *DescribeLockRequest) GetLock() []byte {
@@ -6617,7 +6757,7 @@ type LockView struct {
 
 func (x *LockView) Reset() {
 	*x = LockView{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[74]
+	mi := &file_w17compiler_codegen_proto_msgTypes[76]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6629,7 +6769,7 @@ func (x *LockView) String() string {
 func (*LockView) ProtoMessage() {}
 
 func (x *LockView) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[74]
+	mi := &file_w17compiler_codegen_proto_msgTypes[76]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6642,7 +6782,7 @@ func (x *LockView) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LockView.ProtoReflect.Descriptor instead.
 func (*LockView) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{74}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{76}
 }
 
 func (x *LockView) GetConnections() []*LockConnection {
@@ -6846,7 +6986,7 @@ type LockReplica struct {
 
 func (x *LockReplica) Reset() {
 	*x = LockReplica{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[75]
+	mi := &file_w17compiler_codegen_proto_msgTypes[77]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6858,7 +6998,7 @@ func (x *LockReplica) String() string {
 func (*LockReplica) ProtoMessage() {}
 
 func (x *LockReplica) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[75]
+	mi := &file_w17compiler_codegen_proto_msgTypes[77]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6871,7 +7011,7 @@ func (x *LockReplica) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LockReplica.ProtoReflect.Descriptor instead.
 func (*LockReplica) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{75}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{77}
 }
 
 func (x *LockReplica) GetService() string {
@@ -6900,7 +7040,7 @@ type LockGrpcClient struct {
 
 func (x *LockGrpcClient) Reset() {
 	*x = LockGrpcClient{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[76]
+	mi := &file_w17compiler_codegen_proto_msgTypes[78]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6912,7 +7052,7 @@ func (x *LockGrpcClient) String() string {
 func (*LockGrpcClient) ProtoMessage() {}
 
 func (x *LockGrpcClient) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[76]
+	mi := &file_w17compiler_codegen_proto_msgTypes[78]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6925,7 +7065,7 @@ func (x *LockGrpcClient) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LockGrpcClient.ProtoReflect.Descriptor instead.
 func (*LockGrpcClient) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{76}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{78}
 }
 
 func (x *LockGrpcClient) GetLanguage() string {
@@ -6956,7 +7096,7 @@ type LockComposedBinary struct {
 
 func (x *LockComposedBinary) Reset() {
 	*x = LockComposedBinary{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[77]
+	mi := &file_w17compiler_codegen_proto_msgTypes[79]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6968,7 +7108,7 @@ func (x *LockComposedBinary) String() string {
 func (*LockComposedBinary) ProtoMessage() {}
 
 func (x *LockComposedBinary) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[77]
+	mi := &file_w17compiler_codegen_proto_msgTypes[79]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6981,7 +7121,7 @@ func (x *LockComposedBinary) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LockComposedBinary.ProtoReflect.Descriptor instead.
 func (*LockComposedBinary) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{77}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{79}
 }
 
 func (x *LockComposedBinary) GetDomain() string {
@@ -7022,7 +7162,7 @@ type LockBusinessBundle struct {
 
 func (x *LockBusinessBundle) Reset() {
 	*x = LockBusinessBundle{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[78]
+	mi := &file_w17compiler_codegen_proto_msgTypes[80]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7034,7 +7174,7 @@ func (x *LockBusinessBundle) String() string {
 func (*LockBusinessBundle) ProtoMessage() {}
 
 func (x *LockBusinessBundle) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[78]
+	mi := &file_w17compiler_codegen_proto_msgTypes[80]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7047,7 +7187,7 @@ func (x *LockBusinessBundle) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LockBusinessBundle.ProtoReflect.Descriptor instead.
 func (*LockBusinessBundle) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{78}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{80}
 }
 
 func (x *LockBusinessBundle) GetDomain() string {
@@ -7103,7 +7243,7 @@ type LockClientStub struct {
 
 func (x *LockClientStub) Reset() {
 	*x = LockClientStub{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[79]
+	mi := &file_w17compiler_codegen_proto_msgTypes[81]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7115,7 +7255,7 @@ func (x *LockClientStub) String() string {
 func (*LockClientStub) ProtoMessage() {}
 
 func (x *LockClientStub) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[79]
+	mi := &file_w17compiler_codegen_proto_msgTypes[81]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7128,7 +7268,7 @@ func (x *LockClientStub) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LockClientStub.ProtoReflect.Descriptor instead.
 func (*LockClientStub) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{79}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{81}
 }
 
 func (x *LockClientStub) GetFramework() string {
@@ -7190,7 +7330,7 @@ type LockConnection struct {
 
 func (x *LockConnection) Reset() {
 	*x = LockConnection{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[80]
+	mi := &file_w17compiler_codegen_proto_msgTypes[82]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7202,7 +7342,7 @@ func (x *LockConnection) String() string {
 func (*LockConnection) ProtoMessage() {}
 
 func (x *LockConnection) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[80]
+	mi := &file_w17compiler_codegen_proto_msgTypes[82]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7215,7 +7355,7 @@ func (x *LockConnection) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LockConnection.ProtoReflect.Descriptor instead.
 func (*LockConnection) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{80}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{82}
 }
 
 func (x *LockConnection) GetName() string {
@@ -7245,7 +7385,7 @@ type LockSecrets struct {
 
 func (x *LockSecrets) Reset() {
 	*x = LockSecrets{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[81]
+	mi := &file_w17compiler_codegen_proto_msgTypes[83]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7257,7 +7397,7 @@ func (x *LockSecrets) String() string {
 func (*LockSecrets) ProtoMessage() {}
 
 func (x *LockSecrets) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[81]
+	mi := &file_w17compiler_codegen_proto_msgTypes[83]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7270,7 +7410,7 @@ func (x *LockSecrets) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LockSecrets.ProtoReflect.Descriptor instead.
 func (*LockSecrets) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{81}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{83}
 }
 
 func (x *LockSecrets) GetBackend() string {
@@ -7310,7 +7450,7 @@ type ConnectionExtensions struct {
 
 func (x *ConnectionExtensions) Reset() {
 	*x = ConnectionExtensions{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[82]
+	mi := &file_w17compiler_codegen_proto_msgTypes[84]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7322,7 +7462,7 @@ func (x *ConnectionExtensions) String() string {
 func (*ConnectionExtensions) ProtoMessage() {}
 
 func (x *ConnectionExtensions) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[82]
+	mi := &file_w17compiler_codegen_proto_msgTypes[84]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7335,7 +7475,7 @@ func (x *ConnectionExtensions) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConnectionExtensions.ProtoReflect.Descriptor instead.
 func (*ConnectionExtensions) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{82}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{84}
 }
 
 func (x *ConnectionExtensions) GetConnection() string {
@@ -7380,7 +7520,7 @@ type RenderProjectScaffoldRequest struct {
 
 func (x *RenderProjectScaffoldRequest) Reset() {
 	*x = RenderProjectScaffoldRequest{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[83]
+	mi := &file_w17compiler_codegen_proto_msgTypes[85]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7392,7 +7532,7 @@ func (x *RenderProjectScaffoldRequest) String() string {
 func (*RenderProjectScaffoldRequest) ProtoMessage() {}
 
 func (x *RenderProjectScaffoldRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[83]
+	mi := &file_w17compiler_codegen_proto_msgTypes[85]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7405,7 +7545,7 @@ func (x *RenderProjectScaffoldRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RenderProjectScaffoldRequest.ProtoReflect.Descriptor instead.
 func (*RenderProjectScaffoldRequest) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{83}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{85}
 }
 
 func (x *RenderProjectScaffoldRequest) GetFiles() []*ProtoFile {
@@ -7449,7 +7589,7 @@ type MergePoRequest struct {
 
 func (x *MergePoRequest) Reset() {
 	*x = MergePoRequest{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[84]
+	mi := &file_w17compiler_codegen_proto_msgTypes[86]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7461,7 +7601,7 @@ func (x *MergePoRequest) String() string {
 func (*MergePoRequest) ProtoMessage() {}
 
 func (x *MergePoRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[84]
+	mi := &file_w17compiler_codegen_proto_msgTypes[86]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7474,7 +7614,7 @@ func (x *MergePoRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MergePoRequest.ProtoReflect.Descriptor instead.
 func (*MergePoRequest) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{84}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{86}
 }
 
 func (x *MergePoRequest) GetScaffold() []byte {
@@ -7507,7 +7647,7 @@ type MergePoResponse struct {
 
 func (x *MergePoResponse) Reset() {
 	*x = MergePoResponse{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[85]
+	mi := &file_w17compiler_codegen_proto_msgTypes[87]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7519,7 +7659,7 @@ func (x *MergePoResponse) String() string {
 func (*MergePoResponse) ProtoMessage() {}
 
 func (x *MergePoResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[85]
+	mi := &file_w17compiler_codegen_proto_msgTypes[87]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7532,7 +7672,7 @@ func (x *MergePoResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MergePoResponse.ProtoReflect.Descriptor instead.
 func (*MergePoResponse) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{85}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{87}
 }
 
 func (x *MergePoResponse) GetMerged() []byte {
@@ -7554,7 +7694,7 @@ type GeneratePluginPbRequest struct {
 
 func (x *GeneratePluginPbRequest) Reset() {
 	*x = GeneratePluginPbRequest{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[86]
+	mi := &file_w17compiler_codegen_proto_msgTypes[88]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7566,7 +7706,7 @@ func (x *GeneratePluginPbRequest) String() string {
 func (*GeneratePluginPbRequest) ProtoMessage() {}
 
 func (x *GeneratePluginPbRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[86]
+	mi := &file_w17compiler_codegen_proto_msgTypes[88]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7579,7 +7719,7 @@ func (x *GeneratePluginPbRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GeneratePluginPbRequest.ProtoReflect.Descriptor instead.
 func (*GeneratePluginPbRequest) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{86}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{88}
 }
 
 func (x *GeneratePluginPbRequest) GetFiles() []*ProtoFile {
@@ -7605,7 +7745,7 @@ type DiscoverPluginSandboxesRequest struct {
 
 func (x *DiscoverPluginSandboxesRequest) Reset() {
 	*x = DiscoverPluginSandboxesRequest{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[87]
+	mi := &file_w17compiler_codegen_proto_msgTypes[89]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7617,7 +7757,7 @@ func (x *DiscoverPluginSandboxesRequest) String() string {
 func (*DiscoverPluginSandboxesRequest) ProtoMessage() {}
 
 func (x *DiscoverPluginSandboxesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[87]
+	mi := &file_w17compiler_codegen_proto_msgTypes[89]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7630,7 +7770,7 @@ func (x *DiscoverPluginSandboxesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DiscoverPluginSandboxesRequest.ProtoReflect.Descriptor instead.
 func (*DiscoverPluginSandboxesRequest) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{87}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{89}
 }
 
 func (x *DiscoverPluginSandboxesRequest) GetFiles() []*ProtoFile {
@@ -7649,7 +7789,7 @@ type PluginSandboxes struct {
 
 func (x *PluginSandboxes) Reset() {
 	*x = PluginSandboxes{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[88]
+	mi := &file_w17compiler_codegen_proto_msgTypes[90]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7661,7 +7801,7 @@ func (x *PluginSandboxes) String() string {
 func (*PluginSandboxes) ProtoMessage() {}
 
 func (x *PluginSandboxes) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[88]
+	mi := &file_w17compiler_codegen_proto_msgTypes[90]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7674,7 +7814,7 @@ func (x *PluginSandboxes) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PluginSandboxes.ProtoReflect.Descriptor instead.
 func (*PluginSandboxes) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{88}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{90}
 }
 
 func (x *PluginSandboxes) GetSandboxes() []*PluginSandbox {
@@ -7699,7 +7839,7 @@ type PluginSandbox struct {
 
 func (x *PluginSandbox) Reset() {
 	*x = PluginSandbox{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[89]
+	mi := &file_w17compiler_codegen_proto_msgTypes[91]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7711,7 +7851,7 @@ func (x *PluginSandbox) String() string {
 func (*PluginSandbox) ProtoMessage() {}
 
 func (x *PluginSandbox) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[89]
+	mi := &file_w17compiler_codegen_proto_msgTypes[91]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7724,7 +7864,7 @@ func (x *PluginSandbox) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PluginSandbox.ProtoReflect.Descriptor instead.
 func (*PluginSandbox) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{89}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{91}
 }
 
 func (x *PluginSandbox) GetName() string {
@@ -7772,7 +7912,7 @@ type SandboxEnv struct {
 
 func (x *SandboxEnv) Reset() {
 	*x = SandboxEnv{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[90]
+	mi := &file_w17compiler_codegen_proto_msgTypes[92]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7784,7 +7924,7 @@ func (x *SandboxEnv) String() string {
 func (*SandboxEnv) ProtoMessage() {}
 
 func (x *SandboxEnv) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[90]
+	mi := &file_w17compiler_codegen_proto_msgTypes[92]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7797,7 +7937,7 @@ func (x *SandboxEnv) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SandboxEnv.ProtoReflect.Descriptor instead.
 func (*SandboxEnv) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{90}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{92}
 }
 
 func (x *SandboxEnv) GetName() string {
@@ -7859,7 +7999,7 @@ type GenerateClientRequest struct {
 
 func (x *GenerateClientRequest) Reset() {
 	*x = GenerateClientRequest{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[91]
+	mi := &file_w17compiler_codegen_proto_msgTypes[93]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7871,7 +8011,7 @@ func (x *GenerateClientRequest) String() string {
 func (*GenerateClientRequest) ProtoMessage() {}
 
 func (x *GenerateClientRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[91]
+	mi := &file_w17compiler_codegen_proto_msgTypes[93]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7884,7 +8024,7 @@ func (x *GenerateClientRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GenerateClientRequest.ProtoReflect.Descriptor instead.
 func (*GenerateClientRequest) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{91}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{93}
 }
 
 func (x *GenerateClientRequest) GetFiles() []*ProtoFile {
@@ -7945,7 +8085,7 @@ type VerifyRequest struct {
 
 func (x *VerifyRequest) Reset() {
 	*x = VerifyRequest{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[92]
+	mi := &file_w17compiler_codegen_proto_msgTypes[94]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7957,7 +8097,7 @@ func (x *VerifyRequest) String() string {
 func (*VerifyRequest) ProtoMessage() {}
 
 func (x *VerifyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[92]
+	mi := &file_w17compiler_codegen_proto_msgTypes[94]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7970,7 +8110,7 @@ func (x *VerifyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VerifyRequest.ProtoReflect.Descriptor instead.
 func (*VerifyRequest) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{92}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{94}
 }
 
 func (x *VerifyRequest) GetFiles() []*ProtoFile {
@@ -7997,7 +8137,7 @@ type VerifyResult struct {
 
 func (x *VerifyResult) Reset() {
 	*x = VerifyResult{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[93]
+	mi := &file_w17compiler_codegen_proto_msgTypes[95]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8009,7 +8149,7 @@ func (x *VerifyResult) String() string {
 func (*VerifyResult) ProtoMessage() {}
 
 func (x *VerifyResult) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[93]
+	mi := &file_w17compiler_codegen_proto_msgTypes[95]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8022,7 +8162,7 @@ func (x *VerifyResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VerifyResult.ProtoReflect.Descriptor instead.
 func (*VerifyResult) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{93}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{95}
 }
 
 func (x *VerifyResult) GetOk() bool {
@@ -8059,7 +8199,7 @@ type VerifyTreeRequest struct {
 
 func (x *VerifyTreeRequest) Reset() {
 	*x = VerifyTreeRequest{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[94]
+	mi := &file_w17compiler_codegen_proto_msgTypes[96]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8071,7 +8211,7 @@ func (x *VerifyTreeRequest) String() string {
 func (*VerifyTreeRequest) ProtoMessage() {}
 
 func (x *VerifyTreeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[94]
+	mi := &file_w17compiler_codegen_proto_msgTypes[96]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8084,7 +8224,7 @@ func (x *VerifyTreeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VerifyTreeRequest.ProtoReflect.Descriptor instead.
 func (*VerifyTreeRequest) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{94}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{96}
 }
 
 func (x *VerifyTreeRequest) GetFiles() []*ProtoFile {
@@ -8127,7 +8267,7 @@ type VerifyTreeResult struct {
 
 func (x *VerifyTreeResult) Reset() {
 	*x = VerifyTreeResult{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[95]
+	mi := &file_w17compiler_codegen_proto_msgTypes[97]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8139,7 +8279,7 @@ func (x *VerifyTreeResult) String() string {
 func (*VerifyTreeResult) ProtoMessage() {}
 
 func (x *VerifyTreeResult) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[95]
+	mi := &file_w17compiler_codegen_proto_msgTypes[97]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8152,7 +8292,7 @@ func (x *VerifyTreeResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VerifyTreeResult.ProtoReflect.Descriptor instead.
 func (*VerifyTreeResult) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{95}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{97}
 }
 
 func (x *VerifyTreeResult) GetAcl() *VerifyResult {
@@ -8181,7 +8321,7 @@ type VerifyLockRequest struct {
 
 func (x *VerifyLockRequest) Reset() {
 	*x = VerifyLockRequest{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[96]
+	mi := &file_w17compiler_codegen_proto_msgTypes[98]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8193,7 +8333,7 @@ func (x *VerifyLockRequest) String() string {
 func (*VerifyLockRequest) ProtoMessage() {}
 
 func (x *VerifyLockRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[96]
+	mi := &file_w17compiler_codegen_proto_msgTypes[98]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8206,7 +8346,7 @@ func (x *VerifyLockRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VerifyLockRequest.ProtoReflect.Descriptor instead.
 func (*VerifyLockRequest) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{96}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{98}
 }
 
 func (x *VerifyLockRequest) GetLock() []byte {
@@ -8244,7 +8384,7 @@ type GenerateE2ERequest struct {
 
 func (x *GenerateE2ERequest) Reset() {
 	*x = GenerateE2ERequest{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[97]
+	mi := &file_w17compiler_codegen_proto_msgTypes[99]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8256,7 +8396,7 @@ func (x *GenerateE2ERequest) String() string {
 func (*GenerateE2ERequest) ProtoMessage() {}
 
 func (x *GenerateE2ERequest) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[97]
+	mi := &file_w17compiler_codegen_proto_msgTypes[99]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8269,7 +8409,7 @@ func (x *GenerateE2ERequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GenerateE2ERequest.ProtoReflect.Descriptor instead.
 func (*GenerateE2ERequest) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{97}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{99}
 }
 
 func (x *GenerateE2ERequest) GetFiles() []*ProtoFile {
@@ -8336,7 +8476,7 @@ type GenerateProjectMapRequest struct {
 
 func (x *GenerateProjectMapRequest) Reset() {
 	*x = GenerateProjectMapRequest{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[98]
+	mi := &file_w17compiler_codegen_proto_msgTypes[100]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8348,7 +8488,7 @@ func (x *GenerateProjectMapRequest) String() string {
 func (*GenerateProjectMapRequest) ProtoMessage() {}
 
 func (x *GenerateProjectMapRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[98]
+	mi := &file_w17compiler_codegen_proto_msgTypes[100]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8361,7 +8501,7 @@ func (x *GenerateProjectMapRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GenerateProjectMapRequest.ProtoReflect.Descriptor instead.
 func (*GenerateProjectMapRequest) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{98}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{100}
 }
 
 func (x *GenerateProjectMapRequest) GetFiles() []*ProtoFile {
@@ -8435,7 +8575,7 @@ type GenerateBusinessRequest struct {
 
 func (x *GenerateBusinessRequest) Reset() {
 	*x = GenerateBusinessRequest{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[99]
+	mi := &file_w17compiler_codegen_proto_msgTypes[101]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8447,7 +8587,7 @@ func (x *GenerateBusinessRequest) String() string {
 func (*GenerateBusinessRequest) ProtoMessage() {}
 
 func (x *GenerateBusinessRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[99]
+	mi := &file_w17compiler_codegen_proto_msgTypes[101]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8460,7 +8600,7 @@ func (x *GenerateBusinessRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GenerateBusinessRequest.ProtoReflect.Descriptor instead.
 func (*GenerateBusinessRequest) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{99}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{101}
 }
 
 func (x *GenerateBusinessRequest) GetFiles() []*ProtoFile {
@@ -8552,7 +8692,7 @@ type BusinessBundle struct {
 
 func (x *BusinessBundle) Reset() {
 	*x = BusinessBundle{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[100]
+	mi := &file_w17compiler_codegen_proto_msgTypes[102]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8564,7 +8704,7 @@ func (x *BusinessBundle) String() string {
 func (*BusinessBundle) ProtoMessage() {}
 
 func (x *BusinessBundle) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[100]
+	mi := &file_w17compiler_codegen_proto_msgTypes[102]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8577,7 +8717,7 @@ func (x *BusinessBundle) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BusinessBundle.ProtoReflect.Descriptor instead.
 func (*BusinessBundle) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{100}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{102}
 }
 
 func (x *BusinessBundle) GetDomain() string {
@@ -8621,7 +8761,7 @@ type BusinessEnv struct {
 
 func (x *BusinessEnv) Reset() {
 	*x = BusinessEnv{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[101]
+	mi := &file_w17compiler_codegen_proto_msgTypes[103]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8633,7 +8773,7 @@ func (x *BusinessEnv) String() string {
 func (*BusinessEnv) ProtoMessage() {}
 
 func (x *BusinessEnv) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[101]
+	mi := &file_w17compiler_codegen_proto_msgTypes[103]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8646,7 +8786,7 @@ func (x *BusinessEnv) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BusinessEnv.ProtoReflect.Descriptor instead.
 func (*BusinessEnv) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{101}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{103}
 }
 
 func (x *BusinessEnv) GetName() string {
@@ -8697,7 +8837,7 @@ type GenerateAclRequest struct {
 
 func (x *GenerateAclRequest) Reset() {
 	*x = GenerateAclRequest{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[102]
+	mi := &file_w17compiler_codegen_proto_msgTypes[104]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8709,7 +8849,7 @@ func (x *GenerateAclRequest) String() string {
 func (*GenerateAclRequest) ProtoMessage() {}
 
 func (x *GenerateAclRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[102]
+	mi := &file_w17compiler_codegen_proto_msgTypes[104]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8722,7 +8862,7 @@ func (x *GenerateAclRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GenerateAclRequest.ProtoReflect.Descriptor instead.
 func (*GenerateAclRequest) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{102}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{104}
 }
 
 func (x *GenerateAclRequest) GetFiles() []*ProtoFile {
@@ -8762,7 +8902,7 @@ type GenerateMcpRequest struct {
 
 func (x *GenerateMcpRequest) Reset() {
 	*x = GenerateMcpRequest{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[103]
+	mi := &file_w17compiler_codegen_proto_msgTypes[105]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8774,7 +8914,7 @@ func (x *GenerateMcpRequest) String() string {
 func (*GenerateMcpRequest) ProtoMessage() {}
 
 func (x *GenerateMcpRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[103]
+	mi := &file_w17compiler_codegen_proto_msgTypes[105]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8787,7 +8927,7 @@ func (x *GenerateMcpRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GenerateMcpRequest.ProtoReflect.Descriptor instead.
 func (*GenerateMcpRequest) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{103}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{105}
 }
 
 func (x *GenerateMcpRequest) GetFiles() []*ProtoFile {
@@ -8862,7 +9002,7 @@ type GenerateGrpcClientsRequest struct {
 
 func (x *GenerateGrpcClientsRequest) Reset() {
 	*x = GenerateGrpcClientsRequest{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[104]
+	mi := &file_w17compiler_codegen_proto_msgTypes[106]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8874,7 +9014,7 @@ func (x *GenerateGrpcClientsRequest) String() string {
 func (*GenerateGrpcClientsRequest) ProtoMessage() {}
 
 func (x *GenerateGrpcClientsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[104]
+	mi := &file_w17compiler_codegen_proto_msgTypes[106]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8887,7 +9027,7 @@ func (x *GenerateGrpcClientsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GenerateGrpcClientsRequest.ProtoReflect.Descriptor instead.
 func (*GenerateGrpcClientsRequest) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{104}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{106}
 }
 
 func (x *GenerateGrpcClientsRequest) GetFiles() []*ProtoFile {
@@ -8971,7 +9111,7 @@ type GenerateEventbusRequest struct {
 
 func (x *GenerateEventbusRequest) Reset() {
 	*x = GenerateEventbusRequest{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[105]
+	mi := &file_w17compiler_codegen_proto_msgTypes[107]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8983,7 +9123,7 @@ func (x *GenerateEventbusRequest) String() string {
 func (*GenerateEventbusRequest) ProtoMessage() {}
 
 func (x *GenerateEventbusRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[105]
+	mi := &file_w17compiler_codegen_proto_msgTypes[107]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8996,7 +9136,7 @@ func (x *GenerateEventbusRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GenerateEventbusRequest.ProtoReflect.Descriptor instead.
 func (*GenerateEventbusRequest) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{105}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{107}
 }
 
 func (x *GenerateEventbusRequest) GetFiles() []*ProtoFile {
@@ -9199,7 +9339,7 @@ type GenerateProjectRequest struct {
 
 func (x *GenerateProjectRequest) Reset() {
 	*x = GenerateProjectRequest{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[106]
+	mi := &file_w17compiler_codegen_proto_msgTypes[108]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9211,7 +9351,7 @@ func (x *GenerateProjectRequest) String() string {
 func (*GenerateProjectRequest) ProtoMessage() {}
 
 func (x *GenerateProjectRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[106]
+	mi := &file_w17compiler_codegen_proto_msgTypes[108]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9224,7 +9364,7 @@ func (x *GenerateProjectRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GenerateProjectRequest.ProtoReflect.Descriptor instead.
 func (*GenerateProjectRequest) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{106}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{108}
 }
 
 func (x *GenerateProjectRequest) GetFiles() []*ProtoFile {
@@ -9395,7 +9535,7 @@ type PentestRunnerRequest struct {
 
 func (x *PentestRunnerRequest) Reset() {
 	*x = PentestRunnerRequest{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[107]
+	mi := &file_w17compiler_codegen_proto_msgTypes[109]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9407,7 +9547,7 @@ func (x *PentestRunnerRequest) String() string {
 func (*PentestRunnerRequest) ProtoMessage() {}
 
 func (x *PentestRunnerRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[107]
+	mi := &file_w17compiler_codegen_proto_msgTypes[109]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9420,7 +9560,7 @@ func (x *PentestRunnerRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PentestRunnerRequest.ProtoReflect.Descriptor instead.
 func (*PentestRunnerRequest) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{107}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{109}
 }
 
 func (x *PentestRunnerRequest) GetEnvironment() string {
@@ -9496,7 +9636,7 @@ type PentestRunner struct {
 
 func (x *PentestRunner) Reset() {
 	*x = PentestRunner{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[108]
+	mi := &file_w17compiler_codegen_proto_msgTypes[110]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9508,7 +9648,7 @@ func (x *PentestRunner) String() string {
 func (*PentestRunner) ProtoMessage() {}
 
 func (x *PentestRunner) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[108]
+	mi := &file_w17compiler_codegen_proto_msgTypes[110]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9521,7 +9661,7 @@ func (x *PentestRunner) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PentestRunner.ProtoReflect.Descriptor instead.
 func (*PentestRunner) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{108}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{110}
 }
 
 func (x *PentestRunner) GetPlan() []byte {
@@ -9620,7 +9760,7 @@ type PentestFormat struct {
 
 func (x *PentestFormat) Reset() {
 	*x = PentestFormat{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[109]
+	mi := &file_w17compiler_codegen_proto_msgTypes[111]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9632,7 +9772,7 @@ func (x *PentestFormat) String() string {
 func (*PentestFormat) ProtoMessage() {}
 
 func (x *PentestFormat) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[109]
+	mi := &file_w17compiler_codegen_proto_msgTypes[111]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9645,7 +9785,7 @@ func (x *PentestFormat) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PentestFormat.ProtoReflect.Descriptor instead.
 func (*PentestFormat) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{109}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{111}
 }
 
 func (x *PentestFormat) GetName() string {
@@ -9686,7 +9826,7 @@ type PentestReplica struct {
 
 func (x *PentestReplica) Reset() {
 	*x = PentestReplica{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[110]
+	mi := &file_w17compiler_codegen_proto_msgTypes[112]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9698,7 +9838,7 @@ func (x *PentestReplica) String() string {
 func (*PentestReplica) ProtoMessage() {}
 
 func (x *PentestReplica) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[110]
+	mi := &file_w17compiler_codegen_proto_msgTypes[112]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9711,7 +9851,7 @@ func (x *PentestReplica) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PentestReplica.ProtoReflect.Descriptor instead.
 func (*PentestReplica) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{110}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{112}
 }
 
 func (x *PentestReplica) GetFiles() []*GeneratedFile {
@@ -9763,7 +9903,7 @@ type PentestStandIn struct {
 
 func (x *PentestStandIn) Reset() {
 	*x = PentestStandIn{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[111]
+	mi := &file_w17compiler_codegen_proto_msgTypes[113]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9775,7 +9915,7 @@ func (x *PentestStandIn) String() string {
 func (*PentestStandIn) ProtoMessage() {}
 
 func (x *PentestStandIn) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[111]
+	mi := &file_w17compiler_codegen_proto_msgTypes[113]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9788,7 +9928,7 @@ func (x *PentestStandIn) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PentestStandIn.ProtoReflect.Descriptor instead.
 func (*PentestStandIn) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{111}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{113}
 }
 
 func (x *PentestStandIn) GetName() string {
@@ -9825,7 +9965,7 @@ type OmittedInput struct {
 
 func (x *OmittedInput) Reset() {
 	*x = OmittedInput{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[112]
+	mi := &file_w17compiler_codegen_proto_msgTypes[114]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9837,7 +9977,7 @@ func (x *OmittedInput) String() string {
 func (*OmittedInput) ProtoMessage() {}
 
 func (x *OmittedInput) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[112]
+	mi := &file_w17compiler_codegen_proto_msgTypes[114]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9850,7 +9990,7 @@ func (x *OmittedInput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OmittedInput.ProtoReflect.Descriptor instead.
 func (*OmittedInput) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{112}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{114}
 }
 
 func (x *OmittedInput) GetName() string {
@@ -9878,7 +10018,7 @@ type MissingInputs struct {
 
 func (x *MissingInputs) Reset() {
 	*x = MissingInputs{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[113]
+	mi := &file_w17compiler_codegen_proto_msgTypes[115]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9890,7 +10030,7 @@ func (x *MissingInputs) String() string {
 func (*MissingInputs) ProtoMessage() {}
 
 func (x *MissingInputs) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[113]
+	mi := &file_w17compiler_codegen_proto_msgTypes[115]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9903,7 +10043,7 @@ func (x *MissingInputs) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MissingInputs.ProtoReflect.Descriptor instead.
 func (*MissingInputs) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{113}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{115}
 }
 
 func (x *MissingInputs) GetNames() []string {
@@ -9928,7 +10068,7 @@ type HandlerMsgids struct {
 
 func (x *HandlerMsgids) Reset() {
 	*x = HandlerMsgids{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[114]
+	mi := &file_w17compiler_codegen_proto_msgTypes[116]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9940,7 +10080,7 @@ func (x *HandlerMsgids) String() string {
 func (*HandlerMsgids) ProtoMessage() {}
 
 func (x *HandlerMsgids) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[114]
+	mi := &file_w17compiler_codegen_proto_msgTypes[116]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9953,7 +10093,7 @@ func (x *HandlerMsgids) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HandlerMsgids.ProtoReflect.Descriptor instead.
 func (*HandlerMsgids) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{114}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{116}
 }
 
 func (x *HandlerMsgids) GetDomain() string {
@@ -9995,7 +10135,7 @@ type GeneratedOp struct {
 
 func (x *GeneratedOp) Reset() {
 	*x = GeneratedOp{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[115]
+	mi := &file_w17compiler_codegen_proto_msgTypes[117]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10007,7 +10147,7 @@ func (x *GeneratedOp) String() string {
 func (*GeneratedOp) ProtoMessage() {}
 
 func (x *GeneratedOp) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[115]
+	mi := &file_w17compiler_codegen_proto_msgTypes[117]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10020,7 +10160,7 @@ func (x *GeneratedOp) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GeneratedOp.ProtoReflect.Descriptor instead.
 func (*GeneratedOp) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{115}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{117}
 }
 
 func (x *GeneratedOp) GetOp() isGeneratedOp_Op {
@@ -10231,7 +10371,7 @@ type CodegenIndex struct {
 
 func (x *CodegenIndex) Reset() {
 	*x = CodegenIndex{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[116]
+	mi := &file_w17compiler_codegen_proto_msgTypes[118]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10243,7 +10383,7 @@ func (x *CodegenIndex) String() string {
 func (*CodegenIndex) ProtoMessage() {}
 
 func (x *CodegenIndex) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[116]
+	mi := &file_w17compiler_codegen_proto_msgTypes[118]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10256,7 +10396,7 @@ func (x *CodegenIndex) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CodegenIndex.ProtoReflect.Descriptor instead.
 func (*CodegenIndex) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{116}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{118}
 }
 
 func (x *CodegenIndex) GetFormat() uint32 {
@@ -10325,7 +10465,7 @@ type IndexPath struct {
 
 func (x *IndexPath) Reset() {
 	*x = IndexPath{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[117]
+	mi := &file_w17compiler_codegen_proto_msgTypes[119]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10337,7 +10477,7 @@ func (x *IndexPath) String() string {
 func (*IndexPath) ProtoMessage() {}
 
 func (x *IndexPath) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[117]
+	mi := &file_w17compiler_codegen_proto_msgTypes[119]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10350,7 +10490,7 @@ func (x *IndexPath) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IndexPath.ProtoReflect.Descriptor instead.
 func (*IndexPath) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{117}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{119}
 }
 
 func (x *IndexPath) GetParent() uint32 {
@@ -10378,7 +10518,7 @@ type IndexInput struct {
 
 func (x *IndexInput) Reset() {
 	*x = IndexInput{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[118]
+	mi := &file_w17compiler_codegen_proto_msgTypes[120]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10390,7 +10530,7 @@ func (x *IndexInput) String() string {
 func (*IndexInput) ProtoMessage() {}
 
 func (x *IndexInput) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[118]
+	mi := &file_w17compiler_codegen_proto_msgTypes[120]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10403,7 +10543,7 @@ func (x *IndexInput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IndexInput.ProtoReflect.Descriptor instead.
 func (*IndexInput) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{118}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{120}
 }
 
 func (x *IndexInput) GetPath() uint32 {
@@ -10449,7 +10589,7 @@ type IndexArea struct {
 
 func (x *IndexArea) Reset() {
 	*x = IndexArea{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[119]
+	mi := &file_w17compiler_codegen_proto_msgTypes[121]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10461,7 +10601,7 @@ func (x *IndexArea) String() string {
 func (*IndexArea) ProtoMessage() {}
 
 func (x *IndexArea) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[119]
+	mi := &file_w17compiler_codegen_proto_msgTypes[121]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10474,7 +10614,7 @@ func (x *IndexArea) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IndexArea.ProtoReflect.Descriptor instead.
 func (*IndexArea) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{119}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{121}
 }
 
 func (x *IndexArea) GetId() string {
@@ -10531,7 +10671,7 @@ type CatalogMode struct {
 
 func (x *CatalogMode) Reset() {
 	*x = CatalogMode{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[120]
+	mi := &file_w17compiler_codegen_proto_msgTypes[122]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10543,7 +10683,7 @@ func (x *CatalogMode) String() string {
 func (*CatalogMode) ProtoMessage() {}
 
 func (x *CatalogMode) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[120]
+	mi := &file_w17compiler_codegen_proto_msgTypes[122]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10556,7 +10696,7 @@ func (x *CatalogMode) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CatalogMode.ProtoReflect.Descriptor instead.
 func (*CatalogMode) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{120}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{122}
 }
 
 func (x *CatalogMode) GetClientMergesPo() bool {
@@ -10588,7 +10728,7 @@ type CatalogBake struct {
 
 func (x *CatalogBake) Reset() {
 	*x = CatalogBake{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[121]
+	mi := &file_w17compiler_codegen_proto_msgTypes[123]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10600,7 +10740,7 @@ func (x *CatalogBake) String() string {
 func (*CatalogBake) ProtoMessage() {}
 
 func (x *CatalogBake) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[121]
+	mi := &file_w17compiler_codegen_proto_msgTypes[123]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10613,7 +10753,7 @@ func (x *CatalogBake) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CatalogBake.ProtoReflect.Descriptor instead.
 func (*CatalogBake) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{121}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{123}
 }
 
 func (x *CatalogBake) GetPlaceholder() string {
@@ -10655,7 +10795,7 @@ type SdkRequirement struct {
 
 func (x *SdkRequirement) Reset() {
 	*x = SdkRequirement{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[122]
+	mi := &file_w17compiler_codegen_proto_msgTypes[124]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10667,7 +10807,7 @@ func (x *SdkRequirement) String() string {
 func (*SdkRequirement) ProtoMessage() {}
 
 func (x *SdkRequirement) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[122]
+	mi := &file_w17compiler_codegen_proto_msgTypes[124]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10680,7 +10820,7 @@ func (x *SdkRequirement) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SdkRequirement.ProtoReflect.Descriptor instead.
 func (*SdkRequirement) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{122}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{124}
 }
 
 func (x *SdkRequirement) GetVersion() string {
@@ -10743,7 +10883,7 @@ type GenerateCiRequest struct {
 
 func (x *GenerateCiRequest) Reset() {
 	*x = GenerateCiRequest{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[123]
+	mi := &file_w17compiler_codegen_proto_msgTypes[125]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10755,7 +10895,7 @@ func (x *GenerateCiRequest) String() string {
 func (*GenerateCiRequest) ProtoMessage() {}
 
 func (x *GenerateCiRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[123]
+	mi := &file_w17compiler_codegen_proto_msgTypes[125]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10768,7 +10908,7 @@ func (x *GenerateCiRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GenerateCiRequest.ProtoReflect.Descriptor instead.
 func (*GenerateCiRequest) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{123}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{125}
 }
 
 func (x *GenerateCiRequest) GetProviders() []string {
@@ -10818,7 +10958,7 @@ type GenerateCiResponse struct {
 
 func (x *GenerateCiResponse) Reset() {
 	*x = GenerateCiResponse{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[124]
+	mi := &file_w17compiler_codegen_proto_msgTypes[126]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10830,7 +10970,7 @@ func (x *GenerateCiResponse) String() string {
 func (*GenerateCiResponse) ProtoMessage() {}
 
 func (x *GenerateCiResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[124]
+	mi := &file_w17compiler_codegen_proto_msgTypes[126]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10843,7 +10983,7 @@ func (x *GenerateCiResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GenerateCiResponse.ProtoReflect.Descriptor instead.
 func (*GenerateCiResponse) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{124}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{126}
 }
 
 func (x *GenerateCiResponse) GetFiles() []*GeneratedFile {
@@ -10910,7 +11050,7 @@ type CompileIRRequest struct {
 
 func (x *CompileIRRequest) Reset() {
 	*x = CompileIRRequest{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[125]
+	mi := &file_w17compiler_codegen_proto_msgTypes[127]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10922,7 +11062,7 @@ func (x *CompileIRRequest) String() string {
 func (*CompileIRRequest) ProtoMessage() {}
 
 func (x *CompileIRRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[125]
+	mi := &file_w17compiler_codegen_proto_msgTypes[127]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10935,7 +11075,7 @@ func (x *CompileIRRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CompileIRRequest.ProtoReflect.Descriptor instead.
 func (*CompileIRRequest) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{125}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{127}
 }
 
 func (x *CompileIRRequest) GetFiles() []*ProtoFile {
@@ -11026,7 +11166,7 @@ type CompileIRResponse struct {
 
 func (x *CompileIRResponse) Reset() {
 	*x = CompileIRResponse{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[126]
+	mi := &file_w17compiler_codegen_proto_msgTypes[128]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11038,7 +11178,7 @@ func (x *CompileIRResponse) String() string {
 func (*CompileIRResponse) ProtoMessage() {}
 
 func (x *CompileIRResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[126]
+	mi := &file_w17compiler_codegen_proto_msgTypes[128]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11051,7 +11191,7 @@ func (x *CompileIRResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CompileIRResponse.ProtoReflect.Descriptor instead.
 func (*CompileIRResponse) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{126}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{128}
 }
 
 func (x *CompileIRResponse) GetSchema() []byte {
@@ -11089,7 +11229,7 @@ type ClassifyIRRequest struct {
 
 func (x *ClassifyIRRequest) Reset() {
 	*x = ClassifyIRRequest{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[127]
+	mi := &file_w17compiler_codegen_proto_msgTypes[129]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11101,7 +11241,7 @@ func (x *ClassifyIRRequest) String() string {
 func (*ClassifyIRRequest) ProtoMessage() {}
 
 func (x *ClassifyIRRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[127]
+	mi := &file_w17compiler_codegen_proto_msgTypes[129]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11114,7 +11254,7 @@ func (x *ClassifyIRRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ClassifyIRRequest.ProtoReflect.Descriptor instead.
 func (*ClassifyIRRequest) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{127}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{129}
 }
 
 func (x *ClassifyIRRequest) GetBase() []byte {
@@ -11155,7 +11295,7 @@ type ClassifyIRResponse struct {
 
 func (x *ClassifyIRResponse) Reset() {
 	*x = ClassifyIRResponse{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[128]
+	mi := &file_w17compiler_codegen_proto_msgTypes[130]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11167,7 +11307,7 @@ func (x *ClassifyIRResponse) String() string {
 func (*ClassifyIRResponse) ProtoMessage() {}
 
 func (x *ClassifyIRResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[128]
+	mi := &file_w17compiler_codegen_proto_msgTypes[130]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11180,7 +11320,7 @@ func (x *ClassifyIRResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ClassifyIRResponse.ProtoReflect.Descriptor instead.
 func (*ClassifyIRResponse) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{128}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{130}
 }
 
 func (x *ClassifyIRResponse) GetFindings() []*CompatFinding {
@@ -11227,7 +11367,7 @@ type CompatFinding struct {
 
 func (x *CompatFinding) Reset() {
 	*x = CompatFinding{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[129]
+	mi := &file_w17compiler_codegen_proto_msgTypes[131]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11239,7 +11379,7 @@ func (x *CompatFinding) String() string {
 func (*CompatFinding) ProtoMessage() {}
 
 func (x *CompatFinding) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[129]
+	mi := &file_w17compiler_codegen_proto_msgTypes[131]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11252,7 +11392,7 @@ func (x *CompatFinding) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CompatFinding.ProtoReflect.Descriptor instead.
 func (*CompatFinding) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{129}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{131}
 }
 
 func (x *CompatFinding) GetDomain() string {
@@ -11353,7 +11493,7 @@ type PlanIRRequest struct {
 
 func (x *PlanIRRequest) Reset() {
 	*x = PlanIRRequest{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[130]
+	mi := &file_w17compiler_codegen_proto_msgTypes[132]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11365,7 +11505,7 @@ func (x *PlanIRRequest) String() string {
 func (*PlanIRRequest) ProtoMessage() {}
 
 func (x *PlanIRRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[130]
+	mi := &file_w17compiler_codegen_proto_msgTypes[132]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11378,7 +11518,7 @@ func (x *PlanIRRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlanIRRequest.ProtoReflect.Descriptor instead.
 func (*PlanIRRequest) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{130}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{132}
 }
 
 func (x *PlanIRRequest) GetBase() []byte {
@@ -11428,7 +11568,7 @@ type PlanTargets struct {
 
 func (x *PlanTargets) Reset() {
 	*x = PlanTargets{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[131]
+	mi := &file_w17compiler_codegen_proto_msgTypes[133]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11440,7 +11580,7 @@ func (x *PlanTargets) String() string {
 func (*PlanTargets) ProtoMessage() {}
 
 func (x *PlanTargets) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[131]
+	mi := &file_w17compiler_codegen_proto_msgTypes[133]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11453,7 +11593,7 @@ func (x *PlanTargets) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlanTargets.ProtoReflect.Descriptor instead.
 func (*PlanTargets) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{131}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{133}
 }
 
 func (x *PlanTargets) GetConnections() []string {
@@ -11474,7 +11614,7 @@ type PlanCheckpoint struct {
 
 func (x *PlanCheckpoint) Reset() {
 	*x = PlanCheckpoint{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[132]
+	mi := &file_w17compiler_codegen_proto_msgTypes[134]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11486,7 +11626,7 @@ func (x *PlanCheckpoint) String() string {
 func (*PlanCheckpoint) ProtoMessage() {}
 
 func (x *PlanCheckpoint) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[132]
+	mi := &file_w17compiler_codegen_proto_msgTypes[134]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11499,7 +11639,7 @@ func (x *PlanCheckpoint) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlanCheckpoint.ProtoReflect.Descriptor instead.
 func (*PlanCheckpoint) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{132}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{134}
 }
 
 func (x *PlanCheckpoint) GetIr() []byte {
@@ -11530,7 +11670,7 @@ type DumpFixturesRequest struct {
 
 func (x *DumpFixturesRequest) Reset() {
 	*x = DumpFixturesRequest{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[133]
+	mi := &file_w17compiler_codegen_proto_msgTypes[135]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11542,7 +11682,7 @@ func (x *DumpFixturesRequest) String() string {
 func (*DumpFixturesRequest) ProtoMessage() {}
 
 func (x *DumpFixturesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[133]
+	mi := &file_w17compiler_codegen_proto_msgTypes[135]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11555,7 +11695,7 @@ func (x *DumpFixturesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DumpFixturesRequest.ProtoReflect.Descriptor instead.
 func (*DumpFixturesRequest) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{133}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{135}
 }
 
 func (x *DumpFixturesRequest) GetIr() []byte {
@@ -11597,7 +11737,7 @@ type DumpFixtureQuery struct {
 
 func (x *DumpFixtureQuery) Reset() {
 	*x = DumpFixtureQuery{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[134]
+	mi := &file_w17compiler_codegen_proto_msgTypes[136]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11609,7 +11749,7 @@ func (x *DumpFixtureQuery) String() string {
 func (*DumpFixtureQuery) ProtoMessage() {}
 
 func (x *DumpFixtureQuery) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[134]
+	mi := &file_w17compiler_codegen_proto_msgTypes[136]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11622,7 +11762,7 @@ func (x *DumpFixtureQuery) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DumpFixtureQuery.ProtoReflect.Descriptor instead.
 func (*DumpFixtureQuery) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{134}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{136}
 }
 
 func (x *DumpFixtureQuery) GetModel() string {
@@ -11664,7 +11804,7 @@ type DumpFixturesResponse struct {
 
 func (x *DumpFixturesResponse) Reset() {
 	*x = DumpFixturesResponse{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[135]
+	mi := &file_w17compiler_codegen_proto_msgTypes[137]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11676,7 +11816,7 @@ func (x *DumpFixturesResponse) String() string {
 func (*DumpFixturesResponse) ProtoMessage() {}
 
 func (x *DumpFixturesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[135]
+	mi := &file_w17compiler_codegen_proto_msgTypes[137]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11689,7 +11829,7 @@ func (x *DumpFixturesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DumpFixturesResponse.ProtoReflect.Descriptor instead.
 func (*DumpFixturesResponse) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{135}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{137}
 }
 
 func (x *DumpFixturesResponse) GetQueries() []*DumpFixtureQuery {
@@ -11730,7 +11870,7 @@ type ObservedStore struct {
 
 func (x *ObservedStore) Reset() {
 	*x = ObservedStore{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[136]
+	mi := &file_w17compiler_codegen_proto_msgTypes[138]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11742,7 +11882,7 @@ func (x *ObservedStore) String() string {
 func (*ObservedStore) ProtoMessage() {}
 
 func (x *ObservedStore) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[136]
+	mi := &file_w17compiler_codegen_proto_msgTypes[138]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11755,7 +11895,7 @@ func (x *ObservedStore) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ObservedStore.ProtoReflect.Descriptor instead.
 func (*ObservedStore) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{136}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{138}
 }
 
 func (x *ObservedStore) GetConnection() string {
@@ -11799,7 +11939,7 @@ type ObservedEnumType struct {
 
 func (x *ObservedEnumType) Reset() {
 	*x = ObservedEnumType{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[137]
+	mi := &file_w17compiler_codegen_proto_msgTypes[139]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11811,7 +11951,7 @@ func (x *ObservedEnumType) String() string {
 func (*ObservedEnumType) ProtoMessage() {}
 
 func (x *ObservedEnumType) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[137]
+	mi := &file_w17compiler_codegen_proto_msgTypes[139]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11824,7 +11964,7 @@ func (x *ObservedEnumType) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ObservedEnumType.ProtoReflect.Descriptor instead.
 func (*ObservedEnumType) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{137}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{139}
 }
 
 func (x *ObservedEnumType) GetSchema() string {
@@ -11871,7 +12011,7 @@ type ObservedIndex struct {
 
 func (x *ObservedIndex) Reset() {
 	*x = ObservedIndex{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[138]
+	mi := &file_w17compiler_codegen_proto_msgTypes[140]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11883,7 +12023,7 @@ func (x *ObservedIndex) String() string {
 func (*ObservedIndex) ProtoMessage() {}
 
 func (x *ObservedIndex) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[138]
+	mi := &file_w17compiler_codegen_proto_msgTypes[140]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11896,7 +12036,7 @@ func (x *ObservedIndex) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ObservedIndex.ProtoReflect.Descriptor instead.
 func (*ObservedIndex) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{138}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{140}
 }
 
 func (x *ObservedIndex) GetName() string {
@@ -11979,7 +12119,7 @@ type ObservedForeignKey struct {
 
 func (x *ObservedForeignKey) Reset() {
 	*x = ObservedForeignKey{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[139]
+	mi := &file_w17compiler_codegen_proto_msgTypes[141]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11991,7 +12131,7 @@ func (x *ObservedForeignKey) String() string {
 func (*ObservedForeignKey) ProtoMessage() {}
 
 func (x *ObservedForeignKey) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[139]
+	mi := &file_w17compiler_codegen_proto_msgTypes[141]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12004,7 +12144,7 @@ func (x *ObservedForeignKey) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ObservedForeignKey.ProtoReflect.Descriptor instead.
 func (*ObservedForeignKey) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{139}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{141}
 }
 
 func (x *ObservedForeignKey) GetName() string {
@@ -12160,7 +12300,7 @@ type ObservedTable struct {
 
 func (x *ObservedTable) Reset() {
 	*x = ObservedTable{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[140]
+	mi := &file_w17compiler_codegen_proto_msgTypes[142]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12172,7 +12312,7 @@ func (x *ObservedTable) String() string {
 func (*ObservedTable) ProtoMessage() {}
 
 func (x *ObservedTable) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[140]
+	mi := &file_w17compiler_codegen_proto_msgTypes[142]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12185,7 +12325,7 @@ func (x *ObservedTable) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ObservedTable.ProtoReflect.Descriptor instead.
 func (*ObservedTable) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{140}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{142}
 }
 
 func (x *ObservedTable) GetSchema() string {
@@ -12276,7 +12416,7 @@ type ObservedUniqueConstraints struct {
 
 func (x *ObservedUniqueConstraints) Reset() {
 	*x = ObservedUniqueConstraints{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[141]
+	mi := &file_w17compiler_codegen_proto_msgTypes[143]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12288,7 +12428,7 @@ func (x *ObservedUniqueConstraints) String() string {
 func (*ObservedUniqueConstraints) ProtoMessage() {}
 
 func (x *ObservedUniqueConstraints) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[141]
+	mi := &file_w17compiler_codegen_proto_msgTypes[143]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12301,7 +12441,7 @@ func (x *ObservedUniqueConstraints) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ObservedUniqueConstraints.ProtoReflect.Descriptor instead.
 func (*ObservedUniqueConstraints) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{141}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{143}
 }
 
 func (x *ObservedUniqueConstraints) GetItems() []*ObservedUniqueConstraint {
@@ -12323,7 +12463,7 @@ type ObservedUniqueConstraint struct {
 
 func (x *ObservedUniqueConstraint) Reset() {
 	*x = ObservedUniqueConstraint{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[142]
+	mi := &file_w17compiler_codegen_proto_msgTypes[144]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12335,7 +12475,7 @@ func (x *ObservedUniqueConstraint) String() string {
 func (*ObservedUniqueConstraint) ProtoMessage() {}
 
 func (x *ObservedUniqueConstraint) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[142]
+	mi := &file_w17compiler_codegen_proto_msgTypes[144]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12348,7 +12488,7 @@ func (x *ObservedUniqueConstraint) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ObservedUniqueConstraint.ProtoReflect.Descriptor instead.
 func (*ObservedUniqueConstraint) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{142}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{144}
 }
 
 func (x *ObservedUniqueConstraint) GetName() string {
@@ -12376,7 +12516,7 @@ type CheckMemberSet struct {
 
 func (x *CheckMemberSet) Reset() {
 	*x = CheckMemberSet{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[143]
+	mi := &file_w17compiler_codegen_proto_msgTypes[145]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12388,7 +12528,7 @@ func (x *CheckMemberSet) String() string {
 func (*CheckMemberSet) ProtoMessage() {}
 
 func (x *CheckMemberSet) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[143]
+	mi := &file_w17compiler_codegen_proto_msgTypes[145]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12401,7 +12541,7 @@ func (x *CheckMemberSet) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckMemberSet.ProtoReflect.Descriptor instead.
 func (*CheckMemberSet) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{143}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{145}
 }
 
 func (x *CheckMemberSet) GetMembers() []string {
@@ -12468,7 +12608,7 @@ type ObservedColumn struct {
 
 func (x *ObservedColumn) Reset() {
 	*x = ObservedColumn{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[144]
+	mi := &file_w17compiler_codegen_proto_msgTypes[146]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12480,7 +12620,7 @@ func (x *ObservedColumn) String() string {
 func (*ObservedColumn) ProtoMessage() {}
 
 func (x *ObservedColumn) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[144]
+	mi := &file_w17compiler_codegen_proto_msgTypes[146]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12493,7 +12633,7 @@ func (x *ObservedColumn) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ObservedColumn.ProtoReflect.Descriptor instead.
 func (*ObservedColumn) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{144}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{146}
 }
 
 func (x *ObservedColumn) GetName() string {
@@ -12581,7 +12721,7 @@ type PlanBaseline struct {
 
 func (x *PlanBaseline) Reset() {
 	*x = PlanBaseline{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[145]
+	mi := &file_w17compiler_codegen_proto_msgTypes[147]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12593,7 +12733,7 @@ func (x *PlanBaseline) String() string {
 func (*PlanBaseline) ProtoMessage() {}
 
 func (x *PlanBaseline) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[145]
+	mi := &file_w17compiler_codegen_proto_msgTypes[147]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12606,7 +12746,7 @@ func (x *PlanBaseline) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlanBaseline.ProtoReflect.Descriptor instead.
 func (*PlanBaseline) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{145}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{147}
 }
 
 func (x *PlanBaseline) GetConnection() string {
@@ -12666,7 +12806,7 @@ type PlanIRResponse struct {
 
 func (x *PlanIRResponse) Reset() {
 	*x = PlanIRResponse{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[146]
+	mi := &file_w17compiler_codegen_proto_msgTypes[148]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12678,7 +12818,7 @@ func (x *PlanIRResponse) String() string {
 func (*PlanIRResponse) ProtoMessage() {}
 
 func (x *PlanIRResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[146]
+	mi := &file_w17compiler_codegen_proto_msgTypes[148]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12691,7 +12831,7 @@ func (x *PlanIRResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlanIRResponse.ProtoReflect.Descriptor instead.
 func (*PlanIRResponse) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{146}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{148}
 }
 
 func (x *PlanIRResponse) GetPlan() []byte {
@@ -12734,7 +12874,7 @@ type LossyChange struct {
 
 func (x *LossyChange) Reset() {
 	*x = LossyChange{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[147]
+	mi := &file_w17compiler_codegen_proto_msgTypes[149]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12746,7 +12886,7 @@ func (x *LossyChange) String() string {
 func (*LossyChange) ProtoMessage() {}
 
 func (x *LossyChange) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[147]
+	mi := &file_w17compiler_codegen_proto_msgTypes[149]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12759,7 +12899,7 @@ func (x *LossyChange) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LossyChange.ProtoReflect.Descriptor instead.
 func (*LossyChange) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{147}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{149}
 }
 
 func (x *LossyChange) GetConnection() string {
@@ -13020,7 +13160,7 @@ type GenerateRequest struct {
 
 func (x *GenerateRequest) Reset() {
 	*x = GenerateRequest{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[148]
+	mi := &file_w17compiler_codegen_proto_msgTypes[150]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13032,7 +13172,7 @@ func (x *GenerateRequest) String() string {
 func (*GenerateRequest) ProtoMessage() {}
 
 func (x *GenerateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[148]
+	mi := &file_w17compiler_codegen_proto_msgTypes[150]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13045,7 +13185,7 @@ func (x *GenerateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GenerateRequest.ProtoReflect.Descriptor instead.
 func (*GenerateRequest) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{148}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{150}
 }
 
 func (x *GenerateRequest) GetServiceId() string {
@@ -13228,7 +13368,7 @@ type FormatOverrideEntry struct {
 
 func (x *FormatOverrideEntry) Reset() {
 	*x = FormatOverrideEntry{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[149]
+	mi := &file_w17compiler_codegen_proto_msgTypes[151]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13240,7 +13380,7 @@ func (x *FormatOverrideEntry) String() string {
 func (*FormatOverrideEntry) ProtoMessage() {}
 
 func (x *FormatOverrideEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[149]
+	mi := &file_w17compiler_codegen_proto_msgTypes[151]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13253,7 +13393,7 @@ func (x *FormatOverrideEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FormatOverrideEntry.ProtoReflect.Descriptor instead.
 func (*FormatOverrideEntry) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{149}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{151}
 }
 
 func (x *FormatOverrideEntry) GetLanguage() string {
@@ -13321,7 +13461,7 @@ type ReplaceDirectives struct {
 
 func (x *ReplaceDirectives) Reset() {
 	*x = ReplaceDirectives{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[150]
+	mi := &file_w17compiler_codegen_proto_msgTypes[152]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13333,7 +13473,7 @@ func (x *ReplaceDirectives) String() string {
 func (*ReplaceDirectives) ProtoMessage() {}
 
 func (x *ReplaceDirectives) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[150]
+	mi := &file_w17compiler_codegen_proto_msgTypes[152]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13346,7 +13486,7 @@ func (x *ReplaceDirectives) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReplaceDirectives.ProtoReflect.Descriptor instead.
 func (*ReplaceDirectives) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{150}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{152}
 }
 
 func (x *ReplaceDirectives) GetParentTo() string {
@@ -13443,7 +13583,7 @@ type DepVersions struct {
 
 func (x *DepVersions) Reset() {
 	*x = DepVersions{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[151]
+	mi := &file_w17compiler_codegen_proto_msgTypes[153]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13455,7 +13595,7 @@ func (x *DepVersions) String() string {
 func (*DepVersions) ProtoMessage() {}
 
 func (x *DepVersions) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[151]
+	mi := &file_w17compiler_codegen_proto_msgTypes[153]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13468,7 +13608,7 @@ func (x *DepVersions) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DepVersions.ProtoReflect.Descriptor instead.
 func (*DepVersions) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{151}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{153}
 }
 
 func (x *DepVersions) GetGrpc() string {
@@ -13754,7 +13894,7 @@ type GatewayTarget struct {
 
 func (x *GatewayTarget) Reset() {
 	*x = GatewayTarget{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[152]
+	mi := &file_w17compiler_codegen_proto_msgTypes[154]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13766,7 +13906,7 @@ func (x *GatewayTarget) String() string {
 func (*GatewayTarget) ProtoMessage() {}
 
 func (x *GatewayTarget) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[152]
+	mi := &file_w17compiler_codegen_proto_msgTypes[154]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13779,7 +13919,7 @@ func (x *GatewayTarget) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GatewayTarget.ProtoReflect.Descriptor instead.
 func (*GatewayTarget) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{152}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{154}
 }
 
 func (x *GatewayTarget) GetGoModule() string {
@@ -13977,7 +14117,7 @@ type AbsorbedGateway struct {
 
 func (x *AbsorbedGateway) Reset() {
 	*x = AbsorbedGateway{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[153]
+	mi := &file_w17compiler_codegen_proto_msgTypes[155]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13989,7 +14129,7 @@ func (x *AbsorbedGateway) String() string {
 func (*AbsorbedGateway) ProtoMessage() {}
 
 func (x *AbsorbedGateway) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[153]
+	mi := &file_w17compiler_codegen_proto_msgTypes[155]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14002,7 +14142,7 @@ func (x *AbsorbedGateway) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AbsorbedGateway.ProtoReflect.Descriptor instead.
 func (*AbsorbedGateway) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{153}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{155}
 }
 
 func (x *AbsorbedGateway) GetAudience() string {
@@ -14140,7 +14280,7 @@ type AdminTarget struct {
 
 func (x *AdminTarget) Reset() {
 	*x = AdminTarget{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[154]
+	mi := &file_w17compiler_codegen_proto_msgTypes[156]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14152,7 +14292,7 @@ func (x *AdminTarget) String() string {
 func (*AdminTarget) ProtoMessage() {}
 
 func (x *AdminTarget) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[154]
+	mi := &file_w17compiler_codegen_proto_msgTypes[156]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14165,7 +14305,7 @@ func (x *AdminTarget) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AdminTarget.ProtoReflect.Descriptor instead.
 func (*AdminTarget) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{154}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{156}
 }
 
 func (x *AdminTarget) GetGoModule() string {
@@ -14306,7 +14446,7 @@ type StubTarget struct {
 
 func (x *StubTarget) Reset() {
 	*x = StubTarget{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[155]
+	mi := &file_w17compiler_codegen_proto_msgTypes[157]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14318,7 +14458,7 @@ func (x *StubTarget) String() string {
 func (*StubTarget) ProtoMessage() {}
 
 func (x *StubTarget) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[155]
+	mi := &file_w17compiler_codegen_proto_msgTypes[157]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14331,7 +14471,7 @@ func (x *StubTarget) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StubTarget.ProtoReflect.Descriptor instead.
 func (*StubTarget) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{155}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{157}
 }
 
 func (x *StubTarget) GetLanguage() string {
@@ -14375,7 +14515,7 @@ type ProtoFile struct {
 
 func (x *ProtoFile) Reset() {
 	*x = ProtoFile{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[156]
+	mi := &file_w17compiler_codegen_proto_msgTypes[158]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14387,7 +14527,7 @@ func (x *ProtoFile) String() string {
 func (*ProtoFile) ProtoMessage() {}
 
 func (x *ProtoFile) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[156]
+	mi := &file_w17compiler_codegen_proto_msgTypes[158]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14400,7 +14540,7 @@ func (x *ProtoFile) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProtoFile.ProtoReflect.Descriptor instead.
 func (*ProtoFile) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{156}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{158}
 }
 
 func (x *ProtoFile) GetFilename() string {
@@ -14437,7 +14577,7 @@ type GenerateResponse struct {
 
 func (x *GenerateResponse) Reset() {
 	*x = GenerateResponse{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[157]
+	mi := &file_w17compiler_codegen_proto_msgTypes[159]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14449,7 +14589,7 @@ func (x *GenerateResponse) String() string {
 func (*GenerateResponse) ProtoMessage() {}
 
 func (x *GenerateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[157]
+	mi := &file_w17compiler_codegen_proto_msgTypes[159]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14462,7 +14602,7 @@ func (x *GenerateResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GenerateResponse.ProtoReflect.Descriptor instead.
 func (*GenerateResponse) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{157}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{159}
 }
 
 func (x *GenerateResponse) GetFiles() []*GeneratedFile {
@@ -14491,7 +14631,7 @@ type ListPluginCatalogRequest struct {
 
 func (x *ListPluginCatalogRequest) Reset() {
 	*x = ListPluginCatalogRequest{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[158]
+	mi := &file_w17compiler_codegen_proto_msgTypes[160]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14503,7 +14643,7 @@ func (x *ListPluginCatalogRequest) String() string {
 func (*ListPluginCatalogRequest) ProtoMessage() {}
 
 func (x *ListPluginCatalogRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[158]
+	mi := &file_w17compiler_codegen_proto_msgTypes[160]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14516,7 +14656,7 @@ func (x *ListPluginCatalogRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListPluginCatalogRequest.ProtoReflect.Descriptor instead.
 func (*ListPluginCatalogRequest) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{158}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{160}
 }
 
 // PluginCatalog is what the console can serve. `version` comes from each
@@ -14531,7 +14671,7 @@ type PluginCatalog struct {
 
 func (x *PluginCatalog) Reset() {
 	*x = PluginCatalog{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[159]
+	mi := &file_w17compiler_codegen_proto_msgTypes[161]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14543,7 +14683,7 @@ func (x *PluginCatalog) String() string {
 func (*PluginCatalog) ProtoMessage() {}
 
 func (x *PluginCatalog) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[159]
+	mi := &file_w17compiler_codegen_proto_msgTypes[161]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14556,7 +14696,7 @@ func (x *PluginCatalog) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PluginCatalog.ProtoReflect.Descriptor instead.
 func (*PluginCatalog) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{159}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{161}
 }
 
 func (x *PluginCatalog) GetPlugins() []*CataloguePlugin {
@@ -14577,7 +14717,7 @@ type CataloguePlugin struct {
 
 func (x *CataloguePlugin) Reset() {
 	*x = CataloguePlugin{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[160]
+	mi := &file_w17compiler_codegen_proto_msgTypes[162]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14589,7 +14729,7 @@ func (x *CataloguePlugin) String() string {
 func (*CataloguePlugin) ProtoMessage() {}
 
 func (x *CataloguePlugin) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[160]
+	mi := &file_w17compiler_codegen_proto_msgTypes[162]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14602,7 +14742,7 @@ func (x *CataloguePlugin) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CataloguePlugin.ProtoReflect.Descriptor instead.
 func (*CataloguePlugin) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{160}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{162}
 }
 
 func (x *CataloguePlugin) GetName() string {
@@ -14641,7 +14781,7 @@ type FetchPluginRequest struct {
 
 func (x *FetchPluginRequest) Reset() {
 	*x = FetchPluginRequest{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[161]
+	mi := &file_w17compiler_codegen_proto_msgTypes[163]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14653,7 +14793,7 @@ func (x *FetchPluginRequest) String() string {
 func (*FetchPluginRequest) ProtoMessage() {}
 
 func (x *FetchPluginRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[161]
+	mi := &file_w17compiler_codegen_proto_msgTypes[163]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14666,7 +14806,7 @@ func (x *FetchPluginRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FetchPluginRequest.ProtoReflect.Descriptor instead.
 func (*FetchPluginRequest) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{161}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{163}
 }
 
 func (x *FetchPluginRequest) GetName() string {
@@ -14715,7 +14855,7 @@ type GeneratedFile struct {
 
 func (x *GeneratedFile) Reset() {
 	*x = GeneratedFile{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[162]
+	mi := &file_w17compiler_codegen_proto_msgTypes[164]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14727,7 +14867,7 @@ func (x *GeneratedFile) String() string {
 func (*GeneratedFile) ProtoMessage() {}
 
 func (x *GeneratedFile) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[162]
+	mi := &file_w17compiler_codegen_proto_msgTypes[164]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14740,7 +14880,7 @@ func (x *GeneratedFile) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GeneratedFile.ProtoReflect.Descriptor instead.
 func (*GeneratedFile) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{162}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{164}
 }
 
 func (x *GeneratedFile) GetRelativePath() string {
@@ -14822,7 +14962,7 @@ type CodegenError struct {
 
 func (x *CodegenError) Reset() {
 	*x = CodegenError{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[163]
+	mi := &file_w17compiler_codegen_proto_msgTypes[165]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14834,7 +14974,7 @@ func (x *CodegenError) String() string {
 func (*CodegenError) ProtoMessage() {}
 
 func (x *CodegenError) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[163]
+	mi := &file_w17compiler_codegen_proto_msgTypes[165]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14847,7 +14987,7 @@ func (x *CodegenError) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CodegenError.ProtoReflect.Descriptor instead.
 func (*CodegenError) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{163}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{165}
 }
 
 func (x *CodegenError) GetStage() Stage {
@@ -14898,7 +15038,7 @@ type Diagnostic struct {
 
 func (x *Diagnostic) Reset() {
 	*x = Diagnostic{}
-	mi := &file_w17compiler_codegen_proto_msgTypes[164]
+	mi := &file_w17compiler_codegen_proto_msgTypes[166]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14910,7 +15050,7 @@ func (x *Diagnostic) String() string {
 func (*Diagnostic) ProtoMessage() {}
 
 func (x *Diagnostic) ProtoReflect() protoreflect.Message {
-	mi := &file_w17compiler_codegen_proto_msgTypes[164]
+	mi := &file_w17compiler_codegen_proto_msgTypes[166]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14923,7 +15063,7 @@ func (x *Diagnostic) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Diagnostic.ProtoReflect.Descriptor instead.
 func (*Diagnostic) Descriptor() ([]byte, []int) {
-	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{164}
+	return file_w17compiler_codegen_proto_rawDescGZIP(), []int{166}
 }
 
 func (x *Diagnostic) GetMessage() string {
@@ -15003,7 +15143,7 @@ const file_w17compiler_codegen_proto_rawDesc = "" +
 	"\bUNSIGNED\x10\x01\x12\f\n" +
 	"\bVERIFIED\x10\x02\x12\v\n" +
 	"\aINVALID\x10\x03\x12\x1c\n" +
-	"\x18SIGNED_FOR_ANOTHER_MAJOR\x10\x04\"\xb0\x16\n" +
+	"\x18SIGNED_FOR_ANOTHER_MAJOR\x10\x04\"\xed\x17\n" +
 	"\x0eLockEditIntent\x12Q\n" +
 	"\x0eadd_connection\x18\x01 \x01(\v2(.w17.storage.codegen.AddConnectionIntentH\x00R\raddConnection\x12g\n" +
 	"\x16set_default_connection\x18\x02 \x01(\v2/.w17.storage.codegen.SetDefaultConnectionIntentH\x00R\x14setDefaultConnection\x12^\n" +
@@ -15040,8 +15180,15 @@ const file_w17compiler_codegen_proto_rawDesc = "" +
 	"\x16remove_business_bundle\x18\x1e \x01(\v2/.w17.storage.codegen.RemoveBusinessBundleIntentH\x00R\x14removeBusinessBundle\x12^\n" +
 	"\x13set_codegen_version\x18\x1f \x01(\v2,.w17.storage.codegen.SetCodegenVersionIntentH\x00R\x11setCodegenVersion\x12O\n" +
 	"\x0eremove_pb_stub\x18  \x01(\v2'.w17.storage.codegen.RemovePbStubIntentH\x00R\fremovePbStub\x12K\n" +
-	"\fadd_frontend\x18! \x01(\v2&.w17.storage.codegen.AddFrontendIntentH\x00R\vaddFrontendB\b\n" +
-	"\x06intent\"3\n" +
+	"\fadd_frontend\x18! \x01(\v2&.w17.storage.codegen.AddFrontendIntentH\x00R\vaddFrontend\x12^\n" +
+	"\x13publish_partner_api\x18\" \x01(\v2,.w17.storage.codegen.PublishPartnerApiIntentH\x00R\x11publishPartnerApi\x12[\n" +
+	"\x12retire_partner_api\x18# \x01(\v2+.w17.storage.codegen.RetirePartnerApiIntentH\x00R\x10retirePartnerApiB\b\n" +
+	"\x06intent\"a\n" +
+	"\x17PublishPartnerApiIntent\x12\x10\n" +
+	"\x03api\x18\x01 \x01(\tR\x03api\x124\n" +
+	"\x05files\x18\x02 \x03(\v2\x1e.w17.storage.codegen.ProtoFileR\x05files\"*\n" +
+	"\x16RetirePartnerApiIntent\x12\x10\n" +
+	"\x03api\x18\x01 \x01(\tR\x03api\"3\n" +
 	"\x17SetCodegenVersionIntent\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\tR\aversion\"\\\n" +
 	"\x0eSetInfraIntent\x124\n" +
@@ -16105,7 +16252,7 @@ func file_w17compiler_codegen_proto_rawDescGZIP() []byte {
 }
 
 var file_w17compiler_codegen_proto_enumTypes = make([]protoimpl.EnumInfo, 8)
-var file_w17compiler_codegen_proto_msgTypes = make([]protoimpl.MessageInfo, 174)
+var file_w17compiler_codegen_proto_msgTypes = make([]protoimpl.MessageInfo, 176)
 var file_w17compiler_codegen_proto_goTypes = []any{
 	(PlacementOp)(0),                       // 0: w17.storage.codegen.PlacementOp
 	(PentestTargetKind)(0),                 // 1: w17.storage.codegen.PentestTargetKind
@@ -16125,411 +16272,416 @@ var file_w17compiler_codegen_proto_goTypes = []any{
 	(*SignPluginReleaseResponse)(nil),      // 15: w17.storage.codegen.SignPluginReleaseResponse
 	(*SignatureVerdict)(nil),               // 16: w17.storage.codegen.SignatureVerdict
 	(*LockEditIntent)(nil),                 // 17: w17.storage.codegen.LockEditIntent
-	(*SetCodegenVersionIntent)(nil),        // 18: w17.storage.codegen.SetCodegenVersionIntent
-	(*SetInfraIntent)(nil),                 // 19: w17.storage.codegen.SetInfraIntent
-	(*EditInfraIntent)(nil),                // 20: w17.storage.codegen.EditInfraIntent
-	(*InfraValue)(nil),                     // 21: w17.storage.codegen.InfraValue
-	(*LockInfra)(nil),                      // 22: w17.storage.codegen.LockInfra
-	(*LockInfraCI)(nil),                    // 23: w17.storage.codegen.LockInfraCI
-	(*LockInfraEnvironment)(nil),           // 24: w17.storage.codegen.LockInfraEnvironment
-	(*LockInfraPluginDeploy)(nil),          // 25: w17.storage.codegen.LockInfraPluginDeploy
-	(*LockInfraAdopterService)(nil),        // 26: w17.storage.codegen.LockInfraAdopterService
-	(*LockInfraBackups)(nil),               // 27: w17.storage.codegen.LockInfraBackups
-	(*LockInfraHost)(nil),                  // 28: w17.storage.codegen.LockInfraHost
-	(*LockInfraCloud)(nil),                 // 29: w17.storage.codegen.LockInfraCloud
-	(*AdoptProjectIntent)(nil),             // 30: w17.storage.codegen.AdoptProjectIntent
-	(*InstallPluginIntent)(nil),            // 31: w17.storage.codegen.InstallPluginIntent
-	(*PluginGitPin)(nil),                   // 32: w17.storage.codegen.PluginGitPin
-	(*SetSdkVersionIntent)(nil),            // 33: w17.storage.codegen.SetSdkVersionIntent
-	(*SetPluginVersionsIntent)(nil),        // 34: w17.storage.codegen.SetPluginVersionsIntent
-	(*PluginVersion)(nil),                  // 35: w17.storage.codegen.PluginVersion
-	(*PinTargetsIntent)(nil),               // 36: w17.storage.codegen.PinTargetsIntent
-	(*PinTarget)(nil),                      // 37: w17.storage.codegen.PinTarget
-	(*AddConnectionIntent)(nil),            // 38: w17.storage.codegen.AddConnectionIntent
-	(*SetDefaultConnectionIntent)(nil),     // 39: w17.storage.codegen.SetDefaultConnectionIntent
-	(*SetSecretsBackendIntent)(nil),        // 40: w17.storage.codegen.SetSecretsBackendIntent
-	(*InitSecretsAgeIntent)(nil),           // 41: w17.storage.codegen.InitSecretsAgeIntent
-	(*SetReplicasIntent)(nil),              // 42: w17.storage.codegen.SetReplicasIntent
-	(*UnsetReplicasIntent)(nil),            // 43: w17.storage.codegen.UnsetReplicasIntent
-	(*AddGrpcClientIntent)(nil),            // 44: w17.storage.codegen.AddGrpcClientIntent
-	(*RemoveGrpcClientIntent)(nil),         // 45: w17.storage.codegen.RemoveGrpcClientIntent
-	(*RemoveBusinessBundleIntent)(nil),     // 46: w17.storage.codegen.RemoveBusinessBundleIntent
-	(*ComposeBinaryIntent)(nil),            // 47: w17.storage.codegen.ComposeBinaryIntent
-	(*DecomposeBinaryIntent)(nil),          // 48: w17.storage.codegen.DecomposeBinaryIntent
-	(*AddBusinessBundleIntent)(nil),        // 49: w17.storage.codegen.AddBusinessBundleIntent
-	(*AddCiConfigIntent)(nil),              // 50: w17.storage.codegen.AddCiConfigIntent
-	(*RemoveCiConfigIntent)(nil),           // 51: w17.storage.codegen.RemoveCiConfigIntent
-	(*AddDeployTargetIntent)(nil),          // 52: w17.storage.codegen.AddDeployTargetIntent
-	(*RemoveDeployTargetIntent)(nil),       // 53: w17.storage.codegen.RemoveDeployTargetIntent
-	(*AddFrontendIntent)(nil),              // 54: w17.storage.codegen.AddFrontendIntent
-	(*FrontendScaffold)(nil),               // 55: w17.storage.codegen.FrontendScaffold
-	(*AddClientStubIntent)(nil),            // 56: w17.storage.codegen.AddClientStubIntent
-	(*ClientApis)(nil),                     // 57: w17.storage.codegen.ClientApis
-	(*RemoveClientStubIntent)(nil),         // 58: w17.storage.codegen.RemoveClientStubIntent
-	(*SetClientStubIntent)(nil),            // 59: w17.storage.codegen.SetClientStubIntent
-	(*SetPbStubIntent)(nil),                // 60: w17.storage.codegen.SetPbStubIntent
-	(*RemovePbStubIntent)(nil),             // 61: w17.storage.codegen.RemovePbStubIntent
-	(*SetDirLayoutIntent)(nil),             // 62: w17.storage.codegen.SetDirLayoutIntent
-	(*SetBusinessBundleIntent)(nil),        // 63: w17.storage.codegen.SetBusinessBundleIntent
-	(*BootstrapLockIntent)(nil),            // 64: w17.storage.codegen.BootstrapLockIntent
-	(*EditLockRequest)(nil),                // 65: w17.storage.codegen.EditLockRequest
-	(*EditLockResponse)(nil),               // 66: w17.storage.codegen.EditLockResponse
-	(*PlaceGenerateRequest)(nil),           // 67: w17.storage.codegen.PlaceGenerateRequest
-	(*PlaceGenerateStart)(nil),             // 68: w17.storage.codegen.PlaceGenerateStart
-	(*CodegenEnvelope)(nil),                // 69: w17.storage.codegen.CodegenEnvelope
-	(*CodegenNotice)(nil),                  // 70: w17.storage.codegen.CodegenNotice
-	(*PlaceGeneratePoll)(nil),              // 71: w17.storage.codegen.PlaceGeneratePoll
-	(*PlaceGenerateResponse)(nil),          // 72: w17.storage.codegen.PlaceGenerateResponse
-	(*PlaceGenerateQueued)(nil),            // 73: w17.storage.codegen.PlaceGenerateQueued
-	(*SignRequest)(nil),                    // 74: w17.storage.codegen.SignRequest
-	(*SignAclLockRequest)(nil),             // 75: w17.storage.codegen.SignAclLockRequest
-	(*SignAclLockResponse)(nil),            // 76: w17.storage.codegen.SignAclLockResponse
-	(*GenerateEgressClientRequest)(nil),    // 77: w17.storage.codegen.GenerateEgressClientRequest
-	(*GenerateEgressClientResponse)(nil),   // 78: w17.storage.codegen.GenerateEgressClientResponse
-	(*VerifyEgressClientRequest)(nil),      // 79: w17.storage.codegen.VerifyEgressClientRequest
-	(*PlaceGenerateGranted)(nil),           // 80: w17.storage.codegen.PlaceGenerateGranted
-	(*DescribeLockRequest)(nil),            // 81: w17.storage.codegen.DescribeLockRequest
-	(*LockView)(nil),                       // 82: w17.storage.codegen.LockView
-	(*LockReplica)(nil),                    // 83: w17.storage.codegen.LockReplica
-	(*LockGrpcClient)(nil),                 // 84: w17.storage.codegen.LockGrpcClient
-	(*LockComposedBinary)(nil),             // 85: w17.storage.codegen.LockComposedBinary
-	(*LockBusinessBundle)(nil),             // 86: w17.storage.codegen.LockBusinessBundle
-	(*LockClientStub)(nil),                 // 87: w17.storage.codegen.LockClientStub
-	(*LockConnection)(nil),                 // 88: w17.storage.codegen.LockConnection
-	(*LockSecrets)(nil),                    // 89: w17.storage.codegen.LockSecrets
-	(*ConnectionExtensions)(nil),           // 90: w17.storage.codegen.ConnectionExtensions
-	(*RenderProjectScaffoldRequest)(nil),   // 91: w17.storage.codegen.RenderProjectScaffoldRequest
-	(*MergePoRequest)(nil),                 // 92: w17.storage.codegen.MergePoRequest
-	(*MergePoResponse)(nil),                // 93: w17.storage.codegen.MergePoResponse
-	(*GeneratePluginPbRequest)(nil),        // 94: w17.storage.codegen.GeneratePluginPbRequest
-	(*DiscoverPluginSandboxesRequest)(nil), // 95: w17.storage.codegen.DiscoverPluginSandboxesRequest
-	(*PluginSandboxes)(nil),                // 96: w17.storage.codegen.PluginSandboxes
-	(*PluginSandbox)(nil),                  // 97: w17.storage.codegen.PluginSandbox
-	(*SandboxEnv)(nil),                     // 98: w17.storage.codegen.SandboxEnv
-	(*GenerateClientRequest)(nil),          // 99: w17.storage.codegen.GenerateClientRequest
-	(*VerifyRequest)(nil),                  // 100: w17.storage.codegen.VerifyRequest
-	(*VerifyResult)(nil),                   // 101: w17.storage.codegen.VerifyResult
-	(*VerifyTreeRequest)(nil),              // 102: w17.storage.codegen.VerifyTreeRequest
-	(*VerifyTreeResult)(nil),               // 103: w17.storage.codegen.VerifyTreeResult
-	(*VerifyLockRequest)(nil),              // 104: w17.storage.codegen.VerifyLockRequest
-	(*GenerateE2ERequest)(nil),             // 105: w17.storage.codegen.GenerateE2eRequest
-	(*GenerateProjectMapRequest)(nil),      // 106: w17.storage.codegen.GenerateProjectMapRequest
-	(*GenerateBusinessRequest)(nil),        // 107: w17.storage.codegen.GenerateBusinessRequest
-	(*BusinessBundle)(nil),                 // 108: w17.storage.codegen.BusinessBundle
-	(*BusinessEnv)(nil),                    // 109: w17.storage.codegen.BusinessEnv
-	(*GenerateAclRequest)(nil),             // 110: w17.storage.codegen.GenerateAclRequest
-	(*GenerateMcpRequest)(nil),             // 111: w17.storage.codegen.GenerateMcpRequest
-	(*GenerateGrpcClientsRequest)(nil),     // 112: w17.storage.codegen.GenerateGrpcClientsRequest
-	(*GenerateEventbusRequest)(nil),        // 113: w17.storage.codegen.GenerateEventbusRequest
-	(*GenerateProjectRequest)(nil),         // 114: w17.storage.codegen.GenerateProjectRequest
-	(*PentestRunnerRequest)(nil),           // 115: w17.storage.codegen.PentestRunnerRequest
-	(*PentestRunner)(nil),                  // 116: w17.storage.codegen.PentestRunner
-	(*PentestFormat)(nil),                  // 117: w17.storage.codegen.PentestFormat
-	(*PentestReplica)(nil),                 // 118: w17.storage.codegen.PentestReplica
-	(*PentestStandIn)(nil),                 // 119: w17.storage.codegen.PentestStandIn
-	(*OmittedInput)(nil),                   // 120: w17.storage.codegen.OmittedInput
-	(*MissingInputs)(nil),                  // 121: w17.storage.codegen.MissingInputs
-	(*HandlerMsgids)(nil),                  // 122: w17.storage.codegen.HandlerMsgids
-	(*GeneratedOp)(nil),                    // 123: w17.storage.codegen.GeneratedOp
-	(*CodegenIndex)(nil),                   // 124: w17.storage.codegen.CodegenIndex
-	(*IndexPath)(nil),                      // 125: w17.storage.codegen.IndexPath
-	(*IndexInput)(nil),                     // 126: w17.storage.codegen.IndexInput
-	(*IndexArea)(nil),                      // 127: w17.storage.codegen.IndexArea
-	(*CatalogMode)(nil),                    // 128: w17.storage.codegen.CatalogMode
-	(*CatalogBake)(nil),                    // 129: w17.storage.codegen.CatalogBake
-	(*SdkRequirement)(nil),                 // 130: w17.storage.codegen.SdkRequirement
-	(*GenerateCiRequest)(nil),              // 131: w17.storage.codegen.GenerateCiRequest
-	(*GenerateCiResponse)(nil),             // 132: w17.storage.codegen.GenerateCiResponse
-	(*CompileIRRequest)(nil),               // 133: w17.storage.codegen.CompileIRRequest
-	(*CompileIRResponse)(nil),              // 134: w17.storage.codegen.CompileIRResponse
-	(*ClassifyIRRequest)(nil),              // 135: w17.storage.codegen.ClassifyIRRequest
-	(*ClassifyIRResponse)(nil),             // 136: w17.storage.codegen.ClassifyIRResponse
-	(*CompatFinding)(nil),                  // 137: w17.storage.codegen.CompatFinding
-	(*PlanIRRequest)(nil),                  // 138: w17.storage.codegen.PlanIRRequest
-	(*PlanTargets)(nil),                    // 139: w17.storage.codegen.PlanTargets
-	(*PlanCheckpoint)(nil),                 // 140: w17.storage.codegen.PlanCheckpoint
-	(*DumpFixturesRequest)(nil),            // 141: w17.storage.codegen.DumpFixturesRequest
-	(*DumpFixtureQuery)(nil),               // 142: w17.storage.codegen.DumpFixtureQuery
-	(*DumpFixturesResponse)(nil),           // 143: w17.storage.codegen.DumpFixturesResponse
-	(*ObservedStore)(nil),                  // 144: w17.storage.codegen.ObservedStore
-	(*ObservedEnumType)(nil),               // 145: w17.storage.codegen.ObservedEnumType
-	(*ObservedIndex)(nil),                  // 146: w17.storage.codegen.ObservedIndex
-	(*ObservedForeignKey)(nil),             // 147: w17.storage.codegen.ObservedForeignKey
-	(*ObservedTable)(nil),                  // 148: w17.storage.codegen.ObservedTable
-	(*ObservedUniqueConstraints)(nil),      // 149: w17.storage.codegen.ObservedUniqueConstraints
-	(*ObservedUniqueConstraint)(nil),       // 150: w17.storage.codegen.ObservedUniqueConstraint
-	(*CheckMemberSet)(nil),                 // 151: w17.storage.codegen.CheckMemberSet
-	(*ObservedColumn)(nil),                 // 152: w17.storage.codegen.ObservedColumn
-	(*PlanBaseline)(nil),                   // 153: w17.storage.codegen.PlanBaseline
-	(*PlanIRResponse)(nil),                 // 154: w17.storage.codegen.PlanIRResponse
-	(*LossyChange)(nil),                    // 155: w17.storage.codegen.LossyChange
-	(*GenerateRequest)(nil),                // 156: w17.storage.codegen.GenerateRequest
-	(*FormatOverrideEntry)(nil),            // 157: w17.storage.codegen.FormatOverrideEntry
-	(*ReplaceDirectives)(nil),              // 158: w17.storage.codegen.ReplaceDirectives
-	(*DepVersions)(nil),                    // 159: w17.storage.codegen.DepVersions
-	(*GatewayTarget)(nil),                  // 160: w17.storage.codegen.GatewayTarget
-	(*AbsorbedGateway)(nil),                // 161: w17.storage.codegen.AbsorbedGateway
-	(*AdminTarget)(nil),                    // 162: w17.storage.codegen.AdminTarget
-	(*StubTarget)(nil),                     // 163: w17.storage.codegen.StubTarget
-	(*ProtoFile)(nil),                      // 164: w17.storage.codegen.ProtoFile
-	(*GenerateResponse)(nil),               // 165: w17.storage.codegen.GenerateResponse
-	(*ListPluginCatalogRequest)(nil),       // 166: w17.storage.codegen.ListPluginCatalogRequest
-	(*PluginCatalog)(nil),                  // 167: w17.storage.codegen.PluginCatalog
-	(*CataloguePlugin)(nil),                // 168: w17.storage.codegen.CataloguePlugin
-	(*FetchPluginRequest)(nil),             // 169: w17.storage.codegen.FetchPluginRequest
-	(*GeneratedFile)(nil),                  // 170: w17.storage.codegen.GeneratedFile
-	(*CodegenError)(nil),                   // 171: w17.storage.codegen.CodegenError
-	(*Diagnostic)(nil),                     // 172: w17.storage.codegen.Diagnostic
-	nil,                                    // 173: w17.storage.codegen.AdmissionStatusResponse.DecisionsEntry
-	nil,                                    // 174: w17.storage.codegen.LockInfraEnvironment.HostsEntry
-	nil,                                    // 175: w17.storage.codegen.LockInfraPluginDeploy.ServicesEntry
-	nil,                                    // 176: w17.storage.codegen.PlaceGenerateStart.MetadataEntry
-	nil,                                    // 177: w17.storage.codegen.GenerateEgressClientRequest.ImportsEntry
-	nil,                                    // 178: w17.storage.codegen.PentestReplica.EndpointsEntry
-	nil,                                    // 179: w17.storage.codegen.ObservedTable.CheckMembersEntry
-	nil,                                    // 180: w17.storage.codegen.ObservedTable.CheckDefsEntry
-	nil,                                    // 181: w17.storage.codegen.GenerateRequest.ReplicasEntry
+	(*PublishPartnerApiIntent)(nil),        // 18: w17.storage.codegen.PublishPartnerApiIntent
+	(*RetirePartnerApiIntent)(nil),         // 19: w17.storage.codegen.RetirePartnerApiIntent
+	(*SetCodegenVersionIntent)(nil),        // 20: w17.storage.codegen.SetCodegenVersionIntent
+	(*SetInfraIntent)(nil),                 // 21: w17.storage.codegen.SetInfraIntent
+	(*EditInfraIntent)(nil),                // 22: w17.storage.codegen.EditInfraIntent
+	(*InfraValue)(nil),                     // 23: w17.storage.codegen.InfraValue
+	(*LockInfra)(nil),                      // 24: w17.storage.codegen.LockInfra
+	(*LockInfraCI)(nil),                    // 25: w17.storage.codegen.LockInfraCI
+	(*LockInfraEnvironment)(nil),           // 26: w17.storage.codegen.LockInfraEnvironment
+	(*LockInfraPluginDeploy)(nil),          // 27: w17.storage.codegen.LockInfraPluginDeploy
+	(*LockInfraAdopterService)(nil),        // 28: w17.storage.codegen.LockInfraAdopterService
+	(*LockInfraBackups)(nil),               // 29: w17.storage.codegen.LockInfraBackups
+	(*LockInfraHost)(nil),                  // 30: w17.storage.codegen.LockInfraHost
+	(*LockInfraCloud)(nil),                 // 31: w17.storage.codegen.LockInfraCloud
+	(*AdoptProjectIntent)(nil),             // 32: w17.storage.codegen.AdoptProjectIntent
+	(*InstallPluginIntent)(nil),            // 33: w17.storage.codegen.InstallPluginIntent
+	(*PluginGitPin)(nil),                   // 34: w17.storage.codegen.PluginGitPin
+	(*SetSdkVersionIntent)(nil),            // 35: w17.storage.codegen.SetSdkVersionIntent
+	(*SetPluginVersionsIntent)(nil),        // 36: w17.storage.codegen.SetPluginVersionsIntent
+	(*PluginVersion)(nil),                  // 37: w17.storage.codegen.PluginVersion
+	(*PinTargetsIntent)(nil),               // 38: w17.storage.codegen.PinTargetsIntent
+	(*PinTarget)(nil),                      // 39: w17.storage.codegen.PinTarget
+	(*AddConnectionIntent)(nil),            // 40: w17.storage.codegen.AddConnectionIntent
+	(*SetDefaultConnectionIntent)(nil),     // 41: w17.storage.codegen.SetDefaultConnectionIntent
+	(*SetSecretsBackendIntent)(nil),        // 42: w17.storage.codegen.SetSecretsBackendIntent
+	(*InitSecretsAgeIntent)(nil),           // 43: w17.storage.codegen.InitSecretsAgeIntent
+	(*SetReplicasIntent)(nil),              // 44: w17.storage.codegen.SetReplicasIntent
+	(*UnsetReplicasIntent)(nil),            // 45: w17.storage.codegen.UnsetReplicasIntent
+	(*AddGrpcClientIntent)(nil),            // 46: w17.storage.codegen.AddGrpcClientIntent
+	(*RemoveGrpcClientIntent)(nil),         // 47: w17.storage.codegen.RemoveGrpcClientIntent
+	(*RemoveBusinessBundleIntent)(nil),     // 48: w17.storage.codegen.RemoveBusinessBundleIntent
+	(*ComposeBinaryIntent)(nil),            // 49: w17.storage.codegen.ComposeBinaryIntent
+	(*DecomposeBinaryIntent)(nil),          // 50: w17.storage.codegen.DecomposeBinaryIntent
+	(*AddBusinessBundleIntent)(nil),        // 51: w17.storage.codegen.AddBusinessBundleIntent
+	(*AddCiConfigIntent)(nil),              // 52: w17.storage.codegen.AddCiConfigIntent
+	(*RemoveCiConfigIntent)(nil),           // 53: w17.storage.codegen.RemoveCiConfigIntent
+	(*AddDeployTargetIntent)(nil),          // 54: w17.storage.codegen.AddDeployTargetIntent
+	(*RemoveDeployTargetIntent)(nil),       // 55: w17.storage.codegen.RemoveDeployTargetIntent
+	(*AddFrontendIntent)(nil),              // 56: w17.storage.codegen.AddFrontendIntent
+	(*FrontendScaffold)(nil),               // 57: w17.storage.codegen.FrontendScaffold
+	(*AddClientStubIntent)(nil),            // 58: w17.storage.codegen.AddClientStubIntent
+	(*ClientApis)(nil),                     // 59: w17.storage.codegen.ClientApis
+	(*RemoveClientStubIntent)(nil),         // 60: w17.storage.codegen.RemoveClientStubIntent
+	(*SetClientStubIntent)(nil),            // 61: w17.storage.codegen.SetClientStubIntent
+	(*SetPbStubIntent)(nil),                // 62: w17.storage.codegen.SetPbStubIntent
+	(*RemovePbStubIntent)(nil),             // 63: w17.storage.codegen.RemovePbStubIntent
+	(*SetDirLayoutIntent)(nil),             // 64: w17.storage.codegen.SetDirLayoutIntent
+	(*SetBusinessBundleIntent)(nil),        // 65: w17.storage.codegen.SetBusinessBundleIntent
+	(*BootstrapLockIntent)(nil),            // 66: w17.storage.codegen.BootstrapLockIntent
+	(*EditLockRequest)(nil),                // 67: w17.storage.codegen.EditLockRequest
+	(*EditLockResponse)(nil),               // 68: w17.storage.codegen.EditLockResponse
+	(*PlaceGenerateRequest)(nil),           // 69: w17.storage.codegen.PlaceGenerateRequest
+	(*PlaceGenerateStart)(nil),             // 70: w17.storage.codegen.PlaceGenerateStart
+	(*CodegenEnvelope)(nil),                // 71: w17.storage.codegen.CodegenEnvelope
+	(*CodegenNotice)(nil),                  // 72: w17.storage.codegen.CodegenNotice
+	(*PlaceGeneratePoll)(nil),              // 73: w17.storage.codegen.PlaceGeneratePoll
+	(*PlaceGenerateResponse)(nil),          // 74: w17.storage.codegen.PlaceGenerateResponse
+	(*PlaceGenerateQueued)(nil),            // 75: w17.storage.codegen.PlaceGenerateQueued
+	(*SignRequest)(nil),                    // 76: w17.storage.codegen.SignRequest
+	(*SignAclLockRequest)(nil),             // 77: w17.storage.codegen.SignAclLockRequest
+	(*SignAclLockResponse)(nil),            // 78: w17.storage.codegen.SignAclLockResponse
+	(*GenerateEgressClientRequest)(nil),    // 79: w17.storage.codegen.GenerateEgressClientRequest
+	(*GenerateEgressClientResponse)(nil),   // 80: w17.storage.codegen.GenerateEgressClientResponse
+	(*VerifyEgressClientRequest)(nil),      // 81: w17.storage.codegen.VerifyEgressClientRequest
+	(*PlaceGenerateGranted)(nil),           // 82: w17.storage.codegen.PlaceGenerateGranted
+	(*DescribeLockRequest)(nil),            // 83: w17.storage.codegen.DescribeLockRequest
+	(*LockView)(nil),                       // 84: w17.storage.codegen.LockView
+	(*LockReplica)(nil),                    // 85: w17.storage.codegen.LockReplica
+	(*LockGrpcClient)(nil),                 // 86: w17.storage.codegen.LockGrpcClient
+	(*LockComposedBinary)(nil),             // 87: w17.storage.codegen.LockComposedBinary
+	(*LockBusinessBundle)(nil),             // 88: w17.storage.codegen.LockBusinessBundle
+	(*LockClientStub)(nil),                 // 89: w17.storage.codegen.LockClientStub
+	(*LockConnection)(nil),                 // 90: w17.storage.codegen.LockConnection
+	(*LockSecrets)(nil),                    // 91: w17.storage.codegen.LockSecrets
+	(*ConnectionExtensions)(nil),           // 92: w17.storage.codegen.ConnectionExtensions
+	(*RenderProjectScaffoldRequest)(nil),   // 93: w17.storage.codegen.RenderProjectScaffoldRequest
+	(*MergePoRequest)(nil),                 // 94: w17.storage.codegen.MergePoRequest
+	(*MergePoResponse)(nil),                // 95: w17.storage.codegen.MergePoResponse
+	(*GeneratePluginPbRequest)(nil),        // 96: w17.storage.codegen.GeneratePluginPbRequest
+	(*DiscoverPluginSandboxesRequest)(nil), // 97: w17.storage.codegen.DiscoverPluginSandboxesRequest
+	(*PluginSandboxes)(nil),                // 98: w17.storage.codegen.PluginSandboxes
+	(*PluginSandbox)(nil),                  // 99: w17.storage.codegen.PluginSandbox
+	(*SandboxEnv)(nil),                     // 100: w17.storage.codegen.SandboxEnv
+	(*GenerateClientRequest)(nil),          // 101: w17.storage.codegen.GenerateClientRequest
+	(*VerifyRequest)(nil),                  // 102: w17.storage.codegen.VerifyRequest
+	(*VerifyResult)(nil),                   // 103: w17.storage.codegen.VerifyResult
+	(*VerifyTreeRequest)(nil),              // 104: w17.storage.codegen.VerifyTreeRequest
+	(*VerifyTreeResult)(nil),               // 105: w17.storage.codegen.VerifyTreeResult
+	(*VerifyLockRequest)(nil),              // 106: w17.storage.codegen.VerifyLockRequest
+	(*GenerateE2ERequest)(nil),             // 107: w17.storage.codegen.GenerateE2eRequest
+	(*GenerateProjectMapRequest)(nil),      // 108: w17.storage.codegen.GenerateProjectMapRequest
+	(*GenerateBusinessRequest)(nil),        // 109: w17.storage.codegen.GenerateBusinessRequest
+	(*BusinessBundle)(nil),                 // 110: w17.storage.codegen.BusinessBundle
+	(*BusinessEnv)(nil),                    // 111: w17.storage.codegen.BusinessEnv
+	(*GenerateAclRequest)(nil),             // 112: w17.storage.codegen.GenerateAclRequest
+	(*GenerateMcpRequest)(nil),             // 113: w17.storage.codegen.GenerateMcpRequest
+	(*GenerateGrpcClientsRequest)(nil),     // 114: w17.storage.codegen.GenerateGrpcClientsRequest
+	(*GenerateEventbusRequest)(nil),        // 115: w17.storage.codegen.GenerateEventbusRequest
+	(*GenerateProjectRequest)(nil),         // 116: w17.storage.codegen.GenerateProjectRequest
+	(*PentestRunnerRequest)(nil),           // 117: w17.storage.codegen.PentestRunnerRequest
+	(*PentestRunner)(nil),                  // 118: w17.storage.codegen.PentestRunner
+	(*PentestFormat)(nil),                  // 119: w17.storage.codegen.PentestFormat
+	(*PentestReplica)(nil),                 // 120: w17.storage.codegen.PentestReplica
+	(*PentestStandIn)(nil),                 // 121: w17.storage.codegen.PentestStandIn
+	(*OmittedInput)(nil),                   // 122: w17.storage.codegen.OmittedInput
+	(*MissingInputs)(nil),                  // 123: w17.storage.codegen.MissingInputs
+	(*HandlerMsgids)(nil),                  // 124: w17.storage.codegen.HandlerMsgids
+	(*GeneratedOp)(nil),                    // 125: w17.storage.codegen.GeneratedOp
+	(*CodegenIndex)(nil),                   // 126: w17.storage.codegen.CodegenIndex
+	(*IndexPath)(nil),                      // 127: w17.storage.codegen.IndexPath
+	(*IndexInput)(nil),                     // 128: w17.storage.codegen.IndexInput
+	(*IndexArea)(nil),                      // 129: w17.storage.codegen.IndexArea
+	(*CatalogMode)(nil),                    // 130: w17.storage.codegen.CatalogMode
+	(*CatalogBake)(nil),                    // 131: w17.storage.codegen.CatalogBake
+	(*SdkRequirement)(nil),                 // 132: w17.storage.codegen.SdkRequirement
+	(*GenerateCiRequest)(nil),              // 133: w17.storage.codegen.GenerateCiRequest
+	(*GenerateCiResponse)(nil),             // 134: w17.storage.codegen.GenerateCiResponse
+	(*CompileIRRequest)(nil),               // 135: w17.storage.codegen.CompileIRRequest
+	(*CompileIRResponse)(nil),              // 136: w17.storage.codegen.CompileIRResponse
+	(*ClassifyIRRequest)(nil),              // 137: w17.storage.codegen.ClassifyIRRequest
+	(*ClassifyIRResponse)(nil),             // 138: w17.storage.codegen.ClassifyIRResponse
+	(*CompatFinding)(nil),                  // 139: w17.storage.codegen.CompatFinding
+	(*PlanIRRequest)(nil),                  // 140: w17.storage.codegen.PlanIRRequest
+	(*PlanTargets)(nil),                    // 141: w17.storage.codegen.PlanTargets
+	(*PlanCheckpoint)(nil),                 // 142: w17.storage.codegen.PlanCheckpoint
+	(*DumpFixturesRequest)(nil),            // 143: w17.storage.codegen.DumpFixturesRequest
+	(*DumpFixtureQuery)(nil),               // 144: w17.storage.codegen.DumpFixtureQuery
+	(*DumpFixturesResponse)(nil),           // 145: w17.storage.codegen.DumpFixturesResponse
+	(*ObservedStore)(nil),                  // 146: w17.storage.codegen.ObservedStore
+	(*ObservedEnumType)(nil),               // 147: w17.storage.codegen.ObservedEnumType
+	(*ObservedIndex)(nil),                  // 148: w17.storage.codegen.ObservedIndex
+	(*ObservedForeignKey)(nil),             // 149: w17.storage.codegen.ObservedForeignKey
+	(*ObservedTable)(nil),                  // 150: w17.storage.codegen.ObservedTable
+	(*ObservedUniqueConstraints)(nil),      // 151: w17.storage.codegen.ObservedUniqueConstraints
+	(*ObservedUniqueConstraint)(nil),       // 152: w17.storage.codegen.ObservedUniqueConstraint
+	(*CheckMemberSet)(nil),                 // 153: w17.storage.codegen.CheckMemberSet
+	(*ObservedColumn)(nil),                 // 154: w17.storage.codegen.ObservedColumn
+	(*PlanBaseline)(nil),                   // 155: w17.storage.codegen.PlanBaseline
+	(*PlanIRResponse)(nil),                 // 156: w17.storage.codegen.PlanIRResponse
+	(*LossyChange)(nil),                    // 157: w17.storage.codegen.LossyChange
+	(*GenerateRequest)(nil),                // 158: w17.storage.codegen.GenerateRequest
+	(*FormatOverrideEntry)(nil),            // 159: w17.storage.codegen.FormatOverrideEntry
+	(*ReplaceDirectives)(nil),              // 160: w17.storage.codegen.ReplaceDirectives
+	(*DepVersions)(nil),                    // 161: w17.storage.codegen.DepVersions
+	(*GatewayTarget)(nil),                  // 162: w17.storage.codegen.GatewayTarget
+	(*AbsorbedGateway)(nil),                // 163: w17.storage.codegen.AbsorbedGateway
+	(*AdminTarget)(nil),                    // 164: w17.storage.codegen.AdminTarget
+	(*StubTarget)(nil),                     // 165: w17.storage.codegen.StubTarget
+	(*ProtoFile)(nil),                      // 166: w17.storage.codegen.ProtoFile
+	(*GenerateResponse)(nil),               // 167: w17.storage.codegen.GenerateResponse
+	(*ListPluginCatalogRequest)(nil),       // 168: w17.storage.codegen.ListPluginCatalogRequest
+	(*PluginCatalog)(nil),                  // 169: w17.storage.codegen.PluginCatalog
+	(*CataloguePlugin)(nil),                // 170: w17.storage.codegen.CataloguePlugin
+	(*FetchPluginRequest)(nil),             // 171: w17.storage.codegen.FetchPluginRequest
+	(*GeneratedFile)(nil),                  // 172: w17.storage.codegen.GeneratedFile
+	(*CodegenError)(nil),                   // 173: w17.storage.codegen.CodegenError
+	(*Diagnostic)(nil),                     // 174: w17.storage.codegen.Diagnostic
+	nil,                                    // 175: w17.storage.codegen.AdmissionStatusResponse.DecisionsEntry
+	nil,                                    // 176: w17.storage.codegen.LockInfraEnvironment.HostsEntry
+	nil,                                    // 177: w17.storage.codegen.LockInfraPluginDeploy.ServicesEntry
+	nil,                                    // 178: w17.storage.codegen.PlaceGenerateStart.MetadataEntry
+	nil,                                    // 179: w17.storage.codegen.GenerateEgressClientRequest.ImportsEntry
+	nil,                                    // 180: w17.storage.codegen.PentestReplica.EndpointsEntry
+	nil,                                    // 181: w17.storage.codegen.ObservedTable.CheckMembersEntry
+	nil,                                    // 182: w17.storage.codegen.ObservedTable.CheckDefsEntry
+	nil,                                    // 183: w17.storage.codegen.GenerateRequest.ReplicasEntry
 }
 var file_w17compiler_codegen_proto_depIdxs = []int32{
-	173, // 0: w17.storage.codegen.AdmissionStatusResponse.decisions:type_name -> w17.storage.codegen.AdmissionStatusResponse.DecisionsEntry
+	175, // 0: w17.storage.codegen.AdmissionStatusResponse.decisions:type_name -> w17.storage.codegen.AdmissionStatusResponse.DecisionsEntry
 	12,  // 1: w17.storage.codegen.InspectPluginManifestRequest.installed:type_name -> w17.storage.codegen.InstalledPlugin
 	16,  // 2: w17.storage.codegen.InspectPluginManifestResponse.signature:type_name -> w17.storage.codegen.SignatureVerdict
 	4,   // 3: w17.storage.codegen.SignatureVerdict.state:type_name -> w17.storage.codegen.SignatureVerdict.State
-	38,  // 4: w17.storage.codegen.LockEditIntent.add_connection:type_name -> w17.storage.codegen.AddConnectionIntent
-	39,  // 5: w17.storage.codegen.LockEditIntent.set_default_connection:type_name -> w17.storage.codegen.SetDefaultConnectionIntent
-	40,  // 6: w17.storage.codegen.LockEditIntent.set_secrets_backend:type_name -> w17.storage.codegen.SetSecretsBackendIntent
-	41,  // 7: w17.storage.codegen.LockEditIntent.init_secrets_age:type_name -> w17.storage.codegen.InitSecretsAgeIntent
-	42,  // 8: w17.storage.codegen.LockEditIntent.set_replicas:type_name -> w17.storage.codegen.SetReplicasIntent
-	43,  // 9: w17.storage.codegen.LockEditIntent.unset_replicas:type_name -> w17.storage.codegen.UnsetReplicasIntent
-	44,  // 10: w17.storage.codegen.LockEditIntent.add_grpc_client:type_name -> w17.storage.codegen.AddGrpcClientIntent
-	47,  // 11: w17.storage.codegen.LockEditIntent.compose_binary:type_name -> w17.storage.codegen.ComposeBinaryIntent
-	48,  // 12: w17.storage.codegen.LockEditIntent.decompose_binary:type_name -> w17.storage.codegen.DecomposeBinaryIntent
-	49,  // 13: w17.storage.codegen.LockEditIntent.add_business_bundle:type_name -> w17.storage.codegen.AddBusinessBundleIntent
-	50,  // 14: w17.storage.codegen.LockEditIntent.add_ci_config:type_name -> w17.storage.codegen.AddCiConfigIntent
-	51,  // 15: w17.storage.codegen.LockEditIntent.remove_ci_config:type_name -> w17.storage.codegen.RemoveCiConfigIntent
-	56,  // 16: w17.storage.codegen.LockEditIntent.add_client_stub:type_name -> w17.storage.codegen.AddClientStubIntent
-	64,  // 17: w17.storage.codegen.LockEditIntent.bootstrap_lock:type_name -> w17.storage.codegen.BootstrapLockIntent
-	36,  // 18: w17.storage.codegen.LockEditIntent.pin_targets:type_name -> w17.storage.codegen.PinTargetsIntent
-	31,  // 19: w17.storage.codegen.LockEditIntent.install_plugin:type_name -> w17.storage.codegen.InstallPluginIntent
-	34,  // 20: w17.storage.codegen.LockEditIntent.set_plugin_versions:type_name -> w17.storage.codegen.SetPluginVersionsIntent
-	30,  // 21: w17.storage.codegen.LockEditIntent.adopt_project:type_name -> w17.storage.codegen.AdoptProjectIntent
-	33,  // 22: w17.storage.codegen.LockEditIntent.set_sdk_version:type_name -> w17.storage.codegen.SetSdkVersionIntent
-	60,  // 23: w17.storage.codegen.LockEditIntent.set_pb_stub:type_name -> w17.storage.codegen.SetPbStubIntent
-	63,  // 24: w17.storage.codegen.LockEditIntent.set_business_bundle:type_name -> w17.storage.codegen.SetBusinessBundleIntent
-	62,  // 25: w17.storage.codegen.LockEditIntent.set_dir_layout:type_name -> w17.storage.codegen.SetDirLayoutIntent
-	52,  // 26: w17.storage.codegen.LockEditIntent.add_deploy_target:type_name -> w17.storage.codegen.AddDeployTargetIntent
-	53,  // 27: w17.storage.codegen.LockEditIntent.remove_deploy_target:type_name -> w17.storage.codegen.RemoveDeployTargetIntent
-	58,  // 28: w17.storage.codegen.LockEditIntent.remove_client_stub:type_name -> w17.storage.codegen.RemoveClientStubIntent
-	59,  // 29: w17.storage.codegen.LockEditIntent.set_client_stub:type_name -> w17.storage.codegen.SetClientStubIntent
-	19,  // 30: w17.storage.codegen.LockEditIntent.set_infra:type_name -> w17.storage.codegen.SetInfraIntent
-	20,  // 31: w17.storage.codegen.LockEditIntent.edit_infra:type_name -> w17.storage.codegen.EditInfraIntent
-	45,  // 32: w17.storage.codegen.LockEditIntent.remove_grpc_client:type_name -> w17.storage.codegen.RemoveGrpcClientIntent
-	46,  // 33: w17.storage.codegen.LockEditIntent.remove_business_bundle:type_name -> w17.storage.codegen.RemoveBusinessBundleIntent
-	18,  // 34: w17.storage.codegen.LockEditIntent.set_codegen_version:type_name -> w17.storage.codegen.SetCodegenVersionIntent
-	61,  // 35: w17.storage.codegen.LockEditIntent.remove_pb_stub:type_name -> w17.storage.codegen.RemovePbStubIntent
-	54,  // 36: w17.storage.codegen.LockEditIntent.add_frontend:type_name -> w17.storage.codegen.AddFrontendIntent
-	22,  // 37: w17.storage.codegen.SetInfraIntent.infra:type_name -> w17.storage.codegen.LockInfra
-	21,  // 38: w17.storage.codegen.EditInfraIntent.set:type_name -> w17.storage.codegen.InfraValue
-	24,  // 39: w17.storage.codegen.LockInfra.environments:type_name -> w17.storage.codegen.LockInfraEnvironment
-	23,  // 40: w17.storage.codegen.LockInfra.ci:type_name -> w17.storage.codegen.LockInfraCI
-	174, // 41: w17.storage.codegen.LockInfraEnvironment.hosts:type_name -> w17.storage.codegen.LockInfraEnvironment.HostsEntry
-	27,  // 42: w17.storage.codegen.LockInfraEnvironment.backups:type_name -> w17.storage.codegen.LockInfraBackups
-	28,  // 43: w17.storage.codegen.LockInfraEnvironment.host:type_name -> w17.storage.codegen.LockInfraHost
-	29,  // 44: w17.storage.codegen.LockInfraEnvironment.cloud:type_name -> w17.storage.codegen.LockInfraCloud
-	25,  // 45: w17.storage.codegen.LockInfraEnvironment.plugins:type_name -> w17.storage.codegen.LockInfraPluginDeploy
-	175, // 46: w17.storage.codegen.LockInfraPluginDeploy.services:type_name -> w17.storage.codegen.LockInfraPluginDeploy.ServicesEntry
-	32,  // 47: w17.storage.codegen.InstallPluginIntent.git:type_name -> w17.storage.codegen.PluginGitPin
-	35,  // 48: w17.storage.codegen.SetPluginVersionsIntent.plugins:type_name -> w17.storage.codegen.PluginVersion
-	32,  // 49: w17.storage.codegen.PluginVersion.git:type_name -> w17.storage.codegen.PluginGitPin
-	37,  // 50: w17.storage.codegen.PinTargetsIntent.targets:type_name -> w17.storage.codegen.PinTarget
-	164, // 51: w17.storage.codegen.ComposeBinaryIntent.files:type_name -> w17.storage.codegen.ProtoFile
-	170, // 52: w17.storage.codegen.FrontendScaffold.files:type_name -> w17.storage.codegen.GeneratedFile
-	57,  // 53: w17.storage.codegen.SetClientStubIntent.apis:type_name -> w17.storage.codegen.ClientApis
-	88,  // 54: w17.storage.codegen.BootstrapLockIntent.connections:type_name -> w17.storage.codegen.LockConnection
-	17,  // 55: w17.storage.codegen.EditLockRequest.intent:type_name -> w17.storage.codegen.LockEditIntent
-	55,  // 56: w17.storage.codegen.EditLockResponse.frontend:type_name -> w17.storage.codegen.FrontendScaffold
-	68,  // 57: w17.storage.codegen.PlaceGenerateRequest.start:type_name -> w17.storage.codegen.PlaceGenerateStart
-	71,  // 58: w17.storage.codegen.PlaceGenerateRequest.poll:type_name -> w17.storage.codegen.PlaceGeneratePoll
-	0,   // 59: w17.storage.codegen.PlaceGenerateStart.op:type_name -> w17.storage.codegen.PlacementOp
-	176, // 60: w17.storage.codegen.PlaceGenerateStart.metadata:type_name -> w17.storage.codegen.PlaceGenerateStart.MetadataEntry
-	70,  // 61: w17.storage.codegen.CodegenEnvelope.notices:type_name -> w17.storage.codegen.CodegenNotice
-	5,   // 62: w17.storage.codegen.CodegenNotice.kind:type_name -> w17.storage.codegen.CodegenNotice.Kind
-	73,  // 63: w17.storage.codegen.PlaceGenerateResponse.queued:type_name -> w17.storage.codegen.PlaceGenerateQueued
-	80,  // 64: w17.storage.codegen.PlaceGenerateResponse.granted:type_name -> w17.storage.codegen.PlaceGenerateGranted
-	69,  // 65: w17.storage.codegen.PlaceGenerateResponse.envelope:type_name -> w17.storage.codegen.CodegenEnvelope
-	6,   // 66: w17.storage.codegen.SignRequest.kind:type_name -> w17.storage.codegen.SignRequest.Kind
-	177, // 67: w17.storage.codegen.GenerateEgressClientRequest.imports:type_name -> w17.storage.codegen.GenerateEgressClientRequest.ImportsEntry
-	170, // 68: w17.storage.codegen.GenerateEgressClientResponse.files:type_name -> w17.storage.codegen.GeneratedFile
-	88,  // 69: w17.storage.codegen.LockView.connections:type_name -> w17.storage.codegen.LockConnection
-	89,  // 70: w17.storage.codegen.LockView.secrets:type_name -> w17.storage.codegen.LockSecrets
-	83,  // 71: w17.storage.codegen.LockView.replicas:type_name -> w17.storage.codegen.LockReplica
-	84,  // 72: w17.storage.codegen.LockView.grpc_clients:type_name -> w17.storage.codegen.LockGrpcClient
-	85,  // 73: w17.storage.codegen.LockView.binaries:type_name -> w17.storage.codegen.LockComposedBinary
-	86,  // 74: w17.storage.codegen.LockView.business_bundles:type_name -> w17.storage.codegen.LockBusinessBundle
-	87,  // 75: w17.storage.codegen.LockView.clients:type_name -> w17.storage.codegen.LockClientStub
-	159, // 76: w17.storage.codegen.LockView.compiler_pins:type_name -> w17.storage.codegen.DepVersions
-	22,  // 77: w17.storage.codegen.LockView.infra:type_name -> w17.storage.codegen.LockInfra
-	164, // 78: w17.storage.codegen.RenderProjectScaffoldRequest.files:type_name -> w17.storage.codegen.ProtoFile
-	90,  // 79: w17.storage.codegen.RenderProjectScaffoldRequest.connection_extensions:type_name -> w17.storage.codegen.ConnectionExtensions
-	164, // 80: w17.storage.codegen.GeneratePluginPbRequest.files:type_name -> w17.storage.codegen.ProtoFile
-	164, // 81: w17.storage.codegen.DiscoverPluginSandboxesRequest.files:type_name -> w17.storage.codegen.ProtoFile
-	97,  // 82: w17.storage.codegen.PluginSandboxes.sandboxes:type_name -> w17.storage.codegen.PluginSandbox
-	98,  // 83: w17.storage.codegen.PluginSandbox.env:type_name -> w17.storage.codegen.SandboxEnv
-	164, // 84: w17.storage.codegen.GenerateClientRequest.files:type_name -> w17.storage.codegen.ProtoFile
-	170, // 85: w17.storage.codegen.GenerateClientRequest.po_files:type_name -> w17.storage.codegen.GeneratedFile
-	164, // 86: w17.storage.codegen.VerifyRequest.files:type_name -> w17.storage.codegen.ProtoFile
-	164, // 87: w17.storage.codegen.VerifyTreeRequest.files:type_name -> w17.storage.codegen.ProtoFile
-	101, // 88: w17.storage.codegen.VerifyTreeResult.acl:type_name -> w17.storage.codegen.VerifyResult
-	101, // 89: w17.storage.codegen.VerifyTreeResult.eventbus:type_name -> w17.storage.codegen.VerifyResult
-	164, // 90: w17.storage.codegen.GenerateE2eRequest.files:type_name -> w17.storage.codegen.ProtoFile
-	164, // 91: w17.storage.codegen.GenerateE2eRequest.e2e_inputs:type_name -> w17.storage.codegen.ProtoFile
-	164, // 92: w17.storage.codegen.GenerateProjectMapRequest.files:type_name -> w17.storage.codegen.ProtoFile
-	164, // 93: w17.storage.codegen.GenerateProjectMapRequest.gen_files:type_name -> w17.storage.codegen.ProtoFile
-	164, // 94: w17.storage.codegen.GenerateBusinessRequest.files:type_name -> w17.storage.codegen.ProtoFile
-	108, // 95: w17.storage.codegen.GenerateBusinessRequest.bundles:type_name -> w17.storage.codegen.BusinessBundle
-	109, // 96: w17.storage.codegen.BusinessBundle.env:type_name -> w17.storage.codegen.BusinessEnv
-	164, // 97: w17.storage.codegen.GenerateAclRequest.files:type_name -> w17.storage.codegen.ProtoFile
-	164, // 98: w17.storage.codegen.GenerateMcpRequest.files:type_name -> w17.storage.codegen.ProtoFile
-	164, // 99: w17.storage.codegen.GenerateGrpcClientsRequest.files:type_name -> w17.storage.codegen.ProtoFile
-	164, // 100: w17.storage.codegen.GenerateEventbusRequest.files:type_name -> w17.storage.codegen.ProtoFile
-	164, // 101: w17.storage.codegen.GenerateProjectRequest.files:type_name -> w17.storage.codegen.ProtoFile
-	159, // 102: w17.storage.codegen.GenerateProjectRequest.dep_versions:type_name -> w17.storage.codegen.DepVersions
-	164, // 103: w17.storage.codegen.GenerateProjectRequest.gen_files:type_name -> w17.storage.codegen.ProtoFile
-	170, // 104: w17.storage.codegen.GenerateProjectRequest.existing_po:type_name -> w17.storage.codegen.GeneratedFile
-	164, // 105: w17.storage.codegen.GenerateProjectRequest.e2e_inputs:type_name -> w17.storage.codegen.ProtoFile
-	124, // 106: w17.storage.codegen.GenerateProjectRequest.prior_index:type_name -> w17.storage.codegen.CodegenIndex
-	120, // 107: w17.storage.codegen.GenerateProjectRequest.omitted:type_name -> w17.storage.codegen.OmittedInput
-	115, // 108: w17.storage.codegen.GenerateProjectRequest.pentest_runner:type_name -> w17.storage.codegen.PentestRunnerRequest
-	1,   // 109: w17.storage.codegen.PentestRunnerRequest.target_kind:type_name -> w17.storage.codegen.PentestTargetKind
-	117, // 110: w17.storage.codegen.PentestRunner.formats:type_name -> w17.storage.codegen.PentestFormat
-	118, // 111: w17.storage.codegen.PentestRunner.replica:type_name -> w17.storage.codegen.PentestReplica
-	119, // 112: w17.storage.codegen.PentestRunner.stand_ins:type_name -> w17.storage.codegen.PentestStandIn
-	170, // 113: w17.storage.codegen.PentestReplica.files:type_name -> w17.storage.codegen.GeneratedFile
-	178, // 114: w17.storage.codegen.PentestReplica.endpoints:type_name -> w17.storage.codegen.PentestReplica.EndpointsEntry
-	170, // 115: w17.storage.codegen.GeneratedOp.write:type_name -> w17.storage.codegen.GeneratedFile
-	130, // 116: w17.storage.codegen.GeneratedOp.sdk_requirement:type_name -> w17.storage.codegen.SdkRequirement
-	74,  // 117: w17.storage.codegen.GeneratedOp.sign:type_name -> w17.storage.codegen.SignRequest
-	128, // 118: w17.storage.codegen.GeneratedOp.catalog_mode:type_name -> w17.storage.codegen.CatalogMode
-	124, // 119: w17.storage.codegen.GeneratedOp.index:type_name -> w17.storage.codegen.CodegenIndex
-	116, // 120: w17.storage.codegen.GeneratedOp.pentest_runner:type_name -> w17.storage.codegen.PentestRunner
-	170, // 121: w17.storage.codegen.GeneratedOp.pentest_file:type_name -> w17.storage.codegen.GeneratedFile
-	125, // 122: w17.storage.codegen.CodegenIndex.paths:type_name -> w17.storage.codegen.IndexPath
-	126, // 123: w17.storage.codegen.CodegenIndex.inputs:type_name -> w17.storage.codegen.IndexInput
-	127, // 124: w17.storage.codegen.CodegenIndex.areas:type_name -> w17.storage.codegen.IndexArea
-	170, // 125: w17.storage.codegen.IndexArea.carry:type_name -> w17.storage.codegen.GeneratedFile
-	7,   // 126: w17.storage.codegen.CatalogBake.shape:type_name -> w17.storage.codegen.CatalogBake.Shape
-	170, // 127: w17.storage.codegen.GenerateCiResponse.files:type_name -> w17.storage.codegen.GeneratedFile
-	164, // 128: w17.storage.codegen.CompileIRRequest.files:type_name -> w17.storage.codegen.ProtoFile
-	163, // 129: w17.storage.codegen.CompileIRRequest.stub_targets:type_name -> w17.storage.codegen.StubTarget
-	137, // 130: w17.storage.codegen.ClassifyIRResponse.findings:type_name -> w17.storage.codegen.CompatFinding
-	153, // 131: w17.storage.codegen.PlanIRRequest.baselines:type_name -> w17.storage.codegen.PlanBaseline
-	144, // 132: w17.storage.codegen.PlanIRRequest.observed:type_name -> w17.storage.codegen.ObservedStore
-	139, // 133: w17.storage.codegen.PlanIRRequest.targets:type_name -> w17.storage.codegen.PlanTargets
-	142, // 134: w17.storage.codegen.DumpFixturesResponse.queries:type_name -> w17.storage.codegen.DumpFixtureQuery
-	148, // 135: w17.storage.codegen.ObservedStore.tables:type_name -> w17.storage.codegen.ObservedTable
-	145, // 136: w17.storage.codegen.ObservedStore.enum_types:type_name -> w17.storage.codegen.ObservedEnumType
-	152, // 137: w17.storage.codegen.ObservedTable.columns:type_name -> w17.storage.codegen.ObservedColumn
-	146, // 138: w17.storage.codegen.ObservedTable.indexes:type_name -> w17.storage.codegen.ObservedIndex
-	147, // 139: w17.storage.codegen.ObservedTable.foreign_keys:type_name -> w17.storage.codegen.ObservedForeignKey
-	179, // 140: w17.storage.codegen.ObservedTable.check_members:type_name -> w17.storage.codegen.ObservedTable.CheckMembersEntry
-	180, // 141: w17.storage.codegen.ObservedTable.check_defs:type_name -> w17.storage.codegen.ObservedTable.CheckDefsEntry
-	149, // 142: w17.storage.codegen.ObservedTable.unique_constraints:type_name -> w17.storage.codegen.ObservedUniqueConstraints
-	150, // 143: w17.storage.codegen.ObservedUniqueConstraints.items:type_name -> w17.storage.codegen.ObservedUniqueConstraint
-	155, // 144: w17.storage.codegen.PlanIRResponse.lossy:type_name -> w17.storage.codegen.LossyChange
-	140, // 145: w17.storage.codegen.PlanIRResponse.checkpoint:type_name -> w17.storage.codegen.PlanCheckpoint
-	164, // 146: w17.storage.codegen.GenerateRequest.files:type_name -> w17.storage.codegen.ProtoFile
-	163, // 147: w17.storage.codegen.GenerateRequest.stub_targets:type_name -> w17.storage.codegen.StubTarget
-	160, // 148: w17.storage.codegen.GenerateRequest.gateway_targets:type_name -> w17.storage.codegen.GatewayTarget
-	162, // 149: w17.storage.codegen.GenerateRequest.admin_targets:type_name -> w17.storage.codegen.AdminTarget
-	159, // 150: w17.storage.codegen.GenerateRequest.dep_versions:type_name -> w17.storage.codegen.DepVersions
-	158, // 151: w17.storage.codegen.GenerateRequest.replace_directives:type_name -> w17.storage.codegen.ReplaceDirectives
-	181, // 152: w17.storage.codegen.GenerateRequest.replicas:type_name -> w17.storage.codegen.GenerateRequest.ReplicasEntry
-	157, // 153: w17.storage.codegen.GenerateRequest.format_overrides:type_name -> w17.storage.codegen.FormatOverrideEntry
-	170, // 154: w17.storage.codegen.GenerateRequest.existing_po:type_name -> w17.storage.codegen.GeneratedFile
-	122, // 155: w17.storage.codegen.GenerateRequest.handler_msgids:type_name -> w17.storage.codegen.HandlerMsgids
-	161, // 156: w17.storage.codegen.GatewayTarget.absorbed_gateways:type_name -> w17.storage.codegen.AbsorbedGateway
-	109, // 157: w17.storage.codegen.GatewayTarget.absorbed_business_env:type_name -> w17.storage.codegen.BusinessEnv
-	170, // 158: w17.storage.codegen.GenerateResponse.files:type_name -> w17.storage.codegen.GeneratedFile
-	168, // 159: w17.storage.codegen.PluginCatalog.plugins:type_name -> w17.storage.codegen.CataloguePlugin
-	129, // 160: w17.storage.codegen.GeneratedFile.catalog_bake:type_name -> w17.storage.codegen.CatalogBake
-	128, // 161: w17.storage.codegen.GeneratedFile.catalog_mode:type_name -> w17.storage.codegen.CatalogMode
-	3,   // 162: w17.storage.codegen.CodegenError.stage:type_name -> w17.storage.codegen.Stage
-	172, // 163: w17.storage.codegen.CodegenError.diagnostics:type_name -> w17.storage.codegen.Diagnostic
-	26,  // 164: w17.storage.codegen.LockInfraPluginDeploy.ServicesEntry.value:type_name -> w17.storage.codegen.LockInfraAdopterService
-	151, // 165: w17.storage.codegen.ObservedTable.CheckMembersEntry.value:type_name -> w17.storage.codegen.CheckMemberSet
-	156, // 166: w17.storage.codegen.CodegenService.Generate:input_type -> w17.storage.codegen.GenerateRequest
-	133, // 167: w17.storage.codegen.CodegenService.CompileIR:input_type -> w17.storage.codegen.CompileIRRequest
-	131, // 168: w17.storage.codegen.CodegenService.GenerateCi:input_type -> w17.storage.codegen.GenerateCiRequest
-	113, // 169: w17.storage.codegen.CodegenService.GenerateEventbus:input_type -> w17.storage.codegen.GenerateEventbusRequest
-	112, // 170: w17.storage.codegen.CodegenService.GenerateGrpcClients:input_type -> w17.storage.codegen.GenerateGrpcClientsRequest
-	111, // 171: w17.storage.codegen.CodegenService.GenerateMcp:input_type -> w17.storage.codegen.GenerateMcpRequest
-	110, // 172: w17.storage.codegen.CodegenService.GenerateAcl:input_type -> w17.storage.codegen.GenerateAclRequest
-	107, // 173: w17.storage.codegen.CodegenService.GenerateBusiness:input_type -> w17.storage.codegen.GenerateBusinessRequest
-	106, // 174: w17.storage.codegen.CodegenService.GenerateProjectMap:input_type -> w17.storage.codegen.GenerateProjectMapRequest
-	105, // 175: w17.storage.codegen.CodegenService.GenerateE2e:input_type -> w17.storage.codegen.GenerateE2eRequest
-	114, // 176: w17.storage.codegen.CodegenService.GenerateProject:input_type -> w17.storage.codegen.GenerateProjectRequest
-	75,  // 177: w17.storage.codegen.CodegenService.SignAclLock:input_type -> w17.storage.codegen.SignAclLockRequest
-	100, // 178: w17.storage.codegen.CodegenService.VerifyAcl:input_type -> w17.storage.codegen.VerifyRequest
-	100, // 179: w17.storage.codegen.CodegenService.VerifyEventbus:input_type -> w17.storage.codegen.VerifyRequest
-	102, // 180: w17.storage.codegen.CodegenService.VerifyTree:input_type -> w17.storage.codegen.VerifyTreeRequest
-	77,  // 181: w17.storage.codegen.CodegenService.GenerateEgressClient:input_type -> w17.storage.codegen.GenerateEgressClientRequest
-	79,  // 182: w17.storage.codegen.CodegenService.VerifyEgressClient:input_type -> w17.storage.codegen.VerifyEgressClientRequest
-	104, // 183: w17.storage.codegen.CodegenService.VerifyLock:input_type -> w17.storage.codegen.VerifyLockRequest
-	135, // 184: w17.storage.codegen.CodegenService.Classify:input_type -> w17.storage.codegen.ClassifyIRRequest
-	138, // 185: w17.storage.codegen.CodegenService.Plan:input_type -> w17.storage.codegen.PlanIRRequest
-	141, // 186: w17.storage.codegen.CodegenService.DumpFixtures:input_type -> w17.storage.codegen.DumpFixturesRequest
-	99,  // 187: w17.storage.codegen.CodegenService.GenerateClient:input_type -> w17.storage.codegen.GenerateClientRequest
-	95,  // 188: w17.storage.codegen.CodegenService.DiscoverPluginSandboxes:input_type -> w17.storage.codegen.DiscoverPluginSandboxesRequest
-	94,  // 189: w17.storage.codegen.CodegenService.GeneratePluginPb:input_type -> w17.storage.codegen.GeneratePluginPbRequest
-	92,  // 190: w17.storage.codegen.CodegenService.MergePo:input_type -> w17.storage.codegen.MergePoRequest
-	91,  // 191: w17.storage.codegen.CodegenService.RenderProjectScaffold:input_type -> w17.storage.codegen.RenderProjectScaffoldRequest
-	65,  // 192: w17.storage.codegen.CodegenService.EditLock:input_type -> w17.storage.codegen.EditLockRequest
-	81,  // 193: w17.storage.codegen.CodegenService.DescribeLock:input_type -> w17.storage.codegen.DescribeLockRequest
-	11,  // 194: w17.storage.codegen.CodegenService.InspectPluginManifest:input_type -> w17.storage.codegen.InspectPluginManifestRequest
-	14,  // 195: w17.storage.codegen.CodegenService.SignPluginRelease:input_type -> w17.storage.codegen.SignPluginReleaseRequest
-	166, // 196: w17.storage.codegen.CodegenService.ListPluginCatalog:input_type -> w17.storage.codegen.ListPluginCatalogRequest
-	169, // 197: w17.storage.codegen.CodegenService.FetchPlugin:input_type -> w17.storage.codegen.FetchPluginRequest
-	8,   // 198: w17.storage.codegen.CodegenService.Guide:input_type -> w17.storage.codegen.GuideRequest
-	9,   // 199: w17.storage.codegen.CodegenService.AdmissionStatus:input_type -> w17.storage.codegen.AdmissionStatusRequest
-	165, // 200: w17.storage.codegen.CodegenService.Generate:output_type -> w17.storage.codegen.GenerateResponse
-	134, // 201: w17.storage.codegen.CodegenService.CompileIR:output_type -> w17.storage.codegen.CompileIRResponse
-	132, // 202: w17.storage.codegen.CodegenService.GenerateCi:output_type -> w17.storage.codegen.GenerateCiResponse
-	170, // 203: w17.storage.codegen.CodegenService.GenerateEventbus:output_type -> w17.storage.codegen.GeneratedFile
-	170, // 204: w17.storage.codegen.CodegenService.GenerateGrpcClients:output_type -> w17.storage.codegen.GeneratedFile
-	170, // 205: w17.storage.codegen.CodegenService.GenerateMcp:output_type -> w17.storage.codegen.GeneratedFile
-	170, // 206: w17.storage.codegen.CodegenService.GenerateAcl:output_type -> w17.storage.codegen.GeneratedFile
-	170, // 207: w17.storage.codegen.CodegenService.GenerateBusiness:output_type -> w17.storage.codegen.GeneratedFile
-	170, // 208: w17.storage.codegen.CodegenService.GenerateProjectMap:output_type -> w17.storage.codegen.GeneratedFile
-	170, // 209: w17.storage.codegen.CodegenService.GenerateE2e:output_type -> w17.storage.codegen.GeneratedFile
-	123, // 210: w17.storage.codegen.CodegenService.GenerateProject:output_type -> w17.storage.codegen.GeneratedOp
-	76,  // 211: w17.storage.codegen.CodegenService.SignAclLock:output_type -> w17.storage.codegen.SignAclLockResponse
-	101, // 212: w17.storage.codegen.CodegenService.VerifyAcl:output_type -> w17.storage.codegen.VerifyResult
-	101, // 213: w17.storage.codegen.CodegenService.VerifyEventbus:output_type -> w17.storage.codegen.VerifyResult
-	103, // 214: w17.storage.codegen.CodegenService.VerifyTree:output_type -> w17.storage.codegen.VerifyTreeResult
-	78,  // 215: w17.storage.codegen.CodegenService.GenerateEgressClient:output_type -> w17.storage.codegen.GenerateEgressClientResponse
-	101, // 216: w17.storage.codegen.CodegenService.VerifyEgressClient:output_type -> w17.storage.codegen.VerifyResult
-	101, // 217: w17.storage.codegen.CodegenService.VerifyLock:output_type -> w17.storage.codegen.VerifyResult
-	136, // 218: w17.storage.codegen.CodegenService.Classify:output_type -> w17.storage.codegen.ClassifyIRResponse
-	154, // 219: w17.storage.codegen.CodegenService.Plan:output_type -> w17.storage.codegen.PlanIRResponse
-	143, // 220: w17.storage.codegen.CodegenService.DumpFixtures:output_type -> w17.storage.codegen.DumpFixturesResponse
-	170, // 221: w17.storage.codegen.CodegenService.GenerateClient:output_type -> w17.storage.codegen.GeneratedFile
-	96,  // 222: w17.storage.codegen.CodegenService.DiscoverPluginSandboxes:output_type -> w17.storage.codegen.PluginSandboxes
-	170, // 223: w17.storage.codegen.CodegenService.GeneratePluginPb:output_type -> w17.storage.codegen.GeneratedFile
-	93,  // 224: w17.storage.codegen.CodegenService.MergePo:output_type -> w17.storage.codegen.MergePoResponse
-	170, // 225: w17.storage.codegen.CodegenService.RenderProjectScaffold:output_type -> w17.storage.codegen.GeneratedFile
-	66,  // 226: w17.storage.codegen.CodegenService.EditLock:output_type -> w17.storage.codegen.EditLockResponse
-	82,  // 227: w17.storage.codegen.CodegenService.DescribeLock:output_type -> w17.storage.codegen.LockView
-	13,  // 228: w17.storage.codegen.CodegenService.InspectPluginManifest:output_type -> w17.storage.codegen.InspectPluginManifestResponse
-	15,  // 229: w17.storage.codegen.CodegenService.SignPluginRelease:output_type -> w17.storage.codegen.SignPluginReleaseResponse
-	167, // 230: w17.storage.codegen.CodegenService.ListPluginCatalog:output_type -> w17.storage.codegen.PluginCatalog
-	170, // 231: w17.storage.codegen.CodegenService.FetchPlugin:output_type -> w17.storage.codegen.GeneratedFile
-	170, // 232: w17.storage.codegen.CodegenService.Guide:output_type -> w17.storage.codegen.GeneratedFile
-	10,  // 233: w17.storage.codegen.CodegenService.AdmissionStatus:output_type -> w17.storage.codegen.AdmissionStatusResponse
-	200, // [200:234] is the sub-list for method output_type
-	166, // [166:200] is the sub-list for method input_type
-	166, // [166:166] is the sub-list for extension type_name
-	166, // [166:166] is the sub-list for extension extendee
-	0,   // [0:166] is the sub-list for field type_name
+	40,  // 4: w17.storage.codegen.LockEditIntent.add_connection:type_name -> w17.storage.codegen.AddConnectionIntent
+	41,  // 5: w17.storage.codegen.LockEditIntent.set_default_connection:type_name -> w17.storage.codegen.SetDefaultConnectionIntent
+	42,  // 6: w17.storage.codegen.LockEditIntent.set_secrets_backend:type_name -> w17.storage.codegen.SetSecretsBackendIntent
+	43,  // 7: w17.storage.codegen.LockEditIntent.init_secrets_age:type_name -> w17.storage.codegen.InitSecretsAgeIntent
+	44,  // 8: w17.storage.codegen.LockEditIntent.set_replicas:type_name -> w17.storage.codegen.SetReplicasIntent
+	45,  // 9: w17.storage.codegen.LockEditIntent.unset_replicas:type_name -> w17.storage.codegen.UnsetReplicasIntent
+	46,  // 10: w17.storage.codegen.LockEditIntent.add_grpc_client:type_name -> w17.storage.codegen.AddGrpcClientIntent
+	49,  // 11: w17.storage.codegen.LockEditIntent.compose_binary:type_name -> w17.storage.codegen.ComposeBinaryIntent
+	50,  // 12: w17.storage.codegen.LockEditIntent.decompose_binary:type_name -> w17.storage.codegen.DecomposeBinaryIntent
+	51,  // 13: w17.storage.codegen.LockEditIntent.add_business_bundle:type_name -> w17.storage.codegen.AddBusinessBundleIntent
+	52,  // 14: w17.storage.codegen.LockEditIntent.add_ci_config:type_name -> w17.storage.codegen.AddCiConfigIntent
+	53,  // 15: w17.storage.codegen.LockEditIntent.remove_ci_config:type_name -> w17.storage.codegen.RemoveCiConfigIntent
+	58,  // 16: w17.storage.codegen.LockEditIntent.add_client_stub:type_name -> w17.storage.codegen.AddClientStubIntent
+	66,  // 17: w17.storage.codegen.LockEditIntent.bootstrap_lock:type_name -> w17.storage.codegen.BootstrapLockIntent
+	38,  // 18: w17.storage.codegen.LockEditIntent.pin_targets:type_name -> w17.storage.codegen.PinTargetsIntent
+	33,  // 19: w17.storage.codegen.LockEditIntent.install_plugin:type_name -> w17.storage.codegen.InstallPluginIntent
+	36,  // 20: w17.storage.codegen.LockEditIntent.set_plugin_versions:type_name -> w17.storage.codegen.SetPluginVersionsIntent
+	32,  // 21: w17.storage.codegen.LockEditIntent.adopt_project:type_name -> w17.storage.codegen.AdoptProjectIntent
+	35,  // 22: w17.storage.codegen.LockEditIntent.set_sdk_version:type_name -> w17.storage.codegen.SetSdkVersionIntent
+	62,  // 23: w17.storage.codegen.LockEditIntent.set_pb_stub:type_name -> w17.storage.codegen.SetPbStubIntent
+	65,  // 24: w17.storage.codegen.LockEditIntent.set_business_bundle:type_name -> w17.storage.codegen.SetBusinessBundleIntent
+	64,  // 25: w17.storage.codegen.LockEditIntent.set_dir_layout:type_name -> w17.storage.codegen.SetDirLayoutIntent
+	54,  // 26: w17.storage.codegen.LockEditIntent.add_deploy_target:type_name -> w17.storage.codegen.AddDeployTargetIntent
+	55,  // 27: w17.storage.codegen.LockEditIntent.remove_deploy_target:type_name -> w17.storage.codegen.RemoveDeployTargetIntent
+	60,  // 28: w17.storage.codegen.LockEditIntent.remove_client_stub:type_name -> w17.storage.codegen.RemoveClientStubIntent
+	61,  // 29: w17.storage.codegen.LockEditIntent.set_client_stub:type_name -> w17.storage.codegen.SetClientStubIntent
+	21,  // 30: w17.storage.codegen.LockEditIntent.set_infra:type_name -> w17.storage.codegen.SetInfraIntent
+	22,  // 31: w17.storage.codegen.LockEditIntent.edit_infra:type_name -> w17.storage.codegen.EditInfraIntent
+	47,  // 32: w17.storage.codegen.LockEditIntent.remove_grpc_client:type_name -> w17.storage.codegen.RemoveGrpcClientIntent
+	48,  // 33: w17.storage.codegen.LockEditIntent.remove_business_bundle:type_name -> w17.storage.codegen.RemoveBusinessBundleIntent
+	20,  // 34: w17.storage.codegen.LockEditIntent.set_codegen_version:type_name -> w17.storage.codegen.SetCodegenVersionIntent
+	63,  // 35: w17.storage.codegen.LockEditIntent.remove_pb_stub:type_name -> w17.storage.codegen.RemovePbStubIntent
+	56,  // 36: w17.storage.codegen.LockEditIntent.add_frontend:type_name -> w17.storage.codegen.AddFrontendIntent
+	18,  // 37: w17.storage.codegen.LockEditIntent.publish_partner_api:type_name -> w17.storage.codegen.PublishPartnerApiIntent
+	19,  // 38: w17.storage.codegen.LockEditIntent.retire_partner_api:type_name -> w17.storage.codegen.RetirePartnerApiIntent
+	166, // 39: w17.storage.codegen.PublishPartnerApiIntent.files:type_name -> w17.storage.codegen.ProtoFile
+	24,  // 40: w17.storage.codegen.SetInfraIntent.infra:type_name -> w17.storage.codegen.LockInfra
+	23,  // 41: w17.storage.codegen.EditInfraIntent.set:type_name -> w17.storage.codegen.InfraValue
+	26,  // 42: w17.storage.codegen.LockInfra.environments:type_name -> w17.storage.codegen.LockInfraEnvironment
+	25,  // 43: w17.storage.codegen.LockInfra.ci:type_name -> w17.storage.codegen.LockInfraCI
+	176, // 44: w17.storage.codegen.LockInfraEnvironment.hosts:type_name -> w17.storage.codegen.LockInfraEnvironment.HostsEntry
+	29,  // 45: w17.storage.codegen.LockInfraEnvironment.backups:type_name -> w17.storage.codegen.LockInfraBackups
+	30,  // 46: w17.storage.codegen.LockInfraEnvironment.host:type_name -> w17.storage.codegen.LockInfraHost
+	31,  // 47: w17.storage.codegen.LockInfraEnvironment.cloud:type_name -> w17.storage.codegen.LockInfraCloud
+	27,  // 48: w17.storage.codegen.LockInfraEnvironment.plugins:type_name -> w17.storage.codegen.LockInfraPluginDeploy
+	177, // 49: w17.storage.codegen.LockInfraPluginDeploy.services:type_name -> w17.storage.codegen.LockInfraPluginDeploy.ServicesEntry
+	34,  // 50: w17.storage.codegen.InstallPluginIntent.git:type_name -> w17.storage.codegen.PluginGitPin
+	37,  // 51: w17.storage.codegen.SetPluginVersionsIntent.plugins:type_name -> w17.storage.codegen.PluginVersion
+	34,  // 52: w17.storage.codegen.PluginVersion.git:type_name -> w17.storage.codegen.PluginGitPin
+	39,  // 53: w17.storage.codegen.PinTargetsIntent.targets:type_name -> w17.storage.codegen.PinTarget
+	166, // 54: w17.storage.codegen.ComposeBinaryIntent.files:type_name -> w17.storage.codegen.ProtoFile
+	172, // 55: w17.storage.codegen.FrontendScaffold.files:type_name -> w17.storage.codegen.GeneratedFile
+	59,  // 56: w17.storage.codegen.SetClientStubIntent.apis:type_name -> w17.storage.codegen.ClientApis
+	90,  // 57: w17.storage.codegen.BootstrapLockIntent.connections:type_name -> w17.storage.codegen.LockConnection
+	17,  // 58: w17.storage.codegen.EditLockRequest.intent:type_name -> w17.storage.codegen.LockEditIntent
+	57,  // 59: w17.storage.codegen.EditLockResponse.frontend:type_name -> w17.storage.codegen.FrontendScaffold
+	70,  // 60: w17.storage.codegen.PlaceGenerateRequest.start:type_name -> w17.storage.codegen.PlaceGenerateStart
+	73,  // 61: w17.storage.codegen.PlaceGenerateRequest.poll:type_name -> w17.storage.codegen.PlaceGeneratePoll
+	0,   // 62: w17.storage.codegen.PlaceGenerateStart.op:type_name -> w17.storage.codegen.PlacementOp
+	178, // 63: w17.storage.codegen.PlaceGenerateStart.metadata:type_name -> w17.storage.codegen.PlaceGenerateStart.MetadataEntry
+	72,  // 64: w17.storage.codegen.CodegenEnvelope.notices:type_name -> w17.storage.codegen.CodegenNotice
+	5,   // 65: w17.storage.codegen.CodegenNotice.kind:type_name -> w17.storage.codegen.CodegenNotice.Kind
+	75,  // 66: w17.storage.codegen.PlaceGenerateResponse.queued:type_name -> w17.storage.codegen.PlaceGenerateQueued
+	82,  // 67: w17.storage.codegen.PlaceGenerateResponse.granted:type_name -> w17.storage.codegen.PlaceGenerateGranted
+	71,  // 68: w17.storage.codegen.PlaceGenerateResponse.envelope:type_name -> w17.storage.codegen.CodegenEnvelope
+	6,   // 69: w17.storage.codegen.SignRequest.kind:type_name -> w17.storage.codegen.SignRequest.Kind
+	179, // 70: w17.storage.codegen.GenerateEgressClientRequest.imports:type_name -> w17.storage.codegen.GenerateEgressClientRequest.ImportsEntry
+	172, // 71: w17.storage.codegen.GenerateEgressClientResponse.files:type_name -> w17.storage.codegen.GeneratedFile
+	90,  // 72: w17.storage.codegen.LockView.connections:type_name -> w17.storage.codegen.LockConnection
+	91,  // 73: w17.storage.codegen.LockView.secrets:type_name -> w17.storage.codegen.LockSecrets
+	85,  // 74: w17.storage.codegen.LockView.replicas:type_name -> w17.storage.codegen.LockReplica
+	86,  // 75: w17.storage.codegen.LockView.grpc_clients:type_name -> w17.storage.codegen.LockGrpcClient
+	87,  // 76: w17.storage.codegen.LockView.binaries:type_name -> w17.storage.codegen.LockComposedBinary
+	88,  // 77: w17.storage.codegen.LockView.business_bundles:type_name -> w17.storage.codegen.LockBusinessBundle
+	89,  // 78: w17.storage.codegen.LockView.clients:type_name -> w17.storage.codegen.LockClientStub
+	161, // 79: w17.storage.codegen.LockView.compiler_pins:type_name -> w17.storage.codegen.DepVersions
+	24,  // 80: w17.storage.codegen.LockView.infra:type_name -> w17.storage.codegen.LockInfra
+	166, // 81: w17.storage.codegen.RenderProjectScaffoldRequest.files:type_name -> w17.storage.codegen.ProtoFile
+	92,  // 82: w17.storage.codegen.RenderProjectScaffoldRequest.connection_extensions:type_name -> w17.storage.codegen.ConnectionExtensions
+	166, // 83: w17.storage.codegen.GeneratePluginPbRequest.files:type_name -> w17.storage.codegen.ProtoFile
+	166, // 84: w17.storage.codegen.DiscoverPluginSandboxesRequest.files:type_name -> w17.storage.codegen.ProtoFile
+	99,  // 85: w17.storage.codegen.PluginSandboxes.sandboxes:type_name -> w17.storage.codegen.PluginSandbox
+	100, // 86: w17.storage.codegen.PluginSandbox.env:type_name -> w17.storage.codegen.SandboxEnv
+	166, // 87: w17.storage.codegen.GenerateClientRequest.files:type_name -> w17.storage.codegen.ProtoFile
+	172, // 88: w17.storage.codegen.GenerateClientRequest.po_files:type_name -> w17.storage.codegen.GeneratedFile
+	166, // 89: w17.storage.codegen.VerifyRequest.files:type_name -> w17.storage.codegen.ProtoFile
+	166, // 90: w17.storage.codegen.VerifyTreeRequest.files:type_name -> w17.storage.codegen.ProtoFile
+	103, // 91: w17.storage.codegen.VerifyTreeResult.acl:type_name -> w17.storage.codegen.VerifyResult
+	103, // 92: w17.storage.codegen.VerifyTreeResult.eventbus:type_name -> w17.storage.codegen.VerifyResult
+	166, // 93: w17.storage.codegen.GenerateE2eRequest.files:type_name -> w17.storage.codegen.ProtoFile
+	166, // 94: w17.storage.codegen.GenerateE2eRequest.e2e_inputs:type_name -> w17.storage.codegen.ProtoFile
+	166, // 95: w17.storage.codegen.GenerateProjectMapRequest.files:type_name -> w17.storage.codegen.ProtoFile
+	166, // 96: w17.storage.codegen.GenerateProjectMapRequest.gen_files:type_name -> w17.storage.codegen.ProtoFile
+	166, // 97: w17.storage.codegen.GenerateBusinessRequest.files:type_name -> w17.storage.codegen.ProtoFile
+	110, // 98: w17.storage.codegen.GenerateBusinessRequest.bundles:type_name -> w17.storage.codegen.BusinessBundle
+	111, // 99: w17.storage.codegen.BusinessBundle.env:type_name -> w17.storage.codegen.BusinessEnv
+	166, // 100: w17.storage.codegen.GenerateAclRequest.files:type_name -> w17.storage.codegen.ProtoFile
+	166, // 101: w17.storage.codegen.GenerateMcpRequest.files:type_name -> w17.storage.codegen.ProtoFile
+	166, // 102: w17.storage.codegen.GenerateGrpcClientsRequest.files:type_name -> w17.storage.codegen.ProtoFile
+	166, // 103: w17.storage.codegen.GenerateEventbusRequest.files:type_name -> w17.storage.codegen.ProtoFile
+	166, // 104: w17.storage.codegen.GenerateProjectRequest.files:type_name -> w17.storage.codegen.ProtoFile
+	161, // 105: w17.storage.codegen.GenerateProjectRequest.dep_versions:type_name -> w17.storage.codegen.DepVersions
+	166, // 106: w17.storage.codegen.GenerateProjectRequest.gen_files:type_name -> w17.storage.codegen.ProtoFile
+	172, // 107: w17.storage.codegen.GenerateProjectRequest.existing_po:type_name -> w17.storage.codegen.GeneratedFile
+	166, // 108: w17.storage.codegen.GenerateProjectRequest.e2e_inputs:type_name -> w17.storage.codegen.ProtoFile
+	126, // 109: w17.storage.codegen.GenerateProjectRequest.prior_index:type_name -> w17.storage.codegen.CodegenIndex
+	122, // 110: w17.storage.codegen.GenerateProjectRequest.omitted:type_name -> w17.storage.codegen.OmittedInput
+	117, // 111: w17.storage.codegen.GenerateProjectRequest.pentest_runner:type_name -> w17.storage.codegen.PentestRunnerRequest
+	1,   // 112: w17.storage.codegen.PentestRunnerRequest.target_kind:type_name -> w17.storage.codegen.PentestTargetKind
+	119, // 113: w17.storage.codegen.PentestRunner.formats:type_name -> w17.storage.codegen.PentestFormat
+	120, // 114: w17.storage.codegen.PentestRunner.replica:type_name -> w17.storage.codegen.PentestReplica
+	121, // 115: w17.storage.codegen.PentestRunner.stand_ins:type_name -> w17.storage.codegen.PentestStandIn
+	172, // 116: w17.storage.codegen.PentestReplica.files:type_name -> w17.storage.codegen.GeneratedFile
+	180, // 117: w17.storage.codegen.PentestReplica.endpoints:type_name -> w17.storage.codegen.PentestReplica.EndpointsEntry
+	172, // 118: w17.storage.codegen.GeneratedOp.write:type_name -> w17.storage.codegen.GeneratedFile
+	132, // 119: w17.storage.codegen.GeneratedOp.sdk_requirement:type_name -> w17.storage.codegen.SdkRequirement
+	76,  // 120: w17.storage.codegen.GeneratedOp.sign:type_name -> w17.storage.codegen.SignRequest
+	130, // 121: w17.storage.codegen.GeneratedOp.catalog_mode:type_name -> w17.storage.codegen.CatalogMode
+	126, // 122: w17.storage.codegen.GeneratedOp.index:type_name -> w17.storage.codegen.CodegenIndex
+	118, // 123: w17.storage.codegen.GeneratedOp.pentest_runner:type_name -> w17.storage.codegen.PentestRunner
+	172, // 124: w17.storage.codegen.GeneratedOp.pentest_file:type_name -> w17.storage.codegen.GeneratedFile
+	127, // 125: w17.storage.codegen.CodegenIndex.paths:type_name -> w17.storage.codegen.IndexPath
+	128, // 126: w17.storage.codegen.CodegenIndex.inputs:type_name -> w17.storage.codegen.IndexInput
+	129, // 127: w17.storage.codegen.CodegenIndex.areas:type_name -> w17.storage.codegen.IndexArea
+	172, // 128: w17.storage.codegen.IndexArea.carry:type_name -> w17.storage.codegen.GeneratedFile
+	7,   // 129: w17.storage.codegen.CatalogBake.shape:type_name -> w17.storage.codegen.CatalogBake.Shape
+	172, // 130: w17.storage.codegen.GenerateCiResponse.files:type_name -> w17.storage.codegen.GeneratedFile
+	166, // 131: w17.storage.codegen.CompileIRRequest.files:type_name -> w17.storage.codegen.ProtoFile
+	165, // 132: w17.storage.codegen.CompileIRRequest.stub_targets:type_name -> w17.storage.codegen.StubTarget
+	139, // 133: w17.storage.codegen.ClassifyIRResponse.findings:type_name -> w17.storage.codegen.CompatFinding
+	155, // 134: w17.storage.codegen.PlanIRRequest.baselines:type_name -> w17.storage.codegen.PlanBaseline
+	146, // 135: w17.storage.codegen.PlanIRRequest.observed:type_name -> w17.storage.codegen.ObservedStore
+	141, // 136: w17.storage.codegen.PlanIRRequest.targets:type_name -> w17.storage.codegen.PlanTargets
+	144, // 137: w17.storage.codegen.DumpFixturesResponse.queries:type_name -> w17.storage.codegen.DumpFixtureQuery
+	150, // 138: w17.storage.codegen.ObservedStore.tables:type_name -> w17.storage.codegen.ObservedTable
+	147, // 139: w17.storage.codegen.ObservedStore.enum_types:type_name -> w17.storage.codegen.ObservedEnumType
+	154, // 140: w17.storage.codegen.ObservedTable.columns:type_name -> w17.storage.codegen.ObservedColumn
+	148, // 141: w17.storage.codegen.ObservedTable.indexes:type_name -> w17.storage.codegen.ObservedIndex
+	149, // 142: w17.storage.codegen.ObservedTable.foreign_keys:type_name -> w17.storage.codegen.ObservedForeignKey
+	181, // 143: w17.storage.codegen.ObservedTable.check_members:type_name -> w17.storage.codegen.ObservedTable.CheckMembersEntry
+	182, // 144: w17.storage.codegen.ObservedTable.check_defs:type_name -> w17.storage.codegen.ObservedTable.CheckDefsEntry
+	151, // 145: w17.storage.codegen.ObservedTable.unique_constraints:type_name -> w17.storage.codegen.ObservedUniqueConstraints
+	152, // 146: w17.storage.codegen.ObservedUniqueConstraints.items:type_name -> w17.storage.codegen.ObservedUniqueConstraint
+	157, // 147: w17.storage.codegen.PlanIRResponse.lossy:type_name -> w17.storage.codegen.LossyChange
+	142, // 148: w17.storage.codegen.PlanIRResponse.checkpoint:type_name -> w17.storage.codegen.PlanCheckpoint
+	166, // 149: w17.storage.codegen.GenerateRequest.files:type_name -> w17.storage.codegen.ProtoFile
+	165, // 150: w17.storage.codegen.GenerateRequest.stub_targets:type_name -> w17.storage.codegen.StubTarget
+	162, // 151: w17.storage.codegen.GenerateRequest.gateway_targets:type_name -> w17.storage.codegen.GatewayTarget
+	164, // 152: w17.storage.codegen.GenerateRequest.admin_targets:type_name -> w17.storage.codegen.AdminTarget
+	161, // 153: w17.storage.codegen.GenerateRequest.dep_versions:type_name -> w17.storage.codegen.DepVersions
+	160, // 154: w17.storage.codegen.GenerateRequest.replace_directives:type_name -> w17.storage.codegen.ReplaceDirectives
+	183, // 155: w17.storage.codegen.GenerateRequest.replicas:type_name -> w17.storage.codegen.GenerateRequest.ReplicasEntry
+	159, // 156: w17.storage.codegen.GenerateRequest.format_overrides:type_name -> w17.storage.codegen.FormatOverrideEntry
+	172, // 157: w17.storage.codegen.GenerateRequest.existing_po:type_name -> w17.storage.codegen.GeneratedFile
+	124, // 158: w17.storage.codegen.GenerateRequest.handler_msgids:type_name -> w17.storage.codegen.HandlerMsgids
+	163, // 159: w17.storage.codegen.GatewayTarget.absorbed_gateways:type_name -> w17.storage.codegen.AbsorbedGateway
+	111, // 160: w17.storage.codegen.GatewayTarget.absorbed_business_env:type_name -> w17.storage.codegen.BusinessEnv
+	172, // 161: w17.storage.codegen.GenerateResponse.files:type_name -> w17.storage.codegen.GeneratedFile
+	170, // 162: w17.storage.codegen.PluginCatalog.plugins:type_name -> w17.storage.codegen.CataloguePlugin
+	131, // 163: w17.storage.codegen.GeneratedFile.catalog_bake:type_name -> w17.storage.codegen.CatalogBake
+	130, // 164: w17.storage.codegen.GeneratedFile.catalog_mode:type_name -> w17.storage.codegen.CatalogMode
+	3,   // 165: w17.storage.codegen.CodegenError.stage:type_name -> w17.storage.codegen.Stage
+	174, // 166: w17.storage.codegen.CodegenError.diagnostics:type_name -> w17.storage.codegen.Diagnostic
+	28,  // 167: w17.storage.codegen.LockInfraPluginDeploy.ServicesEntry.value:type_name -> w17.storage.codegen.LockInfraAdopterService
+	153, // 168: w17.storage.codegen.ObservedTable.CheckMembersEntry.value:type_name -> w17.storage.codegen.CheckMemberSet
+	158, // 169: w17.storage.codegen.CodegenService.Generate:input_type -> w17.storage.codegen.GenerateRequest
+	135, // 170: w17.storage.codegen.CodegenService.CompileIR:input_type -> w17.storage.codegen.CompileIRRequest
+	133, // 171: w17.storage.codegen.CodegenService.GenerateCi:input_type -> w17.storage.codegen.GenerateCiRequest
+	115, // 172: w17.storage.codegen.CodegenService.GenerateEventbus:input_type -> w17.storage.codegen.GenerateEventbusRequest
+	114, // 173: w17.storage.codegen.CodegenService.GenerateGrpcClients:input_type -> w17.storage.codegen.GenerateGrpcClientsRequest
+	113, // 174: w17.storage.codegen.CodegenService.GenerateMcp:input_type -> w17.storage.codegen.GenerateMcpRequest
+	112, // 175: w17.storage.codegen.CodegenService.GenerateAcl:input_type -> w17.storage.codegen.GenerateAclRequest
+	109, // 176: w17.storage.codegen.CodegenService.GenerateBusiness:input_type -> w17.storage.codegen.GenerateBusinessRequest
+	108, // 177: w17.storage.codegen.CodegenService.GenerateProjectMap:input_type -> w17.storage.codegen.GenerateProjectMapRequest
+	107, // 178: w17.storage.codegen.CodegenService.GenerateE2e:input_type -> w17.storage.codegen.GenerateE2eRequest
+	116, // 179: w17.storage.codegen.CodegenService.GenerateProject:input_type -> w17.storage.codegen.GenerateProjectRequest
+	77,  // 180: w17.storage.codegen.CodegenService.SignAclLock:input_type -> w17.storage.codegen.SignAclLockRequest
+	102, // 181: w17.storage.codegen.CodegenService.VerifyAcl:input_type -> w17.storage.codegen.VerifyRequest
+	102, // 182: w17.storage.codegen.CodegenService.VerifyEventbus:input_type -> w17.storage.codegen.VerifyRequest
+	104, // 183: w17.storage.codegen.CodegenService.VerifyTree:input_type -> w17.storage.codegen.VerifyTreeRequest
+	79,  // 184: w17.storage.codegen.CodegenService.GenerateEgressClient:input_type -> w17.storage.codegen.GenerateEgressClientRequest
+	81,  // 185: w17.storage.codegen.CodegenService.VerifyEgressClient:input_type -> w17.storage.codegen.VerifyEgressClientRequest
+	106, // 186: w17.storage.codegen.CodegenService.VerifyLock:input_type -> w17.storage.codegen.VerifyLockRequest
+	137, // 187: w17.storage.codegen.CodegenService.Classify:input_type -> w17.storage.codegen.ClassifyIRRequest
+	140, // 188: w17.storage.codegen.CodegenService.Plan:input_type -> w17.storage.codegen.PlanIRRequest
+	143, // 189: w17.storage.codegen.CodegenService.DumpFixtures:input_type -> w17.storage.codegen.DumpFixturesRequest
+	101, // 190: w17.storage.codegen.CodegenService.GenerateClient:input_type -> w17.storage.codegen.GenerateClientRequest
+	97,  // 191: w17.storage.codegen.CodegenService.DiscoverPluginSandboxes:input_type -> w17.storage.codegen.DiscoverPluginSandboxesRequest
+	96,  // 192: w17.storage.codegen.CodegenService.GeneratePluginPb:input_type -> w17.storage.codegen.GeneratePluginPbRequest
+	94,  // 193: w17.storage.codegen.CodegenService.MergePo:input_type -> w17.storage.codegen.MergePoRequest
+	93,  // 194: w17.storage.codegen.CodegenService.RenderProjectScaffold:input_type -> w17.storage.codegen.RenderProjectScaffoldRequest
+	67,  // 195: w17.storage.codegen.CodegenService.EditLock:input_type -> w17.storage.codegen.EditLockRequest
+	83,  // 196: w17.storage.codegen.CodegenService.DescribeLock:input_type -> w17.storage.codegen.DescribeLockRequest
+	11,  // 197: w17.storage.codegen.CodegenService.InspectPluginManifest:input_type -> w17.storage.codegen.InspectPluginManifestRequest
+	14,  // 198: w17.storage.codegen.CodegenService.SignPluginRelease:input_type -> w17.storage.codegen.SignPluginReleaseRequest
+	168, // 199: w17.storage.codegen.CodegenService.ListPluginCatalog:input_type -> w17.storage.codegen.ListPluginCatalogRequest
+	171, // 200: w17.storage.codegen.CodegenService.FetchPlugin:input_type -> w17.storage.codegen.FetchPluginRequest
+	8,   // 201: w17.storage.codegen.CodegenService.Guide:input_type -> w17.storage.codegen.GuideRequest
+	9,   // 202: w17.storage.codegen.CodegenService.AdmissionStatus:input_type -> w17.storage.codegen.AdmissionStatusRequest
+	167, // 203: w17.storage.codegen.CodegenService.Generate:output_type -> w17.storage.codegen.GenerateResponse
+	136, // 204: w17.storage.codegen.CodegenService.CompileIR:output_type -> w17.storage.codegen.CompileIRResponse
+	134, // 205: w17.storage.codegen.CodegenService.GenerateCi:output_type -> w17.storage.codegen.GenerateCiResponse
+	172, // 206: w17.storage.codegen.CodegenService.GenerateEventbus:output_type -> w17.storage.codegen.GeneratedFile
+	172, // 207: w17.storage.codegen.CodegenService.GenerateGrpcClients:output_type -> w17.storage.codegen.GeneratedFile
+	172, // 208: w17.storage.codegen.CodegenService.GenerateMcp:output_type -> w17.storage.codegen.GeneratedFile
+	172, // 209: w17.storage.codegen.CodegenService.GenerateAcl:output_type -> w17.storage.codegen.GeneratedFile
+	172, // 210: w17.storage.codegen.CodegenService.GenerateBusiness:output_type -> w17.storage.codegen.GeneratedFile
+	172, // 211: w17.storage.codegen.CodegenService.GenerateProjectMap:output_type -> w17.storage.codegen.GeneratedFile
+	172, // 212: w17.storage.codegen.CodegenService.GenerateE2e:output_type -> w17.storage.codegen.GeneratedFile
+	125, // 213: w17.storage.codegen.CodegenService.GenerateProject:output_type -> w17.storage.codegen.GeneratedOp
+	78,  // 214: w17.storage.codegen.CodegenService.SignAclLock:output_type -> w17.storage.codegen.SignAclLockResponse
+	103, // 215: w17.storage.codegen.CodegenService.VerifyAcl:output_type -> w17.storage.codegen.VerifyResult
+	103, // 216: w17.storage.codegen.CodegenService.VerifyEventbus:output_type -> w17.storage.codegen.VerifyResult
+	105, // 217: w17.storage.codegen.CodegenService.VerifyTree:output_type -> w17.storage.codegen.VerifyTreeResult
+	80,  // 218: w17.storage.codegen.CodegenService.GenerateEgressClient:output_type -> w17.storage.codegen.GenerateEgressClientResponse
+	103, // 219: w17.storage.codegen.CodegenService.VerifyEgressClient:output_type -> w17.storage.codegen.VerifyResult
+	103, // 220: w17.storage.codegen.CodegenService.VerifyLock:output_type -> w17.storage.codegen.VerifyResult
+	138, // 221: w17.storage.codegen.CodegenService.Classify:output_type -> w17.storage.codegen.ClassifyIRResponse
+	156, // 222: w17.storage.codegen.CodegenService.Plan:output_type -> w17.storage.codegen.PlanIRResponse
+	145, // 223: w17.storage.codegen.CodegenService.DumpFixtures:output_type -> w17.storage.codegen.DumpFixturesResponse
+	172, // 224: w17.storage.codegen.CodegenService.GenerateClient:output_type -> w17.storage.codegen.GeneratedFile
+	98,  // 225: w17.storage.codegen.CodegenService.DiscoverPluginSandboxes:output_type -> w17.storage.codegen.PluginSandboxes
+	172, // 226: w17.storage.codegen.CodegenService.GeneratePluginPb:output_type -> w17.storage.codegen.GeneratedFile
+	95,  // 227: w17.storage.codegen.CodegenService.MergePo:output_type -> w17.storage.codegen.MergePoResponse
+	172, // 228: w17.storage.codegen.CodegenService.RenderProjectScaffold:output_type -> w17.storage.codegen.GeneratedFile
+	68,  // 229: w17.storage.codegen.CodegenService.EditLock:output_type -> w17.storage.codegen.EditLockResponse
+	84,  // 230: w17.storage.codegen.CodegenService.DescribeLock:output_type -> w17.storage.codegen.LockView
+	13,  // 231: w17.storage.codegen.CodegenService.InspectPluginManifest:output_type -> w17.storage.codegen.InspectPluginManifestResponse
+	15,  // 232: w17.storage.codegen.CodegenService.SignPluginRelease:output_type -> w17.storage.codegen.SignPluginReleaseResponse
+	169, // 233: w17.storage.codegen.CodegenService.ListPluginCatalog:output_type -> w17.storage.codegen.PluginCatalog
+	172, // 234: w17.storage.codegen.CodegenService.FetchPlugin:output_type -> w17.storage.codegen.GeneratedFile
+	172, // 235: w17.storage.codegen.CodegenService.Guide:output_type -> w17.storage.codegen.GeneratedFile
+	10,  // 236: w17.storage.codegen.CodegenService.AdmissionStatus:output_type -> w17.storage.codegen.AdmissionStatusResponse
+	203, // [203:237] is the sub-list for method output_type
+	169, // [169:203] is the sub-list for method input_type
+	169, // [169:169] is the sub-list for extension type_name
+	169, // [169:169] is the sub-list for extension extendee
+	0,   // [0:169] is the sub-list for field type_name
 }
 
 func init() { file_w17compiler_codegen_proto_init() }
@@ -16571,17 +16723,19 @@ func file_w17compiler_codegen_proto_init() {
 		(*LockEditIntent_SetCodegenVersion)(nil),
 		(*LockEditIntent_RemovePbStub)(nil),
 		(*LockEditIntent_AddFrontend)(nil),
+		(*LockEditIntent_PublishPartnerApi)(nil),
+		(*LockEditIntent_RetirePartnerApi)(nil),
 	}
-	file_w17compiler_codegen_proto_msgTypes[51].OneofWrappers = []any{}
-	file_w17compiler_codegen_proto_msgTypes[59].OneofWrappers = []any{
+	file_w17compiler_codegen_proto_msgTypes[53].OneofWrappers = []any{}
+	file_w17compiler_codegen_proto_msgTypes[61].OneofWrappers = []any{
 		(*PlaceGenerateRequest_Start)(nil),
 		(*PlaceGenerateRequest_Poll)(nil),
 	}
-	file_w17compiler_codegen_proto_msgTypes[64].OneofWrappers = []any{
+	file_w17compiler_codegen_proto_msgTypes[66].OneofWrappers = []any{
 		(*PlaceGenerateResponse_Queued)(nil),
 		(*PlaceGenerateResponse_Granted)(nil),
 	}
-	file_w17compiler_codegen_proto_msgTypes[115].OneofWrappers = []any{
+	file_w17compiler_codegen_proto_msgTypes[117].OneofWrappers = []any{
 		(*GeneratedOp_Write)(nil),
 		(*GeneratedOp_Delete)(nil),
 		(*GeneratedOp_Warning)(nil),
@@ -16592,14 +16746,14 @@ func file_w17compiler_codegen_proto_init() {
 		(*GeneratedOp_PentestRunner)(nil),
 		(*GeneratedOp_PentestFile)(nil),
 	}
-	file_w17compiler_codegen_proto_msgTypes[144].OneofWrappers = []any{}
+	file_w17compiler_codegen_proto_msgTypes[146].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_w17compiler_codegen_proto_rawDesc), len(file_w17compiler_codegen_proto_rawDesc)),
 			NumEnums:      8,
-			NumMessages:   174,
+			NumMessages:   176,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

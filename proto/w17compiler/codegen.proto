@@ -643,7 +643,30 @@ message LockEditIntent {
     SetCodegenVersionIntent set_codegen_version = 31;
     RemovePbStubIntent remove_pb_stub = 32;
     AddFrontendIntent add_frontend = 33;
+    PublishPartnerApiIntent publish_partner_api = 34;
+    RetirePartnerApiIntent retire_partner_api = 35;
   }
+}
+
+// PublishPartnerApiIntent records a partner API's current contract in the
+// lock (`partner_contracts`, `w17ctl api publish`): what its partners are
+// promised from now on. The console compares it with the last published one,
+// refuses a breaking change, and notes what was added (EditLockResponse.
+// notes); codegen then holds the API to it.
+message PublishPartnerApiIntent {
+  // api names the API as its directory under api/ does:
+  // `<domain>/<surface>`, or `<domain>/<audience>.<surface>`.
+  string api = 1;
+  // files are the `.json` files codegen wrote into that directory and its
+  // schemas/, by their paths in it, verbatim: the client reads none of them.
+  repeated ProtoFile files = 2;
+}
+
+// RetirePartnerApiIntent drops a partner API's record from the lock
+// (`w17ctl api retire`): the project no longer holds the API to what it
+// published, so its surface can be removed. Refused when there is no record.
+message RetirePartnerApiIntent {
+  string api = 1;
 }
 
 // SetCodegenVersionIntent sets (or clears) `lock.codegen_version` — the codegen
