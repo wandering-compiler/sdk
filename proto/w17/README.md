@@ -30,6 +30,7 @@ outside the compiler can resolve them** — which is what a plugin author needs.
 | `project.proto` | the project file's stores and system aliases (`(w17.project)`), and the `StoreAlias` a domain declares |
 | `acl.proto` | permissions, roles, scope |
 | `audience.proto` | audience surfaces: who a surface serves, its default data range, the memberships it admits |
+| `partner.proto` | partner APIs: a further REST or gRPC surface documented for third parties, its contract and JSON Schemas under `api/` |
 | `packages.proto` | what an organization can be given: a domain's packages of methods and audiences |
 | `grant/hooks.proto` | the `GrantHooks` contract a product may implement (nothing calls it yet), in its own Go package |
 | `contrib.proto` | **plugin features** — the one a plugin author reaches for first |

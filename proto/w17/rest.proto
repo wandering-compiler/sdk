@@ -4,6 +4,7 @@ package w17;
 
 import "google/protobuf/descriptor.proto";
 import "w17/audience.proto";
+import "w17/partner.proto";
 import "w17/request_events.proto";
 
 option go_package = "github.com/wandering-compiler/sdk/go/pb/w17;w17pb";
@@ -294,6 +295,13 @@ message RestApi {
   // `<PREFIX>_PRINCIPAL_RATELIMIT_REST_<KIND>_PER_MINUTE` / `_BURST`.
   // A kind may be listed once, and must be one of the kinds above.
   repeated PrincipalKindRate principal_kind_rates = 16;
+
+  // partner — the surface is a partner API (`w17/partner.proto`): documented
+  // for third parties, its contract written under `api/`. Only on a further
+  // surface (`rest[_<audience>].<name>.proto`); its `principal_kinds` may not
+  // admit `web`, and admit `api_key` and `bearer` when empty. Unset: an app
+  // API, as every surface was before.
+  PartnerApi partner = 17;
 }
 
 // PluginInclude opts one plugin's REST preset into a surface. `plugin`

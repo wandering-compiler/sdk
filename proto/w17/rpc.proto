@@ -4,6 +4,7 @@ package w17;
 
 import "google/protobuf/descriptor.proto";
 import "w17/audience.proto";
+import "w17/partner.proto";
 import "w17/request_events.proto";
 import "w17/rest.proto";
 
@@ -265,6 +266,11 @@ message RpcApi {
   // this surface and appear once (in `methods` and the old lists
   // together), and the settings combine as on REST.
   repeated RpcMethod methods = 16;
+
+  // partner — the surface is a partner API (`w17/partner.proto`): documented
+  // for third parties, the schemas it lists written under `api/`. Only on a
+  // further surface (`rpc[_<audience>].<name>.proto`). Unset: an app API.
+  PartnerApi partner = 17;
 }
 
 // RpcMethod is one method's settings on a gRPC surface — `RpcApi.methods`.

@@ -1,0 +1,78 @@
+syntax = "proto3";
+
+package w17;
+
+option go_package = "github.com/wandering-compiler/sdk/go/pb/w17;w17pb";
+
+// Partner APIs: a REST or gRPC surface documented for third parties and held
+// to the contract it publishes. A surface carries the block as
+// `(w17.rest_api).partner` / `(w17.rpc_api).partner`; one without it is an
+// app API, generated into the project's own clients.
+//
+// A partner API is a further surface of its audience
+// (`rest[_<audience>].<name>.proto`, `rpc[_<audience>].<name>.proto`): the
+// main surface of a kind stays the app's. Codegen writes its contract into
+// the repository under `api/<domain>/<name>/` (`api/<domain>/<audience>.<name>/`
+// for an audience's) — a REST one's `openapi.json`, and `schemas/`: a JSON
+// Schema of each message `schemas` lists and of every message a REST call
+// carries — so a reviewer sees in a pull request what a partner will see. A
+// gRPC partner API's self-contained contract comes with the partner SDKs. A partner API
+// serves no browser session: a REST one refuses the `web` principal kind and
+// admits `api_key` and `bearer` when it lists none.
+
+// PartnerApi marks a surface as a partner API.
+message PartnerApi {
+  // title is the API's name for its readers ("Invoicing API"): its OpenAPI
+  // `info.title` and the heading of its documentation. Required.
+  string title = 1;
+
+  // description introduces the API, in Markdown: what it is for and how to
+  // start. Its OpenAPI `info.description`; the proto comments describe each
+  // call.
+  string description = 2;
+
+  // Fields 3 and 4 are kept for the documentation site and the SDKs to
+  // download.
+
+  // schemas are messages no call of the API carries that still belong to its
+  // contract — the records of a file a partner uploads, say — each written
+  // as a JSON Schema into the API's `schemas/`.
+  repeated PartnerSchema schemas = 5;
+
+  // contact is where a partner asks for help: an https URL or an e-mail
+  // address. Its OpenAPI `info.contact`.
+  string contact = 6;
+
+  // terms_url is the API's terms of use, an https URL. Its OpenAPI
+  // `info.termsOfService`.
+  string terms_url = 7;
+}
+
+// PartnerSchema is one message written as a JSON Schema (draft 2020-12) into
+// a partner API's `schemas/`, every message it reaches under `$defs`.
+message PartnerSchema {
+  // message is the message's full name ("acme.imports.Archive"). A message
+  // the project declares; each one once.
+  string message = 1;
+
+  // id is the schema's `$id`, an absolute URI naming the format
+  // ("https://schemas.example.com/imports/archive-v1.json"). Required; the
+  // file is named after its last path segment (`archive-v1.schema.json`).
+  string id = 2;
+
+  // encoding is how the project reads this message, which the schema
+  // describes.
+  SchemaEncoding encoding = 3;
+}
+
+// SchemaEncoding is the JSON a schema describes.
+enum SchemaEncoding {
+  // Canonical protobuf JSON, what protojson writes and reads: each field
+  // under its lowerCamelCase `json_name`, an enum by its value name, a
+  // 64-bit integer as a string, bytes as base64. The default.
+  SCHEMA_ENCODING_PROTOJSON = 0;
+
+  // The w17 JSON wire of the gateway: the body a REST call of the surface
+  // takes or answers.
+  SCHEMA_ENCODING_W17 = 1;
+}
