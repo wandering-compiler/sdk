@@ -31,8 +31,13 @@ message PartnerApi {
   // call.
   string description = 2;
 
-  // Fields 3 and 4 are kept for the documentation site and the SDKs to
-  // download.
+  // docs is the API's documentation site, written by codegen as
+  // `docs/index.html` in the API's directory: every call with its purpose,
+  // parameters, responses and errors, how to authenticate, the schemas, the
+  // contact and terms. Unset: written, and served by a REST API's gateway.
+  PartnerDocs docs = 3;
+
+  // Field 4 is kept for the SDKs to download.
 
   // schemas are messages no call of the API carries that still belong to its
   // contract — the records of a file a partner uploads, say — each written
@@ -46,6 +51,21 @@ message PartnerApi {
   // terms_url is the API's terms of use, an https URL. Its OpenAPI
   // `info.termsOfService`.
   string terms_url = 7;
+}
+
+// PartnerDocs is how a partner API's documentation site is published.
+message PartnerDocs {
+  // serve: a REST partner API's gateway serves the site at `<prefix>/docs/`
+  // (the `path` below), its contract at `<prefix>/openapi.json` and its
+  // schemas at `<prefix>/schemas/`, without a credential. Unset: true for a
+  // REST API; false keeps the site in the repository only, for a project
+  // that publishes it elsewhere. A gRPC API has no HTTP route to serve it
+  // on: true is refused there.
+  optional bool serve = 1;
+
+  // path is the site's segment under the API's prefix, one snake_case or
+  // kebab-case segment ("reference"). Empty: "docs".
+  string path = 2;
 }
 
 // PartnerSchema is one message written as a JSON Schema (draft 2020-12) into
