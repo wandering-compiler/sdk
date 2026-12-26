@@ -792,8 +792,14 @@ type RestApi struct {
 	// `<PREFIX>_PRINCIPAL_RATELIMIT_REST_<KIND>_PER_MINUTE` / `_BURST`.
 	// A kind may be listed once, and must be one of the kinds above.
 	PrincipalKindRates []*PrincipalKindRate `protobuf:"bytes,16,rep,name=principal_kind_rates,json=principalKindRates,proto3" json:"principal_kind_rates,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	// partner — the surface is a partner API (`w17/partner.proto`): documented
+	// for third parties, its contract written under `api/`. Only on a further
+	// surface (`rest[_<audience>].<name>.proto`); its `principal_kinds` may not
+	// admit `web`, and admit `api_key` and `bearer` when empty. Unset: an app
+	// API, as every surface was before.
+	Partner       *PartnerApi `protobuf:"bytes,17,opt,name=partner,proto3" json:"partner,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *RestApi) Reset() {
@@ -934,6 +940,13 @@ func (x *RestApi) GetPrincipalKinds() []string {
 func (x *RestApi) GetPrincipalKindRates() []*PrincipalKindRate {
 	if x != nil {
 		return x.PrincipalKindRates
+	}
+	return nil
+}
+
+func (x *RestApi) GetPartner() *PartnerApi {
+	if x != nil {
+		return x.Partner
 	}
 	return nil
 }
@@ -3293,7 +3306,7 @@ var File_w17_rest_proto protoreflect.FileDescriptor
 
 const file_w17_rest_proto_rawDesc = "" +
 	"\n" +
-	"\x0ew17/rest.proto\x12\x03w17\x1a google/protobuf/descriptor.proto\x1a\x12w17/audience.proto\x1a\x18w17/request_events.proto\"\xd3\x05\n" +
+	"\x0ew17/rest.proto\x12\x03w17\x1a google/protobuf/descriptor.proto\x1a\x12w17/audience.proto\x1a\x11w17/partner.proto\x1a\x18w17/request_events.proto\"\xfe\x05\n" +
 	"\aRestApi\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\tR\aversion\x12\x16\n" +
@@ -3311,7 +3324,8 @@ const file_w17_rest_proto_rawDesc = "" +
 	"\x0eprincipal_rate\x18\r \x01(\v2\x12.w17.PrincipalRateR\rprincipalRate\x12 \n" +
 	"\x03geo\x18\x0e \x01(\v2\x0e.w17.GeoPolicyR\x03geo\x12'\n" +
 	"\x0fprincipal_kinds\x18\x0f \x03(\tR\x0eprincipalKinds\x12H\n" +
-	"\x14principal_kind_rates\x18\x10 \x03(\v2\x16.w17.PrincipalKindRateR\x12principalKindRates\"=\n" +
+	"\x14principal_kind_rates\x18\x10 \x03(\v2\x16.w17.PrincipalKindRateR\x12principalKindRates\x12)\n" +
+	"\apartner\x18\x11 \x01(\v2\x0f.w17.PartnerApiR\apartner\"=\n" +
 	"\rPluginInclude\x12\x16\n" +
 	"\x06plugin\x18\x01 \x01(\tR\x06plugin\x12\x14\n" +
 	"\x05mount\x18\x02 \x01(\tR\x05mount\"\xb9\x01\n" +
@@ -3551,7 +3565,8 @@ var file_w17_rest_proto_goTypes = []any{
 	(*GeoPolicy)(nil),                // 27: w17.GeoPolicy
 	(*RequestEvents)(nil),            // 28: w17.RequestEvents
 	(*Audience)(nil),                 // 29: w17.Audience
-	(*descriptorpb.FileOptions)(nil), // 30: google.protobuf.FileOptions
+	(*PartnerApi)(nil),               // 30: w17.PartnerApi
+	(*descriptorpb.FileOptions)(nil), // 31: google.protobuf.FileOptions
 }
 var file_w17_rest_proto_depIdxs = []int32{
 	11, // 0: w17.RestApi.auth_methods:type_name -> w17.AuthMethod
@@ -3563,42 +3578,43 @@ var file_w17_rest_proto_depIdxs = []int32{
 	24, // 6: w17.RestApi.principal_rate:type_name -> w17.PrincipalRate
 	27, // 7: w17.RestApi.geo:type_name -> w17.GeoPolicy
 	25, // 8: w17.RestApi.principal_kind_rates:type_name -> w17.PrincipalKindRate
-	0,  // 9: w17.AuthMethod.token_types:type_name -> w17.TokenType
-	14, // 10: w17.MetadataPropagation.header_renames:type_name -> w17.HeaderRename
-	16, // 11: w17.RestGroup.endpoints:type_name -> w17.RestEndpoint
-	21, // 12: w17.RestGroup.streams:type_name -> w17.RestStream
-	22, // 13: w17.RestGroup.downloads:type_name -> w17.DownloadEndpoint
-	6,  // 14: w17.RestEndpoint.method:type_name -> w17.HttpMethod
-	20, // 15: w17.RestEndpoint.fields:type_name -> w17.FieldBinding
-	19, // 16: w17.RestEndpoint.paged:type_name -> w17.PagedConfig
-	18, // 17: w17.RestEndpoint.metadata_bindings:type_name -> w17.MetadataBinding
-	12, // 18: w17.RestEndpoint.credential:type_name -> w17.Credential
-	10, // 19: w17.RestEndpoint.browser_redirect:type_name -> w17.BrowserRedirect
-	4,  // 20: w17.RestEndpoint.public_limit:type_name -> w17.PublicLimit
-	5,  // 21: w17.RestEndpoint.captcha:type_name -> w17.Captcha
-	17, // 22: w17.RestEndpoint.raw_response:type_name -> w17.RawResponse
-	23, // 23: w17.RestEndpoint.public_rate:type_name -> w17.PublicRate
-	27, // 24: w17.RestEndpoint.geo:type_name -> w17.GeoPolicy
-	26, // 25: w17.RestEndpoint.step_up:type_name -> w17.StepUp
-	1,  // 26: w17.MetadataBinding.from:type_name -> w17.FieldSource
-	1,  // 27: w17.FieldBinding.from:type_name -> w17.FieldSource
-	7,  // 28: w17.RestStream.transport_override:type_name -> w17.StreamTransport
-	18, // 29: w17.RestStream.metadata_bindings:type_name -> w17.MetadataBinding
-	20, // 30: w17.RestStream.fields:type_name -> w17.FieldBinding
-	12, // 31: w17.RestStream.credential:type_name -> w17.Credential
-	6,  // 32: w17.RestStream.method:type_name -> w17.HttpMethod
-	4,  // 33: w17.RestStream.public_limit:type_name -> w17.PublicLimit
-	23, // 34: w17.RestStream.public_rate:type_name -> w17.PublicRate
-	26, // 35: w17.RestStream.step_up:type_name -> w17.StepUp
-	3,  // 36: w17.DownloadEndpoint.content_disposition:type_name -> w17.ContentDisposition
-	2,  // 37: w17.DownloadEndpoint.url_form:type_name -> w17.URLForm
-	30, // 38: w17.rest_api:extendee -> google.protobuf.FileOptions
-	8,  // 39: w17.rest_api:type_name -> w17.RestApi
-	40, // [40:40] is the sub-list for method output_type
-	40, // [40:40] is the sub-list for method input_type
-	39, // [39:40] is the sub-list for extension type_name
-	38, // [38:39] is the sub-list for extension extendee
-	0,  // [0:38] is the sub-list for field type_name
+	30, // 9: w17.RestApi.partner:type_name -> w17.PartnerApi
+	0,  // 10: w17.AuthMethod.token_types:type_name -> w17.TokenType
+	14, // 11: w17.MetadataPropagation.header_renames:type_name -> w17.HeaderRename
+	16, // 12: w17.RestGroup.endpoints:type_name -> w17.RestEndpoint
+	21, // 13: w17.RestGroup.streams:type_name -> w17.RestStream
+	22, // 14: w17.RestGroup.downloads:type_name -> w17.DownloadEndpoint
+	6,  // 15: w17.RestEndpoint.method:type_name -> w17.HttpMethod
+	20, // 16: w17.RestEndpoint.fields:type_name -> w17.FieldBinding
+	19, // 17: w17.RestEndpoint.paged:type_name -> w17.PagedConfig
+	18, // 18: w17.RestEndpoint.metadata_bindings:type_name -> w17.MetadataBinding
+	12, // 19: w17.RestEndpoint.credential:type_name -> w17.Credential
+	10, // 20: w17.RestEndpoint.browser_redirect:type_name -> w17.BrowserRedirect
+	4,  // 21: w17.RestEndpoint.public_limit:type_name -> w17.PublicLimit
+	5,  // 22: w17.RestEndpoint.captcha:type_name -> w17.Captcha
+	17, // 23: w17.RestEndpoint.raw_response:type_name -> w17.RawResponse
+	23, // 24: w17.RestEndpoint.public_rate:type_name -> w17.PublicRate
+	27, // 25: w17.RestEndpoint.geo:type_name -> w17.GeoPolicy
+	26, // 26: w17.RestEndpoint.step_up:type_name -> w17.StepUp
+	1,  // 27: w17.MetadataBinding.from:type_name -> w17.FieldSource
+	1,  // 28: w17.FieldBinding.from:type_name -> w17.FieldSource
+	7,  // 29: w17.RestStream.transport_override:type_name -> w17.StreamTransport
+	18, // 30: w17.RestStream.metadata_bindings:type_name -> w17.MetadataBinding
+	20, // 31: w17.RestStream.fields:type_name -> w17.FieldBinding
+	12, // 32: w17.RestStream.credential:type_name -> w17.Credential
+	6,  // 33: w17.RestStream.method:type_name -> w17.HttpMethod
+	4,  // 34: w17.RestStream.public_limit:type_name -> w17.PublicLimit
+	23, // 35: w17.RestStream.public_rate:type_name -> w17.PublicRate
+	26, // 36: w17.RestStream.step_up:type_name -> w17.StepUp
+	3,  // 37: w17.DownloadEndpoint.content_disposition:type_name -> w17.ContentDisposition
+	2,  // 38: w17.DownloadEndpoint.url_form:type_name -> w17.URLForm
+	31, // 39: w17.rest_api:extendee -> google.protobuf.FileOptions
+	8,  // 40: w17.rest_api:type_name -> w17.RestApi
+	41, // [41:41] is the sub-list for method output_type
+	41, // [41:41] is the sub-list for method input_type
+	40, // [40:41] is the sub-list for extension type_name
+	39, // [39:40] is the sub-list for extension extendee
+	0,  // [0:39] is the sub-list for field type_name
 }
 
 func init() { file_w17_rest_proto_init() }
@@ -3607,6 +3623,7 @@ func file_w17_rest_proto_init() {
 		return
 	}
 	file_w17_audience_proto_init()
+	file_w17_partner_proto_init()
 	file_w17_request_events_proto_init()
 	type x struct{}
 	out := protoimpl.TypeBuilder{

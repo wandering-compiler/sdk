@@ -171,7 +171,11 @@ type RpcApi struct {
 	// another list. The rules are the lists' own: `ref` must be picked on
 	// this surface and appear once (in `methods` and the old lists
 	// together), and the settings combine as on REST.
-	Methods       []*RpcMethod `protobuf:"bytes,16,rep,name=methods,proto3" json:"methods,omitempty"`
+	Methods []*RpcMethod `protobuf:"bytes,16,rep,name=methods,proto3" json:"methods,omitempty"`
+	// partner — the surface is a partner API (`w17/partner.proto`): documented
+	// for third parties, the schemas it lists written under `api/`. Only on a
+	// further surface (`rpc[_<audience>].<name>.proto`). Unset: an app API.
+	Partner       *PartnerApi `protobuf:"bytes,17,opt,name=partner,proto3" json:"partner,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -314,6 +318,13 @@ func (x *RpcApi) GetGeoMethods() []*RpcGeo {
 func (x *RpcApi) GetMethods() []*RpcMethod {
 	if x != nil {
 		return x.Methods
+	}
+	return nil
+}
+
+func (x *RpcApi) GetPartner() *PartnerApi {
+	if x != nil {
+		return x.Partner
 	}
 	return nil
 }
@@ -827,7 +838,7 @@ var File_w17_rpc_proto protoreflect.FileDescriptor
 
 const file_w17_rpc_proto_rawDesc = "" +
 	"\n" +
-	"\rw17/rpc.proto\x12\x03w17\x1a google/protobuf/descriptor.proto\x1a\x12w17/audience.proto\x1a\x18w17/request_events.proto\x1a\x0ew17/rest.proto\"\xb5\x05\n" +
+	"\rw17/rpc.proto\x12\x03w17\x1a google/protobuf/descriptor.proto\x1a\x12w17/audience.proto\x1a\x11w17/partner.proto\x1a\x18w17/request_events.proto\x1a\x0ew17/rest.proto\"\xe0\x05\n" +
 	"\x06RpcApi\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\tR\aversion\x12 \n" +
@@ -848,7 +859,8 @@ const file_w17_rpc_proto_rawDesc = "" +
 	"\x03geo\x18\x0e \x01(\v2\x0e.w17.GeoPolicyR\x03geo\x12,\n" +
 	"\vgeo_methods\x18\x0f \x03(\v2\v.w17.RpcGeoR\n" +
 	"geoMethods\x12(\n" +
-	"\amethods\x18\x10 \x03(\v2\x0e.w17.RpcMethodR\amethods\"\x9b\x02\n" +
+	"\amethods\x18\x10 \x03(\v2\x0e.w17.RpcMethodR\amethods\x12)\n" +
+	"\apartner\x18\x11 \x01(\v2\x0f.w17.PartnerApiR\apartner\"\x9b\x02\n" +
 	"\tRpcMethod\x12\x10\n" +
 	"\x03ref\x18\x01 \x01(\tR\x03ref\x12!\n" +
 	"\fexclude_auth\x18\x02 \x01(\bR\vexcludeAuth\x123\n" +
@@ -906,10 +918,11 @@ var file_w17_rpc_proto_goTypes = []any{
 	(*Audience)(nil),                   // 8: w17.Audience
 	(*PrincipalRate)(nil),              // 9: w17.PrincipalRate
 	(*GeoPolicy)(nil),                  // 10: w17.GeoPolicy
-	(PublicLimit)(0),                   // 11: w17.PublicLimit
-	(*PublicRate)(nil),                 // 12: w17.PublicRate
-	(*descriptorpb.MethodOptions)(nil), // 13: google.protobuf.MethodOptions
-	(*descriptorpb.FileOptions)(nil),   // 14: google.protobuf.FileOptions
+	(*PartnerApi)(nil),                 // 11: w17.PartnerApi
+	(PublicLimit)(0),                   // 12: w17.PublicLimit
+	(*PublicRate)(nil),                 // 13: w17.PublicRate
+	(*descriptorpb.MethodOptions)(nil), // 14: google.protobuf.MethodOptions
+	(*descriptorpb.FileOptions)(nil),   // 15: google.protobuf.FileOptions
 }
 var file_w17_rpc_proto_depIdxs = []int32{
 	6,  // 0: w17.RpcApi.auth_methods:type_name -> w17.AuthMethod
@@ -922,21 +935,22 @@ var file_w17_rpc_proto_depIdxs = []int32{
 	10, // 7: w17.RpcApi.geo:type_name -> w17.GeoPolicy
 	5,  // 8: w17.RpcApi.geo_methods:type_name -> w17.RpcGeo
 	1,  // 9: w17.RpcApi.methods:type_name -> w17.RpcMethod
-	11, // 10: w17.RpcMethod.public_limit:type_name -> w17.PublicLimit
-	12, // 11: w17.RpcMethod.public_rate:type_name -> w17.PublicRate
-	10, // 12: w17.RpcMethod.geo:type_name -> w17.GeoPolicy
-	11, // 13: w17.RpcPublicLimit.limit:type_name -> w17.PublicLimit
-	12, // 14: w17.RpcPublicLimit.rate:type_name -> w17.PublicRate
-	10, // 15: w17.RpcGeo.geo:type_name -> w17.GeoPolicy
-	13, // 16: w17.rpc:extendee -> google.protobuf.MethodOptions
-	13, // 17: w17.rpc_service:extendee -> google.protobuf.MethodOptions
-	14, // 18: w17.rpc_api:extendee -> google.protobuf.FileOptions
-	0,  // 19: w17.rpc_api:type_name -> w17.RpcApi
-	20, // [20:20] is the sub-list for method output_type
-	20, // [20:20] is the sub-list for method input_type
-	19, // [19:20] is the sub-list for extension type_name
-	16, // [16:19] is the sub-list for extension extendee
-	0,  // [0:16] is the sub-list for field type_name
+	11, // 10: w17.RpcApi.partner:type_name -> w17.PartnerApi
+	12, // 11: w17.RpcMethod.public_limit:type_name -> w17.PublicLimit
+	13, // 12: w17.RpcMethod.public_rate:type_name -> w17.PublicRate
+	10, // 13: w17.RpcMethod.geo:type_name -> w17.GeoPolicy
+	12, // 14: w17.RpcPublicLimit.limit:type_name -> w17.PublicLimit
+	13, // 15: w17.RpcPublicLimit.rate:type_name -> w17.PublicRate
+	10, // 16: w17.RpcGeo.geo:type_name -> w17.GeoPolicy
+	14, // 17: w17.rpc:extendee -> google.protobuf.MethodOptions
+	14, // 18: w17.rpc_service:extendee -> google.protobuf.MethodOptions
+	15, // 19: w17.rpc_api:extendee -> google.protobuf.FileOptions
+	0,  // 20: w17.rpc_api:type_name -> w17.RpcApi
+	21, // [21:21] is the sub-list for method output_type
+	21, // [21:21] is the sub-list for method input_type
+	20, // [20:21] is the sub-list for extension type_name
+	17, // [17:20] is the sub-list for extension extendee
+	0,  // [0:17] is the sub-list for field type_name
 }
 
 func init() { file_w17_rpc_proto_init() }
@@ -945,6 +959,7 @@ func file_w17_rpc_proto_init() {
 		return
 	}
 	file_w17_audience_proto_init()
+	file_w17_partner_proto_init()
 	file_w17_request_events_proto_init()
 	file_w17_rest_proto_init()
 	type x struct{}
