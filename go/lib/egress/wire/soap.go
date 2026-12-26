@@ -136,7 +136,7 @@ func (w *xmlWriter) element(ns, local string, m protoreflect.Message) error {
 		if err != nil {
 			return err
 		}
-		w.buf.WriteString(" " + w.qname(o.GetXmlNamespace(), o.GetName()) + `="`)
+		w.buf.WriteString(" " + w.qname(o.GetXmlNamespace(), xmlName(o)) + `="`)
 		w.escape(text)
 		w.buf.WriteString(`"`)
 	}
@@ -182,13 +182,13 @@ func (w *xmlWriter) field(o *w17pb.EgressField, fd protoreflect.FieldDescriptor,
 
 func (w *xmlWriter) value(o *w17pb.EgressField, fd protoreflect.FieldDescriptor, v protoreflect.Value) error {
 	if fd.Kind() == protoreflect.MessageKind && fd.Message().FullName() != timestampName {
-		return w.element(o.GetXmlNamespace(), o.GetName(), v.Message())
+		return w.element(o.GetXmlNamespace(), xmlName(o), v.Message())
 	}
 	text, err := xmlText(fd, v)
 	if err != nil {
 		return err
 	}
-	name := w.qname(o.GetXmlNamespace(), o.GetName())
+	name := w.qname(o.GetXmlNamespace(), xmlName(o))
 	w.buf.WriteString("<" + name + ">")
 	w.escape(text)
 	w.buf.WriteString("</" + name + ">")
@@ -309,7 +309,7 @@ func decodeInto(d *xml.Decoder, start xml.StartElement, m protoreflect.Message) 
 	for {
 		tok, err := d.Token()
 		if err != nil {
-			return fmt.Errorf("soap: %s: %w", start.Name.Local, err)
+			return fmt.Errorf("xml: %s: %w", start.Name.Local, err)
 		}
 		switch t := tok.(type) {
 		case xml.CharData:
@@ -410,16 +410,17 @@ func xmlFields(md protoreflect.MessageDescriptor) (elems, attrs map[string]proto
 	for i := 0; i < fields.Len(); i++ {
 		fd := fields.Get(i)
 		o := fieldOptions(fd)
-		if o == nil {
+		if o == nil || o.GetIn() != w17pb.EgressIn_EGRESS_IN_UNSPECIFIED {
+			// A response's header or status field is not in the body.
 			continue
 		}
 		switch {
 		case o.GetXmlText():
 			text = fd
 		case o.GetXmlAttribute():
-			attrs[o.GetName()] = fd
+			attrs[xmlName(o)] = fd
 		default:
-			elems[o.GetName()] = fd
+			elems[xmlName(o)] = fd
 		}
 	}
 	return elems, attrs, text
@@ -428,7 +429,7 @@ func xmlFields(md protoreflect.MessageDescriptor) (elems, attrs map[string]proto
 // parseScalar reads the XSD lexical form of a scalar.
 func parseScalar(fd protoreflect.FieldDescriptor, s string) (protoreflect.Value, error) {
 	bad := func(err error) (protoreflect.Value, error) {
-		return protoreflect.Value{}, fmt.Errorf("soap: %s: %q: %w", fd.Name(), s, err)
+		return protoreflect.Value{}, fmt.Errorf("xml: %s: %q: %w", fd.Name(), s, err)
 	}
 	switch fd.Kind() {
 	case protoreflect.StringKind:

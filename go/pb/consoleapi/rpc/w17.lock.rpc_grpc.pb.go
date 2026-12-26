@@ -3737,6 +3737,7 @@ const (
 	EnvironmentSecrets_RemoveProjectEnvironment_FullMethodName = "/w17lock.console.rpc.EnvironmentSecrets/RemoveProjectEnvironment"
 	EnvironmentSecrets_ListSecretKeys_FullMethodName           = "/w17lock.console.rpc.EnvironmentSecrets/ListSecretKeys"
 	EnvironmentSecrets_SetSealedSecrets_FullMethodName         = "/w17lock.console.rpc.EnvironmentSecrets/SetSealedSecrets"
+	EnvironmentSecrets_CopySecrets_FullMethodName              = "/w17lock.console.rpc.EnvironmentSecrets/CopySecrets"
 	EnvironmentSecrets_UnsetSecret_FullMethodName              = "/w17lock.console.rpc.EnvironmentSecrets/UnsetSecret"
 	EnvironmentSecrets_SetPlainValues_FullMethodName           = "/w17lock.console.rpc.EnvironmentSecrets/SetPlainValues"
 	EnvironmentSecrets_ListSecretFetchGrants_FullMethodName    = "/w17lock.console.rpc.EnvironmentSecrets/ListSecretFetchGrants"
@@ -3760,6 +3761,7 @@ type EnvironmentSecretsClient interface {
 	// ListSecretKeys — what is set in an environment: keys, not values.
 	ListSecretKeys(ctx context.Context, in *secrets.ListSecretKeysReq, opts ...grpc.CallOption) (*secrets.ListSecretKeysResp, error)
 	SetSealedSecrets(ctx context.Context, in *secrets.SetSealedSecretsReq, opts ...grpc.CallOption) (*secrets.SetSealedSecretsResp, error)
+	CopySecrets(ctx context.Context, in *secrets.CopySecretsReq, opts ...grpc.CallOption) (*secrets.CopySecretsResp, error)
 	// UnsetSecret — remove one value; it is no longer listed or fetched.
 	// Unsetting a key that is not set is no error.
 	UnsetSecret(ctx context.Context, in *secrets.UnsetSecretReq, opts ...grpc.CallOption) (*secrets.UnsetSecretResp, error)
@@ -3818,6 +3820,16 @@ func (c *environmentSecretsClient) SetSealedSecrets(ctx context.Context, in *sec
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(secrets.SetSealedSecretsResp)
 	err := c.cc.Invoke(ctx, EnvironmentSecrets_SetSealedSecrets_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *environmentSecretsClient) CopySecrets(ctx context.Context, in *secrets.CopySecretsReq, opts ...grpc.CallOption) (*secrets.CopySecretsResp, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(secrets.CopySecretsResp)
+	err := c.cc.Invoke(ctx, EnvironmentSecrets_CopySecrets_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -3899,6 +3911,7 @@ type EnvironmentSecretsServer interface {
 	// ListSecretKeys — what is set in an environment: keys, not values.
 	ListSecretKeys(context.Context, *secrets.ListSecretKeysReq) (*secrets.ListSecretKeysResp, error)
 	SetSealedSecrets(context.Context, *secrets.SetSealedSecretsReq) (*secrets.SetSealedSecretsResp, error)
+	CopySecrets(context.Context, *secrets.CopySecretsReq) (*secrets.CopySecretsResp, error)
 	// UnsetSecret — remove one value; it is no longer listed or fetched.
 	// Unsetting a key that is not set is no error.
 	UnsetSecret(context.Context, *secrets.UnsetSecretReq) (*secrets.UnsetSecretResp, error)
@@ -3941,6 +3954,9 @@ func (UnimplementedEnvironmentSecretsServer) ListSecretKeys(context.Context, *se
 }
 func (UnimplementedEnvironmentSecretsServer) SetSealedSecrets(context.Context, *secrets.SetSealedSecretsReq) (*secrets.SetSealedSecretsResp, error) {
 	return nil, status.Error(codes.Unimplemented, "method SetSealedSecrets not implemented")
+}
+func (UnimplementedEnvironmentSecretsServer) CopySecrets(context.Context, *secrets.CopySecretsReq) (*secrets.CopySecretsResp, error) {
+	return nil, status.Error(codes.Unimplemented, "method CopySecrets not implemented")
 }
 func (UnimplementedEnvironmentSecretsServer) UnsetSecret(context.Context, *secrets.UnsetSecretReq) (*secrets.UnsetSecretResp, error) {
 	return nil, status.Error(codes.Unimplemented, "method UnsetSecret not implemented")
@@ -4031,6 +4047,24 @@ func _EnvironmentSecrets_SetSealedSecrets_Handler(srv interface{}, ctx context.C
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(EnvironmentSecretsServer).SetSealedSecrets(ctx, req.(*secrets.SetSealedSecretsReq))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _EnvironmentSecrets_CopySecrets_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(secrets.CopySecretsReq)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(EnvironmentSecretsServer).CopySecrets(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: EnvironmentSecrets_CopySecrets_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(EnvironmentSecretsServer).CopySecrets(ctx, req.(*secrets.CopySecretsReq))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -4161,6 +4195,10 @@ var EnvironmentSecrets_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SetSealedSecrets",
 			Handler:    _EnvironmentSecrets_SetSealedSecrets_Handler,
+		},
+		{
+			MethodName: "CopySecrets",
+			Handler:    _EnvironmentSecrets_CopySecrets_Handler,
 		},
 		{
 			MethodName: "UnsetSecret",

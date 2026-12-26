@@ -34,7 +34,7 @@ const (
 
 // DSN is a client's connection string, parsed:
 //
-//	https://api.example.com/v1?auth=bearer&token=…&timeout=10s&max_attempts=3&max_parallel=32
+//	https://api.example.com/v1?auth=bearer&token=…&timeout=10s&max_attempts=3&deadline=30s&max_parallel=32
 //
 // The base URL is everything but the query; the query holds the connection
 // parameters. The whole string is a secret (it carries the credential), so
@@ -77,6 +77,11 @@ type DSN struct {
 	Timeout time.Duration
 	// MaxAttempts bounds the attempts of a retryable call; zero = the default.
 	MaxAttempts int
+	// Deadline bounds the whole call, every attempt and back-off included
+	// (deadline=); zero = TotalTimeout. How long an upstream slow by nature
+	// may take is the deployment's call; the caller's own deadline still
+	// applies when it is shorter.
+	Deadline time.Duration
 	// Proxy is a static egress proxy; nil = none (not even the environment's).
 	Proxy *url.URL
 
@@ -149,7 +154,7 @@ func ParseDSN(s string) (*DSN, error) {
 	if a := q.Get("auth"); a != "" {
 		d.Auth = Auth(a)
 	}
-	allowed := map[string]bool{"auth": true, "timeout": true, "max_attempts": true, "proxy": true,
+	allowed := map[string]bool{"auth": true, "timeout": true, "max_attempts": true, "deadline": true, "proxy": true,
 		"tls_p12": true, "tls_p12_password": true, "tls_cert": true, "tls_key": true,
 		"max_parallel": true, "load_service": true}
 	if dynamic {
@@ -245,14 +250,19 @@ func ParseDSN(s string) (*DSN, error) {
 	if err := d.parseClientCert(q); err != nil {
 		return nil, err
 	}
+	if t := q.Get("deadline"); t != "" {
+		if d.Deadline, err = time.ParseDuration(t); err != nil || d.Deadline <= 0 {
+			return nil, fmt.Errorf("egress DSN: deadline=%q is not a positive Go duration", t)
+		}
+	}
 	if t := q.Get("timeout"); t != "" {
 		if d.Timeout, err = time.ParseDuration(t); err != nil || d.Timeout <= 0 {
 			return nil, fmt.Errorf("egress DSN: timeout=%q is not a positive Go duration", t)
 		}
 		// Every attempt runs inside the call's total deadline; a longer
 		// attempt timeout would never apply.
-		if d.Timeout >= TotalTimeout {
-			return nil, fmt.Errorf("egress DSN: timeout=%s is not below the call's total deadline (%s)", d.Timeout, TotalTimeout)
+		if d.Timeout >= d.CallDeadline() {
+			return nil, fmt.Errorf("egress DSN: timeout=%s is not below the call's total deadline (%s; deadline= raises it)", d.Timeout, d.CallDeadline())
 		}
 	}
 	if m := q.Get("max_attempts"); m != "" {
@@ -423,4 +433,13 @@ func (d *DSN) String() string {
 		return "dynamic (auth=" + string(d.Auth) + ")"
 	}
 	return d.Base.String() + " (auth=" + string(d.Auth) + ")"
+}
+
+// CallDeadline is how long one call may take, every attempt and back-off
+// included: the DSN's deadline=, or TotalTimeout.
+func (d *DSN) CallDeadline() time.Duration {
+	if d == nil || d.Deadline <= 0 {
+		return TotalTimeout
+	}
+	return d.Deadline
 }

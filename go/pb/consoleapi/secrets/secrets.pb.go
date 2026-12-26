@@ -311,9 +311,12 @@ func (x *SetPlainValuesResp) GetCount() int32 {
 }
 
 type ListSecretKeysReq struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	ProjectId     string                 `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
-	Environment   string                 `protobuf:"bytes,2,opt,name=environment,proto3" json:"environment,omitempty"`
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	ProjectId   string                 `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	Environment string                 `protobuf:"bytes,2,opt,name=environment,proto3" json:"environment,omitempty"`
+	// Hold every set value to the checks a deploy holds it to and answer the
+	// problems; the values never leave the console.
+	Check         bool `protobuf:"varint,3,opt,name=check,proto3" json:"check,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -362,9 +365,19 @@ func (x *ListSecretKeysReq) GetEnvironment() string {
 	return ""
 }
 
+func (x *ListSecretKeysReq) GetCheck() bool {
+	if x != nil {
+		return x.Check
+	}
+	return false
+}
+
 type ListSecretKeysResp struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Keys          []*SecretKey           `protobuf:"bytes,1,rep,name=keys,proto3" json:"keys,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Keys  []*SecretKey           `protobuf:"bytes,1,rep,name=keys,proto3" json:"keys,omitempty"`
+	// With check: each problem as "<service>: <KEY> <what is wrong>", never a
+	// value (lib/envcheck). Empty: every value passes.
+	Problems      []string `protobuf:"bytes,2,rep,name=problems,proto3" json:"problems,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -402,6 +415,13 @@ func (*ListSecretKeysResp) Descriptor() ([]byte, []int) {
 func (x *ListSecretKeysResp) GetKeys() []*SecretKey {
 	if x != nil {
 		return x.Keys
+	}
+	return nil
+}
+
+func (x *ListSecretKeysResp) GetProblems() []string {
+	if x != nil {
+		return x.Problems
 	}
 	return nil
 }
@@ -568,8 +588,12 @@ func (x *FetchEnvironmentSecretsReq) GetDeployRef() string {
 }
 
 type FetchEnvironmentSecretsResp struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Services      []*ServiceSecrets      `protobuf:"bytes,1,rep,name=services,proto3" json:"services,omitempty"`
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Services []*ServiceSecrets      `protobuf:"bytes,1,rep,name=services,proto3" json:"services,omitempty"`
+	// The environment's global values (service `_global`), never listed among
+	// services: the client gives each to every service that declares its key
+	// and holds no value of that key.
+	Globals       []*SecretValue `protobuf:"bytes,2,rep,name=globals,proto3" json:"globals,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -607,6 +631,13 @@ func (*FetchEnvironmentSecretsResp) Descriptor() ([]byte, []int) {
 func (x *FetchEnvironmentSecretsResp) GetServices() []*ServiceSecrets {
 	if x != nil {
 		return x.Services
+	}
+	return nil
+}
+
+func (x *FetchEnvironmentSecretsResp) GetGlobals() []*SecretValue {
+	if x != nil {
+		return x.Globals
 	}
 	return nil
 }
@@ -1437,6 +1468,219 @@ func (x *RemoveProjectEnvironmentResp) GetRemoved() bool {
 	return false
 }
 
+// CopySecretsReq — copy values to another service or key of the same
+// environment on the console; the value is never read out. `_global` may
+// stand on either side. A copy that writes a secret needs a write code.
+type CopySecretsReq struct {
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	ProjectId   string                 `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	Environment string                 `protobuf:"bytes,2,opt,name=environment,proto3" json:"environment,omitempty"`
+	Copies      []*SecretCopy          `protobuf:"bytes,3,rep,name=copies,proto3" json:"copies,omitempty"`
+	// The write grant (OpenSecretWriteGrant) and its code: required when a
+	// copy writes a secret, and then used up by the copy.
+	GrantId string `protobuf:"bytes,4,opt,name=grant_id,json=grantId,proto3" json:"grant_id,omitempty"`
+	Code    string `protobuf:"bytes,5,opt,name=code,proto3" json:"code,omitempty"`
+	// Overwrite a destination that holds another value.
+	Replace       bool `protobuf:"varint,6,opt,name=replace,proto3" json:"replace,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CopySecretsReq) Reset() {
+	*x = CopySecretsReq{}
+	mi := &file_domains_console_secrets_secrets_proto_msgTypes[24]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CopySecretsReq) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CopySecretsReq) ProtoMessage() {}
+
+func (x *CopySecretsReq) ProtoReflect() protoreflect.Message {
+	mi := &file_domains_console_secrets_secrets_proto_msgTypes[24]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CopySecretsReq.ProtoReflect.Descriptor instead.
+func (*CopySecretsReq) Descriptor() ([]byte, []int) {
+	return file_domains_console_secrets_secrets_proto_rawDescGZIP(), []int{24}
+}
+
+func (x *CopySecretsReq) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+func (x *CopySecretsReq) GetEnvironment() string {
+	if x != nil {
+		return x.Environment
+	}
+	return ""
+}
+
+func (x *CopySecretsReq) GetCopies() []*SecretCopy {
+	if x != nil {
+		return x.Copies
+	}
+	return nil
+}
+
+func (x *CopySecretsReq) GetGrantId() string {
+	if x != nil {
+		return x.GrantId
+	}
+	return ""
+}
+
+func (x *CopySecretsReq) GetCode() string {
+	if x != nil {
+		return x.Code
+	}
+	return ""
+}
+
+func (x *CopySecretsReq) GetReplace() bool {
+	if x != nil {
+		return x.Replace
+	}
+	return false
+}
+
+// SecretCopy — one value from one address to another of the environment.
+type SecretCopy struct {
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	FromService string                 `protobuf:"bytes,1,opt,name=from_service,json=fromService,proto3" json:"from_service,omitempty"`
+	FromKey     string                 `protobuf:"bytes,2,opt,name=from_key,json=fromKey,proto3" json:"from_key,omitempty"`
+	ToService   string                 `protobuf:"bytes,3,opt,name=to_service,json=toService,proto3" json:"to_service,omitempty"`
+	ToKey       string                 `protobuf:"bytes,4,opt,name=to_key,json=toKey,proto3" json:"to_key,omitempty"`
+	// Remove the source once copied (promote).
+	Move          bool `protobuf:"varint,5,opt,name=move,proto3" json:"move,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SecretCopy) Reset() {
+	*x = SecretCopy{}
+	mi := &file_domains_console_secrets_secrets_proto_msgTypes[25]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SecretCopy) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SecretCopy) ProtoMessage() {}
+
+func (x *SecretCopy) ProtoReflect() protoreflect.Message {
+	mi := &file_domains_console_secrets_secrets_proto_msgTypes[25]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SecretCopy.ProtoReflect.Descriptor instead.
+func (*SecretCopy) Descriptor() ([]byte, []int) {
+	return file_domains_console_secrets_secrets_proto_rawDescGZIP(), []int{25}
+}
+
+func (x *SecretCopy) GetFromService() string {
+	if x != nil {
+		return x.FromService
+	}
+	return ""
+}
+
+func (x *SecretCopy) GetFromKey() string {
+	if x != nil {
+		return x.FromKey
+	}
+	return ""
+}
+
+func (x *SecretCopy) GetToService() string {
+	if x != nil {
+		return x.ToService
+	}
+	return ""
+}
+
+func (x *SecretCopy) GetToKey() string {
+	if x != nil {
+		return x.ToKey
+	}
+	return ""
+}
+
+func (x *SecretCopy) GetMove() bool {
+	if x != nil {
+		return x.Move
+	}
+	return false
+}
+
+type CopySecretsResp struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The destinations written (a destination several copies name counts once).
+	Count         int32 `protobuf:"varint,1,opt,name=count,proto3" json:"count,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CopySecretsResp) Reset() {
+	*x = CopySecretsResp{}
+	mi := &file_domains_console_secrets_secrets_proto_msgTypes[26]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CopySecretsResp) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CopySecretsResp) ProtoMessage() {}
+
+func (x *CopySecretsResp) ProtoReflect() protoreflect.Message {
+	mi := &file_domains_console_secrets_secrets_proto_msgTypes[26]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CopySecretsResp.ProtoReflect.Descriptor instead.
+func (*CopySecretsResp) Descriptor() ([]byte, []int) {
+	return file_domains_console_secrets_secrets_proto_rawDescGZIP(), []int{26}
+}
+
+func (x *CopySecretsResp) GetCount() int32 {
+	if x != nil {
+		return x.Count
+	}
+	return 0
+}
+
 var File_domains_console_secrets_secrets_proto protoreflect.FileDescriptor
 
 const file_domains_console_secrets_secrets_proto_rawDesc = "" +
@@ -1460,13 +1704,15 @@ const file_domains_console_secrets_secrets_proto_rawDesc = "" +
 	"\x03key\x18\x02 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x03 \x01(\tR\x05value\"*\n" +
 	"\x12SetPlainValuesResp\x12\x14\n" +
-	"\x05count\x18\x01 \x01(\x05R\x05count\"T\n" +
+	"\x05count\x18\x01 \x01(\x05R\x05count\"j\n" +
 	"\x11ListSecretKeysReq\x12\x1d\n" +
 	"\n" +
 	"project_id\x18\x01 \x01(\tR\tprojectId\x12 \n" +
-	"\venvironment\x18\x02 \x01(\tR\venvironment\"D\n" +
+	"\venvironment\x18\x02 \x01(\tR\venvironment\x12\x14\n" +
+	"\x05check\x18\x03 \x01(\bR\x05check\"`\n" +
 	"\x12ListSecretKeysResp\x12.\n" +
-	"\x04keys\x18\x01 \x03(\v2\x1a.console.secrets.SecretKeyR\x04keys\"\xd3\x01\n" +
+	"\x04keys\x18\x01 \x03(\v2\x1a.console.secrets.SecretKeyR\x04keys\x12\x1a\n" +
+	"\bproblems\x18\x02 \x03(\tR\bproblems\"\xd3\x01\n" +
 	"\tSecretKey\x12\x18\n" +
 	"\aservice\x18\x01 \x01(\tR\aservice\x12\x10\n" +
 	"\x03key\x18\x02 \x01(\tR\x03key\x129\n" +
@@ -1482,9 +1728,10 @@ const file_domains_console_secrets_secrets_proto_rawDesc = "" +
 	"project_id\x18\x01 \x01(\tR\tprojectId\x12 \n" +
 	"\venvironment\x18\x02 \x01(\tR\venvironment\x12\x1d\n" +
 	"\n" +
-	"deploy_ref\x18\x03 \x01(\tR\tdeployRef\"Z\n" +
+	"deploy_ref\x18\x03 \x01(\tR\tdeployRef\"\x92\x01\n" +
 	"\x1bFetchEnvironmentSecretsResp\x12;\n" +
-	"\bservices\x18\x01 \x03(\v2\x1f.console.secrets.ServiceSecretsR\bservices\"`\n" +
+	"\bservices\x18\x01 \x03(\v2\x1f.console.secrets.ServiceSecretsR\bservices\x126\n" +
+	"\aglobals\x18\x02 \x03(\v2\x1c.console.secrets.SecretValueR\aglobals\"`\n" +
 	"\x0eServiceSecrets\x12\x18\n" +
 	"\aservice\x18\x01 \x01(\tR\aservice\x124\n" +
 	"\x06values\x18\x02 \x03(\v2\x1c.console.secrets.SecretValueR\x06values\"5\n" +
@@ -1545,7 +1792,25 @@ const file_domains_console_secrets_secrets_proto_rawDesc = "" +
 	"project_id\x18\x01 \x01(\tR\tprojectId\x12 \n" +
 	"\venvironment\x18\x02 \x01(\tR\venvironment\"8\n" +
 	"\x1cRemoveProjectEnvironmentResp\x12\x18\n" +
-	"\aremoved\x18\x01 \x01(\bR\aremovedBFZDgithub.com/wandering-compiler/sdk/go/pb/consoleapi/secrets;secretspbb\x06proto3"
+	"\aremoved\x18\x01 \x01(\bR\aremoved\"\xcf\x01\n" +
+	"\x0eCopySecretsReq\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x01 \x01(\tR\tprojectId\x12 \n" +
+	"\venvironment\x18\x02 \x01(\tR\venvironment\x123\n" +
+	"\x06copies\x18\x03 \x03(\v2\x1b.console.secrets.SecretCopyR\x06copies\x12\x19\n" +
+	"\bgrant_id\x18\x04 \x01(\tR\agrantId\x12\x12\n" +
+	"\x04code\x18\x05 \x01(\tR\x04code\x12\x18\n" +
+	"\areplace\x18\x06 \x01(\bR\areplace\"\x94\x01\n" +
+	"\n" +
+	"SecretCopy\x12!\n" +
+	"\ffrom_service\x18\x01 \x01(\tR\vfromService\x12\x19\n" +
+	"\bfrom_key\x18\x02 \x01(\tR\afromKey\x12\x1d\n" +
+	"\n" +
+	"to_service\x18\x03 \x01(\tR\ttoService\x12\x15\n" +
+	"\x06to_key\x18\x04 \x01(\tR\x05toKey\x12\x12\n" +
+	"\x04move\x18\x05 \x01(\bR\x04move\"'\n" +
+	"\x0fCopySecretsResp\x12\x14\n" +
+	"\x05count\x18\x01 \x01(\x05R\x05countBFZDgithub.com/wandering-compiler/sdk/go/pb/consoleapi/secrets;secretspbb\x06proto3"
 
 var (
 	file_domains_console_secrets_secrets_proto_rawDescOnce sync.Once
@@ -1559,7 +1824,7 @@ func file_domains_console_secrets_secrets_proto_rawDescGZIP() []byte {
 	return file_domains_console_secrets_secrets_proto_rawDescData
 }
 
-var file_domains_console_secrets_secrets_proto_msgTypes = make([]protoimpl.MessageInfo, 24)
+var file_domains_console_secrets_secrets_proto_msgTypes = make([]protoimpl.MessageInfo, 27)
 var file_domains_console_secrets_secrets_proto_goTypes = []any{
 	(*UnsetSecretReq)(nil),               // 0: console.secrets.UnsetSecretReq
 	(*UnsetSecretResp)(nil),              // 1: console.secrets.UnsetSecretResp
@@ -1585,24 +1850,29 @@ var file_domains_console_secrets_secrets_proto_goTypes = []any{
 	(*SecretFetchGrantRow)(nil),          // 21: console.secrets.SecretFetchGrantRow
 	(*RemoveProjectEnvironmentReq)(nil),  // 22: console.secrets.RemoveProjectEnvironmentReq
 	(*RemoveProjectEnvironmentResp)(nil), // 23: console.secrets.RemoveProjectEnvironmentResp
-	(*timestamppb.Timestamp)(nil),        // 24: google.protobuf.Timestamp
+	(*CopySecretsReq)(nil),               // 24: console.secrets.CopySecretsReq
+	(*SecretCopy)(nil),                   // 25: console.secrets.SecretCopy
+	(*CopySecretsResp)(nil),              // 26: console.secrets.CopySecretsResp
+	(*timestamppb.Timestamp)(nil),        // 27: google.protobuf.Timestamp
 }
 var file_domains_console_secrets_secrets_proto_depIdxs = []int32{
 	3,  // 0: console.secrets.SetPlainValuesReq.values:type_name -> console.secrets.PlainValue
 	7,  // 1: console.secrets.ListSecretKeysResp.keys:type_name -> console.secrets.SecretKey
-	24, // 2: console.secrets.SecretKey.updated_at:type_name -> google.protobuf.Timestamp
+	27, // 2: console.secrets.SecretKey.updated_at:type_name -> google.protobuf.Timestamp
 	10, // 3: console.secrets.FetchEnvironmentSecretsResp.services:type_name -> console.secrets.ServiceSecrets
-	11, // 4: console.secrets.ServiceSecrets.values:type_name -> console.secrets.SecretValue
-	24, // 5: console.secrets.OpenSecretWriteGrantResp.expires_at:type_name -> google.protobuf.Timestamp
-	15, // 6: console.secrets.SetSealedSecretsReq.values:type_name -> console.secrets.SealedSecret
-	15, // 7: console.secrets.ReadSealedSecretsResp.values:type_name -> console.secrets.SealedSecret
-	21, // 8: console.secrets.ListSecretFetchGrantsResp.grants:type_name -> console.secrets.SecretFetchGrantRow
-	24, // 9: console.secrets.SecretFetchGrantRow.granted_at:type_name -> google.protobuf.Timestamp
-	10, // [10:10] is the sub-list for method output_type
-	10, // [10:10] is the sub-list for method input_type
-	10, // [10:10] is the sub-list for extension type_name
-	10, // [10:10] is the sub-list for extension extendee
-	0,  // [0:10] is the sub-list for field type_name
+	11, // 4: console.secrets.FetchEnvironmentSecretsResp.globals:type_name -> console.secrets.SecretValue
+	11, // 5: console.secrets.ServiceSecrets.values:type_name -> console.secrets.SecretValue
+	27, // 6: console.secrets.OpenSecretWriteGrantResp.expires_at:type_name -> google.protobuf.Timestamp
+	15, // 7: console.secrets.SetSealedSecretsReq.values:type_name -> console.secrets.SealedSecret
+	15, // 8: console.secrets.ReadSealedSecretsResp.values:type_name -> console.secrets.SealedSecret
+	21, // 9: console.secrets.ListSecretFetchGrantsResp.grants:type_name -> console.secrets.SecretFetchGrantRow
+	27, // 10: console.secrets.SecretFetchGrantRow.granted_at:type_name -> google.protobuf.Timestamp
+	25, // 11: console.secrets.CopySecretsReq.copies:type_name -> console.secrets.SecretCopy
+	12, // [12:12] is the sub-list for method output_type
+	12, // [12:12] is the sub-list for method input_type
+	12, // [12:12] is the sub-list for extension type_name
+	12, // [12:12] is the sub-list for extension extendee
+	0,  // [0:12] is the sub-list for field type_name
 }
 
 func init() { file_domains_console_secrets_secrets_proto_init() }
@@ -1616,7 +1886,7 @@ func file_domains_console_secrets_secrets_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_domains_console_secrets_secrets_proto_rawDesc), len(file_domains_console_secrets_secrets_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   24,
+			NumMessages:   27,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

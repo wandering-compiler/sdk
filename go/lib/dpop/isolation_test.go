@@ -30,6 +30,12 @@ import (
 // issued for (W17_DPOP_KEY). Whether to sign is decided where the binary is
 // deployed, not where it is built, so the signer comes with the migrate
 // command.
+//
+// lib/envcheck may import lib/dpop alone, for the same kind of reason: it
+// holds a deployment's values to the checks the deploy holds them to, and
+// the DPoP values (W17_DPOP_KEY, the nonce keys) are among them, checked with
+// the parser and the size the runtime uses. Only w17ctl and the console
+// import it, both DPoP's consumers already; a service never does.
 func TestDPoPImportsStayInsideTheOptInPackages(t *testing.T) {
 	root, err := filepath.Abs("../..")
 	if err != nil {
@@ -44,6 +50,9 @@ func TestDPoPImportsStayInsideTheOptInPackages(t *testing.T) {
 		"tooling/migrate/migratecli": {
 			"github.com/wandering-compiler/sdk/go/lib/dpop",
 			"github.com/wandering-compiler/sdk/go/lib/dpop/dpopclient",
+		},
+		"lib/envcheck": {
+			"github.com/wandering-compiler/sdk/go/lib/dpop",
 		},
 	}
 	checked := 0

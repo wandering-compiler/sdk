@@ -25,8 +25,8 @@ import (
 	w17pb "github.com/wandering-compiler/sdk/go/pb/w17"
 )
 
-// The call policy's defaults. A DSN overrides the attempt timeout and the
-// attempt count; the rest is fixed.
+// The call policy's defaults. A DSN overrides the attempt timeout, the
+// attempt count and the whole call's deadline; the rest is fixed.
 const (
 	DefaultTimeout     = 10 * time.Second
 	DefaultMaxAttempts = 3
@@ -261,7 +261,7 @@ func (c *caller) do(ctx context.Context, m *method, in, out proto.Message) error
 }
 
 func (c *caller) attempts(ctx context.Context, span *sysevents.Outbound, m *method, in, out proto.Message, cv callEnv) error {
-	ctx, cancel := context.WithTimeout(ctx, TotalTimeout)
+	ctx, cancel := context.WithTimeout(ctx, c.dsn.CallDeadline())
 	defer cancel()
 
 	soap := wire.IsSOAP(m.call)
@@ -438,6 +438,8 @@ func (c *caller) attempt(ctx context.Context, m *method, target *url.URL, header
 	c.dsn.applyHeaders(r.Header)
 	if wire.IsSOAP(m.call) {
 		r.Header.Set(httpheader.Accept, "text/xml, application/soap+xml")
+	} else if wire.IsXMLResponse(m.call) {
+		r.Header.Set(httpheader.Accept, "application/xml, text/xml")
 	} else {
 		r.Header.Set(httpheader.Accept, "application/json")
 	}
@@ -528,6 +530,16 @@ func (c *caller) attempt(ctx context.Context, m *method, target *url.URL, header
 				map[string]string{"http_status": strconv.Itoa(resp.StatusCode), "body": truncate(raw, maxErrorBody)}))
 		}
 		return resp.StatusCode, nil, "", 0, nil
+	}
+	if wire.IsXMLResponse(m.call) {
+		if len(bytes.TrimSpace(raw)) > 0 {
+			if err := wire.UnmarshalXML(m.call, raw, out); err != nil {
+				return 0, nil, "", 0, stop(callError(codes.Internal, c.client, ReasonUndecodable,
+					"upstream success body does not decode: "+err.Error(),
+					map[string]string{"http_status": strconv.Itoa(resp.StatusCode), "body": truncate(raw, maxErrorBody)}))
+			}
+		}
+		return resp.StatusCode, nil, "", 0, c.fillMeta(out, resp)
 	}
 	if len(bytes.TrimSpace(raw)) > 0 {
 		span := sysevents.OutboundFromContext(ctx)
@@ -679,6 +691,9 @@ func encodeRequest(call *w17pb.EgressCall, in proto.Message) (*wire.Request, []b
 func encodeBody(call *w17pb.EgressCall, req *wire.Request) ([]byte, string, error) {
 	if !req.HasBody() {
 		return nil, "", nil
+	}
+	if call.GetRequestEncoding() == w17pb.EgressEncoding_EGRESS_ENCODING_XML {
+		return nil, "", errors.New("a plain-XML request body is not supported (only a plain-XML response is) — regenerate the client")
 	}
 	if call.GetRequestEncoding() == w17pb.EgressEncoding_EGRESS_ENCODING_FORM {
 		vals, err := req.Form()
