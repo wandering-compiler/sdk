@@ -33,7 +33,13 @@ option go_package = "github.com/wandering-compiler/sdk/go/pb/w17;w17pb";
 // first one becomes primary, and nothing those clients dial is renamed.
 //
 // The rule for when to add one: a new audience when the default data range
+// differs, a new surface when the set of endpoints, or who reads them,
 // differs, a new role when only the allowed actions differ.
+//
+// An audience's first REST and rpc registry is its main surface; further
+// ones (`rest[_<audience>].<surface>.proto`, `rpc[_<audience>].<surface>.proto`)
+// carry the same `audience` and are served by the same gateway. MCP stays
+// one per audience. An audience's name may not hold the word `rpc`.
 
 // Audience — who a surface is for, and what that implies before any
 // handler runs. Every surface of one audience (its REST, MCP and gRPC

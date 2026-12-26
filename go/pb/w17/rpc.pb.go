@@ -28,9 +28,10 @@ const (
 // per-method settings (`methods`).
 type RpcApi struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Logical name of the surface — "public" / "partner" /
-	// "internal". Surfaces in tooling + diagnostics. Must be a
-	// snake_case identifier.
+	// Logical name of the surface — "app" / "partner_v1". Surfaces in
+	// tooling + diagnostics. Must be a snake_case identifier; a further
+	// surface's name is its file's. Every rpc surface is public: the one
+	// non-public surface is the private one (`w17/private.proto`).
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	// Version of this surface — "v1" / "v2". Free-form string;
 	// also the default version segment of the generated public
@@ -811,11 +812,12 @@ var (
 	// surface's identity + knobs, and its `groups` do the picking. The file declares ZERO messages, like
 	// `(w17.rest_api)` and `(w17.mcp_api)`.
 	//
-	// One rpc surface per domain and audience; two files for the same
-	// audience carrying `(w17.rpc_api)` is a hard error. A domain with
-	// several audiences declares one `rpc_<audience>.proto` each, with
-	// `audience` set, and each audience's gateway listens on its own port;
-	// see `w17/audience.proto`.
+	// One main rpc surface per domain and audience. A domain with several
+	// audiences declares one `rpc_<audience>.proto` each, with `audience`
+	// set, and each audience's gateway listens on its own port; see
+	// `w17/audience.proto`. Further rpc surfaces of the same audience go in
+	// `rpc[_<audience>].<name>.proto` (`name` = the file's `<name>`), each on
+	// a port of its own in the same gateway, with its own contract.
 	//
 	// optional w17.RpcApi rpc_api = 50113;
 	E_RpcApi = &file_w17_rpc_proto_extTypes[2]
