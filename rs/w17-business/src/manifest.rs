@@ -276,6 +276,8 @@ pub struct StoreEntry {
     pub eviction: String,
     /// The 0.2 variables the companion reads when the store's own is unset.
     pub legacy_env: Vec<String>,
+    /// The companion keeps the store's files encrypted (upload `crypted`).
+    pub crypted: bool,
 }
 
 /// One alias the business tier may open (`companion.stores.aliases[]`).
@@ -538,7 +540,7 @@ const STORES_KEYS: &[&str] = &[
     "aliases",
     "placements",
 ];
-const STORE_KEYS: &[&str] = &["name", "kind", "eviction", "legacy_env"];
+const STORE_KEYS: &[&str] = &["name", "kind", "eviction", "legacy_env", "crypted"];
 const ALIAS_KEYS: &[&str] = &["key", "store", "path", "kind", "writable", "default_ttl_ms"];
 const STORE_PLACEMENT_KEYS: &[&str] = &[
     "field",
@@ -849,7 +851,7 @@ fn stores_of(s: &Obj) -> Result<StoreSection, ManifestError> {
     let project_stores = cstrs(s, "project_stores", w)?;
     // Every key is decoded (and its type checked) before any rule, as Go
     // decodes the whole section before StoreSection.check.
-    let mut raw_stores: Vec<(String, String, String, Vec<String>)> = Vec::new();
+    let mut raw_stores: Vec<(String, String, String, Vec<String>, bool)> = Vec::new();
     for x in objects(s, "stores", w)? {
         exact_keys(&x, STORE_KEYS, "companion.stores.stores[]")?;
         let w = "companion.stores.stores[].";
@@ -858,6 +860,7 @@ fn stores_of(s: &Obj) -> Result<StoreSection, ManifestError> {
             cstr(&x, "kind", w)?,
             cstr(&x, "eviction", w)?,
             cstrs(&x, "legacy_env", w)?,
+            cbool(&x, "crypted", w)?,
         ));
     }
     let mut aliases: Vec<(StoreAlias, String)> = Vec::new();
@@ -898,12 +901,13 @@ fn stores_of(s: &Obj) -> Result<StoreSection, ManifestError> {
     }
     let mut kinds: HashMap<String, StoreKind> = HashMap::new();
     let mut stores: Vec<StoreEntry> = Vec::with_capacity(raw_stores.len());
-    for (name, kind, eviction, legacy_env) in raw_stores {
+    for (name, kind, eviction, legacy_env, crypted) in raw_stores {
         let st = StoreEntry {
             name,
             kind: StoreKind::Object,
             eviction,
             legacy_env,
+            crypted,
         };
         if st.name.is_empty() {
             return err("manifest: companion.stores.stores[]: name is required");

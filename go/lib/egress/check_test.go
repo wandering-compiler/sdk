@@ -416,3 +416,24 @@ func TestDispatchCheck(t *testing.T) {
 		t.Fatalf("exit %d", c)
 	}
 }
+
+// An AWS endpoint answers a request for no action 403 however well it is
+// signed: the check proves there is a key to sign with and sends nothing.
+func TestCheckSigV4ResolvesTheKeyAndSendsNothing(t *testing.T) {
+	resolve(t, loopbackResolver)
+	v := newVendor(t, map[string]int{"HEAD": http.StatusForbidden})
+	svc := checkClient("acme", "")
+	r := one(t, runCheck(t, map[string]string{"D": "https://example.com:" + v.port() + "?auth=aws_sigv4&region=eu-central-1&service=ses&access_key_id=AKID&secret_access_key=hunter2"},
+		[]CheckTarget{{Service: svc, Env: "D"}}, v.opts()...))
+	wantStatus(t, r, stOK)
+	notes := strings.Join(r.GetNotes(), "\n")
+	if !strings.Contains(notes, "aws_sigv4: AWS credentials resolved (the DSN's key) — signing for ses in eu-central-1; no request sent") {
+		t.Fatalf("notes:\n%s", notes)
+	}
+	if strings.Contains(notes, "hunter2") || strings.Contains(notes, "AKID") {
+		t.Fatal("a note carries the key")
+	}
+	if len(v.reqs) != 0 {
+		t.Fatalf("requests %v, want none", v.reqs)
+	}
+}

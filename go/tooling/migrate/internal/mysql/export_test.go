@@ -26,3 +26,9 @@ func SetHeartbeatForTest(stmt string, bound time.Duration) func() {
 	heartbeatStmt, lockHeartbeatTimeout = stmt, bound
 	return func() { heartbeatStmt, lockHeartbeatTimeout = s, b }
 }
+
+// RunLockNameForTest is the run-lock name an apply against schema contends
+// for: a test that kills the holder finds it by this name, never by "some
+// user lock on the server" — the live MySQL is shared with other packages'
+// tests running at the same time.
+func RunLockNameForTest(schema string) string { return runLockNameFor(schema) }

@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"encoding/hex"
 	"errors"
+	"github.com/aws/aws-sdk-go-v2/aws"
 	"io"
 	"maps"
 	"net/http"
@@ -24,8 +25,8 @@ import (
 	w17pb "github.com/wandering-compiler/sdk/go/pb/w17"
 )
 
-// The call policy's defaults. A DSN overrides the attempt timeout and the
-// attempt count; the rest is fixed.
+// The call policy's defaults. A DSN overrides the attempt timeout, the
+// attempt count and the whole call's deadline; the rest is fixed.
 const (
 	DefaultTimeout     = 10 * time.Second
 	DefaultMaxAttempts = 3
@@ -72,6 +73,10 @@ type caller struct {
 	// tokens holds the client-credentials grant's tokens; nil for every
 	// other auth scheme.
 	tokens *tokenCache
+	// aws signs every request of an auth=aws_sigv4 client (sigv4.go);
+	// awsErr is why there is no provider (the default chain did not load).
+	aws    aws.CredentialsProvider
+	awsErr error
 	// certs are the clients presenting the certificates calls brought, for
 	// a DSN with tls_cert=per_call; nil otherwise (tlscert.go).
 	certs *certClients
@@ -139,6 +144,9 @@ func newCaller(client string, dsn *DSN, rt http.RoundTripper, tlsConf *tls.Confi
 	}
 	if dsn.Auth == AuthOAuth2CC {
 		c.tokens = newTokenCache()
+	}
+	if dsn.Auth == AuthAWSSigV4 {
+		c.aws, c.awsErr = sigv4Credentials(dsn)
 	}
 	c.limits = newLimiters(client, dsn)
 	if dsn.CertPerCall {
@@ -253,7 +261,7 @@ func (c *caller) do(ctx context.Context, m *method, in, out proto.Message) error
 }
 
 func (c *caller) attempts(ctx context.Context, span *sysevents.Outbound, m *method, in, out proto.Message, cv callEnv) error {
-	ctx, cancel := context.WithTimeout(ctx, TotalTimeout)
+	ctx, cancel := context.WithTimeout(ctx, c.dsn.CallDeadline())
 	defer cancel()
 
 	soap := wire.IsSOAP(m.call)
@@ -427,8 +435,11 @@ func (c *caller) attempt(ctx context.Context, m *method, target *url.URL, header
 		return 0, nil, "", 0, stop(callError(codes.InvalidArgument, c.client, ReasonBadRequest, transportText(err), nil))
 	}
 	r.Header = header.Clone()
+	c.dsn.applyHeaders(r.Header)
 	if wire.IsSOAP(m.call) {
 		r.Header.Set(httpheader.Accept, "text/xml, application/soap+xml")
+	} else if wire.IsXMLResponse(m.call) {
+		r.Header.Set(httpheader.Accept, "application/xml, text/xml")
 	} else {
 		r.Header.Set(httpheader.Accept, "application/json")
 	}
@@ -450,6 +461,13 @@ func (c *caller) attempt(ctx context.Context, m *method, target *url.URL, header
 	for _, h := range hooksFor(&before, m) {
 		if err := h(ctx, r); err != nil {
 			return 0, nil, "", 0, stop(callError(codes.Internal, c.client, "HOOK_REFUSED", "before-request hook: "+err.Error(), nil))
+		}
+	}
+	if c.dsn.Auth == AuthAWSSigV4 {
+		// Last, after the hooks: the signature covers what is sent, and each
+		// attempt is signed afresh (a signature is valid for 15 minutes).
+		if err := c.signSigV4(ctx, r, body); err != nil {
+			return 0, nil, "", 0, stop(callError(codes.Internal, c.client, ReasonUnconfigured, err.Error(), nil))
 		}
 	}
 	resp, err := cv.http.Do(r)
@@ -512,6 +530,16 @@ func (c *caller) attempt(ctx context.Context, m *method, target *url.URL, header
 				map[string]string{"http_status": strconv.Itoa(resp.StatusCode), "body": truncate(raw, maxErrorBody)}))
 		}
 		return resp.StatusCode, nil, "", 0, nil
+	}
+	if wire.IsXMLResponse(m.call) {
+		if len(bytes.TrimSpace(raw)) > 0 {
+			if err := wire.UnmarshalXML(m.call, raw, out); err != nil {
+				return 0, nil, "", 0, stop(callError(codes.Internal, c.client, ReasonUndecodable,
+					"upstream success body does not decode: "+err.Error(),
+					map[string]string{"http_status": strconv.Itoa(resp.StatusCode), "body": truncate(raw, maxErrorBody)}))
+			}
+		}
+		return resp.StatusCode, nil, "", 0, c.fillMeta(out, resp)
 	}
 	if len(bytes.TrimSpace(raw)) > 0 {
 		span := sysevents.OutboundFromContext(ctx)
@@ -663,6 +691,9 @@ func encodeRequest(call *w17pb.EgressCall, in proto.Message) (*wire.Request, []b
 func encodeBody(call *w17pb.EgressCall, req *wire.Request) ([]byte, string, error) {
 	if !req.HasBody() {
 		return nil, "", nil
+	}
+	if call.GetRequestEncoding() == w17pb.EgressEncoding_EGRESS_ENCODING_XML {
+		return nil, "", errors.New("a plain-XML request body is not supported (only a plain-XML response is) — regenerate the client")
 	}
 	if call.GetRequestEncoding() == w17pb.EgressEncoding_EGRESS_ENCODING_FORM {
 		vals, err := req.Form()

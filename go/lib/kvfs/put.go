@@ -61,7 +61,7 @@ func Put(ctx context.Context, d Driver, p Placement, body io.Reader) (handle str
 	// copies instead (another filesystem, S3) leaves it, and an error
 	// leaves it too. Either way it is ours to remove.
 	defer func() { _ = os.Remove(tmpPath) }()
-	objectKey, err := ObjectKey(hash)
+	objectKey, err := KeyFor(d, hash)
 	if err != nil {
 		return "", err
 	}
@@ -99,6 +99,29 @@ func ObjectKey(hash string) (string, error) {
 		return "", fmt.Errorf("kvfs: object key nonce: %w", err)
 	}
 	return hash + "-" + hex.EncodeToString(nonce[:]), nil
+}
+
+// ContentBlindKeyer is the OPTIONAL capability of a driver whose objects
+// must not be named by their content: one that encrypts them
+// (kvfs/crypted). A key carrying the plaintext's sha256 would tell whoever
+// reads the bucket which objects hold the same bytes, and let anyone who can
+// guess a file confirm that it is there.
+type ContentBlindKeyer interface {
+	ContentBlindKeys() bool
+}
+
+// KeyFor names a new object of d: [ObjectKey] of its content's hash, or, for
+// a [ContentBlindKeyer], the same shape with a random value in the hash's
+// place. Every writer of a connection names objects through it.
+func KeyFor(d any, hash string) (string, error) {
+	if c, ok := d.(ContentBlindKeyer); ok && c.ContentBlindKeys() {
+		var blind [32]byte
+		if _, err := rand.Read(blind[:]); err != nil {
+			return "", fmt.Errorf("kvfs: object key: %w", err)
+		}
+		hash = hex.EncodeToString(blind[:])
+	}
+	return ObjectKey(hash)
 }
 
 // StageTempFile copies body to a fresh temp file under dir (os.TempDir when

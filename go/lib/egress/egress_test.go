@@ -411,6 +411,9 @@ func TestParseDSN(t *testing.T) {
 		"https://api.example.com?timeout=soon",
 		"https://api.example.com?max_attempts=0",
 		"https://api.example.com?timeout=30s", // never applies inside the 30 s total
+		"https://api.example.com?deadline=soon",
+		"https://api.example.com?deadline=0s",
+		"https://api.example.com?deadline=2m&timeout=2m", // the attempt must fit the call
 	} {
 		if _, err := ParseDSN(bad); err == nil {
 			t.Errorf("%s: accepted", bad)
@@ -583,5 +586,54 @@ func TestCall_RedirectIsNotFollowed(t *testing.T) {
 	// Not followed, but not lost either: the caller learns where it pointed.
 	if got, want := i.Metadata["location"], other.URL+"/collect"; got != want {
 		t.Errorf("ErrorInfo location = %q, want %q", got, want)
+	}
+}
+
+func TestParseDSN_Deadline(t *testing.T) {
+	d, err := ParseDSN("https://api.example.com?deadline=3m&timeout=1m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.CallDeadline() != 3*time.Minute || d.Timeout != time.Minute {
+		t.Errorf("deadline %s, timeout %s, want 3m and 1m", d.CallDeadline(), d.Timeout)
+	}
+	if d, _ := ParseDSN("https://api.example.com"); d.CallDeadline() != TotalTimeout {
+		t.Errorf("no deadline=: %s, want %s", d.CallDeadline(), TotalTimeout)
+	}
+}
+
+// deadline= is the whole call's bound: an upstream that answers after it
+// is DEADLINE_EXCEEDED, one that answers inside it is the answer — the
+// default 30 s would have ended both.
+func TestCall_DeadlineFromTheDSN(t *testing.T) {
+	slow := func(d time.Duration) *httptest.Server {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			select {
+			case <-time.After(d):
+			case <-r.Context().Done():
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"id":"o1"}`)
+		}))
+		t.Cleanup(srv.Close)
+		return srv
+	}
+	call := func(srv *httptest.Server, q string) error {
+		dsn, err := ParseDSN(srv.URL + "/v2?" + q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		conn := inprocgrpc.New()
+		if err := RegisterClient(conn, svc, "", dsn); err != nil {
+			t.Fatal(err)
+		}
+		return conn.Invoke(context.Background(), svcPath+"GetOrdersByOrderId", msg(t, "GetOrdersByOrderIdRequest", `{"orderId":"o1"}`), out("GetOrdersByOrderId"))
+	}
+	if err := call(slow(time.Second), "deadline=150ms&timeout=60ms&max_attempts=5"); status.Code(err) != codes.DeadlineExceeded {
+		t.Errorf("past the deadline: err = %v, want DEADLINE_EXCEEDED", err)
+	}
+	if err := call(slow(50*time.Millisecond), "deadline=2s&timeout=1s&max_attempts=1"); err != nil {
+		t.Errorf("inside the deadline: err = %v", err)
 	}
 }

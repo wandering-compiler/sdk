@@ -26,12 +26,14 @@ func gatewayBuilt() metadata.MD {
 // relayedWant is what tier B receives when tier A calls it with its served
 // context and adds nothing: exactly the gateway stamps principal relays —
 // the envelope, every scope and label, the device,
-// the data scope, the audience context, the REST prefix and the kind.
+// the data scope, the audience context, the REST prefix, the kind and the
+// client's address.
 // Nothing else: no locale, trace, paging, request id, custom header, and no
 // transaction key.
 var relayedWant = metadata.MD{
 	"w17-label-org":          {"o1"},
 	"x-w17-audience":         {"client"},
+	"x-w17-client-addr":      {"198.51.100.7"},
 	"x-w17-data-scope":       {"owner"},
 	"x-w17-device":           {"dev-1"},
 	"x-w17-host":             {"tenant.example.com"},

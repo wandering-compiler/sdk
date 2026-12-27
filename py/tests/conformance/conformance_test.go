@@ -157,6 +157,7 @@ func TestHeaderForwarding(t *testing.T) {
 		"x-w17-org-from":         "header",
 		"x-w17-host":             "app.example.test",
 		"x-w17-rest-prefix":      "/api",
+		"x-w17-client-addr":      "198.51.100.7",
 		"x-w17-principal-kind":   "schedule",
 		"x-w17-entry":            "conformance.v1.Conformance.Inspect",
 	}

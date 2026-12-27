@@ -53,6 +53,7 @@ __all__ = [
     "ORG_FROM_KEY",
     "HOST_KEY",
     "REST_PREFIX_KEY",
+    "CLIENT_ADDR_KEY",
     "PRINCIPAL_KIND_KEY",
     "KIND_SCHEDULE",
     "ENTRY_KEY",
@@ -90,6 +91,8 @@ HOST_KEY = "x-w17-host"
 # The URL prefix of the REST surface the request came in on (a 0.3 gateway
 # stamps it).
 REST_PREFIX_KEY = "x-w17-rest-prefix"
+# The client's address as the gateway resolved it behind its trusted proxies.
+CLIENT_ADDR_KEY = "x-w17-client-addr"
 # How the caller presented its credential (principal.KindKey): web, bearer,
 # basic, api_key, url_token — or "schedule", a scheduled run of a CLI command.
 PRINCIPAL_KIND_KEY = "x-w17-principal-kind"
@@ -121,6 +124,7 @@ _RELAYED_EXACT = frozenset(
         REST_PREFIX_KEY,
         PRINCIPAL_KIND_KEY,
         ENTRY_KEY,
+        CLIENT_ADDR_KEY,
     }
 )
 

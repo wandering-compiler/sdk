@@ -187,6 +187,7 @@ func TestDeferredPropagation_BackendMetadataUnchanged(t *testing.T) {
 		"baggage":                {"b=1"},
 		"x-forwarded-user-agent": {"ua/1"},
 		"x-forwarded-for":        {"203.0.113.7"},
+		"x-w17-client-addr":      {"203.0.113.7"}, // the address ClientAddrMiddleware resolved
 		"x-forwarded-host":       {"gw.example"},
 		"w17-language":           {"fr", "de"},
 		"w17-format-locale":      {"cs-CZ"},
