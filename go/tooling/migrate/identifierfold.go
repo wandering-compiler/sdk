@@ -51,8 +51,9 @@ type identifierFoldSpec struct {
 type BodyExecer interface {
 	// ExecScript runs SQL text that may hold several statements.
 	ExecScript(ctx context.Context, sql string) error
-	// Exec runs one statement with its arguments (text values).
-	Exec(ctx context.Context, sql string, args ...any) error
+	// Exec runs one statement with its arguments (text values) and answers
+	// how many rows it changed.
+	Exec(ctx context.Context, sql string, args ...any) (int64, error)
 	// QueryText runs a query and returns its rows, every value as text.
 	QueryText(ctx context.Context, sql string) ([][]sql.NullString, error)
 }
@@ -241,8 +242,15 @@ func runIdentifierFold(ctx context.Context, x BodyExecer, s *identifierFoldSpec)
 		return fmt.Errorf("%s", msg.String())
 	}
 	for _, c := range changes {
-		if err := x.Exec(ctx, s.Update, append([]any{c.value}, c.key...)...); err != nil {
+		n, err := x.Exec(ctx, s.Update, append([]any{c.value}, c.key...)...)
+		if err != nil {
 			return fmt.Errorf("identifier fold of %s: write the canonical value of row (%v): %w", where, c.key, err)
+		}
+		// A key that does not read back as it was written (a driver's own
+		// text of a timestamp) addresses no row: the value would stay as
+		// it was, unreachable by every lookup, under an applied migration.
+		if n != 1 {
+			return fmt.Errorf("identifier fold of %s: row (%v), read a moment ago, was not updated by its primary key (%d rows changed) — nothing is applied; decide the identifier_fold question custom: with SQL that folds the column", where, c.key, n)
 		}
 	}
 	return nil
@@ -264,9 +272,12 @@ func (b SQLConnBody) ExecScript(ctx context.Context, q string) error {
 	return err
 }
 
-func (b SQLConnBody) Exec(ctx context.Context, q string, args ...any) error {
-	_, err := b.Conn.ExecContext(ctx, q, args...)
-	return err
+func (b SQLConnBody) Exec(ctx context.Context, q string, args ...any) (int64, error) {
+	res, err := b.Conn.ExecContext(ctx, q, args...)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }
 
 func (b SQLConnBody) QueryText(ctx context.Context, q string) ([][]sql.NullString, error) {

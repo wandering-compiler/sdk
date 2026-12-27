@@ -12,6 +12,7 @@ type fakeBody struct {
 	scripts []string
 	execs   [][]any
 	rows    [][]sql.NullString
+	missing string // a key no row answers to
 }
 
 func (f *fakeBody) ExecScript(_ context.Context, q string) error {
@@ -19,9 +20,12 @@ func (f *fakeBody) ExecScript(_ context.Context, q string) error {
 	return nil
 }
 
-func (f *fakeBody) Exec(_ context.Context, _ string, args ...any) error {
+func (f *fakeBody) Exec(_ context.Context, _ string, args ...any) (int64, error) {
 	f.execs = append(f.execs, args)
-	return nil
+	if f.missing != "" && args[1] == f.missing {
+		return 0, nil
+	}
+	return 1, nil
 }
 
 func (f *fakeBody) QueryText(context.Context, string) ([][]sql.NullString, error) {
@@ -73,6 +77,19 @@ func TestExecBody_RunsTheFoldInPlaceOfTheDirective(t *testing.T) {
 	// Only the rows whose value changes are written: 1 and 3.
 	if len(f.execs) != 2 || f.execs[0][0] != "alice" || f.execs[0][1] != "1" || f.execs[1][0] != "alice" || f.execs[1][1] != "3" {
 		t.Errorf("updates = %v", f.execs)
+	}
+}
+
+// An update that reaches no row fails the migration: the value would stay as
+// it was under an applied one.
+func TestExecBody_AnUpdateOfNoRowFails(t *testing.T) {
+	f := &fakeBody{missing: "2", rows: [][]sql.NullString{{ns("1"), ns("acme"), ns("Alice")}, {ns("2"), ns("acme"), ns("Bob")}}}
+	err := ExecBody(context.Background(), f, body(directive))
+	if err == nil || !strings.Contains(err.Error(), "was not updated by its primary key") {
+		t.Fatalf("err = %v", err)
+	}
+	if len(f.scripts) != 1 {
+		t.Errorf("the body went on after the failure: %q", f.scripts)
 	}
 }
 

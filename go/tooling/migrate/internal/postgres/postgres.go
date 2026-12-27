@@ -366,9 +366,9 @@ func (b pgBody) ExecScript(ctx context.Context, q string) error {
 	return err
 }
 
-func (b pgBody) Exec(ctx context.Context, q string, args ...any) error {
-	_, err := b.conn.Exec(ctx, q, append([]any{pgx.QueryExecModeSimpleProtocol}, args...)...)
-	return err
+func (b pgBody) Exec(ctx context.Context, q string, args ...any) (int64, error) {
+	tag, err := b.conn.Exec(ctx, q, append([]any{pgx.QueryExecModeSimpleProtocol}, args...)...)
+	return tag.RowsAffected(), err
 }
 
 func (b pgBody) QueryText(ctx context.Context, q string) ([][]sql.NullString, error) {
