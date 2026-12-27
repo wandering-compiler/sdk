@@ -141,6 +141,9 @@ type StoreEntry struct {
 	// LegacyEnv are the 0.2 variables read when W17_STORE_<NAME>_DSN is
 	// unset.
 	LegacyEnv []string `json:"legacy_env"`
+	// Crypted keeps the store's files encrypted with the field keyring
+	// (W17_FIELD_KEYS): the domain's file fields on it are upload.crypted.
+	Crypted bool `json:"crypted"`
 }
 
 // AliasEntry is one alias the business tier may open.
@@ -669,7 +672,7 @@ func (s *StoreSection) registry(lookup func(string) (string, bool)) storage.Conf
 		LookupEnv:     lookup,
 	}
 	for _, st := range s.Stores {
-		spec := storage.StoreSpec{Name: st.Name, Kind: storage.KindObject, Legacy: slices.Clone(st.LegacyEnv)}
+		spec := storage.StoreSpec{Name: st.Name, Kind: storage.KindObject, Legacy: slices.Clone(st.LegacyEnv), Crypted: st.Crypted}
 		if st.Kind == "KV" {
 			spec.Kind = storage.KindKV
 		}

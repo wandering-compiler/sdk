@@ -174,11 +174,12 @@ func TestReqMD_AdminWireIdentityPinned(t *testing.T) {
 		"x-w17-paging-boundaries": {"b"},
 		"x-w17-paging-limit":      {"20"},
 		"x-w17-paging-total":      {"7"},
+		"x-w17-client-addr":       {"203.0.113.7"},
 	}
 	if !reflect.DeepEqual(c.list, want) {
 		t.Fatalf("list: %s", diffMD(c.list, want))
 	}
-	lookup := metadata.MD{"traceparent": want["traceparent"], "w17-origins": {"admin"}, "authorization": {"Bearer tok"}}
+	lookup := metadata.MD{"traceparent": want["traceparent"], "w17-origins": {"admin"}, "authorization": {"Bearer tok"}, "x-w17-client-addr": {"203.0.113.7"}}
 	if !reflect.DeepEqual(c.lookup, lookup) {
 		t.Fatalf("identity lookup: %s", diffMD(c.lookup, lookup))
 	}

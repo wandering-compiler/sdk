@@ -1,0 +1,52 @@
+// A plain-XML REST client, shaped as `w17ctl client generate` writes one from
+// an OpenAPI document whose response is application/xml with `xml` objects
+// (the ECB's euro reference rates).
+
+syntax = "proto3";
+
+package clients.feature_xml;
+
+import "w17/egress.proto";
+
+option (w17.egress_client) = {
+  name: "feature_xml"
+  title: "Rates"
+  server_url: "https://rates.example/stats"
+  kind: EGRESS_KIND_OPENAPI
+};
+
+service FeatureXmlApi {
+  rpc GetDaily(GetDailyRequest) returns (GetDailyResponse) {
+    option (w17.egress_call) = {
+      method: "GET"
+      path: "/eurofxref/eurofxref-daily.xml"
+      success_status: 200
+      response_encoding: EGRESS_ENCODING_XML
+      response_element: "Envelope"
+      xml_namespace: "http://www.gesmes.org/xml/2002-08-01"
+    };
+  }
+}
+
+message GetDailyRequest {}
+
+message GetDailyResponse {
+  string subject = 1 [(w17.egress_field) = { name: "subject", xml_namespace: "http://www.gesmes.org/xml/2002-08-01" }];
+  Rates cube = 2 [(w17.egress_field) = { name: "Cube", xml_namespace: "http://www.ecb.int/vocabulary/2002-08-01/eurofxref" }];
+  // A response header, not an element of the body.
+  string date = 3 [(w17.egress_field) = { name: "Date", in: EGRESS_IN_HEADER }];
+}
+
+message Rates {
+  repeated Day days = 1 [(w17.egress_field) = { name: "days", xml_name: "Cube" }];
+}
+
+message Day {
+  string time = 1 [(w17.egress_field) = { name: "time", xml_attribute: true }];
+  repeated Rate cube = 2 [(w17.egress_field) = { name: "Cube" }];
+}
+
+message Rate {
+  string currency = 1 [(w17.egress_field) = { name: "currency", xml_attribute: true }];
+  double rate = 2 [(w17.egress_field) = { name: "rate", xml_attribute: true }];
+}

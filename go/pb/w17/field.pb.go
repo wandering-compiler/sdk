@@ -2435,7 +2435,30 @@ type Upload struct {
 	// deleted. Codegen warns when it is shorter.
 	//
 	//   upload: { store: "app-uploads", path: "attachments", retention: "14d" }
-	Retention     string `protobuf:"bytes,12,opt,name=retention,proto3" json:"retention,omitempty"`
+	Retention string `protobuf:"bytes,12,opt,name=retention,proto3" json:"retention,omitempty"`
+	// The files are sensitive: the store keeps them encrypted, never as they
+	// were uploaded (0.3 store form only — `store` + `path` or `alias`). The
+	// key is the project's field keyring, the one CRYPTED_SECRET columns use
+	// (W17_FIELD_KEYS, `w17ctl secrets field-key`): every binary that writes
+	// or reads the store's files carries it and refuses to start without it.
+	// Each file has its own data key, sealed by the keyring, and is encrypted
+	// in 64 KiB chunks (AES-256-GCM, kvfs/crypted): a download still streams
+	// and serves ranges, an image's variants are rendered in the process and
+	// stored encrypted too, and an object that was altered in the bucket does
+	// not open. Object keys carry nothing of the content.
+	//
+	// What it buys: someone who takes the bucket (a leaked policy, a copied
+	// backup, the provider's breach) and not the application's keys reads
+	// nothing. It does not defend against a compromised process that holds
+	// the keys.
+	//
+	// Every file field of one store agrees on it (the store's objects are all
+	// encrypted or none are). A public download (`exclude_auth`) of such a
+	// field is refused. Turning it on or off for a store that already holds
+	// files is refused: the files stored before would stay as they were.
+	//
+	//   upload: { store: "statements", path: "csv", crypted: true }
+	Crypted       bool `protobuf:"varint,13,opt,name=crypted,proto3" json:"crypted,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2552,6 +2575,13 @@ func (x *Upload) GetRetention() string {
 		return x.Retention
 	}
 	return ""
+}
+
+func (x *Upload) GetCrypted() bool {
+	if x != nil {
+		return x.Crypted
+	}
+	return false
 }
 
 // EnumValueDisplay is the body of `(w17.value_display)`. Pure
@@ -2919,7 +2949,7 @@ const file_w17_field_proto_rawDesc = "" +
 	"\x06_scale\"V\n" +
 	"\x11ValidationMessage\x12'\n" +
 	"\x04type\x18\x01 \x01(\x0e2\x13.w17.ValidationTypeR\x04type\x12\x18\n" +
-	"\amessage\x18\x02 \x01(\tR\amessage\"\x82\x04\n" +
+	"\amessage\x18\x02 \x01(\tR\amessage\"\x9c\x04\n" +
 	"\x06Upload\x12\x1e\n" +
 	"\n" +
 	"connection\x18\x01 \x01(\tR\n" +
@@ -2936,7 +2966,8 @@ const file_w17_field_proto_rawDesc = "" +
 	"\x05store\x18\n" +
 	" \x01(\tR\x05store\x12\x12\n" +
 	"\x04path\x18\v \x01(\tR\x04path\x12\x1c\n" +
-	"\tretention\x18\f \x01(\tR\tretention\"P\n" +
+	"\tretention\x18\f \x01(\tR\tretention\x12\x18\n" +
+	"\acrypted\x18\r \x01(\bR\acrypted\"P\n" +
 	"\x06Writer\x12\x12\n" +
 	"\x0eWRITER_GATEWAY\x10\x00\x12\x13\n" +
 	"\x0fWRITER_BUSINESS\x10\x01\x12\v\n" +

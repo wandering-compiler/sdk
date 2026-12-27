@@ -344,15 +344,56 @@ func (s *Server) SetToolPerms(name string, permIDs ...int32) {
 
 // AddTool registers an MCP tool. The handler should perform
 // the gRPC call and return a CallToolResult; use CallUnary
-// to build a standard one.
-func (s *Server) AddTool(name, description string, rawInputSchema json.RawMessage, handler mcpserver.ToolHandlerFunc) {
+// to build a standard one. opts set the tool's display title and
+// behaviour annotations ([WithTitle], [WithHints]); none = neither is
+// sent.
+func (s *Server) AddTool(name, description string, rawInputSchema json.RawMessage, handler mcpserver.ToolHandlerFunc, opts ...ToolOption) {
 	tool := mcp.Tool{
 		Name:           name,
 		Description:    description,
 		RawInputSchema: rawInputSchema,
 	}
+	for _, o := range opts {
+		o(&tool)
+	}
 	s.inner.AddTool(tool, recoverTool(name, handler))
 }
+
+// ToolOption sets a property of a tool [Server.AddTool] registers.
+type ToolOption func(*mcp.Tool)
+
+// WithTitle sets the tool's human-readable display title, sent as both
+// the tool's `title` and its annotations' `title` (clients read either).
+// Empty = none.
+func WithTitle(title string) ToolOption {
+	return func(t *mcp.Tool) {
+		t.Title = title
+		t.Annotations.Title = title
+	}
+}
+
+// ToolHints are a tool's behaviour annotations (MCP ToolAnnotations). A
+// nil hint is not sent: a client then assumes the protocol's default for
+// it (not read-only, destructive, not idempotent, open-world).
+type ToolHints struct {
+	ReadOnly    *bool
+	Destructive *bool
+	Idempotent  *bool
+	OpenWorld   *bool
+}
+
+// WithHints sets the tool's behaviour annotations.
+func WithHints(h ToolHints) ToolOption {
+	return func(t *mcp.Tool) {
+		t.Annotations.ReadOnlyHint = h.ReadOnly
+		t.Annotations.DestructiveHint = h.Destructive
+		t.Annotations.IdempotentHint = h.Idempotent
+		t.Annotations.OpenWorldHint = h.OpenWorld
+	}
+}
+
+// Hint is a *bool for a [ToolHints] field, for generated code.
+func Hint(v bool) *bool { return &v }
 
 // recoverTool wraps a tool handler so a panic in tool business logic
 // returns an MCP error result instead of relying on the vendored

@@ -165,6 +165,13 @@ func (c confinedDriver) Delete(ctx context.Context, key string) error {
 	return c.d.Delete(ctx, key)
 }
 
+// ContentBlindKeys keeps an encrypting store's refusal of content-derived
+// object keys (kvfs.ContentBlindKeyer) behind the confinement.
+func (c confinedReader) ContentBlindKeys() bool {
+	b, ok := c.d.(kvfs.ContentBlindKeyer)
+	return ok && b.ContentBlindKeys()
+}
+
 // StagingDir keeps a local store's same-filesystem staging
 // (kvfs.StagingDirProvider); "" is os.TempDir for a driver without one.
 func (c confinedDriver) StagingDir() (string, error) {

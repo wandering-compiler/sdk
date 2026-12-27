@@ -66,8 +66,8 @@ describe("manifest companion.stores", () => {
     expect(s.service).toBe(STORES_SERVICE);
     expect(s.projectStores).toEqual(["media", "cache"]);
     expect(s.stores).toEqual([
-      { name: "media", kind: "OBJECT", eviction: "", legacyEnv: ["NOTES_GATEWAY_UPLOAD_MEDIA_ROOT"] },
-      { name: "cache", kind: "KV", eviction: "ALLOWED", legacyEnv: [] },
+      { name: "media", kind: "OBJECT", eviction: "", legacyEnv: ["NOTES_GATEWAY_UPLOAD_MEDIA_ROOT"], crypted: false },
+      { name: "cache", kind: "KV", eviction: "ALLOWED", legacyEnv: [], crypted: false },
     ]);
     expect(s.aliases.map((a) => [a.key, a.store, a.path, a.kind, a.writable, a.defaultTtlMs])).toEqual([
       ["invoices", "media", "billing/invoices", "OBJECT", true, 0n],

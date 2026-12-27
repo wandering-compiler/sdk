@@ -3743,6 +3743,7 @@ const (
 	EnvironmentSecrets_FetchEnvironmentSecrets_FullMethodName  = "/w17lock.console.rpc.EnvironmentSecrets/FetchEnvironmentSecrets"
 	EnvironmentSecrets_OpenSecretWriteGrant_FullMethodName     = "/w17lock.console.rpc.EnvironmentSecrets/OpenSecretWriteGrant"
 	EnvironmentSecrets_ReadSealedSecrets_FullMethodName        = "/w17lock.console.rpc.EnvironmentSecrets/ReadSealedSecrets"
+	EnvironmentSecrets_CopySecrets_FullMethodName              = "/w17lock.console.rpc.EnvironmentSecrets/CopySecrets"
 )
 
 // EnvironmentSecretsClient is the client API for EnvironmentSecrets service.
@@ -3784,6 +3785,16 @@ type EnvironmentSecretsClient interface {
 	// value comes back sealed to it, so not even the response carries one
 	// readable. The read ends the grant and is recorded with the keys it read.
 	ReadSealedSecrets(ctx context.Context, in *secrets.ReadSealedSecretsReq, opts ...grpc.CallOption) (*secrets.ReadSealedSecretsResp, error)
+	// CopySecrets — copy values to another service or key of the same
+	// environment on the console: the value is never read out, so it travels
+	// no network and lands in no log. `_global` may stand on either side.
+	// A copy that writes a secret needs a write code (grant_id + code, as
+	// SetSealedSecrets), since it puts a secret where it was not; a copy of
+	// variables does not. A destination holding another value is refused
+	// unless `replace`. Copies to one destination must carry one value (what
+	// `w17ctl secrets promote` relies on); `move` removes the source in the
+	// same transaction. Recorded as one COPY.
+	CopySecrets(ctx context.Context, in *secrets.CopySecretsReq, opts ...grpc.CallOption) (*secrets.CopySecretsResp, error)
 }
 
 type environmentSecretsClient struct {
@@ -3884,6 +3895,16 @@ func (c *environmentSecretsClient) ReadSealedSecrets(ctx context.Context, in *se
 	return out, nil
 }
 
+func (c *environmentSecretsClient) CopySecrets(ctx context.Context, in *secrets.CopySecretsReq, opts ...grpc.CallOption) (*secrets.CopySecretsResp, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(secrets.CopySecretsResp)
+	err := c.cc.Invoke(ctx, EnvironmentSecrets_CopySecrets_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // EnvironmentSecretsServer is the server API for EnvironmentSecrets service.
 // All implementations must embed UnimplementedEnvironmentSecretsServer
 // for forward compatibility.
@@ -3923,6 +3944,16 @@ type EnvironmentSecretsServer interface {
 	// value comes back sealed to it, so not even the response carries one
 	// readable. The read ends the grant and is recorded with the keys it read.
 	ReadSealedSecrets(context.Context, *secrets.ReadSealedSecretsReq) (*secrets.ReadSealedSecretsResp, error)
+	// CopySecrets — copy values to another service or key of the same
+	// environment on the console: the value is never read out, so it travels
+	// no network and lands in no log. `_global` may stand on either side.
+	// A copy that writes a secret needs a write code (grant_id + code, as
+	// SetSealedSecrets), since it puts a secret where it was not; a copy of
+	// variables does not. A destination holding another value is refused
+	// unless `replace`. Copies to one destination must carry one value (what
+	// `w17ctl secrets promote` relies on); `move` removes the source in the
+	// same transaction. Recorded as one COPY.
+	CopySecrets(context.Context, *secrets.CopySecretsReq) (*secrets.CopySecretsResp, error)
 	mustEmbedUnimplementedEnvironmentSecretsServer()
 }
 
@@ -3959,6 +3990,9 @@ func (UnimplementedEnvironmentSecretsServer) OpenSecretWriteGrant(context.Contex
 }
 func (UnimplementedEnvironmentSecretsServer) ReadSealedSecrets(context.Context, *secrets.ReadSealedSecretsReq) (*secrets.ReadSealedSecretsResp, error) {
 	return nil, status.Error(codes.Unimplemented, "method ReadSealedSecrets not implemented")
+}
+func (UnimplementedEnvironmentSecretsServer) CopySecrets(context.Context, *secrets.CopySecretsReq) (*secrets.CopySecretsResp, error) {
+	return nil, status.Error(codes.Unimplemented, "method CopySecrets not implemented")
 }
 func (UnimplementedEnvironmentSecretsServer) mustEmbedUnimplementedEnvironmentSecretsServer() {}
 func (UnimplementedEnvironmentSecretsServer) testEmbeddedByValue()                            {}
@@ -4143,6 +4177,24 @@ func _EnvironmentSecrets_ReadSealedSecrets_Handler(srv interface{}, ctx context.
 	return interceptor(ctx, in, info, handler)
 }
 
+func _EnvironmentSecrets_CopySecrets_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(secrets.CopySecretsReq)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(EnvironmentSecretsServer).CopySecrets(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: EnvironmentSecrets_CopySecrets_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(EnvironmentSecretsServer).CopySecrets(ctx, req.(*secrets.CopySecretsReq))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // EnvironmentSecrets_ServiceDesc is the grpc.ServiceDesc for EnvironmentSecrets service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -4185,6 +4237,10 @@ var EnvironmentSecrets_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ReadSealedSecrets",
 			Handler:    _EnvironmentSecrets_ReadSealedSecrets_Handler,
+		},
+		{
+			MethodName: "CopySecrets",
+			Handler:    _EnvironmentSecrets_CopySecrets_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

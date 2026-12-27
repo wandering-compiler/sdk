@@ -30,6 +30,7 @@ outside the compiler can resolve them** — which is what a plugin author needs.
 | `project.proto` | the project file's stores and system aliases (`(w17.project)`), and the `StoreAlias` a domain declares |
 | `acl.proto` | permissions, roles, scope |
 | `audience.proto` | audience surfaces: who a surface serves, its default data range, the memberships it admits |
+| `partner.proto` | partner APIs: a further REST or gRPC surface documented for third parties, its contract and JSON Schemas under `api/` |
 | `packages.proto` | what an organization can be given: a domain's packages of methods and audiences |
 | `grant/hooks.proto` | the `GrantHooks` contract a product may implement (nothing calls it yet), in its own Go package |
 | `contrib.proto` | **plugin features** — the one a plugin author reaches for first |
@@ -121,6 +122,7 @@ when this table and the vocabulary disagree):
 | 50190 | `MethodOptions` | `(w17.request_events)` | `w17/request_events.proto` |
 | 50195 | `MethodOptions` | `(w17.widen_scope)` | `w17/audience.proto` |
 | 50196 | `FileOptions` | `(w17.packages)` | `w17/packages.proto` |
+| 50197 | `MethodOptions` | `(w17.mcp_tool_hints)` | `w17/mcp.proto` |
 | 51000 | `MessageOptions` | `(w17.db.table)` | `w17/db.proto` |
 | 51001 | `FieldOptions` | `(w17.field)` | `w17/field.proto` |
 | 51002 | `FieldOptions` | `(w17.db.column)` | `w17/db.proto` |
