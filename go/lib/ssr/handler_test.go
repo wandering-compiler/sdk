@@ -381,10 +381,17 @@ func TestInvalidateDropsOnlyPagesOfThatType(t *testing.T) {
 	if n := f.eng.renders.Load(); n != 3 {
 		t.Fatalf("renders = %d, want 3: the Order page again, the User page from the cache", n)
 	}
-	// The stamp is in the store: a new replica (fresh memory) sees it.
-	fresh := NewStamps(f.store, "ssr-pages", "web", f.clock.now)
-	if st, _ := fresh.Max(context.Background(), []Entity{{"shop.v1", "Order"}}); st.IsZero() {
-		t.Fatal("the stamp is not in the store")
+	// The stamp is in the store: a new replica (fresh memory) sees it. Bump
+	// writes memory first and the store after it, so the store is waited for
+	// as the memory was (reading it at once raced the write).
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+		fresh := NewStamps(f.store, "ssr-pages", "web", f.clock.now)
+		if st, _ := fresh.Max(context.Background(), []Entity{{"shop.v1", "Order"}}); !st.IsZero() {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the stamp is not in the store")
+		}
 	}
 }
 
