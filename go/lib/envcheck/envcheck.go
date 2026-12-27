@@ -322,8 +322,7 @@ func Values(values map[string]map[string]string) []string {
 // (a keyring, a nonce key, W17_ENV, …: the key names its reader), then the
 // env file's format (the server's bash sources it). A value's type — a URL, a
 // DSN of a kind — is its `# type` marker's, checked by lib/configtype; nothing
-// here infers one from what the value looks like
-// (docs/specs/secrets/config-value-types.md). An empty value is not checked:
+// here infers one from what the value looks like. An empty value is not checked:
 // whether a key must be set is the stack's .env.example's question, asked
 // apart. secrets set runs it on what it writes, secrets fetch (every deploy)
 // on what it delivers, the console on what is written to it.

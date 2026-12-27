@@ -3,9 +3,8 @@ package configtype
 // A DSN is checked by its kind, and within the kind by its provider: the
 // kind names the schemes it takes (an abstract layer: a mail DSN, a bus DSN,
 // a SQL DSN), and the provider of each scheme parses the value with the
-// parser its reader uses, so the rules are written once (docs/specs/secrets/
-// config-value-types.md in the platform). Nothing here guesses a kind from
-// what a value looks like: a marker declares it.
+// parser its reader uses, so the rules are written once. Nothing here
+// guesses a kind from what a value looks like: a marker declares it.
 
 import (
 	"errors"
