@@ -124,7 +124,11 @@ type credFingerprint [sha256.Size]byte
 // credential too, but a fresh proof signs every request — the token it
 // proves is bound by Authorization already. W17-Basic-Auth is the
 // environment gate's, not the caller's identity.
-var boundCredentialHeaders = []string{httpheader.Authorization, "Proxy-Authorization", "Cookie"}
+//
+// Cookie counts only on a request that carries none of the others: a load
+// balancer's sticky cookie, or one that rotates, beside a token is no
+// credential, and binding to it would end the session of its own owner.
+var boundCredentialHeaders = []string{httpheader.Authorization, "Proxy-Authorization", "X-Api-Key"}
 
 // credentialFingerprint binds a session to the credential of the request
 // that opened it (MCP specification, security best practices: "session
@@ -136,7 +140,14 @@ var boundCredentialHeaders = []string{httpheader.Authorization, "Proxy-Authoriza
 // re-initializes, as the specification has a client do on a 404.
 func credentialFingerprint(h http.Header) credFingerprint {
 	d := sha256.New()
-	for _, name := range boundCredentialHeaders {
+	names, found := boundCredentialHeaders, false
+	for _, name := range names {
+		found = found || len(h.Values(name)) > 0
+	}
+	if !found {
+		names = []string{httpheader.Cookie}
+	}
+	for _, name := range names {
 		for _, v := range h.Values(name) {
 			_, _ = io.WriteString(d, name)
 			_, _ = d.Write([]byte{0})

@@ -666,12 +666,12 @@ func (s *Server) ServeStreamableHTTP(ctx context.Context, addr string) error {
 			PerMinute: ratelimit.DefaultPerMinute, Burst: ratelimit.DefaultBurst, TrustedProxies: s.trustedProxies,
 		})
 	}
-	// The whole answer to a POST (one JSON-RPC message, answered as JSON or
-	// as a short event stream of its own progress) and a DELETE is bounded
-	// by restgw.ResponseWriteDeadline, so a client that stops reading is cut
-	// instead of pinning the handler on a blocked write. The GET is the
+	// Each write of the answer to a POST (one JSON-RPC message, answered as
+	// JSON or as a short event stream of its own progress) and a DELETE is
+	// bounded, so a client that stops reading is cut instead of pinning the
+	// handler on a blocked write; how long the tool itself runs is not. The GET is the
 	// session's notification stream: its deadline is lifted, never set.
-	writeBound := restgw.ResponseWriteDeadlineExcept(restgw.DefaultResponseWriteTimeout, isNotificationStream)
+	writeBound := restgw.ResponseWriteDeadlinePerWrite(restgw.DefaultResponseWriteTimeout, isNotificationStream)
 	httpSrv.Handler = secheaders.Middleware(gate.Wrap(writeBound(restgw.BodyReadDeadline(restgw.DefaultBodyReadTimeout)(mux))))
 
 	s.transport.Store(srv)

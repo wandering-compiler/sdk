@@ -12,12 +12,12 @@ func TestParse_OnlyTheReplicaShape(t *testing.T) {
 		t.Fatalf("parse = %q, %v", got, err)
 	}
 	for _, bad := range []string{
-		"https://w17-standins:8084/deps",       // not the replica's plain http
-		"http://switch.example.com/deps",       // a name beyond the replica's network
-		"http://203.0.113.7:8084/deps",         // an address
-		"http://[::1]:8084/deps",               // an address
-		"http://u:p@w17-standins:8084/deps",    // credentials
-		"http://w17-standins:8084/deps?x=1",    // a query
+		"https://w17-standins:8084/deps",    // not the replica's plain http
+		"http://switch.example.com/deps",    // a name beyond the replica's network
+		"http://203.0.113.7:8084/deps",      // an address
+		"http://[::1]:8084/deps",            // an address
+		"http://u:p@w17-standins:8084/deps", // credentials
+		"http://w17-standins:8084/deps?x=1", // a query
 		"ftp://w17-standins/deps",
 	} {
 		if _, err := parse(bad); err == nil {

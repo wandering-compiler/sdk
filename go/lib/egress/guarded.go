@@ -51,7 +51,7 @@ func GuardedHTTPClient(timeout time.Duration, allow ...string) (*http.Client, er
 		}
 		classes[c] = true
 	}
-	t := http.DefaultTransport.(*http.Transport).Clone()
+	t := defaultTransport()
 	t.Proxy = nil
 	t.DialContext = guardedDialer(classes).DialContext
 	return &http.Client{
@@ -66,4 +66,19 @@ func GuardedHTTPClient(timeout time.Duration, allow ...string) (*http.Client, er
 func IsRefusedAddress(err error) bool {
 	var r refusedAddressError
 	return errors.As(err, &r)
+}
+
+// defaultTransport is a copy of net/http's default transport, or a plain one
+// when the program replaced it with a type of its own (a tracing wrapper).
+func defaultTransport() *http.Transport {
+	if t, ok := http.DefaultTransport.(*http.Transport); ok {
+		return t.Clone()
+	}
+	return &http.Transport{
+		ForceAttemptHTTP2:     true,
+		MaxIdleConns:          100,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ExpectContinueTimeout: time.Second,
+	}
 }

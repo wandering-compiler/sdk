@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/textproto"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 )
@@ -106,10 +107,19 @@ func (c *RawCaller) Do(ctx context.Context, req RawRequest) (*RawResponse, error
 		return nil, fmt.Errorf("raw %s %s: %w", method, path, err)
 	}
 	// Opaque keeps the path byte for byte: net/http writes it as the
-	// request target without cleaning or re-escaping it (a target starting
-	// with `//` goes out in absolute form, which a server reads the same).
+	// request target without cleaning or re-escaping it. A target starting
+	// with `//` it would take for `//host/path`, so that one goes out in
+	// absolute form with the host named: the server reads the path as
+	// written.
 	rawPath, rawQuery, _ := strings.Cut(path, "?")
 	hr.URL.Opaque = strings.TrimRight(base.Path, "/") + rawPath
+	if strings.HasPrefix(hr.URL.Opaque, "//") {
+		host := base.Host
+		if req.Host != "" {
+			host = req.Host
+		}
+		hr.URL.Opaque = "//" + host + hr.URL.Opaque
+	}
 	hr.URL.RawQuery = rawQuery
 	for k, vs := range req.Header {
 		for _, v := range vs {
@@ -229,7 +239,8 @@ type TLSResult struct {
 // verification so that a server answering an old version is seen as doing
 // so; the chain is then verified explicitly against RootCAs for
 // ServerName, and the outcome is VerifyError — never silently accepted.
-// The error is a dial failure; a refused handshake is Handshake false.
+// The error is a dial failure or a handshake that timed out; a refused
+// handshake is Handshake false.
 func ProbeTLS(ctx context.Context, p TLSProbe) (TLSResult, error) {
 	timeout := p.Timeout
 	if timeout <= 0 {
@@ -258,6 +269,12 @@ func ProbeTLS(ctx context.Context, p TLSProbe) (TLSResult, error) {
 		InsecureSkipVerify: true,
 	})
 	if err := conn.HandshakeContext(ctx); err != nil {
+		// Silence is no refusal: a server that stalled was not seen to
+		// refuse the offered versions.
+		var ne net.Error
+		if ctx.Err() != nil || errors.Is(err, os.ErrDeadlineExceeded) || errors.As(err, &ne) && ne.Timeout() {
+			return TLSResult{}, fmt.Errorf("tls probe %s: the handshake did not finish: %w", p.Addr, err)
+		}
 		// Whatever the server said (an alert, a reset), it completed no
 		// handshake with the offered versions.
 		return TLSResult{}, nil

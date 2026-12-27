@@ -65,41 +65,75 @@ const minDownloadRate = 16 << 10 // bytes per second
 // would do the same for every request — and cut every stream with it, which
 // is why the listener cannot use it.
 //
-// A stream is never bounded by it: a WebSocket upgrade, and a request that
-// asks for an event stream (Accept: text/event-stream), get their write
-// deadline LIFTED instead — a keep-alive connection can carry the deadline of
-// an earlier request on it. A per-RPC stream whose client did not say so is
-// lifted where it starts (WriteSSEHeaders, AcceptWebSocket), and each of its
-// frames carries its own write deadline (WriteSSEEventWithTimeout,
-// WSWriteProtoWithTimeout). A download extends it by its size
-// (ServeDownload).
+// It is set on every request, whatever its headers say: a client chooses its
+// own Accept and Upgrade, so a header that lifted the deadline would let the
+// client that never reads switch it off. A stream lifts it where it starts,
+// on the route that is one (WriteSSEHeaders, AcceptWebSocket; a hand-written
+// stream calls LiftWriteDeadline), and each of its frames carries its own
+// write deadline (WriteSSEEventWithTimeout, WSWriteProtoWithTimeout). A
+// download extends it by its size (ServeDownload).
 //
 // No allocation on the request path: the writer that sets the deadline is
 // found down the Unwrap chain like http.ResponseController finds it, without
 // building one. d <= 0 disables it.
 func ResponseWriteDeadline(d time.Duration) func(http.Handler) http.Handler {
-	return ResponseWriteDeadlineExcept(d, isStreamRequest)
-}
-
-// ResponseWriteDeadlineExcept is [ResponseWriteDeadline] with the listener's
-// own rule for which requests are streams: isStream answers true for a
-// request whose write deadline is lifted instead of set. The MCP listener
-// uses it — its POSTs accept text/event-stream by protocol, and its stream
-// is the GET.
-func ResponseWriteDeadlineExcept(d time.Duration, isStream func(*http.Request) bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		if d <= 0 {
 			return next
 		}
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if isStream(r) {
-				setWriteDeadline(w, time.Time{})
-			} else {
-				setWriteDeadline(w, time.Now().Add(d))
+			setWriteDeadline(w, time.Now().Add(d))
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+// ResponseWriteDeadlinePerWrite bounds each write of an answer by d instead
+// of the answer as a whole: a client that stops reading is cut d after the
+// write it blocks, while the handler may work for as long as it needs before
+// it writes. The MCP listener uses it — a tool call answers when the tool is
+// done, and some run for longer than any bound on the whole would allow. A
+// request isStream answers true for has its deadline lifted and its writer
+// left as it is.
+func ResponseWriteDeadlinePerWrite(d time.Duration, isStream func(*http.Request) bool) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		if d <= 0 {
+			return next
+		}
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// A keep-alive connection can carry an earlier request's.
+			setWriteDeadline(w, time.Time{})
+			if !isStream(r) {
+				w = &perWriteDeadline{ResponseWriter: w, d: d}
 			}
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+// perWriteDeadline renews the connection's write deadline before each write
+// and flush. The last one also covers what net/http flushes after the
+// handler returns.
+type perWriteDeadline struct {
+	http.ResponseWriter
+	d time.Duration
+}
+
+func (w *perWriteDeadline) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func (w *perWriteDeadline) WriteHeader(code int) {
+	setWriteDeadline(w.ResponseWriter, time.Now().Add(w.d))
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *perWriteDeadline) Write(b []byte) (int, error) {
+	setWriteDeadline(w.ResponseWriter, time.Now().Add(w.d))
+	return w.ResponseWriter.Write(b)
+}
+
+func (w *perWriteDeadline) Flush() {
+	setWriteDeadline(w.ResponseWriter, time.Now().Add(w.d))
+	_ = http.NewResponseController(w.ResponseWriter).Flush()
 }
 
 // LiftWriteDeadline removes the write deadline [ResponseWriteDeadline] set,
@@ -118,26 +152,6 @@ func liftForDownload(w http.ResponseWriter, n int64) {
 	}
 	extra := time.Duration(n/minDownloadRate+1) * time.Second
 	setWriteDeadline(w, time.Now().Add(DefaultResponseWriteTimeout+extra))
-}
-
-// isStreamRequest reports a request whose answer is a long-lived stream: a
-// WebSocket upgrade, or one that accepts text/event-stream.
-func isStreamRequest(r *http.Request) bool {
-	if strings.EqualFold(httpheader.First(r.Header, httpheader.Upgrade), "websocket") {
-		return true
-	}
-	return containsFold(httpheader.First(r.Header, httpheader.Accept), "text/event-stream")
-}
-
-// containsFold is strings.Contains under ASCII case folding, without
-// lower-casing (and so copying) the header.
-func containsFold(s, sub string) bool {
-	for i := 0; i+len(sub) <= len(s); i++ {
-		if strings.EqualFold(s[i:i+len(sub)], sub) {
-			return true
-		}
-	}
-	return false
 }
 
 // writeDeadliner is a writer that sets its connection's write deadline

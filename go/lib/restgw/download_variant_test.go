@@ -52,8 +52,8 @@ func TestServeDownload_VariantIsRenderedOnceAndStored(t *testing.T) {
 	if ct := rec.Header().Get("Content-Type"); ct != "image/png" {
 		t.Errorf("Content-Type = %q, want image/png", ct)
 	}
-	if c, o := rec.Header().Get("Cross-Origin-Resource-Policy"), rec.Header().Get("Cross-Origin-Opener-Policy"); c != "same-site" || o != "same-origin" {
-		t.Errorf("a variant's CORP %q / COOP %q, want same-site / same-origin", c, o)
+	if c, o := rec.Header().Get("Cross-Origin-Resource-Policy"), rec.Header().Get("Cross-Origin-Opener-Policy"); c != "cross-origin" || o != "same-origin" {
+		t.Errorf("a public variant's CORP %q / COOP %q, want cross-origin / same-origin", c, o)
 	}
 	if etag := rec.Header().Get("ETag"); etag != `"0123456789abcdef~thumb"` {
 		t.Errorf("ETag = %q", etag)

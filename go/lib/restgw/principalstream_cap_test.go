@@ -54,11 +54,13 @@ func TestAdmitPrincipalStream_CapsASignedInClient(t *testing.T) {
 		closeFn()
 		t.Fatalf("stream 4 of one principal: %d, want 429", status)
 	}
-	// Another account from the same address shares the address's cap.
-	if status, closeFn := openSSEAs(t, base, "u-2"); status != http.StatusTooManyRequests {
-		closeFn()
-		t.Fatalf("a second account on the same address: %d, want 429", status)
+	// Another account from the same address (an office) has a cap of its own;
+	// the address's, over all of them, is ratelimit's to test.
+	status, closeOther := openSSEAs(t, base, "u-2")
+	if status != http.StatusOK {
+		t.Fatalf("a second account on the same address: %d, want 200", status)
 	}
+	closeOther()
 	closes[0]()
 	waitStreamsReleased(t, func() bool {
 		status, closeFn := openSSEAs(t, base, "u-1")

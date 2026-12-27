@@ -14,6 +14,8 @@ import (
 	"testing"
 
 	"github.com/coder/websocket"
+	"net"
+	"time"
 )
 
 // The raw caller sends the verb, the path and the Host exactly as given.
@@ -178,4 +180,46 @@ func TestWSCallerExchange(t *testing.T) {
 func isStatus(err error, status int, code string) bool {
 	var ce *CallError
 	return errors.As(err, &ce) && ce.Status == status && ce.Code == code
+}
+
+// A path starting with `//` reaches the server as written, on the host the
+// request names — not as the host and path of another URL.
+func TestRawCallerSendsADoubleSlashPath(t *testing.T) {
+	type seen struct{ host, path, query string }
+	got := make(chan seen, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		got <- seen{r.Host, r.URL.EscapedPath(), r.URL.RawQuery}
+	}))
+	defer srv.Close()
+	own := strings.TrimPrefix(srv.URL, "http://")
+	for _, c := range []struct {
+		host string
+		want seen
+	}{{"", seen{own, "//api/v1/%2e%2e/x", "a=1"}}, {"evil.example", seen{"evil.example", "//api/v1/%2e%2e/x", "a=1"}}} {
+		if _, err := NewRawCaller(srv.URL, nil).Do(context.Background(), RawRequest{Path: "//api/v1/%2e%2e/x?a=1", Host: c.host}); err != nil {
+			t.Fatal(err)
+		}
+		if s := <-got; s != c.want {
+			t.Errorf("host %q: the server saw %+v, want %+v", c.host, s, c.want)
+		}
+	}
+}
+
+// A server that accepts the connection and says nothing refused no version.
+func TestProbeTLS_ASilentServerIsAnError(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+	go func() {
+		for {
+			if _, err := ln.Accept(); err != nil {
+				return
+			}
+		}
+	}()
+	if res, err := ProbeTLS(context.Background(), TLSProbe{Addr: ln.Addr().String(), Timeout: 200 * time.Millisecond}); err == nil {
+		t.Fatalf("a stalled handshake reported %+v without an error", res)
+	}
 }

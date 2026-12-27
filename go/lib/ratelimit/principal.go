@@ -38,8 +38,8 @@ const DefaultPrincipalBurst = 60
 //
 // The STREAM cap is not: like the anonymous one ([Methods.Streams]) it is an
 // overload bound, on by default whatever the rate. A signed-in caller holds
-// at most [DefaultMaxStreams] streams open at once — per principal and per
-// client address ([Limiter.OpenPrincipalStream]) — unless
+// at most [DefaultMaxStreams] streams open at once, and one client address a
+// multiple of it over all its callers ([Limiter.OpenPrincipalStream]), unless
 // `<PREFIX>_PRINCIPAL_RATELIMIT_<TRANSPORT>_MAX_STREAMS` or
 // `<PREFIX>_PRINCIPAL_RATELIMIT_MAX_STREAMS` states another value (`0`
 // switches it off; an unreadable value leaves the cap standing). The client
@@ -99,10 +99,11 @@ func NewPrincipal(prefix, transport string, perMinute float64, burst int) *Limit
 
 // OpenPrincipalStream counts one more stream open for an authenticated
 // caller against [Config.MaxStreams], twice: under the principal (the auth
-// method's user_id) and under the client address of r. It reports false,
-// counting nothing, when either already holds the cap — so neither a second
-// account on one address nor one account on many addresses gets a fresh
-// allowance; otherwise release must be called once the stream ends (later
+// method's user_id), and under the client address of r at sharedAddressStreams
+// times the cap — an office or a proxy is many callers on one address. It
+// reports false, counting nothing, when either already holds its cap — so
+// neither accounts without end on one address nor one account on many
+// addresses gets a fresh allowance; otherwise release must be called once the stream ends (later
 // calls do nothing). It spends no token.
 //
 // The address half is skipped where the address is not a client's: a
@@ -136,17 +137,17 @@ func (l *Limiter) OpenPrincipalStreamCtx(ctx context.Context, principal string) 
 // openPrincipal counts one stream under the principal and the address key
 // (skipped when there is none, or it is a collapsed terminator's).
 func (l *Limiter) openPrincipal(principal, addr string, st keyState, hasAddr bool) (bool, func()) {
-	keys := make([]string, 0, 2)
+	keys := make([]streamKey, 0, 2)
 	if principal != "" {
-		keys = append(keys, "p:"+principal)
+		keys = append(keys, streamKey{"p:" + principal, l.cfg.MaxStreams})
 	}
 	if hasAddr {
 		addr = l.resolve(addr, st)
 		if st != keyCollapsed && addr != "" {
-			keys = append(keys, "a:"+addr)
+			keys = append(keys, streamKey{"a:" + addr, l.cfg.MaxStreams * sharedAddressStreams})
 		}
 	}
-	return l.openKeys(keys)
+	return l.openKeys(keys...)
 }
 
 // OpenStreamCtx is [Limiter.OpenStream] for a gRPC stream: it counts one
@@ -156,12 +157,19 @@ func (l *Limiter) OpenStreamCtx(ctx context.Context) (ok bool, release func()) {
 	if l == nil || l.cfg.MaxStreams <= 0 {
 		return true, func() {}
 	}
-	return l.openKeys([]string{l.resolve(l.clientKey(ctx))})
+	key, st := l.clientKey(ctx)
+	return l.openKeys(streamKey{l.resolve(key, st), l.streamCap(st)})
 }
 
-// openKeys admits a stream when every key is below the cap, counting it
+// streamKey is a key open streams are counted under, and its cap.
+type streamKey struct {
+	key string
+	cap int
+}
+
+// openKeys admits a stream when every key is below its cap, counting it
 // under each; release undoes that once.
-func (l *Limiter) openKeys(keys []string) (bool, func()) {
+func (l *Limiter) openKeys(keys ...streamKey) (bool, func()) {
 	if len(keys) == 0 {
 		return true, func() {}
 	}
@@ -171,12 +179,12 @@ func (l *Limiter) openKeys(keys []string) (bool, func()) {
 		l.streams = make(map[string]int)
 	}
 	for _, k := range keys {
-		if l.streams[k] >= l.cfg.MaxStreams {
+		if l.streams[k.key] >= k.cap {
 			return false, func() {}
 		}
 	}
 	for _, k := range keys {
-		l.streams[k]++
+		l.streams[k.key]++
 	}
 	var once sync.Once
 	return true, func() {
@@ -184,8 +192,8 @@ func (l *Limiter) openKeys(keys []string) (bool, func()) {
 			l.streamsMu.Lock()
 			defer l.streamsMu.Unlock()
 			for _, k := range keys {
-				if l.streams[k]--; l.streams[k] <= 0 {
-					delete(l.streams, k)
+				if l.streams[k.key]--; l.streams[k.key] <= 0 {
+					delete(l.streams, k.key)
 				}
 			}
 		})

@@ -63,7 +63,8 @@ func TestServeStreamableHTTP_SessionBoundToItsCredential(t *testing.T) {
 	}{
 		{"another bearer's call", http.MethodPost, ping, other},
 		{"a call with no credential", http.MethodPost, ping, nil},
-		{"the owner's bearer with a cookie added", http.MethodPost, ping, map[string]string{"Authorization": "Bearer token-of-a", "Cookie": "s=1"}},
+		{"a cookie in the bearer's place", http.MethodPost, ping, map[string]string{"Cookie": "s=1"}},
+		{"an API key in the bearer's place", http.MethodPost, ping, map[string]string{"X-Api-Key": "k"}},
 		{"another bearer's DELETE", http.MethodDelete, "", other},
 	} {
 		r := mcpDo(t, ctx, c.method, addr, id, c.body, c.h)
@@ -111,5 +112,33 @@ func TestCredentialFingerprint(t *testing.T) {
 	}
 	if credentialFingerprint(http.Header{}) == credentialFingerprint(http.Header{"Authorization": {""}}) {
 		t.Error("an empty Authorization header reads as none")
+	}
+}
+
+// What a session is bound to: the token or API key; a cookie only when it is
+// the request's sole credential.
+func TestCredentialFingerprint_WhatCounts(t *testing.T) {
+	fp := func(kv ...string) credFingerprint {
+		h := http.Header{}
+		for i := 0; i < len(kv); i += 2 {
+			h.Add(kv[i], kv[i+1])
+		}
+		return credentialFingerprint(h)
+	}
+	for name, c := range map[string]struct {
+		a, b credFingerprint
+		same bool
+	}{
+		"two API keys":               {fp("X-Api-Key", "a"), fp("X-Api-Key", "b"), false},
+		"an API key and none":        {fp("X-Api-Key", "a"), fp(), false},
+		"two bearers":                {fp("Authorization", "a"), fp("Authorization", "b"), false},
+		"one value, two headers":     {fp("Authorization", "a"), fp("X-Api-Key", "a"), false},
+		"two cookies":                {fp("Cookie", "s=1"), fp("Cookie", "s=2"), false},
+		"a bearer, a cookie added":   {fp("Authorization", "a"), fp("Authorization", "a", "Cookie", "lb=1"), true},
+		"an API key, a cookie turns": {fp("X-Api-Key", "a", "Cookie", "lb=1"), fp("X-Api-Key", "a", "Cookie", "lb=2"), true},
+	} {
+		if (c.a == c.b) != c.same {
+			t.Errorf("%s: same fingerprint = %t, want %t", name, c.a == c.b, c.same)
+		}
 	}
 }

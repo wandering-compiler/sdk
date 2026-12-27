@@ -135,6 +135,21 @@ type Config struct {
 // raises it (or sets `0`) with `<PREFIX>_PUBLIC_RATELIMIT_MAX_STREAMS`.
 const DefaultMaxStreams = 32
 
+// sharedAddressStreams is how many times [Config.MaxStreams] an address may
+// hold where it stands for many clients: every signed-in caller behind it
+// (each is capped by its principal already), or everyone behind a proxy the
+// deployment did not name as trusted, whose own address is all there is to
+// count by. Still a bound: no address holds the process.
+const sharedAddressStreams = 16
+
+// streamCap is the cap on open streams of an anonymous client's key.
+func (l *Limiter) streamCap(st keyState) int {
+	if st == keyCollapsed || st == keyUntrustedForwarder {
+		return l.cfg.MaxStreams * sharedAddressStreams
+	}
+	return l.cfg.MaxStreams
+}
+
 // FromEnv reads `<PREFIX>_RATELIMIT_*` and returns the resolved config.
 //
 //	<PREFIX>_RATELIMIT_PER_MINUTE      float, <=0 disables      (default 30)
@@ -477,23 +492,8 @@ func (l *Limiter) OpenStream(r *http.Request) (ok bool, release func()) {
 	if l == nil || l.cfg.MaxStreams <= 0 {
 		return true, func() {}
 	}
-	key := l.resolve(l.requestKey(r))
-	l.streamsMu.Lock()
-	defer l.streamsMu.Unlock()
-	if l.streams[key] >= l.cfg.MaxStreams {
-		return false, func() {}
-	}
-	l.streams[key]++
-	var once sync.Once
-	return true, func() {
-		once.Do(func() {
-			l.streamsMu.Lock()
-			defer l.streamsMu.Unlock()
-			if l.streams[key]--; l.streams[key] <= 0 {
-				delete(l.streams, key)
-			}
-		})
-	}
+	key, st := l.requestKey(r)
+	return l.openKeys(streamKey{l.resolve(key, st), l.streamCap(st)})
 }
 
 // rateOff reports whether l spends no token: nil, or built for its stream
@@ -682,7 +682,6 @@ func (l *Limiter) chargeable(ctx context.Context, key string) (bool, func()) {
 }
 
 func (l *Limiter) allowKey(key string) bool {
-	l.followReplicaSwitch()
 	return l.bucketFor(key).take(l.now(), l.perSec, l.cfg.Burst)
 }
 
@@ -708,6 +707,7 @@ func (l *Limiter) followReplicaSwitch() {
 
 // bucketFor returns the per-key token bucket, creating it on first use.
 func (l *Limiter) bucketFor(key string) *bucket {
+	l.followReplicaSwitch()
 	now := l.now()
 	l.mu.Lock()
 	defer l.mu.Unlock()

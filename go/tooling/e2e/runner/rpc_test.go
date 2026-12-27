@@ -69,7 +69,11 @@ func rpcServer(t *testing.T) (addr string, descriptors []byte) {
 		out.Set(f.ByName("id"), protoreflect.ValueOfString(id))
 		out.Set(f.ByName("customer_name"), protoreflect.ValueOfString(strings.Join(md.Get("authorization"), ",")+"|"+strings.Join(md.Get("w17-org"), ",")))
 		out.Set(f.ByName("kind"), protoreflect.ValueOfEnum(1))
-		return stream.SendMsg(out)
+		if err := stream.SendMsg(out); err != nil || id != "held" {
+			return err
+		}
+		<-stream.Context().Done() // a stream that stays open
+		return stream.Context().Err()
 	}))
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

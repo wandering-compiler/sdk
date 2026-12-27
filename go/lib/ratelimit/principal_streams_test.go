@@ -2,7 +2,9 @@ package ratelimit
 
 import (
 	"context"
+	"fmt"
 	"net"
+	"net/http"
 	"testing"
 
 	"google.golang.org/grpc/peer"
@@ -40,10 +42,10 @@ func TestNewPrincipal_StreamCapDefaultWithRateOff(t *testing.T) {
 	}
 }
 
-// The cap is per principal and per client address: a second account on the
-// same address does not get a fresh allowance, and a principal moving to
-// another address does not either; another principal on another address is
-// unaffected. A closed stream frees its slot.
+// The cap is per principal, whatever address it comes from; an address holds
+// sharedAddressStreams times the cap over all its accounts, so an office has
+// room and accounts without end do not get allowances without end. A closed
+// stream frees its slot.
 func TestOpenPrincipalStream_PerPrincipalAndPerAddress(t *testing.T) {
 	t.Setenv("SVCQ_PRINCIPAL_RATELIMIT_MAX_STREAMS", "3")
 	l := NewPrincipal("SVCQ", "REST", 0, 0)
@@ -51,8 +53,13 @@ func TestOpenPrincipalStream_PerPrincipalAndPerAddress(t *testing.T) {
 	if n != 3 {
 		t.Fatalf("u1 opened %d, want 3", n)
 	}
-	if got, _ := openPrincipal(l, "u2", "203.0.113.9:2", 1); got != 0 {
-		t.Error("a second account on the same address got a fresh allowance: the address cap is not applied")
+	total := n
+	for i := range 2 * sharedAddressStreams {
+		got, _ := openPrincipal(l, fmt.Sprintf("office-%d", i), "203.0.113.9:2", 3)
+		total += got
+	}
+	if total != 3*sharedAddressStreams {
+		t.Errorf("one address holds %d streams over all its accounts, want %d", total, 3*sharedAddressStreams)
 	}
 	if got, _ := openPrincipal(l, "u1", "198.51.100.7:1", 1); got != 0 {
 		t.Error("the same principal from another address got a fresh allowance: the principal cap is not applied")
@@ -64,6 +71,32 @@ func TestOpenPrincipalStream_PerPrincipalAndPerAddress(t *testing.T) {
 	rels[0]() // a second release does nothing
 	if got, _ := openPrincipal(l, "u1", "203.0.113.9:1", 2); got != 1 {
 		t.Errorf("after one close u1 opened %d, want exactly 1", got)
+	}
+}
+
+// Behind a proxy the deployment did not name as trusted every client has the
+// proxy's address: signed-in callers keep their own caps, and the anonymous
+// ones share a cap sized for many clients, not for one.
+func TestStreamCaps_BehindAnUnnamedProxy(t *testing.T) {
+	forwarded := func() *http.Request {
+		r := streamReq("10.1.2.3:1")
+		r.Header.Set("X-Forwarded-For", "203.0.113.50")
+		return r
+	}
+	l := NewPrincipal("SVCU", "REST", 0, 0)
+	for i := range DefaultMaxStreams + 8 {
+		if ok, _ := l.OpenPrincipalStream(fmt.Sprintf("u%d", i), forwarded()); !ok {
+			t.Fatalf("signed-in caller %d behind the proxy was refused its first stream", i+1)
+		}
+	}
+	pub, opened := NewMethods("SVCU", "PUBLIC", "").Streams(), 0
+	for range DefaultMaxStreams * (sharedAddressStreams + 1) {
+		if ok, _ := pub.OpenStream(forwarded()); ok {
+			opened++
+		}
+	}
+	if opened != DefaultMaxStreams*sharedAddressStreams {
+		t.Errorf("anonymous streams behind the proxy: %d opened, want %d", opened, DefaultMaxStreams*sharedAddressStreams)
 	}
 }
 
@@ -117,8 +150,9 @@ func TestOpenPrincipalStream_CollapsedAddressCapsPerPrincipalOnly(t *testing.T) 
 	r2.Header.Set("X-Forwarded-For", "203.0.113.50")
 	ok1, _ := l.OpenPrincipalStream("u4", r2)
 	ok2, _ := l.OpenPrincipalStream("u4", r2)
-	if !ok1 || ok2 {
-		t.Errorf("forwarded address 203.0.113.50 holds 2 (u3's, u4's first): u4's second must be refused, got %v %v", ok1, ok2)
+	ok3, _ := l.OpenPrincipalStream("u4", r2)
+	if !ok1 || !ok2 || ok3 {
+		t.Errorf("u4 behind the terminator: got %v %v %v, want its cap of 2", ok1, ok2, ok3)
 	}
 }
 
@@ -159,8 +193,8 @@ func TestStreamCapsOverGRPC(t *testing.T) {
 	ok3, _ := pl.OpenPrincipalStreamCtx(grpcPeer("198.51.100.2"), "u1")
 	ok4, _ := pl.OpenPrincipalStreamCtx(grpcPeer("203.0.113.9"), "u2")
 	ok5, _ := pl.OpenPrincipalStreamCtx(grpcPeer("198.51.100.3"), "u3")
-	if !ok1 || !ok2 || ok3 || ok4 || !ok5 {
-		t.Errorf("signed-in gRPC streams: got %v %v %v %v %v, want true true false (principal full) false (address full) true", ok1, ok2, ok3, ok4, ok5)
+	if !ok1 || !ok2 || ok3 || !ok4 || !ok5 {
+		t.Errorf("signed-in gRPC streams: got %v %v %v %v %v, want true true false (principal full) true true", ok1, ok2, ok3, ok4, ok5)
 	}
 	var nl *Limiter
 	if ok, _ := nl.OpenStreamCtx(grpcPeer("203.0.113.9")); !ok {

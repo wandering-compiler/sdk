@@ -23,6 +23,9 @@ const (
 	// WSHalfClose is the text frame that ends a client stream (restgw's
 	// WSClientStreamEOF).
 	WSHalfClose = `{"w17":"f"}`
+	// wsReadLimit bounds one frame of an answer: far above a message a
+	// gateway sends (the library's own default is 32 KiB).
+	wsReadLimit = 16 << 20
 )
 
 // WSCaller opens the WebSocket route of a REST surface — a client- or
@@ -164,6 +167,7 @@ func (c *WSCaller) Exchange(ctx context.Context, path, token, credential string,
 		return res, fmt.Errorf("ws GET %s: %w", target, err)
 	}
 	defer func() { _ = conn.CloseNow() }()
+	conn.SetReadLimit(wsReadLimit)
 	res.Subprotocol = conn.Subprotocol()
 
 	frames := ex.RawFrames
@@ -179,14 +183,21 @@ func (c *WSCaller) Exchange(ctx context.Context, path, token, credential string,
 	if ex.HalfClose {
 		frames = append(frames, []byte(WSHalfClose))
 	}
+	// A server may refuse on the first message and close while the rest is
+	// still going out: what it said is read before the write error counts.
+	var writeErr error
 	for _, f := range frames {
-		if err := conn.Write(ctx, websocket.MessageText, f); err != nil {
-			return res, c.closed(res, target, err)
+		if writeErr = conn.Write(ctx, websocket.MessageText, f); writeErr != nil {
+			break
 		}
 	}
 	for ex.MaxFrames == 0 || len(res.Frames) < ex.MaxFrames {
 		typ, data, err := conn.Read(ctx)
 		if err != nil {
+			var ce websocket.CloseError
+			if writeErr != nil && !errors.As(err, &ce) {
+				err = writeErr
+			}
 			return res, c.closed(res, target, err)
 		}
 		if typ != websocket.MessageText {

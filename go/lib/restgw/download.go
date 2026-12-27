@@ -327,7 +327,7 @@ func serveDownload(w http.ResponseWriter, r *http.Request, cfg DownloadConfig, g
 	header[httpheader.ContentType] = []string{contentType}
 	header[httpheader.XContentTypeOptions] = []string{"nosniff"}
 	// No other site embeds or opens the file into its own context.
-	secheaders.ForFileBody(header)
+	secheaders.ForFileBody(header, !credentialed(r))
 
 	// http.ServeContent handles If-None-Match (against ETag) +
 	// If-Modified-Since (against ModTime) automatically.
@@ -537,7 +537,7 @@ func serveVariant(w http.ResponseWriter, r *http.Request, cfg DownloadConfig, fi
 	}
 	header[httpheader.ContentType] = []string{contentType}
 	header[httpheader.XContentTypeOptions] = []string{"nosniff"}
-	secheaders.ForFileBody(header)
+	secheaders.ForFileBody(header, !credentialed(r))
 	liftForDownload(w, info.Size)
 	http.ServeContent(w, r, "", info.ModTime, body)
 }

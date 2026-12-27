@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -24,7 +26,8 @@ import (
 //     must start with one of that format's signatures;
 //   - a text extension (txt, csv, json, md, xml, svg, …) must be text: no NUL
 //     byte and valid UTF-8 in the sniffed window (a UTF-16 byte-order mark is
-//     text too), no known binary signature, and — for a text type that is
+//     text too, and so is a legacy encoding without control bytes, except in
+//     a format that is UTF-8 by definition), no known binary signature, and — for a text type that is
 //     not markup — no HTML document;
 //   - an extension the table does not know is admitted unless its content is
 //     an executable (PE, ELF, Mach-O) or a script with a `#!` line, which no
@@ -53,15 +56,18 @@ func sig(magic string) signature            { return signature{0, magic} }
 func sigAt(off int, magic string) signature { return signature{off, magic} }
 
 var (
-	sigZip  = []signature{sig("PK\x03\x04"), sig("PK\x05\x06"), sig("PK\x07\x08")}
-	sigOLE  = []signature{sig("\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1")}
-	sigJPEG = []signature{sig("\xff\xd8\xff")}
-	sigTIFF = []signature{sig("II*\x00"), sig("MM\x00*")}
-	sigISO  = []signature{sigAt(4, "ftyp")}
-	sigMOV  = []signature{sigAt(4, "ftyp"), sigAt(4, "moov"), sigAt(4, "mdat"), sigAt(4, "wide"), sigAt(4, "free"), sigAt(4, "skip"), sigAt(4, "pnot")}
-	sigMKV  = []signature{sig("\x1a\x45\xdf\xa3")}
-	sigOgg  = []signature{sig("OggS")}
-	sigGzip = []signature{sig("\x1f\x8b")}
+	sigZip = []signature{sig("PK\x03\x04"), sig("PK\x05\x06"), sig("PK\x07\x08")}
+	sigOLE = []signature{sig("\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1")}
+	// A password-protected Office document is its ZIP encrypted inside an
+	// OLE container.
+	sigOOXML = append(sigZip[:len(sigZip):len(sigZip)], sigOLE...)
+	sigJPEG  = []signature{sig("\xff\xd8\xff")}
+	sigTIFF  = []signature{sig("II*\x00"), sig("MM\x00*")}
+	sigISO   = []signature{sigAt(4, "ftyp")}
+	sigMOV   = []signature{sigAt(4, "ftyp"), sigAt(4, "moov"), sigAt(4, "mdat"), sigAt(4, "wide"), sigAt(4, "free"), sigAt(4, "skip"), sigAt(4, "pnot")}
+	sigMKV   = []signature{sig("\x1a\x45\xdf\xa3")}
+	sigOgg   = []signature{sig("OggS")}
+	sigGzip  = []signature{sig("\x1f\x8b")}
 )
 
 // binarySignatures maps a lower-case extension to the signatures its content
@@ -78,8 +84,7 @@ var binarySignatures = map[string][]signature{
 	"tif":  sigTIFF, "tiff": sigTIFF,
 	"avif": sigISO, "heic": sigISO, "heif": sigISO,
 	"psd": {sig("8BPS")},
-	"pdf": {sig("%PDF-")},
-	"zip": sigZip, "docx": sigZip, "xlsx": sigZip, "pptx": sigZip,
+	"zip": sigZip, "docx": sigOOXML, "xlsx": sigOOXML, "pptx": sigOOXML,
 	"odt": sigZip, "ods": sigZip, "odp": sigZip, "epub": sigZip,
 	"jar": sigZip, "apk": sigZip, "kmz": sigZip,
 	"doc": sigOLE, "xls": sigOLE, "ppt": sigOLE, "msg": sigOLE,
@@ -90,7 +95,6 @@ var binarySignatures = map[string][]signature{
 	"zst": {sig("\x28\xb5\x2f\xfd")},
 	"7z":  {sig("7z\xbc\xaf\x27\x1c")},
 	"rar": {sig("Rar!\x1a\x07")},
-	"tar": {sigAt(257, "ustar")},
 	"mp4": sigISO, "m4a": sigISO, "m4v": sigISO, "3gp": sigISO, "3g2": sigISO,
 	"mov":  sigMOV,
 	"webm": sigMKV, "mkv": sigMKV, "mka": sigMKV,
@@ -98,7 +102,6 @@ var binarySignatures = map[string][]signature{
 	"flac": {sig("fLaC")},
 	"wav":  {sigAt(8, "WAVE")}, // RIFF....WAVE
 	"avi":  {sigAt(8, "AVI ")}, // RIFF....AVI
-	"mp3":  {sig("ID3"), sig("\xff\xfb"), sig("\xff\xf3"), sig("\xff\xf2"), sig("\xff\xe3")},
 	"aac":  {sig("\xff\xf1"), sig("\xff\xf9")},
 	"mid":  {sig("MThd")}, "midi": {sig("MThd")},
 	"woff":   {sig("wOFF")},
@@ -114,13 +117,61 @@ var binarySignatures = map[string][]signature{
 // RIFF container tag at offset 0.
 var riffExt = map[string]bool{"webp": true, "wav": true, "avi": true}
 
+// binaryRules are the extensions whose content no fixed signature names.
+var binaryRules = map[string]func(head []byte) bool{
+	// Readers take a PDF whose header follows leading bytes; a web page
+	// that merely contains the marker is none.
+	"pdf": func(h []byte) bool {
+		return bytes.HasPrefix(h, []byte("%PDF-")) || bytes.Contains(h, []byte("%PDF-")) && !isHTMLDocument(h) && !matchAny(h, executableSignatures)
+	},
+	"tar": isTar,
+	"mp3": func(h []byte) bool { return bytes.HasPrefix(h, []byte("ID3")) || isMPEGAudio(h) },
+}
+
+// isTar reports a tar header: the ustar magic, or — an archive in the older
+// format, which has none — a header checksum that adds up.
+func isTar(h []byte) bool {
+	if match(h, sigAt(257, "ustar")) {
+		return true
+	}
+	if len(h) < 512 {
+		return false
+	}
+	want, err := strconv.ParseInt(strings.Trim(string(h[148:156]), " \x00"), 8, 64)
+	if err != nil {
+		return false
+	}
+	sum := int64(8 * ' ') // the checksum field counts as spaces
+	for i, b := range h[:512] {
+		if i < 148 || i >= 156 {
+			sum += int64(b)
+		}
+	}
+	return sum == want
+}
+
+// isMPEGAudio reports an MPEG audio frame header: eleven sync bits, then a
+// version and a layer that are not the reserved ones (layer 0 is AAC's).
+func isMPEGAudio(h []byte) bool {
+	return len(h) >= 2 && h[0] == 0xff && h[1]&0xe0 == 0xe0 && h[1]&0x18 != 0x08 && h[1]&0x06 != 0
+}
+
+// scriptExt are the extensions of scripts: a field that admits one takes
+// its `#!` line.
+var scriptExt = map[string]bool{
+	"sh": true, "bash": true, "zsh": true, "ksh": true, "fish": true,
+	"py": true, "rb": true, "pl": true, "php": true, "lua": true, "tcl": true,
+	"js": true, "mjs": true, "cjs": true, "ts": true, "awk": true, "r": true,
+	"run": true, "command": true,
+}
+
 // textExt are the extensions whose content must be text. markup marks the
 // ones that are markup themselves, where an HTML document is the content
-// rather than a disguise.
-var textExt = map[string]struct{ markup bool }{
+// rather than a disguise; utf8 the ones whose format is UTF-8 by definition.
+var textExt = map[string]struct{ markup, utf8 bool }{
 	"txt": {}, "text": {}, "csv": {}, "tsv": {}, "md": {}, "markdown": {},
-	"json": {}, "ndjson": {}, "jsonl": {}, "geojson": {},
-	"yaml": {}, "yml": {}, "toml": {}, "ini": {}, "log": {},
+	"json": {utf8: true}, "ndjson": {utf8: true}, "jsonl": {utf8: true}, "geojson": {utf8: true},
+	"yaml": {utf8: true}, "yml": {utf8: true}, "toml": {utf8: true}, "ini": {}, "log": {},
 	"ics": {}, "vcf": {}, "srt": {}, "vtt": {}, "po": {}, "tex": {},
 	"xml": {markup: true}, "svg": {markup: true}, "html": {markup: true},
 	"htm": {markup: true}, "xhtml": {markup: true}, "gpx": {markup: true},
@@ -180,6 +231,18 @@ func printable(s string) bool {
 	return true
 }
 
+// legacyText reports a head that can be text in a single- or double-byte
+// legacy encoding (a CSV Excel saved in windows-1250): no control bytes but
+// the ones text uses.
+func legacyText(head []byte) bool {
+	for _, b := range head {
+		if b < 0x20 && b != '\t' && b != '\n' && b != '\r' && b != '\f' && b != '\v' && b != 0x1a && b != 0x1b || b == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
 // looksLikeText reports a head that is text: a UTF-16 byte-order mark, or no
 // NUL byte and valid UTF-8 (a rune cut by the window's end is allowed).
 func looksLikeText(head []byte, truncated bool) bool {
@@ -215,16 +278,25 @@ func checkUploadContent(ext string, head []byte, truncated bool) error {
 		}
 		return nil
 	}
+	if is, ok := binaryRules[ext]; ok {
+		if !is(head) {
+			return fmt.Errorf("%w: the content is not a %q file", ErrUploadContentMismatch, ext)
+		}
+		return nil
+	}
 	if t, ok := textExt[ext]; ok {
 		if len(head) == 0 {
 			return nil // an empty text file is text
 		}
-		if !looksLikeText(head, truncated) || knownBinary(head) {
+		if !looksLikeText(head, truncated) && (t.utf8 || !legacyText(head)) || knownBinary(head) {
 			return fmt.Errorf("%w: a %q file is not text", ErrUploadContentMismatch, ext)
 		}
 		if !t.markup && isHTMLDocument(head) {
 			return fmt.Errorf("%w: a %q file is an HTML document", ErrUploadContentMismatch, ext)
 		}
+		return nil
+	}
+	if scriptExt[ext] && bytes.HasPrefix(head, []byte("#!")) {
 		return nil
 	}
 	if matchAny(head, executableSignatures) {

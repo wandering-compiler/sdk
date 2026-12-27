@@ -115,14 +115,19 @@ func TestForAPIBody_DropsOnlyFrameOptions(t *testing.T) {
 // the next response's.
 func TestForFileBody(t *testing.T) {
 	h := http.Header{}
-	secheaders.ForFileBody(h)
+	secheaders.ForFileBody(h, false)
 	if c, o := h.Get("Cross-Origin-Resource-Policy"), h.Get("Cross-Origin-Opener-Policy"); c != "same-site" || o != "same-origin" {
 		t.Fatalf("CORP %q COOP %q, want same-site / same-origin", c, o)
 	}
 	h.Add("Cross-Origin-Resource-Policy", "cross-origin")
 	next := http.Header{}
-	secheaders.ForFileBody(next)
+	secheaders.ForFileBody(next, false)
 	if v := next.Values("Cross-Origin-Resource-Policy"); len(v) != 1 || v[0] != "same-site" {
 		t.Fatalf("an Add on one response changed the next one's: %q", v)
+	}
+	public := http.Header{}
+	secheaders.ForFileBody(public, true)
+	if c, o := public.Get("Cross-Origin-Resource-Policy"), public.Get("Cross-Origin-Opener-Policy"); c != "cross-origin" || o != "same-origin" {
+		t.Fatalf("a public file: CORP %q COOP %q, want cross-origin / same-origin", c, o)
 	}
 }

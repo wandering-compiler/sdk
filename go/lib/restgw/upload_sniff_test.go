@@ -3,6 +3,7 @@ package restgw
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -16,6 +17,19 @@ const (
 	pdfHead  = "%PDF-1.7\n%\xe2\xe3\xcf\xd3\n"
 	webpHead = "RIFF\x24\x00\x00\x00WEBPVP8 "
 )
+
+// v7Tar is a header of the tar format before ustar: no magic, a checksum.
+func v7Tar() string {
+	h := make([]byte, 512)
+	copy(h, "file.txt")
+	copy(h[148:], "        ")
+	sum := 0
+	for _, b := range h {
+		sum += int(b)
+	}
+	copy(h[148:], fmt.Sprintf("%06o\x00 ", sum))
+	return string(h)
+}
 
 func tarHead() string {
 	b := make([]byte, 512)
@@ -61,7 +75,21 @@ func TestCheckUploadContent(t *testing.T) {
 		{"txt", elfHead, false},
 		{"txt", pngHead, false},
 		{"txt", "abc\x00def", false},
-		{"txt", "\xc3\x28 invalid", false},
+		{"csv", "jm\xe9no;m\xecsto\n\x8eofie;Plze\xf2\n", true}, // windows-1250, as Excel saves it
+		{"txt", "a\x01\x02\xff\xfe", false},
+		{"json", "{\"a\":\"\xe9\"}", false},                // JSON is UTF-8
+		{"docx", "\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", true}, // password-protected
+		{"docx", elfHead, false},
+		{"pdf", "\r\n\x00junk%PDF-1.4\n", true},
+		{"pdf", "<!DOCTYPE html><html>%PDF-1.4", false},
+		{"pdf", "MZ\x90\x00%PDF-1.4", false},
+		{"tar", v7Tar(), true},
+		{"mp3", "\xff\xfa\x90\x64", true},
+		{"mp3", "\xff\xf1\x50\x80", false}, // AAC
+		{"mp3", elfHead, false},
+		{"sh", "#!/bin/sh\necho\n", true}, // a field that admits scripts takes one
+		{"py", "#!/usr/bin/env python3\n", true},
+		{"py", elfHead, false},
 		{"xml", "<?xml version=\"1.0\"?><a/>", true},
 		{"svg", "<svg xmlns=\"http://www.w3.org/2000/svg\"/>", true},
 		{"html", htmlDoc, true}, // markup is what an html field is for
@@ -88,10 +116,10 @@ func TestCheckUploadContent(t *testing.T) {
 // A multi-byte rune the window cuts in half is still text.
 func TestCheckUploadContent_ARuneCutByTheWindowIsText(t *testing.T) {
 	head := []byte(strings.Repeat("a", sniffLen-1) + "ž")[:sniffLen]
-	if err := checkUploadContent("txt", head, true); err != nil {
+	if err := checkUploadContent("json", head, true); err != nil {
 		t.Fatalf("a cut rune at the window's end: %v", err)
 	}
-	if err := checkUploadContent("txt", head, false); err == nil {
+	if err := checkUploadContent("json", head, false); err == nil {
 		t.Fatalf("a file that ENDS in half a rune was taken for text")
 	}
 }

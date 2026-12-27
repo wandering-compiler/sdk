@@ -79,9 +79,8 @@ func TestResponseWriteDeadline_WithoutItTheWriteBlocks(t *testing.T) {
 }
 
 // A stream keeps the connection for as long as it lives, so its whole
-// answer is never bounded: an event-stream request and a WebSocket upgrade
-// get the deadline lifted (a keep-alive connection may carry an earlier
-// request's), and a stream that starts with WriteSSEHeaders lifts it itself.
+// answer is never bounded: one that starts with WriteSSEHeaders lifts the
+// deadline itself. What the client's headers say lifts nothing.
 func TestResponseWriteDeadline_NeverBoundsAStream(t *testing.T) {
 	mw := ResponseWriteDeadline(100 * time.Millisecond)
 	slowFrames := func(w http.ResponseWriter, _ *http.Request) error {
@@ -94,9 +93,6 @@ func TestResponseWriteDeadline_NeverBoundsAStream(t *testing.T) {
 			f.Flush()
 		}
 		return nil
-	}
-	if err, _ := serveNoReader(t, mw, "Accept: text/event-stream\r\n", slowFrames); err != nil {
-		t.Errorf("an event-stream request was cut: %v", err)
 	}
 	viaHeaders := func(w http.ResponseWriter, r *http.Request) error {
 		if _, ok := WriteSSEHeaders(w); !ok {
@@ -111,14 +107,41 @@ func TestResponseWriteDeadline_NeverBoundsAStream(t *testing.T) {
 	if err, _ := serveNoReader(t, mw, "", slowFrames); err == nil {
 		t.Errorf("slow frames on a plain request were not cut: the stream checks above prove nothing")
 	}
+	for _, hdr := range []string{"Accept: text/event-stream\r\n", "Upgrade: websocket\r\nConnection: Upgrade\r\n"} {
+		if err, took := serveNoReader(t, mw, hdr, writeBig); err == nil || took >= giveUp {
+			t.Errorf("a client that never reads switched its deadline off with %q", hdr)
+		}
+	}
 }
 
-// The except-form takes the listener's own stream rule (the MCP listener's:
-// its GET is the stream).
-func TestResponseWriteDeadlineExcept_UsesTheListenersRule(t *testing.T) {
-	mw := ResponseWriteDeadlineExcept(200*time.Millisecond, func(r *http.Request) bool { return r.Method == http.MethodGet })
-	if err, took := serveNoReader(t, mw, "", writeBig); err == nil && took < giveUp {
-		t.Fatalf("the excepted GET was bounded")
+// The per-write form (the MCP listener's) bounds a blocked write and not the
+// work before it, and leaves the listener's streams alone.
+func TestResponseWriteDeadlinePerWrite(t *testing.T) {
+	post := func(*http.Request) bool { return false }
+	mw := ResponseWriteDeadlinePerWrite(200*time.Millisecond, post)
+	if err, took := serveNoReader(t, mw, "", writeBig); err == nil || took >= giveUp {
+		t.Errorf("a client that never reads was not cut: %v after %v", err, took)
+	}
+	slowTool := func(w http.ResponseWriter, _ *http.Request) error {
+		for range 3 {
+			time.Sleep(300 * time.Millisecond) // longer than the bound, each time
+			if _, err := w.Write([]byte("data: {}\n\n")); err != nil {
+				return err
+			}
+			f, ok := w.(http.Flusher)
+			if !ok {
+				return fmt.Errorf("no flusher")
+			}
+			f.Flush()
+		}
+		return nil
+	}
+	if err, took := serveNoReader(t, mw, "", slowTool); err != nil || took >= giveUp {
+		t.Errorf("a tool slower than the bound was cut: %v after %v", err, took)
+	}
+	stream := ResponseWriteDeadlinePerWrite(200*time.Millisecond, func(r *http.Request) bool { return r.Method == http.MethodGet })
+	if err, took := serveNoReader(t, stream, "", writeBig); err != nil || took < giveUp {
+		t.Errorf("the listener's own stream was bounded: %v after %v", err, took)
 	}
 }
 
@@ -164,7 +187,7 @@ func TestResponseWriteDeadline_SetsThroughWrappersWithoutAllocating(t *testing.T
 	s := httptest.NewRequest(http.MethodGet, "/", nil)
 	s.Header.Set("Accept", "Text/Event-Stream")
 	h.ServeHTTP(w, s)
-	if !rec.write.IsZero() {
-		t.Fatalf("an event-stream request kept a write deadline (%v)", rec.write)
+	if time.Until(rec.write) < 50*time.Second {
+		t.Fatalf("an Accept header lifted the write deadline (%v)", rec.write)
 	}
 }

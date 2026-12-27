@@ -63,6 +63,16 @@ func TestRPCCallerHoldStream(t *testing.T) {
 	}
 	h.Close()
 	h.Close()
+	// A stream the server keeps open is held until Close.
+	h, err = c.HoldStream(ctx, getOrder, map[string]any{"id": "held"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if h.Gone() {
+		t.Fatal("a stream the server keeps open is seen as gone")
+	}
+	h.Close()
 	h, err = c.HoldStream(ctx, getOrder, map[string]any{"id": "missing"}, nil)
 	var ce *CallError
 	if !errors.As(err, &ce) || ce.Code != "NOT_FOUND" || h == nil || !h.Gone() {
