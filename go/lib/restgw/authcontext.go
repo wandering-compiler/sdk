@@ -26,8 +26,9 @@ type authMethodCtxKey struct{}
 // request arrived on beside it ([RequestHostFrom]), under the same trust.
 //
 // Both go in the request's state (see [RecoverPanicMiddleware]), which it
-// installs when the request has none; the address is kept unformatted and
-// written out once, by the first reader. A request that passed another
+// installs when the request has none; the address is written out once, and
+// every backend call the request makes carries it ([withClientAddrMD]). A
+// request that passed another
 // ClientAddrMiddleware already keeps that one's answer for the layers
 // outside this one, and this one's for the layers inside it, as context
 // values.
@@ -40,7 +41,7 @@ func ClientAddrMiddleware(trusted []netip.Prefix) func(http.Handler) http.Handle
 			st, r = reqstate.Of(r)
 			if !st.ClientSet {
 				st.SetClient(addr, peerOK, trusted, host)
-				next.ServeHTTP(w, r)
+				next.ServeHTTP(w, withClientAddrMD(r, st.ClientText()))
 				return
 			}
 			text := ""
@@ -52,6 +53,22 @@ func ClientAddrMiddleware(trusted []netip.Prefix) func(http.Handler) http.Handle
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
+}
+
+// withClientAddrMD is r with the client's address on its outgoing metadata
+// (principal.ClientAddrKey), r itself for "": every backend call the request
+// makes carries it, whichever layers inside write the metadata, so a
+// backend reads it typed (reqmeta's ClientAddr) and the hop relays it with
+// the principal — a project's facade over the auth plugin's sign-in hands
+// the visitor's address on, which the plugin records with the device. The
+// key is the gateway's own (x-w17-*): no forwarded header can name it.
+func withClientAddrMD(r *http.Request, addr string) *http.Request {
+	if addr == "" {
+		return r
+	}
+	b := callmeta.Outgoing(r.Context()).Edit()
+	b.SetWire(principal.ClientAddrKey, addr)
+	return r.WithContext(callmeta.WithOutgoing(r.Context(), b.Meta()))
 }
 
 // resolveClientAddr is [ratelimit.HTTPClientAddr] before it is written out:

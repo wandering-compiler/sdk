@@ -32,6 +32,7 @@ var fullEventMetadata = map[string]string{
 	"x-forwarded-user-agent":  "probe/1",
 	"x-request-id":            "req-abc-123",
 	"x-w17-audience":          "client",
+	"x-w17-client-addr":       "198.51.100.7",
 	"x-w17-data-scope":        "owner",
 	"x-w17-device":            "dev-1",
 	"x-w17-host":              "tenant.example.com",
@@ -141,10 +142,11 @@ func TestSysevents_EdgeStartsATraceWhenTheClientSentNone(t *testing.T) {
 			}
 			delete(in, "traceparent")
 			assertMD(t, "backend incoming", in, metadata.MD{
-				"baggage":      {"a=1"},
-				"tracestate":   {"k=v"},
-				"w17-origins":  {"rest"},
-				"x-request-id": {"req-abc-123"},
+				"baggage":           {"a=1"},
+				"tracestate":        {"k=v"},
+				"x-w17-client-addr": {"10.1.2.3"},
+				"w17-origins":       {"rest"},
+				"x-request-id":      {"req-abc-123"},
 			})
 		})
 	}

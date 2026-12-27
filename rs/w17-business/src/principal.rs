@@ -47,6 +47,8 @@ pub const HOST_KEY: &str = "x-w17-host";
 /// The URL prefix of the REST surface the request came in on (a 0.3 gateway
 /// stamps it).
 pub const REST_PREFIX_KEY: &str = "x-w17-rest-prefix";
+/// The client's address as the gateway resolved it behind its trusted proxies.
+pub const CLIENT_ADDR_KEY: &str = "x-w17-client-addr";
 /// How the caller presented its credential (principal.KindKey): web, bearer,
 /// basic, api_key, url_token — or "schedule", a scheduled run of a CLI command.
 pub const PRINCIPAL_KIND_KEY: &str = "x-w17-principal-kind";
@@ -78,6 +80,7 @@ const RELAYED_EXACT: &[&str] = &[
     HOST_KEY,
     REST_PREFIX_KEY,
     PRINCIPAL_KIND_KEY,
+    CLIENT_ADDR_KEY,
 ];
 
 /// principal.gatewayOwnedPrefixes / gatewayOwnedKeys.
