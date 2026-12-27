@@ -26,8 +26,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/wandering-compiler/sdk/go/lib/pgdsn"
 )
 
 // The types.
@@ -41,7 +39,7 @@ const (
 	Host         = "host"      // a DNS name or an IP address, nothing else
 	HostPort     = "host_port" // host:port; the host may be empty (:8080)
 	Port         = "port"
-	DSN          = "dsn" // a URL-form connection string of the declared schemes
+	DSN          = "dsn" // a connection string of the declared kind (dsn.go)
 	Email        = "email"
 	FilePath     = "file_path"
 	AgeRecipient = "age_recipient" // an age public key, age1…
@@ -66,8 +64,12 @@ type Spec struct {
 	// Unit says an int is a duration in that unit (Units).
 	Unit string
 	// Schemes are the schemes a url or a dsn accepts; a url without any
-	// accepts http and https.
+	// accepts http and https. A dsn with a Kind takes the kind's schemes, or
+	// those of them listed here.
 	Schemes []string
+	// Kind is a dsn's kind (KindSQL, KindMail, …): the schemes it takes and
+	// the provider that checks each (dsn.go).
+	Kind string
 	// Placeholders are the `{name}`s a url may carry, filled at run time.
 	Placeholders []string
 	// Service names the internal service a host_port reaches (an
@@ -97,8 +99,21 @@ func (s Spec) Validate() error {
 	if len(s.Schemes) > 0 && s.Type != URL && s.Type != DSN {
 		return fmt.Errorf("schemes go with a url or a dsn, not a %s", s.Type)
 	}
-	if s.Type == DSN && len(s.Schemes) == 0 {
-		return errors.New("a dsn names the schemes it accepts")
+	if s.Kind != "" {
+		if s.Type != DSN {
+			return fmt.Errorf("kind goes with a dsn, not a %s", s.Type)
+		}
+		if _, ok := kinds[s.Kind]; !ok {
+			return fmt.Errorf("unknown dsn kind %q (one of %s)", s.Kind, strings.Join(Kinds(), ", "))
+		}
+		for _, sc := range s.Schemes {
+			if !slices.Contains(kinds[s.Kind].schemes, sc) {
+				return fmt.Errorf("scheme %s is not one of kind %s", sc, s.Kind)
+			}
+		}
+	}
+	if s.Type == DSN && s.Kind == "" && len(s.Schemes) == 0 {
+		return errors.New("a dsn names its kind (kind=…)")
 	}
 	if len(s.Placeholders) > 0 && s.Type != URL {
 		return fmt.Errorf("placeholders go with a url, not a %s", s.Type)
@@ -126,7 +141,7 @@ func (s Spec) Check(value string) error {
 	}
 	for _, v := range strings.FieldsFunc(value, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' }) {
 		if err := s.one(v); err != nil {
-			return fmt.Errorf("item %q: %w", v, err)
+			return fmt.Errorf("an item: %w", err)
 		}
 	}
 	return nil
@@ -155,10 +170,10 @@ func (s Spec) one(v string) error {
 			lo, hi = orBound(lo, 1), orBound(hi, 65535)
 		}
 		if lo != nil && n < *lo {
-			return fmt.Errorf("%d is below %d", n, *lo)
+			return fmt.Errorf("is below %d", *lo)
 		}
 		if hi != nil && n > *hi {
-			return fmt.Errorf("%d is above %d", n, *hi)
+			return fmt.Errorf("is above %d", *hi)
 		}
 	case Bool:
 		if v != "true" && v != "false" && v != "1" && v != "0" {
@@ -172,8 +187,10 @@ func (s Spec) one(v string) error {
 		if !slices.Contains(s.Choices, v) {
 			return fmt.Errorf("not one of %s", strings.Join(s.Choices, ", "))
 		}
-	case URL, DSN:
+	case URL:
 		return s.url(v)
+	case DSN:
+		return s.dsn(v)
 	case Host:
 		if net.ParseIP(v) == nil && !reHost.MatchString(v) {
 			return errors.New("not a host name or an IP address")
@@ -184,10 +201,10 @@ func (s Spec) one(v string) error {
 			return errors.New("not host:port")
 		}
 		if h != "" && net.ParseIP(h) == nil && !reHost.MatchString(h) {
-			return fmt.Errorf("host %q is not a host name or an IP address", h)
+			return errors.New("the host is not a host name or an IP address")
 		}
 		if n, err := strconv.Atoi(p); err != nil || n < 0 || n > 65535 {
-			return fmt.Errorf("port %q is not a port", p)
+			return errors.New("the port is not a port")
 		}
 	case Email:
 		a, err := mail.ParseAddress(v)
@@ -233,19 +250,6 @@ func (s Spec) url(v string) error {
 	if len(schemes) == 0 {
 		schemes = []string{"http", "https"}
 	}
-	if s.Type == DSN && pgdsn.IsURL(filled) {
-		// A PostgreSQL DSN is checked by the rules pgx reads it with (libpq's),
-		// not net/url's: a multi-host URL is valid there, a raw `=` inside a
-		// query value or an inner space is not.
-		scheme, _, _ := strings.Cut(filled, "://")
-		if !slices.Contains(schemes, scheme) {
-			return fmt.Errorf("scheme %s:// is not %s", scheme, strings.Join(schemes, ":// or ")+"://")
-		}
-		if _, err := pgdsn.Parse(filled); err != nil {
-			return fmt.Errorf("not a PostgreSQL URL: %w", err)
-		}
-		return nil
-	}
 	u, err := url.Parse(filled)
 	if err != nil || u.Scheme == "" {
 		return errors.New("not a URL")
@@ -253,7 +257,7 @@ func (s Spec) url(v string) error {
 	if !slices.Contains(schemes, strings.ToLower(u.Scheme)) {
 		return fmt.Errorf("scheme %s:// is not %s", u.Scheme, strings.Join(schemes, ":// or ")+"://")
 	}
-	if s.Type == URL && u.Host == "" {
+	if u.Host == "" {
 		return errors.New("names no host")
 	}
 	return nil
@@ -277,6 +281,9 @@ func (s Spec) Marker(envVar string) string {
 	}
 	if s.Unit != "" {
 		f = append(f, "unit="+s.Unit)
+	}
+	if s.Kind != "" {
+		f = append(f, "kind="+s.Kind)
 	}
 	if len(s.Schemes) > 0 {
 		f = append(f, "schemes="+strings.Join(s.Schemes, ","))
@@ -317,6 +324,8 @@ func ParseMarker(line string) (envVar string, s Spec, ok bool, err error) {
 			s.Choices = strings.Split(v, ",")
 		case "schemes":
 			s.Schemes = strings.Split(v, ",")
+		case "kind":
+			s.Kind = v
 		case "placeholders":
 			s.Placeholders = strings.Split(v, ",")
 		case "unit":

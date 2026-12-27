@@ -5,63 +5,104 @@ import (
 	"testing"
 )
 
-func TestS3DSNProblem(t *testing.T) {
-	const q = "?endpoint=https://hel1.example.com&region=hel1"
-	for _, c := range []struct {
-		name, v string
-		svc     map[string]string
-		want    string // a fragment of the problem; "" = none
-	}{
-		{"keys in the URL", "s3://AKID:sec%2Fret@bucket/p" + q, nil, ""},
-		{"no key, no endpoint: AWS, a role may grant it", "s3://bucket?region=eu-central-1", nil, ""},
-		{"no key, the service has AWS_ACCESS_KEY_ID", "s3://bucket/p" + q, map[string]string{"AWS_ACCESS_KEY_ID": "AKID"}, ""},
-		{"no key, a profile", "s3://bucket/p" + q + "&profile=ops", nil, ""},
-		{"placeholder is reported elsewhere", "s3://CHANGE_ME", nil, ""},
-		{"no key anywhere, an endpoint", "s3://bucket/geo/radar" + q, nil, "carries no key"},
-		{"half a pair", "s3://AKID:@bucket" + q, nil, "half a key pair"},
-		{"an unescaped / in the key", "s3://AKID:se/cret@bucket" + q, nil, "percent-encoded"},
+// A value's type is its marker's (lib/configtype): Value infers none from
+// what a value looks like. Each of these is a form its reader takes, and the
+// first is the one the 0.3.2 production deploy was refused on.
+func TestValue_NoTypeIsInferredFromShape(t *testing.T) {
+	for _, v := range []string{
+		"brevo://?api_key=xkeysib-abc",
+		"postmark://servertoken@?stream=outbound",
+		"sendgrid://SG.key@",
+		"ses://?region=eu-central-1",
+		"fake://",
+		"postgres:///app?host=/run/postgresql",
+		"postgres://app:p#w@postgres:5432/app",
+		"cloudwatch://?namespace=W17/Load",
+		"dns:///app-storage:50051",
+		"unix:///run/app.sock",
+		"s3://media?endpoint=http://minio:9000&region=us-east-1",
+		"redis://:short@cache:6379/0",
 	} {
-		got := S3DSNProblem(c.v, c.svc)
-		if (c.want == "") != (got == "") || !strings.Contains(got, c.want) {
-			t.Errorf("%s: S3DSNProblem = %q, want it to mention %q", c.name, got, c.want)
-		}
-		if strings.Contains(got, "sec") || strings.Contains(got, "AKID") {
-			t.Errorf("%s: the problem repeats the value: %q", c.name, got)
+		if p := Value("APP_SOME_DSN", v); p != "" {
+			t.Errorf("%q: %s", v, p)
 		}
 	}
 }
 
-func TestValuesProblems_AKeylessS3StoreIsRefused(t *testing.T) {
-	got := Values(map[string]map[string]string{
-		"app-server": {"APP_GATEWAY_UPLOAD_FILES_ROOT": "s3://bucket/files?endpoint=https://s3.example.com&region=x"},
-	})
-	if len(got) != 1 || !strings.HasPrefix(got[0], "app-server: APP_GATEWAY_UPLOAD_FILES_ROOT ") {
-		t.Fatalf("Values = %q, want the one store refused, naming the service and key", got)
-	}
-}
-
-func TestURLProblem(t *testing.T) {
+// What the env file's format refuses, it refuses for every value.
+func TestValue_TheEnvFileFormat(t *testing.T) {
 	for v, want := range map[string]string{
-		"postgres://app:pw@db:5432/app?sslmode=disable": "",
-		"nats://tok@nats-1:4222,nats://tok@nats-2:4222": "",
-		"file:///var/lib/w17/uploads":                   "",
-		"https://hel1.example.com":                      "",
-		"not a url at all":                              "",
-		"postgres://app:p/w@db:5432/app":                "percent-encoded",
-		"redis://:a#b@cache:6379":                       "percent-encoded",
-		"https://":                                      "no host",
+		"pa$$word":           "$",
+		"a\nb":               "line break",
+		"CHANGE_ME":          "placeholder",
+		"s3://BUCKET/prefix": "placeholder",
+		"#commented":         "starts with #",
+		`say "hi"`:           "double quote",
 	} {
-		got := URLProblem(v)
-		if (want == "") != (got == "") || !strings.Contains(got, want) {
-			t.Errorf("URLProblem(%q) = %q, want %q", v, got, want)
+		if p := Value("APP_X", v); !strings.Contains(p, want) {
+			t.Errorf("%q: %q, want it to mention %q", v, p, want)
 		}
 	}
 }
 
 func TestCheckValue_AnEmptyValueIsNotChecked(t *testing.T) {
 	for _, k := range []string{"W17_FIELD_KEYS", "W17_ENV", "APP_GATEWAY_UPLOAD_FILES_ROOT", "APP_DPOP_NONCE_KEY"} {
-		if p := Value(k, "", nil); p != "" {
+		if p := Value(k, ""); p != "" {
 			t.Errorf("Value(%s, \"\") = %q, want none", k, p)
 		}
+	}
+}
+
+// A role's password is compared with the DSN's as pgx reads it: decoded,
+// from the userinfo or password=, for every host.
+func TestCrossFile_PostgresPasswords(t *testing.T) {
+	db := map[string]string{"APP_DB_PASSWORD": "p@ss"}
+	for v, refused := range map[string]bool{
+		"postgres://app:p%40ss@postgres:5432/app":           false,
+		"postgres://app@postgres:5432/app?password=p%40ss":  false,
+		"postgres://app:WRONG@postgres:5432/app":            true,
+		"postgres://app:p%40ss@postgres/app?password=WRONG": true, // the last one wins in pgx
+		"postgres://app:WRONG@postgres?sslmode=disable":     true,
+		"postgres://app:WRONG@other,postgres:5432/app":      true,
+		"postgres://app:WRONG@elsewhere:5432/app":           false, // not a server of this stack
+		"host=postgres user=app password=WRONG":             false, // keyword form: not compared
+	} {
+		got := crossFileProblems(map[string]map[string]string{"postgres": db, "app": {"APP_POSTGRES_DSN": v}})
+		if (len(got) > 0) != refused {
+			t.Errorf("%q: %q, want refused=%v", v, got, refused)
+		}
+		for _, p := range got {
+			if strings.Contains(p, "WRONG") || strings.Contains(p, "p@ss") {
+				t.Errorf("%q: the problem repeats a password: %s", v, p)
+			}
+		}
+	}
+}
+
+// Every server of a nats list naming the stack's nats carries its token,
+// tls:// as nats://.
+func TestCrossFile_NATSToken(t *testing.T) {
+	tok := strings.Repeat("a", 32)
+	nats := map[string]string{"NATS_TOKEN": tok}
+	for v, want := range map[string]string{
+		"nats://" + tok + "@nats:4222":                        "",
+		"tls://" + tok + "@nats:4222":                         "",
+		"tls://other@nats:4222":                               "not nats's NATS_TOKEN",
+		"nats://" + tok + "@nats:4222,nats://other@nats:4222": "not nats's NATS_TOKEN",
+		"nats://nats:4222":                                    "without a token",
+		"nats://u:p@nats:4222":                                "user and password",
+	} {
+		got := strings.Join(crossFileProblems(map[string]map[string]string{"nats": nats, "app": {"W17_BUS_NATS_DSN": v}}), "; ")
+		if (want == "") != (got == "") || !strings.Contains(got, want) {
+			t.Errorf("%q: %q, want %q", v, got, want)
+		}
+	}
+}
+
+// A device key is either form everywhere: the PEM itself, with its line
+// breaks, passes as its one-line base64 does.
+func TestValue_DeviceKeyPEM(t *testing.T) {
+	if p := Value(DeviceKeyVar, "-----BEGIN PRIVATE KEY-----\nnot a key\n-----END PRIVATE KEY-----"); p == "" || strings.Contains(p, "line break") {
+		t.Errorf("a broken PEM: %q, want the key's own problem", p)
 	}
 }

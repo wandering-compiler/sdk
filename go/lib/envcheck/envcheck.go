@@ -19,14 +19,11 @@ import (
 
 	"github.com/wandering-compiler/sdk/go/lib/dpop"
 	"github.com/wandering-compiler/sdk/go/lib/fieldcrypt"
+	"github.com/wandering-compiler/sdk/go/lib/pgdsn"
 )
 
 var (
 	Placeholders = []string{"CHANGE_ME", "REPLACE_ME", "s3://BUCKET/", "azure://CONTAINER/"}
-	pgDSN        = regexp.MustCompile(`postgres(?:ql)?://([^:/@"\s]+):([^@"\s]*)@([^:/"\s]+)`)
-	// The user part may hold a `user:password` pair, which the token check
-	// names rather than reading `user` as the host.
-	natsDSN = regexp.MustCompile(`nats://(?:([^/@"\s]*)@)?([^:/@,"\s]+)`)
 	// urlSecret: a secret that travels inside a URL (a token as a DSN's user
 	// part, a password after it): at least 32 characters, and only those a URL
 	// carries unescaped (RFC 3986 unreserved), so the DSN and the server hold
@@ -78,57 +75,6 @@ func previousKeysProblem(v string) string {
 	}
 	return ""
 }
-
-// redisDSNProblem: a redis:// DSN whose password is not a urlSecret — one
-// with a character the URL would have to escape (the redis client decodes
-// it, the server's own setting holds it raw, and the two then differ), or
-// one too short to be a secret.
-func redisDSNProblem(v string) string {
-	if strings.Contains(v, "CHANGE_ME") || !strings.HasPrefix(v, "redis://") {
-		return ""
-	}
-	u, err := url.Parse(v)
-	if err != nil {
-		return "is not a redis:// URL"
-	}
-	if pw, ok := u.User.Password(); ok && !urlSecret.MatchString(pw) {
-		return "carries a password that is not at least 32 letters, digits or -._~ — it travels inside the URL (`openssl rand -hex 32`)"
-	}
-	return ""
-}
-
-// S3DSNProblem: an s3:// store the service could not open — it boots by
-// opening its stores (the gateway HEADs every upload bucket) and exits when
-// one fails, so a deploy that took the value crash-looped the new colour with
-// nothing in its log (an adopter's report). Refused: a value that does not
-// parse (a / + @ : of the secret left unescaped moves the bucket), half a key
-// pair, and a store with endpoint= — not AWS, so no role grants access — that
-// carries no key while the service has no AWS_ACCESS_KEY_ID either.
-func S3DSNProblem(v string, svcValues map[string]string) string {
-	if !strings.HasPrefix(v, "s3://") || strings.Contains(v, "CHANGE_ME") {
-		return ""
-	}
-	u, err := url.Parse(v)
-	if err != nil || u.Host == "" {
-		return "does not parse as an s3 URL — a / + @ or : in the key must be percent-encoded (%2F %2B %40 %3A)"
-	}
-	if u.User != nil {
-		pw, _ := u.User.Password()
-		if u.User.Username() == "" || pw == "" {
-			return "carries half a key pair — give both <key-id>:<key>, or neither where a role grants access"
-		}
-		return ""
-	}
-	if u.Query().Get("endpoint") != "" && u.Query().Get("profile") == "" && svcValues["AWS_ACCESS_KEY_ID"] == "" {
-		return S3NoKey
-	}
-	return ""
-}
-
-// S3NoKey is S3DSNProblem's refusal of a keyless store at an endpoint, which
-// secrets set re-asks against the console: the service may hold
-// AWS_ACCESS_KEY_ID there already.
-const S3NoKey = "names an endpoint (not AWS, so no role grants access) and carries no key, and the service has no AWS_ACCESS_KEY_ID: it could not open the bucket and would not start — put <key-id>:<key>@ before the bucket"
 
 // FieldKeysProblem: a keyring the service would refuse at boot — or boot
 // with the public development key.
@@ -252,9 +198,15 @@ func QuotedValueProblem(v string) string {
 	return ""
 }
 
-// crossFileProblems: each Postgres role's password in postgres/.env must be
-// the one inside the DSN of every binary connecting as that role, and the
-// stack's nats token the user part of every nats:// DSN naming it.
+// crossFileProblems: each Postgres role's password in its database server's
+// .env must be the password of every PostgreSQL DSN connecting as that role
+// to that server, and the stack's nats token the token of every nats:// or
+// tls:// server naming it. The DSNs are read as their readers read them —
+// pgx's rules (lib/pgdsn: the decoded password, from the userinfo or
+// password=, every host of a multi-host URI), nats.go's comma list — and a
+// value is one only when its reader would take it as one: a PostgreSQL URI
+// (pgx reads exactly postgres:// and postgresql:// as one) or a nats server
+// list.
 func crossFileProblems(values map[string]map[string]string) []string {
 	var problems []string
 	services := make([]string, 0, len(values))
@@ -269,42 +221,76 @@ func crossFileProblems(values map[string]map[string]string) []string {
 		}
 		sort.Strings(keys)
 		for _, k := range keys {
-			for _, m := range pgDSN.FindAllStringSubmatch(values[svc][k], -1) {
-				// The DSN's host is the database server it connects to — postgres, or
-				// postgres-<name> with more than one — and that server's .env owns the
-				// role's password.
-				role, pw, host := m[1], m[2], m[3]
-				pg := values[host]
-				if pg == nil {
-					continue
-				}
-				pwKey := strings.ToUpper(strings.ReplaceAll(role, "-", "_")) + "_DB_PASSWORD"
-				want, ok := pg[pwKey]
-				if !ok {
-					continue
-				}
-				if pw != want {
-					problems = append(problems, fmt.Sprintf("%s: %s connects as %s with a password that is not %s's %s", svc, k, role, host, pwKey))
-				}
+			v := values[svc][k]
+			if pgdsn.IsURL(v) {
+				problems = append(problems, pgPasswordProblems(values, svc, k, v)...)
 			}
-			for _, m := range natsDSN.FindAllStringSubmatch(values[svc][k], -1) {
-				token, host := m[1], m[2]
-				want, ok := values[host][natsTokenVar]
-				if !ok {
-					continue
-				}
-				switch {
-				case strings.Contains(token, ":"):
-					problems = append(problems, fmt.Sprintf("%s: %s connects to %s with a user and password — %s takes its %s as the URL's user part alone (nats://<token>@%s:4222)", svc, k, host, host, natsTokenVar, host))
-				case token == "":
-					problems = append(problems, fmt.Sprintf("%s: %s connects to %s without a token — %s's %s is its user part (nats://<token>@%s:4222)", svc, k, host, host, natsTokenVar, host))
-				case token != want:
-					problems = append(problems, fmt.Sprintf("%s: %s connects to %s with a token that is not %s's %s", svc, k, host, host, natsTokenVar))
-				}
+			if isNATSList(v) {
+				problems = append(problems, natsTokenProblems(values, svc, k, v)...)
 			}
 		}
 	}
 	return problems
+}
+
+// pgPasswordProblems: the DSN connects as a role to each of its hosts; a host
+// that is a database server of the stack owns that role's password.
+func pgPasswordProblems(values map[string]map[string]string, svc, k, v string) []string {
+	set, err := pgdsn.Parse(v)
+	if err != nil {
+		return nil // its own check (the DSN's type) names it
+	}
+	role, pw := set["user"], set["password"]
+	if role == "" {
+		return nil
+	}
+	pwKey := strings.ToUpper(strings.ReplaceAll(role, "-", "_")) + "_DB_PASSWORD"
+	var out []string
+	for _, host := range strings.Split(set["host"], ",") {
+		want, ok := values[strings.TrimSpace(host)][pwKey]
+		if ok && pw != want {
+			out = append(out, fmt.Sprintf("%s: %s connects as %s with a password that is not %s's %s", svc, k, role, host, pwKey))
+		}
+	}
+	return out
+}
+
+func isNATSList(v string) bool {
+	for _, one := range strings.Split(v, ",") {
+		s := strings.ToLower(strings.TrimSpace(one))
+		if !strings.HasPrefix(s, "nats://") && !strings.HasPrefix(s, "tls://") {
+			return false
+		}
+	}
+	return true
+}
+
+// natsTokenProblems: each server of the list that is the stack's nats takes
+// its NATS_TOKEN as the URL's user part alone.
+func natsTokenProblems(values map[string]map[string]string, svc, k, v string) []string {
+	var out []string
+	for _, one := range strings.Split(v, ",") {
+		u, err := url.Parse(strings.TrimSpace(one))
+		if err != nil {
+			continue // its own check (the DSN's type) names it
+		}
+		host := u.Hostname()
+		want, ok := values[host][natsTokenVar]
+		if !ok {
+			continue
+		}
+		_, hasPassword := u.User.Password()
+		token := u.User.Username()
+		switch {
+		case hasPassword:
+			out = append(out, fmt.Sprintf("%s: %s connects to %s with a user and password — %s takes its %s as the URL's user part alone (nats://<token>@%s:4222)", svc, k, host, host, natsTokenVar, host))
+		case token == "":
+			out = append(out, fmt.Sprintf("%s: %s connects to %s without a token — %s's %s is its user part (nats://<token>@%s:4222)", svc, k, host, host, natsTokenVar, host))
+		case token != want:
+			out = append(out, fmt.Sprintf("%s: %s connects to %s with a token that is not %s's %s", svc, k, host, host, natsTokenVar))
+		}
+	}
+	return out
 }
 
 // Values runs every check over an environment's values, service →
@@ -324,7 +310,7 @@ func Values(values map[string]map[string]string) []string {
 		}
 		sort.Strings(keys)
 		for _, k := range keys {
-			if p := Value(k, values[svc][k], values[svc]); p != "" {
+			if p := Value(k, values[svc][k]); p != "" {
 				problems = append(problems, fmt.Sprintf("%s: %s %s", svc, k, p))
 			}
 		}
@@ -332,14 +318,16 @@ func Values(values map[string]map[string]string) []string {
 	return append(problems, crossFileProblems(values)...)
 }
 
-// Value is every check of one value: k's own (a keyring, a nonce key,
-// W17_ENV, …), then what its form says it is (a URL of any scheme, a Redis or
-// an S3 store), then what the server's bash would do with it. svcValues are
-// the service's other values (an S3 store may take its key from
-// AWS_ACCESS_KEY_ID). An empty value is not checked: whether a key must be
-// set is the stack's .env.example's question, asked apart. secrets set runs
-// it on what it writes, secrets fetch (every deploy) on what it delivers.
-func Value(k, v string, svcValues map[string]string) string {
+// Value is every check of one value that holds whatever its type: k's own
+// (a keyring, a nonce key, W17_ENV, …: the key names its reader), then the
+// env file's format (the server's bash sources it). A value's type — a URL, a
+// DSN of a kind — is its `# type` marker's, checked by lib/configtype; nothing
+// here infers one from what the value looks like
+// (docs/specs/secrets/config-value-types.md). An empty value is not checked:
+// whether a key must be set is the stack's .env.example's question, asked
+// apart. secrets set runs it on what it writes, secrets fetch (every deploy)
+// on what it delivers, the console on what is written to it.
+func Value(k, v string) string {
 	if v == "" {
 		return ""
 	}
@@ -350,7 +338,10 @@ func Value(k, v string, svcValues map[string]string) string {
 	case envVar:
 		p = envProblem(v)
 	case DeviceKeyVar:
+		// Either form is the key (B33); the env file holds the one-line one,
+		// which is what its format is checked on.
 		p = DeviceKeyProblem(v)
+		v = NormalizeDeviceKey(v)
 	case natsTokenVar:
 		p = natsTokenProblem(v)
 	}
@@ -365,44 +356,7 @@ func Value(k, v string, svcValues map[string]string) string {
 	if p == "" {
 		p = RawValueProblem(v)
 	}
-	if p == "" {
-		p = URLProblem(v)
-	}
-	if p == "" {
-		p = redisDSNProblem(v)
-	}
-	if p == "" {
-		p = S3DSNProblem(v, svcValues)
-	}
 	return p
-}
-
-// reURLValue: a value that is a URL — a scheme, then ://.
-var reURLValue = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*://`)
-
-// URLProblem: a URL value (postgres://, redis://, nats://, s3://, azblob://,
-// https://, …) its client would not read as meant: one that does not parse —
-// a / @ : ? # of a password left unescaped moves the host — or one with no
-// host. A comma-separated list (a nats cluster) is read URL by URL. Its text
-// never repeats the value.
-func URLProblem(v string) string {
-	if !reURLValue.MatchString(v) || strings.Contains(v, "CHANGE_ME") {
-		return ""
-	}
-	for _, one := range strings.Split(v, ",") {
-		one = strings.TrimSpace(one)
-		if one == "" || !reURLValue.MatchString(one) {
-			continue
-		}
-		u, err := url.Parse(one)
-		if err != nil {
-			return "does not parse as a URL — a / @ : ? or # in a password or key must be percent-encoded (%2F %40 %3A %3F %23)"
-		}
-		if u.Scheme != "file" && u.Host == "" {
-			return "is a URL with no host (" + u.Scheme + "://<host>…)"
-		}
-	}
-	return ""
 }
 
 // RawValueProblem is QuotedValueProblem for a value as the console holds it: not
