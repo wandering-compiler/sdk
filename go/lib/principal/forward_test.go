@@ -216,6 +216,30 @@ func TestForwardToOutgoing_NoIncomingIsNoop(t *testing.T) {
 	}
 }
 
+// TestForwardToOutgoing_RelaysTheClientAddress: the client's address the
+// gateway resolved (restgw.ClientAddrMiddleware) reaches the next hop, so a
+// project's facade over the auth plugin's sign-in hands the visitor's
+// address on and the plugin records it with the device (report 01a2b4e8).
+// A stale outgoing copy goes when the verified caller carries none, and
+// Without drops it with the rest of the principal.
+func TestForwardToOutgoing_RelaysTheClientAddress(t *testing.T) {
+	in := metadata.Pairs(principal.ClientAddrKey, "198.51.100.7", principal.HostKey, "acme.example.com")
+	ctx := principal.ForwardToOutgoing(callmetatest.NewIncomingContext(context.Background(), in))
+	out, _ := callmetatest.FromOutgoingContext(ctx)
+	if got := out.Get(principal.ClientAddrKey); len(got) != 1 || got[0] != "198.51.100.7" {
+		t.Errorf("outgoing[%q] = %v, want the gateway's address", principal.ClientAddrKey, got)
+	}
+	stale := callmetatest.NewOutgoingContext(callmetatest.NewIncomingContext(context.Background(), metadata.Pairs(principal.HostKey, "acme.example.com")), metadata.Pairs(principal.ClientAddrKey, "10.0.0.1"))
+	out, _ = callmetatest.FromOutgoingContext(principal.ForwardToOutgoing(stale))
+	if got := out.Get(principal.ClientAddrKey); len(got) != 0 {
+		t.Errorf("a stale outgoing address survived the relay: %v", got)
+	}
+	out, _ = callmetatest.FromOutgoingContext(principal.ForwardToOutgoing(principal.Without(callmetatest.NewIncomingContext(context.Background(), in))))
+	if got := out.Get(principal.ClientAddrKey); len(got) != 0 {
+		t.Errorf("Without kept the address: %v", got)
+	}
+}
+
 // TestForwardToOutgoing_RelaysTheAudienceContext: the audience's context the
 // gateway stamps (restgw.AudienceContextMiddleware) reaches the next hop, so
 // a registration that project code wraps still sees the host and the

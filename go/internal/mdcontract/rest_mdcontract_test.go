@@ -84,20 +84,23 @@ func fullRequest() *http.Request {
 // fullWant is what the backend receives for fullRequest through
 // fullGateway (without the wire transport's own keys).
 var fullWant = metadata.MD{
-	"baggage":                 {"a=1"},
-	"stripe-signature":        {"t=1,v1=abc"},
-	"traceparent":             {"00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"},
-	"tracestate":              {"k=v"},
-	"w17-format-locale":       {"fr-FR"},
-	"w17-label-org":           {"o1"},
-	"w17-language":            {"de-DE,de;q=0.9", "cs"},
-	"w17-org":                 {"o2", "o9"},
-	"x-brevo-webhook-token":   {"  tok en "}, // verbatim, blanks included
-	"x-forwarded-for":         {"198.51.100.7"},
-	"x-forwarded-host":        {"tenant.example.com"},
-	"x-forwarded-user-agent":  {"probe/1"},
-	"x-request-id":            {"req-abc-123"},
-	"x-w17-audience":          {"client"},
+	"baggage":                {"a=1"},
+	"stripe-signature":       {"t=1,v1=abc"},
+	"traceparent":            {"00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"},
+	"tracestate":             {"k=v"},
+	"w17-format-locale":      {"fr-FR"},
+	"w17-label-org":          {"o1"},
+	"w17-language":           {"de-DE,de;q=0.9", "cs"},
+	"w17-org":                {"o2", "o9"},
+	"x-brevo-webhook-token":  {"  tok en "}, // verbatim, blanks included
+	"x-forwarded-for":        {"198.51.100.7"},
+	"x-forwarded-host":       {"tenant.example.com"},
+	"x-forwarded-user-agent": {"probe/1"},
+	"x-request-id":           {"req-abc-123"},
+	"x-w17-audience":         {"client"},
+	// Deliberate change (report 01a2b4e8): the gateway writes the client's
+	// address it resolved on every backend call, and the hop relays it.
+	"x-w17-client-addr":       {"198.51.100.7"},
 	"x-w17-data-scope":        {"owner"},
 	"x-w17-device":            {"dev-1"},
 	"x-w17-host":              {"tenant.example.com"},
@@ -239,6 +242,7 @@ func TestREST_ExcludeAuth_ReservedKeysNeverForwarded(t *testing.T) {
 			o := b.rec.last(t)
 			assertMD(t, "backend incoming", withoutWireKeys(t, b.tr.name, o.in), metadata.MD{
 				"x-request-id":      {"req-1"},
+				"x-w17-client-addr": {"203.0.113.50"}, // the peer, not the forged X-Forwarded-For
 				"x-forwarded-host":  {"public.example.com"},
 				"x-forwarded-for":   {"203.0.113.50"},
 				"x-custom":          {"v"},
@@ -282,7 +286,7 @@ func TestREST_RequestIDAssignedWhenMissingOrMalformed(t *testing.T) {
 					t.Errorf("response X-Request-Id = %q, backend got %q", got, ids[0])
 				}
 				delete(in, "x-request-id")
-				assertMD(t, "rest", in, metadata.MD{})
+				assertMD(t, "rest", in, metadata.MD{"x-w17-client-addr": {"192.0.2.1"}})
 			})
 		}
 	}
@@ -323,7 +327,9 @@ func TestREST_LanguageDefaultsAndBlankValues(t *testing.T) {
 				o := b.rec.last(t)
 				in := withoutWireKeys(t, b.tr.name, o.in)
 				delete(in, "x-request-id")
-				assertMD(t, "backend incoming", in, c.wantMD)
+				want := c.wantMD.Copy()
+				want["x-w17-client-addr"] = []string{"192.0.2.1"} // httptest's peer
+				assertMD(t, "backend incoming", in, want)
 				if o.r.Locale != c.wantLocale || o.r.FormatLocale != c.wantFormat {
 					t.Errorf("locale = %q / format %q, want %q / %q", o.r.Locale, o.r.FormatLocale, c.wantLocale, c.wantFormat)
 				}
@@ -348,7 +354,8 @@ func TestREST_HostIsMultiValuedAppend(t *testing.T) {
 			o := b.rec.last(t)
 			in := withoutWireKeys(t, b.tr.name, o.in)
 			assertMD(t, "backend incoming", in, metadata.MD{
-				"x-w17-host": {"fixed.example.com", "req.example.com"},
+				"x-w17-host":        {"fixed.example.com", "req.example.com"},
+				"x-w17-client-addr": {"192.0.2.1"},
 			})
 			if o.r.Host != "fixed.example.com" {
 				t.Errorf("principal.Host = %q, want the first value", o.r.Host)
@@ -369,6 +376,7 @@ func TestREST_MintKeyWithoutDevice(t *testing.T) {
 			o := b.rec.last(t)
 			assertMD(t, "backend incoming", withoutWireKeys(t, b.tr.name, o.in), metadata.MD{
 				"x-w17-dpop-jkt":       {"jkt-1"},
+				"x-w17-client-addr":    {"192.0.2.1"},
 				"x-w17-principal-kind": {"api_key"},
 				"x-w17-user":           {userEnc(authResp("u-2"))},
 			})
@@ -404,9 +412,10 @@ func TestREST_DeclaredKeysLowerCasedAndHeaderBinding(t *testing.T) {
 				r.Header.Set("X-Org-Header", "o-bound")
 				g.serve(t, b.tr.cc, r)
 				assertMD(t, "backend incoming", withoutWireKeys(t, b.tr.name, b.rec.last(t).in), metadata.MD{
-					"x-renamed":       {"S v"},
-					"x-default-upper": {"Dv"},
-					"w17-org":         {"o-prop", "o-bound"},
+					"x-renamed":         {"S v"},
+					"x-default-upper":   {"Dv"},
+					"w17-org":           {"o-prop", "o-bound"},
+					"x-w17-client-addr": {"192.0.2.1"},
 				})
 			})
 		}
