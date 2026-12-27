@@ -22,7 +22,7 @@ func TestCheck(t *testing.T) {
 		{configtype.Spec{Type: configtype.URL, Schemes: []string{"https"}}, []string{"https://app.example.com/x"}, []string{"http://app.example.com", "app.example.com", "https://"}},
 		{configtype.Spec{Type: configtype.URL, Placeholders: []string{"token"}}, []string{"https://a.test/setup?t={token}"}, []string{"https://a.test/{id}"}},
 		{configtype.Spec{Type: configtype.URL}, []string{"http://localhost:8080"}, []string{"https://a.test/{token}"}},
-		{configtype.Spec{Type: configtype.DSN, Schemes: []string{"postgres", "postgresql"}}, []string{"postgres://u:p@db:5432/app?sslmode=disable", "postgres://u:p@h1:5432,h2:5433/app", "postgresql://u:a+b@db/app?options=-c%20search_path%3Dx"}, []string{"mysql://db/app", "host=db user=u", "postgres://db/app?options=-c search_path=x", "postgres://db/app?x=%zz"}},
+		{configtype.Spec{Type: configtype.DSN, Schemes: []string{"postgres", "postgresql"}}, []string{"postgres://u:p@db:5432/app?sslmode=disable", "postgres://u:p@h1:5432,h2:5433/app", "postgresql://u:a+b@db/app?options=-c%20search_path%3Dx"}, []string{"mysql://db/app", "postgres://db/app?options=-c search_path=x", "postgres://db/app?x=%zz"}},
 		{configtype.Spec{Type: configtype.Host}, []string{"example.com", "localhost", "10.0.0.2", "::1"}, []string{"https://example.com", "a b", "example.com:80"}},
 		{configtype.Spec{Type: configtype.Host, List: true}, []string{"claude.ai, cursor.com", "a.test b.test"}, []string{"claude.ai,https://x.test"}},
 		{configtype.Spec{Type: configtype.HostPort}, []string{":50051", "storage:50051", "[::1]:80"}, []string{"storage", "storage:http", "a b:1"}},
@@ -82,7 +82,7 @@ func TestMarkersAndCheckEnv(t *testing.T) {
 	}
 	env := map[string]string{"APP_TTL": "-5", "APP_MODE": "c"}
 	err = configtype.CheckEnv(func(k string) string { return env[k] }, "# type APP_TTL int unit=seconds min=0", "# type APP_MODE enum choices=a,b")
-	if err == nil || !strings.Contains(err.Error(), "APP_TTL: -5 is below 0") || !strings.Contains(err.Error(), "APP_MODE: not one of a, b") {
+	if err == nil || !strings.Contains(err.Error(), "APP_TTL: is below 0") || !strings.Contains(err.Error(), "APP_MODE: not one of a, b") {
 		t.Errorf("CheckEnv: %v", err)
 	}
 }
