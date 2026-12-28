@@ -162,7 +162,7 @@ func (r *tmpPathRecorder) PutFromTempFile(ctx context.Context, key string, tmpPa
 
 func multipartReq(t *testing.T) *http.Request {
 	t.Helper()
-	body, contentType := buildMultipart(t, map[string]string{"file": "doc.pdf=payload-bytes"})
+	body, contentType := buildMultipart(t, map[string]string{"file": "doc.pdf=%PDF-payload-bytes"})
 	req := httptest.NewRequest(http.MethodPost, "/u", body)
 	req.Header.Set("Content-Type", contentType)
 	if err := req.ParseMultipartForm(32 << 20); err != nil {

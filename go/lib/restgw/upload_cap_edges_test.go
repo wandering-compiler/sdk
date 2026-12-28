@@ -30,7 +30,7 @@ func filePartRequest(t *testing.T, part string) *http.Request {
 func TestProcessFilePart_TooLargeLeavesNoStagingFile(t *testing.T) {
 	stage := t.TempDir()
 	d := memdriver.New()
-	_, err := restgw.ProcessFilePart(context.Background(), filePartRequest(t, "big.pdf="+strings.Repeat("X", 2048)), restgw.FilePartConfig{
+	_, err := restgw.ProcessFilePart(context.Background(), filePartRequest(t, "big.pdf=%PDF-"+strings.Repeat("X", 2048)), restgw.FilePartConfig{
 		FormName: "file", Driver: d, TmpDir: stage, BucketPath: "/x",
 		ExpectedObjects: 1, MaxPerBucket: 1, MaxSizeBytes: 1024, AllowedExtensions: []string{"pdf"},
 	})
@@ -55,7 +55,7 @@ func TestProcessFilePart_TooLargeLeavesNoStagingFile(t *testing.T) {
 func TestProcessFilePart_MaxSizeAtTheInt64CeilingIsNoCap(t *testing.T) {
 	for _, max := range []uint64{math.MaxInt64, math.MaxUint64} {
 		d := memdriver.New()
-		h, err := restgw.ProcessFilePart(context.Background(), filePartRequest(t, "doc.pdf=hello"), restgw.FilePartConfig{
+		h, err := restgw.ProcessFilePart(context.Background(), filePartRequest(t, "doc.pdf=%PDF-hello"), restgw.FilePartConfig{
 			FormName: "file", Driver: d, TmpDir: t.TempDir(), BucketPath: "/x",
 			ExpectedObjects: 1, MaxPerBucket: 1, MaxSizeBytes: max, AllowedExtensions: []string{"pdf"},
 		})
@@ -69,7 +69,7 @@ func TestProcessFilePart_MaxSizeAtTheInt64CeilingIsNoCap(t *testing.T) {
 		buf := make([]byte, 16)
 		n, _ := rc.Read(buf)
 		_ = rc.Close()
-		if string(buf[:n]) != "hello" {
+		if string(buf[:n]) != "%PDF-hello" {
 			t.Fatalf("MaxSizeBytes=%d stored %q, want the whole body", max, buf[:n])
 		}
 	}

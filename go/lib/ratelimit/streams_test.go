@@ -12,9 +12,11 @@ func streamReq(remote string) *http.Request {
 	return r
 }
 
-// The stream cap is opt-in: unset (or 0) means none, the scoped and
-// unscoped variables set it like the limiter's other values, and a value
-// that is not a whole number caps nothing (it is logged).
+// A Config read from the environment carries what the environment states:
+// unset is 0 (no stated value; a gateway's stream cap then takes
+// DefaultMaxStreams, see TestNewMethods_StreamCapDefault), the scoped and
+// unscoped variables set it like the limiter's other values, and a value that
+// is not a whole number states nothing (it is logged).
 func TestFromEnv_MaxStreamsIsOffUnlessSet(t *testing.T) {
 	if got := FromEnv("SVCX").MaxStreams; got != 0 {
 		t.Errorf("unset MaxStreams = %d, want 0 (no cap)", got)
@@ -30,6 +32,42 @@ func TestFromEnv_MaxStreamsIsOffUnlessSet(t *testing.T) {
 	t.Setenv("SVCX_PUBLIC_RATELIMIT_MAX_STREAMS", "lots")
 	if got := FromEnvScope("SVCX", "PUBLIC", "").MaxStreams; got != 0 {
 		t.Errorf("malformed MaxStreams = %d, want 0: a value that cannot be read caps nothing", got)
+	}
+}
+
+// A gateway's public stream cap is on by default: with no MAX_STREAMS stated
+// (or an unreadable one) one client holds at most DefaultMaxStreams open, the
+// next is refused, and a closed one frees its slot; a stated value wins, and
+// a stated 0 switches the cap off. The per-minute rate being off does not
+// lift it.
+func TestNewMethods_StreamCapDefault(t *testing.T) {
+	open := func(m *Methods, n int) (opened int) {
+		for range n {
+			if ok, _ := m.Streams().OpenStream(streamReq("203.0.113.9:1")); ok {
+				opened++
+			}
+		}
+		return opened
+	}
+	if got := open(NewMethods("SVCD", "PUBLIC", ""), DefaultMaxStreams+5); got != DefaultMaxStreams {
+		t.Errorf("unset: %d streams opened, want the default cap %d", got, DefaultMaxStreams)
+	}
+	t.Setenv("SVCD_PUBLIC_RATELIMIT_MAX_STREAMS", "lots")
+	if got := open(NewMethods("SVCD", "PUBLIC", ""), DefaultMaxStreams+5); got != DefaultMaxStreams {
+		t.Errorf("unreadable: %d streams opened, want the default cap %d (a typo never lifts a bound)", got, DefaultMaxStreams)
+	}
+	t.Setenv("SVCD_PUBLIC_RATELIMIT_MAX_STREAMS", "3")
+	if got := open(NewMethods("SVCD", "PUBLIC", ""), 10); got != 3 {
+		t.Errorf("stated 3: %d streams opened", got)
+	}
+	t.Setenv("SVCD_PUBLIC_RATELIMIT_MAX_STREAMS", "0")
+	if got := open(NewMethods("SVCD", "PUBLIC", ""), DefaultMaxStreams+5); got != DefaultMaxStreams+5 {
+		t.Errorf("stated 0: %d streams opened, want every one (the cap switched off)", got)
+	}
+	t.Setenv("SVCD_PUBLIC_RATELIMIT_MAX_STREAMS", "")
+	t.Setenv("SVCD_PUBLIC_RATELIMIT_PER_MINUTE", "0")
+	if got := open(NewMethods("SVCD", "PUBLIC", ""), DefaultMaxStreams+5); got != DefaultMaxStreams {
+		t.Errorf("rate off: %d streams opened, want the default cap %d", got, DefaultMaxStreams)
 	}
 }
 

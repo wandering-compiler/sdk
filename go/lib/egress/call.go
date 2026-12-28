@@ -110,7 +110,7 @@ type callEnv struct {
 
 func newCaller(client string, dsn *DSN, rt http.RoundTripper, tlsConf *tls.Config) *caller {
 	if rt == nil {
-		t := http.DefaultTransport.(*http.Transport).Clone()
+		t := defaultTransport()
 		if tlsConf != nil {
 			t.TLSClientConfig = tlsConf.Clone()
 		}

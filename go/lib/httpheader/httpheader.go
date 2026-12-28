@@ -51,6 +51,8 @@ const (
 	ContentSecurityPolicy         = "Content-Security-Policy"
 	ContentType                   = "Content-Type"
 	Cookie                        = "Cookie"
+	CrossOriginOpenerPolicy       = "Cross-Origin-Opener-Policy"
+	CrossOriginResourcePolicy     = "Cross-Origin-Resource-Policy"
 	ETag                          = "Etag"
 	IfModifiedSince               = "If-Modified-Since"
 	IfRange                       = "If-Range"

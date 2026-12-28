@@ -215,6 +215,7 @@ const (
 	ValidationType_VALIDATION_JSON            ValidationType = 11 // value is not a valid JSON document
 	ValidationType_VALIDATION_FETCHED_URL     ValidationType = 12 // (w17.field).fetched_url: a URL the server may not fetch
 	ValidationType_VALIDATION_REDIRECT_TARGET ValidationType = 13 // (w17.field).redirect_target: a target off the allow-list
+	ValidationType_VALIDATION_IDENTIFIER      ValidationType = 14 // (w17.field).identifier: letters of more than one writing system
 	// Numeric rules.
 	ValidationType_VALIDATION_GT                ValidationType = 20 // value <= bound
 	ValidationType_VALIDATION_GTE               ValidationType = 21 // value < bound
@@ -259,6 +260,7 @@ var (
 		11: "VALIDATION_JSON",
 		12: "VALIDATION_FETCHED_URL",
 		13: "VALIDATION_REDIRECT_TARGET",
+		14: "VALIDATION_IDENTIFIER",
 		20: "VALIDATION_GT",
 		21: "VALIDATION_GTE",
 		22: "VALIDATION_LT",
@@ -292,6 +294,7 @@ var (
 		"VALIDATION_JSON":              11,
 		"VALIDATION_FETCHED_URL":       12,
 		"VALIDATION_REDIRECT_TARGET":   13,
+		"VALIDATION_IDENTIFIER":        14,
 		"VALIDATION_GT":                20,
 		"VALIDATION_GTE":               21,
 		"VALIDATION_LT":                22,
@@ -1853,8 +1856,64 @@ type Field struct {
 	// environment and nowhere else; an operator may add a host. Unset, only
 	// relative paths pass: the check fails closed.
 	RedirectTarget bool `protobuf:"varint,43,opt,name=redirect_target,json=redirectTarget,proto3" json:"redirect_target,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// identifier — the value names someone or something, and two spellings a
+	// person cannot tell apart must be the same value: a sign-in name, an
+	// email used to sign in, a username, a handle, a slug.
+	//
+	//   string username = 3 [(w17.field) = { type: CHAR, max_len: 64, unique: true, identifier: true }];
+	//
+	// Generated code stores and compares the value in its CANONICAL form,
+	// computed by the SDK (lib/identfold): in the storage handler of every
+	// write that sets the column (the request field inherits the column's
+	// annotation), on any request field that declares `identifier: true`
+	// itself, and on every value a query compares with the column — a
+	// parameter or a literal in `=`, `<>`, `IN`, `LIKE`, `IS DISTINCT FROM`
+	// (`WHERE username = :username`, a sign-in's name) is bound folded, with
+	// nothing declared on the request field. On PostgreSQL, which binds one
+	// value per parameter, a parameter compared both with an identifier
+	// column and with a plain one is refused at codegen (give each use its
+	// own parameter). The canonical form:
+	//
+	//   1. Unicode NFKC, case folding and NFKC again (Unicode's NFKC_Casefold):
+	//      `ALICE@EXAMPLE.COM`, `Ａlice` (fullwidth) and `alice` are one value;
+	//   2. default-ignorable code points removed — zero-width space, joiners,
+	//      soft hyphen, variation selectors: `al​ice` is `alice`;
+	//   3. surrounding white space trimmed.
+	//
+	// A value whose letters mix writing systems is refused
+	// (INVALID_IDENTIFIER): Latin with a Cyrillic `а` or a Greek `ο` in it is
+	// how a look-alike of an existing name is made. One script is accepted,
+	// and so are the mixes a language writes with (Japanese: Han, Hiragana,
+	// Katakana and Latin; Chinese: Han, Bopomofo and Latin; Korean: Han,
+	// Hangul and Latin). Digits and punctuation belong to every script.
+	//
+	// With `unique: true` the existing UNIQUE index therefore compares
+	// canonical forms on every dialect (PG, MySQL, SQLite) — no
+	// dialect-specific collation or expression index is involved — so a
+	// folded, NFKC-equivalent or zero-width variant of a stored value cannot
+	// create a second row, and a lookup finds the row whatever spelling of it
+	// the caller typed. The value is stored canonical: what a person typed
+	// is not kept. A project that must show the typed spelling keeps it in a
+	// second, non-identifier column.
+	//
+	// String fields only (CHAR, SLUG, EMAIL, TEXT and untyped strings).
+	// Refused at codegen on any other type, on a secret, password or token
+	// field, and with `json`.
+	//
+	// Turning it on for a column that already holds rows (PostgreSQL, MySQL,
+	// SQLite) plans a fold of the stored values, run first in the migration by
+	// the migration applier, and a minted migration asks the identifier_fold
+	// decision first (needs_confirm, or custom: with SQL that runs right before
+	// the fold). Two rows of one unique key whose values fold to the same one —
+	// or a folded value longer than the column — stop the migration with
+	// nothing changed, naming the rows by primary key: they are settled by a
+	// person, never merged or deleted by the migration. Refused in place on a
+	// primary key, a foreign key or a column one refers to, a generated
+	// column, a column whose type changes in the same migration, and on a KV,
+	// queue or object connection (add a new identifier field there instead).
+	Identifier    bool `protobuf:"varint,44,opt,name=identifier,proto3" json:"identifier,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Field) Reset() {
@@ -2199,6 +2258,13 @@ func (x *Field) GetFetchedUrl() bool {
 func (x *Field) GetRedirectTarget() bool {
 	if x != nil {
 		return x.RedirectTarget
+	}
+	return false
+}
+
+func (x *Field) GetIdentifier() bool {
+	if x != nil {
+		return x.Identifier
 	}
 	return false
 }
@@ -2881,7 +2947,7 @@ const file_w17_field_proto_rawDesc = "" +
 	"\x0eagainst_fields\x18\b \x03(\tR\ragainstFields\x12\x18\n" +
 	"\apattern\x18\t \x01(\tR\apattern\x12\x18\n" +
 	"\amessage\x18\n" +
-	" \x01(\tR\amessage\"\xd3\v\n" +
+	" \x01(\tR\amessage\"\xf3\v\n" +
 	"\x05Field\x12\x1d\n" +
 	"\x04type\x18\x01 \x01(\x0e2\t.w17.TypeR\x04type\x12\x0e\n" +
 	"\x02pk\x18\x02 \x01(\bR\x02pk\x12\x1c\n" +
@@ -2933,7 +2999,10 @@ const file_w17_field_proto_rawDesc = "" +
 	"dimensions\x12\x1f\n" +
 	"\vfetched_url\x18* \x01(\bR\n" +
 	"fetchedUrl\x12'\n" +
-	"\x0fredirect_target\x18+ \x01(\bR\x0eredirectTargetB\t\n" +
+	"\x0fredirect_target\x18+ \x01(\bR\x0eredirectTarget\x12\x1e\n" +
+	"\n" +
+	"identifier\x18, \x01(\bR\n" +
+	"identifierB\t\n" +
 	"\adefaultB\v\n" +
 	"\t_requiredB\n" +
 	"\n" +
@@ -3001,7 +3070,7 @@ const file_w17_field_proto_rawDesc = "" +
 	"\x1cAUTO_CHOICES_ACL_PERMISSIONS\x10\x01\x12#\n" +
 	"\x1fAUTO_CHOICES_ACL_PERMISSION_IDS\x10\x02\x12\x13\n" +
 	"\x0fACL_PERMISSIONS\x10\x01\x12\x16\n" +
-	"\x12ACL_PERMISSION_IDS\x10\x02\x1a\x02\x10\x01*\x9a\x06\n" +
+	"\x12ACL_PERMISSION_IDS\x10\x02\x1a\x02\x10\x01*\xb5\x06\n" +
 	"\x0eValidationType\x12\x1f\n" +
 	"\x1bVALIDATION_TYPE_UNSPECIFIED\x10\x00\x12\x17\n" +
 	"\x13VALIDATION_REQUIRED\x10\x01\x12\x14\n" +
@@ -3017,7 +3086,8 @@ const file_w17_field_proto_rawDesc = "" +
 	"\x12\x13\n" +
 	"\x0fVALIDATION_JSON\x10\v\x12\x1a\n" +
 	"\x16VALIDATION_FETCHED_URL\x10\f\x12\x1e\n" +
-	"\x1aVALIDATION_REDIRECT_TARGET\x10\r\x12\x11\n" +
+	"\x1aVALIDATION_REDIRECT_TARGET\x10\r\x12\x19\n" +
+	"\x15VALIDATION_IDENTIFIER\x10\x0e\x12\x11\n" +
 	"\rVALIDATION_GT\x10\x14\x12\x12\n" +
 	"\x0eVALIDATION_GTE\x10\x15\x12\x11\n" +
 	"\rVALIDATION_LT\x10\x16\x12\x12\n" +

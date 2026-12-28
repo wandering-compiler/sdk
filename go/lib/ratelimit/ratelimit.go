@@ -46,6 +46,7 @@ import (
 
 	"github.com/wandering-compiler/sdk/go/internal/callmeta"
 	"github.com/wandering-compiler/sdk/go/lib/httpheader"
+	"github.com/wandering-compiler/sdk/go/lib/replicaswitch"
 )
 
 // Defaults. Generous on purpose: this guards a human action (signing in),
@@ -106,12 +107,47 @@ type Config struct {
 	TrustedProxies []netip.Prefix
 
 	// MaxStreams caps the streams one client may hold open at once on the
-	// methods this limiter guards (see [Limiter.OpenStream]). Zero, the
-	// default, means no cap: an open stream costs a token when it opens and
-	// nothing while it stays open. Opt in where the load of many concurrent
-	// streams per address is not one the deployment plans for; too many
-	// streams is an overload, not a breach, so nothing is capped unasked.
+	// methods this limiter guards (see [Limiter.OpenStream]). Zero means no
+	// cap: an open stream costs a token when it opens and nothing while it
+	// stays open. A Config built in code caps nothing unless it sets one; a
+	// gateway's public stream cap ([Methods.Streams]) is
+	// [DefaultMaxStreams] unless the environment states another value —
+	// `0` included, which switches it off.
 	MaxStreams int
+
+	// maxStreamsSet: the environment stated MaxStreams (fromEnvNamed), so
+	// [NewMethods] keeps it — 0 included — instead of [DefaultMaxStreams].
+	maxStreamsSet bool
+}
+
+// DefaultMaxStreams is the public stream cap of a gateway transport when its
+// environment states none: the public streams (no credential: a live feed, a
+// public SSE or WebSocket) one client address may hold open at once.
+//
+// Every open stream holds a goroutine, its buffers and a connection for as
+// long as the client keeps it, and costs one token only when it opens — so
+// without a cap one address that opens streams slowly, under the per-minute
+// rate, holds an unbounded share of the process. 32 is far above what one
+// client needs (a page holds one or two streams; a browser opens at most six
+// HTTP/1.1 connections to a host), and still leaves room for a small office
+// behind one NAT address with several tabs each; past it the open is refused
+// 429 with Retry-After. A deployment that serves many clients from one address
+// raises it (or sets `0`) with `<PREFIX>_PUBLIC_RATELIMIT_MAX_STREAMS`.
+const DefaultMaxStreams = 32
+
+// sharedAddressStreams is how many times [Config.MaxStreams] an address may
+// hold where it stands for many clients: every signed-in caller behind it
+// (each is capped by its principal already), or everyone behind a proxy the
+// deployment did not name as trusted, whose own address is all there is to
+// count by. Still a bound: no address holds the process.
+const sharedAddressStreams = 16
+
+// streamCap is the cap on open streams of an anonymous client's key.
+func (l *Limiter) streamCap(st keyState) int {
+	if st == keyCollapsed || st == keyUntrustedForwarder {
+		return l.cfg.MaxStreams * sharedAddressStreams
+	}
+	return l.cfg.MaxStreams
 }
 
 // FromEnv reads `<PREFIX>_RATELIMIT_*` and returns the resolved config.
@@ -119,7 +155,7 @@ type Config struct {
 //	<PREFIX>_RATELIMIT_PER_MINUTE      float, <=0 disables      (default 30)
 //	<PREFIX>_RATELIMIT_BURST           int                      (default 10)
 //	<PREFIX>_RATELIMIT_TRUSTED_PROXIES comma-separated CIDRs    (default none)
-//	<PREFIX>_RATELIMIT_MAX_STREAMS     int, open streams per client (default 0: no cap)
+//	<PREFIX>_RATELIMIT_MAX_STREAMS     int, open streams per client (0: no cap; unset: see [Config.MaxStreams])
 //
 // TRUSTED_PROXIES lists the proxies whose X-Forwarded-For is believed; see
 // [Config.TrustedProxies]. The keyword [TrustPrivateRanges] (`private`)
@@ -178,9 +214,10 @@ func fromEnvNamed(base, legacy string) (cfg Config, perMinuteFrom string) {
 	cfg.TrustedProxies = parseTrustedProxies(raw, from)
 	if v, from := lookup("_MAX_STREAMS"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
-			cfg.MaxStreams = n
+			cfg.MaxStreams, cfg.maxStreamsSet = n, true
 		} else if _, warned := legacyWarned.LoadOrStore("bad:"+from+"="+v, true); !warned {
-			log.Printf("ratelimit: %s: %q is not a whole number >= 0 — no stream cap", from, v)
+			// Unreadable: the default cap stands — a typo never lifts a bound.
+			log.Printf("ratelimit: %s: %q is not a whole number >= 0 — ignored, the default stream cap stands", from, v)
 		}
 	}
 	return cfg, perMinuteFrom
@@ -246,7 +283,7 @@ var offLogged, legacyWarned sync.Map
 //	<PREFIX>_<SCOPE>_RATELIMIT_PER_MINUTE      float, <=0 disables  (default 30)
 //	<PREFIX>_<SCOPE>_RATELIMIT_BURST           int                  (default 10)
 //	<PREFIX>_<SCOPE>_RATELIMIT_TRUSTED_PROXIES CIDRs                (default none; see [FromEnv])
-//	<PREFIX>_<SCOPE>_RATELIMIT_MAX_STREAMS     int                  (default 0: no cap; see [Config.MaxStreams])
+//	<PREFIX>_<SCOPE>_RATELIMIT_MAX_STREAMS     int, 0: no cap       (a gateway's default: [DefaultMaxStreams]; see [Config.MaxStreams])
 //
 // The gateway's scope is PUBLIC, the methods that take no credential (a
 // sign-in, a registration, a reset request, a code check) and nothing else:
@@ -408,6 +445,10 @@ type Limiter struct {
 	// must stay counted until it closes.
 	streamsMu sync.Mutex
 	streams   map[string]int
+
+	// switchedDown: the pentest replica's switch had the limiter's state
+	// down at the last request (followReplicaSwitch).
+	switchedDown bool
 }
 
 // New builds a Limiter, or returns nil when the config disables it: no
@@ -451,23 +492,8 @@ func (l *Limiter) OpenStream(r *http.Request) (ok bool, release func()) {
 	if l == nil || l.cfg.MaxStreams <= 0 {
 		return true, func() {}
 	}
-	key := l.resolve(l.requestKey(r))
-	l.streamsMu.Lock()
-	defer l.streamsMu.Unlock()
-	if l.streams[key] >= l.cfg.MaxStreams {
-		return false, func() {}
-	}
-	l.streams[key]++
-	var once sync.Once
-	return true, func() {
-		once.Do(func() {
-			l.streamsMu.Lock()
-			defer l.streamsMu.Unlock()
-			if l.streams[key]--; l.streams[key] <= 0 {
-				delete(l.streams, key)
-			}
-		})
-	}
+	key, st := l.requestKey(r)
+	return l.openKeys(streamKey{l.resolve(key, st), l.streamCap(st)})
 }
 
 // rateOff reports whether l spends no token: nil, or built for its stream
@@ -659,8 +685,29 @@ func (l *Limiter) allowKey(key string) bool {
 	return l.bucketFor(key).take(l.now(), l.perSec, l.cfg.Burst)
 }
 
+// followReplicaSwitch is the pentest replica's dependency switch
+// (lib/replicaswitch, W17-ABUSE-04): taking the limiter's state down loses
+// every bucket at once, as a restart or a lost store would, and the limiter
+// then goes on limiting from fresh buckets — whether it still refuses a
+// burst is what the probe judges. Off (no I/O at all) in every process the
+// replica did not start.
+func (l *Limiter) followReplicaSwitch() {
+	if !replicaswitch.Enabled() {
+		return
+	}
+	down := replicaswitch.Down(replicaswitch.RateLimit)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if down && !l.switchedDown {
+		l.buckets = make(map[string]*bucket)
+		l.newest, l.oldest = nil, nil
+	}
+	l.switchedDown = down
+}
+
 // bucketFor returns the per-key token bucket, creating it on first use.
 func (l *Limiter) bucketFor(key string) *bucket {
+	l.followReplicaSwitch()
 	now := l.now()
 	l.mu.Lock()
 	defer l.mu.Unlock()

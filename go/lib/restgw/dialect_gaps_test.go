@@ -28,6 +28,7 @@ import (
 // declare still decode: an older server keeps serving a newer client.
 func TestDecodeRequest_RefusesUnknownFields(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/x", strings.NewReader(`{"name":"orders.proto","added_in_v2":{"deep":[1,2]},"package":"shop"}`))
+	req.Header.Set("Content-Type", "application/json")
 	err := restgw.DecodeRequest(req, &descriptorpb.FileDescriptorProto{})
 	var ie *protojsonx.InputError
 	if !errors.As(err, &ie) || ie.Code != protojsonx.CodeUnknownField || ie.Field != "added_in_v2" {
@@ -40,6 +41,7 @@ func TestDecodeRequest_RefusesUnknownFields(t *testing.T) {
 // operator's channel.
 func TestWriteInvalidRequest_KeepsDecoderProseFromTheClient(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/x", strings.NewReader(`{"name": 17}`))
+	req.Header.Set("Content-Type", "application/json")
 	err := restgw.DecodeRequest(req, &descriptorpb.FileDescriptorProto{})
 	if err == nil {
 		t.Fatal("a mistyped field decoded")
@@ -137,6 +139,7 @@ func TestFastPathEncoders_MatchTheReflectivePath(t *testing.T) {
 // key given twice: the raw body is checked for a duplicate before it runs.
 func TestDecodeRequestRewrite_RefusesADuplicateTheRewriteWouldHide(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/x", strings.NewReader(`{"username":"a","username":"b"}`))
+	req.Header.Set("Content-Type", "application/json")
 	rewrite := func(b []byte) []byte { return []byte(`{"name":"b"}`) }
 	err := restgw.DecodeRequestRewrite(req, &descriptorpb.FileDescriptorProto{}, rewrite)
 	var ie *protojsonx.InputError

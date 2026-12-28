@@ -55,6 +55,13 @@ type PermResolver func(ctx context.Context, conn ConnectionInfo) (perms []int32,
 // ORGANIZATION_REQUIRED). Injected with SetPermScopesResolver.
 type PermScopesResolver func(ctx context.Context, conn ConnectionInfo) (perms []int32, scopes map[string]string, err error)
 
+// PermPrincipalResolver is PermScopesResolver that also answers the verified
+// user the auth response names (its user_id, "" for none), so tools/call can
+// tell a caller who is nobody — UNAUTHENTICATED: sign in — from a signed-in
+// one who lacks the permission (PERMISSION_DENIED), the split every other
+// surface makes. Injected with SetPermPrincipalResolver.
+type PermPrincipalResolver func(ctx context.Context, conn ConnectionInfo) (perms []int32, scopes map[string]string, userID string, err error)
+
 // Server wraps an mcp-go server and centralises the
 // auth/metadata pipeline so generated handler files only
 // have to register tools.
@@ -81,6 +88,9 @@ type Server struct {
 	// permScopes is the resolver SetPermScopesResolver installed (it also
 	// backs permResolver); nil when only SetPermResolver was called.
 	permScopes PermScopesResolver
+	// permPrincipal is the resolver SetPermPrincipalResolver installed (it
+	// also backs permScopes and permResolver); nil otherwise.
+	permPrincipal PermPrincipalResolver
 
 	// authEnv is a prefix-scoped snapshot of the process environment used
 	// as the stdio identity source: on stdio there are no HTTP
@@ -298,15 +308,37 @@ var gatewayHeaderKeys = map[string]bool{
 // on tools/list (to filter) + tools/call (to authorize). Leaving it
 // unset keeps the surface open. Generated main calls this only when the
 // MCP surface declares an auth method.
-func (s *Server) SetPermResolver(r PermResolver) { s.permResolver = r; s.permScopes = nil }
+func (s *Server) SetPermResolver(r PermResolver) {
+	s.permResolver = r
+	s.permScopes = nil
+	s.permPrincipal = nil
+}
 
 // SetPermScopesResolver is SetPermResolver for a resolver that also answers
 // the auth response's scopes. Everything SetPermResolver gates, this gates
 // the same way; the scopes only decide WHICH refusal tools/call answers.
 func (s *Server) SetPermScopesResolver(r PermScopesResolver) {
 	s.permScopes = r
+	s.permPrincipal = nil
 	s.permResolver = func(ctx context.Context, conn ConnectionInfo) ([]int32, error) {
 		perms, _, err := r(ctx, conn)
+		return perms, err
+	}
+}
+
+// SetPermPrincipalResolver is SetPermScopesResolver for a resolver that also
+// answers the verified user. Everything SetPermScopesResolver gates, this
+// gates the same way; the user only decides WHICH refusal tools/call
+// answers a caller the permissions do not cover: UNAUTHENTICATED when it is
+// no user at all, PERMISSION_DENIED (or ORGANIZATION_REQUIRED) otherwise.
+func (s *Server) SetPermPrincipalResolver(r PermPrincipalResolver) {
+	s.permPrincipal = r
+	s.permScopes = func(ctx context.Context, conn ConnectionInfo) ([]int32, map[string]string, error) {
+		perms, scopes, _, err := r(ctx, conn)
+		return perms, scopes, err
+	}
+	s.permResolver = func(ctx context.Context, conn ConnectionInfo) ([]int32, error) {
+		perms, _, _, err := r(ctx, conn)
 		return perms, err
 	}
 }
@@ -540,6 +572,10 @@ func (s *Server) ServeStdio(ctx context.Context) error {
 	}))
 }
 
+// isNotificationStream reports the streamable transport's long-lived GET
+// (the server-to-client notification stream), whose write deadline is lifted.
+func isNotificationStream(r *http.Request) bool { return r.Method == http.MethodGet }
+
 // EndpointPath is the HTTP path the streamable transport serves the MCP
 // endpoint on. It is stated here rather than left to mcp-go's default
 // because we now own the routing (see [Server.ServeStreamableHTTP]) — and
@@ -630,7 +666,13 @@ func (s *Server) ServeStreamableHTTP(ctx context.Context, addr string) error {
 			PerMinute: ratelimit.DefaultPerMinute, Burst: ratelimit.DefaultBurst, TrustedProxies: s.trustedProxies,
 		})
 	}
-	httpSrv.Handler = secheaders.Middleware(gate.Wrap(restgw.BodyReadDeadline(restgw.DefaultBodyReadTimeout)(mux)))
+	// Each write of the answer to a POST (one JSON-RPC message, answered as
+	// JSON or as a short event stream of its own progress) and a DELETE is
+	// bounded, so a client that stops reading is cut instead of pinning the
+	// handler on a blocked write; how long the tool itself runs is not. The GET is the
+	// session's notification stream: its deadline is lifted, never set.
+	writeBound := restgw.ResponseWriteDeadlinePerWrite(restgw.DefaultResponseWriteTimeout, isNotificationStream)
+	httpSrv.Handler = secheaders.Middleware(gate.Wrap(writeBound(restgw.BodyReadDeadline(restgw.DefaultBodyReadTimeout)(mux))))
 
 	s.transport.Store(srv)
 	// Idle sessions end through the transport itself (sessions.go).
@@ -860,15 +902,30 @@ func (s *Server) callUnary(
 			var perms []int32
 			var scopes map[string]string
 			var err error
-			if s.permScopes != nil {
+			// A resolver that does not say who the caller is (the older
+			// installers) is taken to name a user: its denial stays the
+			// PERMISSION_DENIED it always was.
+			userKnown, userID := false, ""
+			switch {
+			case s.permPrincipal != nil:
+				perms, scopes, userID, err = s.permPrincipal(authCtx, conn)
+				userKnown = true
+			case s.permScopes != nil:
 				perms, scopes, err = s.permScopes(authCtx, conn)
-			} else {
+			default:
 				perms, err = s.permResolver(authCtx, conn)
 			}
 			if err != nil {
 				return nil, publicError(ctx, fmt.Errorf("mcp auth: %w", err))
 			}
 			if !coversAllInt32(perms, permIDs) {
+				// Who the caller is decides first, as on every surface:
+				// a caller that is no user is told to sign in, not that a
+				// permission is missing — and learns nothing about the
+				// tool's arguments, which are decoded only after the gate.
+				if userKnown && userID == "" {
+					return nil, refusal(ctx, codes.Unauthenticated, fmt.Errorf("mcp: tool %q needs a signed-in caller", req.Params.Name))
+				}
 				return nil, deniedRefusal(ctx, req.Params.Name, perms, permIDs, scopes)
 			}
 		}

@@ -5,6 +5,8 @@ import (
 	"net/netip"
 	"sort"
 	"strings"
+
+	"github.com/wandering-compiler/sdk/go/lib/replicaswitch"
 )
 
 // Policy is which countries a surface or a method admits: an allow-list
@@ -92,7 +94,10 @@ func (p *Policy) Check(db *DB, ip netip.Addr) Verdict {
 	if !ip.IsValid() || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsUnspecified() {
 		return Verdict{Allowed: true, Reason: "private"}
 	}
-	if !db.Ready() {
+	// The pentest replica's switch (lib/replicaswitch) takes the database
+	// down to the state its outage leaves: unavailable, decided by the
+	// policy's own refuse_unavailable. Off in every other process.
+	if !db.Ready() || replicaswitch.Down(replicaswitch.Geo) {
 		return Verdict{Allowed: !p.RefuseUnavailable, Reason: "unavailable"}
 	}
 	c, ok := db.Country(ip)

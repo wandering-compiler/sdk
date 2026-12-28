@@ -47,7 +47,7 @@ func TestNegotiation_HTTPRoundTrip(t *testing.T) {
 		{"pb→pb", pbBody, "application/protobuf", "application/protobuf", true},
 		{"pb→pb (x-alias)", pbBody, "application/x-protobuf", "application/protobuf", true},
 		{"json→json", jsonBody, "application/json", "application/json", false},
-		{"json→json (no headers)", jsonBody, "", "", false},
+		{"json→json (no Accept)", jsonBody, "application/json", "", false},
 		{"json req → pb resp", jsonBody, "application/json", "application/protobuf", true},
 		{"pb req → json resp", pbBody, "application/protobuf", "application/json", false},
 	}

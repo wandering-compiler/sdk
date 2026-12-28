@@ -3,8 +3,12 @@ package runner
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"net"
 	"strings"
 
 	"google.golang.org/grpc"
@@ -47,6 +51,26 @@ type RPCCaller struct {
 // stack's listener serves it; `grpcs://host:port` dials TLS, verified against
 // the system roots, for an rpc port behind a TLS front.
 func NewRPCCaller(target string, descriptors []byte) (*RPCCaller, error) {
+	return NewRPCCallerWith(target, descriptors, RPCDial{})
+}
+
+// RPCDial says how [NewRPCCallerWith] reaches the listener, for a caller
+// that addresses it by a public name it must not resolve (a test that maps
+// the environment's host names to a local edge). The zero value is
+// [NewRPCCaller]'s: the name resolved, a grpcs:// target verified against
+// the system roots.
+type RPCDial struct {
+	// Dial, when set, opens every connection to addr (host:port as the
+	// target names it); no name is resolved. The TLS server name stays the
+	// target's host.
+	Dial func(ctx context.Context, addr string) (net.Conn, error)
+	// RootCAs, when set, are what a grpcs:// target's certificate is
+	// verified against instead of the system roots.
+	RootCAs *x509.CertPool
+}
+
+// NewRPCCallerWith is [NewRPCCaller] reaching the listener as d says.
+func NewRPCCallerWith(target string, descriptors []byte, d RPCDial) (*RPCCaller, error) {
 	set := &descriptorpb.FileDescriptorSet{}
 	if err := proto.Unmarshal(descriptors, set); err != nil {
 		return nil, fmt.Errorf("rpc: the baked descriptors: %w", err)
@@ -57,9 +81,22 @@ func NewRPCCaller(target string, descriptors []byte) (*RPCCaller, error) {
 	}
 	creds := insecure.NewCredentials()
 	if rest, ok := strings.CutPrefix(target, "grpcs://"); ok {
-		target, creds = rest, credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS12})
+		target, creds = rest, credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS12, RootCAs: d.RootCAs})
 	}
-	conn, err := grpc.NewClient(target, append([]grpc.DialOption{grpc.WithTransportCredentials(creds)}, gateDialOptions(target)...)...)
+	opts := append([]grpc.DialOption{grpc.WithTransportCredentials(creds)}, gateDialOptions(target)...)
+	dialTarget := target
+	if d.Dial != nil {
+		// passthrough: the dialer gets the target's host:port, and grpc
+		// resolves nothing; the authority (the TLS server name) stays the
+		// target's host. A target naming no port gets gRPC's default
+		// (443), as the dns resolver would give it.
+		if _, _, err := net.SplitHostPort(target); err != nil {
+			target = net.JoinHostPort(target, "443")
+		}
+		opts = append(opts, grpc.WithContextDialer(d.Dial))
+		dialTarget = "passthrough:///" + target
+	}
+	conn, err := grpc.NewClient(dialTarget, opts...)
 	if err != nil {
 		return nil, fmt.Errorf("rpc: dial %s: %w", target, err)
 	}
@@ -192,6 +229,175 @@ func (c *RPCCaller) Call(ctx context.Context, ep Endpoint, input map[string]any,
 		return nil, fmt.Errorf("%s: answer: %w", op, err)
 	}
 	return m, nil
+}
+
+// OpenStream opens a streaming method of the RPC surface (server, client
+// or bidi streaming), sends input as its one request message, half-closes
+// and reads the first answer: the first message, or the status the stream
+// ended with. It is the transport of a probe that asks whether a stream is
+// admitted at all — the credential and permission checks run before the
+// first message — and drives no conversation. io.EOF before any message
+// is a stream that ended OK with nothing to say (nil, nil).
+func (c *RPCCaller) OpenStream(ctx context.Context, ep Endpoint, input map[string]any, token string, headers map[string]string, credential string) (map[string]any, error) {
+	op := "rpc stream " + ep.FullMethod
+	req, err := c.message(ep.RPCRequest)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.message(ep.RPCResponse)
+	if err != nil {
+		return nil, err
+	}
+	if len(input) > 0 {
+		raw, err := json.Marshal(input)
+		if err != nil {
+			return nil, fmt.Errorf("%s: input: %w", op, err)
+		}
+		if err := rpcUnmarshal.Unmarshal(raw, req); err != nil {
+			return nil, fmt.Errorf("%s: input does not fit %s: %w", op, ep.RPCRequest, err)
+		}
+	}
+	md := rpcHeaders(headers)
+	switch {
+	case credential != "":
+		md.Set("authorization", credential)
+	case token != "" && ep.AuthRequired && !ep.CredentialInURL && !ep.Mint:
+		md.Set("authorization", "Bearer "+token)
+	}
+	if len(md) > 0 {
+		ctx = metadata.NewOutgoingContext(ctx, md)
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	cs, err := c.conn.NewStream(ctx, &grpc.StreamDesc{ServerStreams: true, ClientStreams: true}, ep.FullMethod)
+	if err != nil {
+		return nil, rpcCallError(op, err)
+	}
+	if err := cs.SendMsg(req); err != nil && !errors.Is(err, io.EOF) {
+		return nil, rpcCallError(op, err)
+	}
+	if err := cs.CloseSend(); err != nil {
+		return nil, rpcCallError(op, err)
+	}
+	if err := cs.RecvMsg(resp); err != nil {
+		if errors.Is(err, io.EOF) {
+			return nil, nil
+		}
+		return nil, rpcCallError(op, err)
+	}
+	out, err := rpcMarshal.Marshal(resp)
+	if err != nil {
+		return nil, fmt.Errorf("%s: answer: %w", op, err)
+	}
+	m := map[string]any{}
+	if err := json.Unmarshal(out, &m); err != nil {
+		return nil, fmt.Errorf("%s: answer: %w", op, err)
+	}
+	return m, nil
+}
+
+// HeldStream is a stream [RPCCaller.HoldStream] opened and keeps open.
+type HeldStream struct {
+	// Header and Trailer are the metadata the server sent (the trailer only
+	// once the stream ended): a refusal's DPoP challenge rides there.
+	// Plain maps (lower-case keys), so a caller needs no gRPC import.
+	Header, Trailer map[string][]string
+	// Ended: the server ended the stream (OK) before the caller closed it.
+	Ended  bool
+	cancel context.CancelFunc
+	gone   chan struct{}
+}
+
+// Close ends a held stream; a nil one, or a second call, does nothing.
+func (h *HeldStream) Close() {
+	if h != nil && h.cancel != nil {
+		h.cancel()
+	}
+}
+
+// Gone reports whether the stream is no longer open: the server ended it
+// (or it failed) before Close.
+func (h *HeldStream) Gone() bool {
+	if h == nil || h.Ended {
+		return true
+	}
+	if h.gone == nil {
+		return true // never admitted open
+	}
+	select {
+	case <-h.gone:
+		return true
+	default:
+		return false
+	}
+}
+
+// HoldStream opens a streaming method of the RPC surface as [RPCCaller.OpenStream]
+// does — input as its one request message, half-closed, the first answer
+// awaited — but leaves the stream OPEN when it is admitted: the caller
+// closes it. A probe of how many streams one client may hold at once needs
+// them held. md is sent as the call's metadata as it is (the credential and
+// any proof included). The error is the refusal (a [CallError]); the held
+// stream is returned with it, for the metadata the refusal carried.
+func (c *RPCCaller) HoldStream(ctx context.Context, ep Endpoint, input map[string]any, md map[string][]string) (*HeldStream, error) {
+	op := "rpc stream " + ep.FullMethod
+	req, err := c.message(ep.RPCRequest)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.message(ep.RPCResponse)
+	if err != nil {
+		return nil, err
+	}
+	if len(input) > 0 {
+		raw, err := json.Marshal(input)
+		if err != nil {
+			return nil, fmt.Errorf("%s: input: %w", op, err)
+		}
+		if err := rpcUnmarshal.Unmarshal(raw, req); err != nil {
+			return nil, fmt.Errorf("%s: input does not fit %s: %w", op, ep.RPCRequest, err)
+		}
+	}
+	if len(md) > 0 {
+		ctx = metadata.NewOutgoingContext(ctx, md)
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	h := &HeldStream{cancel: cancel}
+	cs, err := c.conn.NewStream(ctx, &grpc.StreamDesc{ServerStreams: true, ClientStreams: true}, ep.FullMethod)
+	if err != nil {
+		cancel()
+		return h, rpcCallError(op, err)
+	}
+	if err := cs.SendMsg(req); err != nil && !errors.Is(err, io.EOF) {
+		h.Trailer = cs.Trailer()
+		cancel()
+		return h, rpcCallError(op, err)
+	}
+	if err := cs.CloseSend(); err != nil {
+		cancel()
+		return h, rpcCallError(op, err)
+	}
+	err = cs.RecvMsg(resp)
+	h.Header, _ = cs.Header()
+	switch {
+	case err == nil:
+		// Drained in the background, so a server that ends the stream on its
+		// own is seen (Gone) — a stream that is no longer open holds no slot.
+		h.gone = make(chan struct{})
+		go func() {
+			defer close(h.gone)
+			for cs.RecvMsg(resp) == nil {
+			}
+		}()
+		return h, nil
+	case errors.Is(err, io.EOF):
+		h.Ended, h.Trailer = true, cs.Trailer()
+		return h, nil
+	default:
+		h.Trailer = cs.Trailer()
+		cancel()
+		return h, rpcCallError(op, err)
+	}
 }
 
 // rpcCallError is a status as the CallError every transport answers with;

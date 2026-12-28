@@ -1,10 +1,14 @@
 package ratelimit
 
 import (
+	"context"
 	"log"
 	"math"
+	"net/http"
 	"os"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -30,11 +34,24 @@ const DefaultPrincipalBurst = 60
 // declares nothing too, at that rate and [DefaultPrincipalBurst]. Nothing
 // declared and nothing set is OFF, unlike the per-address limit: a principal
 // limit is a statement about what a caller is entitled to, which only the
-// project or the deployment can make. The result is nil (admits everything)
-// when off.
+// project or the deployment can make.
+//
+// The STREAM cap is not: like the anonymous one ([Methods.Streams]) it is an
+// overload bound, on by default whatever the rate. A signed-in caller holds
+// at most [DefaultMaxStreams] streams open at once, and one client address a
+// multiple of it over all its callers ([Limiter.OpenPrincipalStream]), unless
+// `<PREFIX>_PRINCIPAL_RATELIMIT_<TRANSPORT>_MAX_STREAMS` or
+// `<PREFIX>_PRINCIPAL_RATELIMIT_MAX_STREAMS` states another value (`0`
+// switches it off; an unreadable value leaves the cap standing). The client
+// address is resolved behind the proxies `<PREFIX>_PUBLIC_RATELIMIT_TRUSTED_PROXIES`
+// names, as the gateway resolves it for everything else.
+//
+// The result is nil (admits everything) when both the rate and the stream
+// cap are off; with the rate off and the cap on it spends no token and caps
+// streams only.
 func NewPrincipal(prefix, transport string, perMinute float64, burst int) *Limiter {
 	base := prefix + "_PRINCIPAL_RATELIMIT"
-	cfg := Config{PerMinute: perMinute, Burst: burst, TTL: DefaultTTL, MaxKeys: DefaultMaxKeys}
+	cfg := Config{PerMinute: perMinute, Burst: burst, TTL: DefaultTTL, MaxKeys: DefaultMaxKeys, MaxStreams: DefaultMaxStreams}
 	declared := perMinute > 0
 	from := ""
 	for _, name := range []string{base, base + "_" + transport} {
@@ -47,6 +64,17 @@ func NewPrincipal(prefix, transport string, perMinute float64, burst int) *Limit
 		if n, ok := parseBurst(strings.TrimSpace(os.Getenv(name + "_BURST"))); ok {
 			cfg.Burst = n
 		}
+		if v := strings.TrimSpace(os.Getenv(name + "_MAX_STREAMS")); v != "" {
+			if n, err := strconv.Atoi(v); err == nil && n >= 0 {
+				cfg.MaxStreams = n
+			} else if _, warned := legacyWarned.LoadOrStore("bad:"+name+"_MAX_STREAMS="+v, true); !warned {
+				// Unreadable: the cap stands — a typo never lifts a bound.
+				log.Printf("ratelimit: %s_MAX_STREAMS: %q is not a whole number >= 0 — ignored, the stream cap stands", name, v) //nolint:gosec // G706: an env name and its value, no outside input
+			}
+		}
+	}
+	if cfg.MaxStreams > 0 {
+		cfg.TrustedProxies = FromEnvScope(prefix, "PUBLIC", transport).TrustedProxies
 	}
 	if cfg.PerMinute <= 0 {
 		if declared {
@@ -60,12 +88,116 @@ func NewPrincipal(prefix, transport string, perMinute float64, burst int) *Limit
 				log.Printf("ratelimit: %s is OFF (%s=%v) — authenticated callers are not limited per principal", name, from, cfg.PerMinute) //nolint:gosec // G706: no outside input, see above
 			}
 		}
-		return nil
+		cfg.PerMinute = 0
+		return New(cfg) // nil without a stream cap; else streams only
 	}
 	if cfg.Burst <= 0 {
 		cfg.Burst = DefaultPrincipalBurst
 	}
 	return New(cfg)
+}
+
+// OpenPrincipalStream counts one more stream open for an authenticated
+// caller against [Config.MaxStreams], twice: under the principal (the auth
+// method's user_id), and under the client address of r at sharedAddressStreams
+// times the cap — an office or a proxy is many callers on one address. It
+// reports false, counting nothing, when either already holds its cap — so
+// neither accounts without end on one address nor one account on many
+// addresses gets a fresh allowance; otherwise release must be called once the stream ends (later
+// calls do nothing). It spends no token.
+//
+// The address half is skipped where the address is not a client's: a
+// trusted terminator that forwarded no usable one (every client would share
+// its key — the deployment fault [Limiter.resolve] warns about), or a request
+// without an address. An empty principal is counted by address alone. A nil
+// limiter, or one without a cap, admits every stream.
+func (l *Limiter) OpenPrincipalStream(principal string, r *http.Request) (ok bool, release func()) {
+	if l == nil || l.cfg.MaxStreams <= 0 {
+		return true, func() {}
+	}
+	var addr string
+	var st keyState
+	if r != nil {
+		addr, st = l.requestKey(r)
+	}
+	return l.openPrincipal(principal, addr, st, r != nil)
+}
+
+// OpenPrincipalStreamCtx is [Limiter.OpenPrincipalStream] for a gRPC stream:
+// the client address is the call's peer (and, from a trusted proxy, its
+// x-forwarded-for metadata), as [Limiter.Allow] reads it.
+func (l *Limiter) OpenPrincipalStreamCtx(ctx context.Context, principal string) (ok bool, release func()) {
+	if l == nil || l.cfg.MaxStreams <= 0 {
+		return true, func() {}
+	}
+	addr, st := l.clientKey(ctx)
+	return l.openPrincipal(principal, addr, st, true)
+}
+
+// openPrincipal counts one stream under the principal and the address key
+// (skipped when there is none, or it is a collapsed terminator's).
+func (l *Limiter) openPrincipal(principal, addr string, st keyState, hasAddr bool) (bool, func()) {
+	keys := make([]streamKey, 0, 2)
+	if principal != "" {
+		keys = append(keys, streamKey{"p:" + principal, l.cfg.MaxStreams})
+	}
+	if hasAddr {
+		addr = l.resolve(addr, st)
+		if st != keyCollapsed && addr != "" {
+			keys = append(keys, streamKey{"a:" + addr, l.cfg.MaxStreams * sharedAddressStreams})
+		}
+	}
+	return l.openKeys(keys...)
+}
+
+// OpenStreamCtx is [Limiter.OpenStream] for a gRPC stream: it counts one
+// more stream open for the call's client address against
+// [Config.MaxStreams].
+func (l *Limiter) OpenStreamCtx(ctx context.Context) (ok bool, release func()) {
+	if l == nil || l.cfg.MaxStreams <= 0 {
+		return true, func() {}
+	}
+	key, st := l.clientKey(ctx)
+	return l.openKeys(streamKey{l.resolve(key, st), l.streamCap(st)})
+}
+
+// streamKey is a key open streams are counted under, and its cap.
+type streamKey struct {
+	key string
+	cap int
+}
+
+// openKeys admits a stream when every key is below its cap, counting it
+// under each; release undoes that once.
+func (l *Limiter) openKeys(keys ...streamKey) (bool, func()) {
+	if len(keys) == 0 {
+		return true, func() {}
+	}
+	l.streamsMu.Lock()
+	defer l.streamsMu.Unlock()
+	if l.streams == nil {
+		l.streams = make(map[string]int)
+	}
+	for _, k := range keys {
+		if l.streams[k.key] >= k.cap {
+			return false, func() {}
+		}
+	}
+	for _, k := range keys {
+		l.streams[k.key]++
+	}
+	var once sync.Once
+	return true, func() {
+		once.Do(func() {
+			l.streamsMu.Lock()
+			defer l.streamsMu.Unlock()
+			for _, k := range keys {
+				if l.streams[k.key]--; l.streams[k.key] <= 0 {
+					delete(l.streams, k.key)
+				}
+			}
+		})
+	}
 }
 
 // AllowPrincipal reports whether the authenticated caller principal may make

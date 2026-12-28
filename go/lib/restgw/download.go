@@ -16,6 +16,7 @@ import (
 	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 	"github.com/wandering-compiler/sdk/go/lib/imagevariant"
 	"github.com/wandering-compiler/sdk/go/lib/kvfs"
+	"github.com/wandering-compiler/sdk/go/lib/secheaders"
 )
 
 // DownloadConfig drives one Slice C download endpoint. The
@@ -310,9 +311,11 @@ func serveDownload(w http.ResponseWriter, r *http.Request, cfg DownloadConfig, g
 		delete(r.Header, httpheader.IfRange)
 	}
 
-	// These are user-UPLOADED bytes served same-origin,
-	// and the upload allowlist validates only the filename extension,
-	// never the content. Without an explicit Content-Type,
+	// These are user-UPLOADED bytes served same-origin. The upload
+	// checks the content against its extension (upload_sniff.go), but a
+	// field that admits markup (svg, html), a `*` field, an object the
+	// business tier wrote, or one stored before that check existed can
+	// still hold a document. Without an explicit Content-Type,
 	// http.ServeContent sniffs the body (the empty `name` disables the
 	// extension path), so an uploaded HTML / SVG / JS payload would be
 	// served as `text/html` and, inline on the same origin, EXECUTED —
@@ -323,9 +326,12 @@ func serveDownload(w http.ResponseWriter, r *http.Request, cfg DownloadConfig, g
 	// Setting Content-Type before ServeContent also stops it sniffing.
 	header[httpheader.ContentType] = []string{contentType}
 	header[httpheader.XContentTypeOptions] = []string{"nosniff"}
+	// No other site embeds or opens the file into its own context.
+	secheaders.ForFileBody(header, !credentialed(r))
 
 	// http.ServeContent handles If-None-Match (against ETag) +
 	// If-Modified-Since (against ModTime) automatically.
+	liftForDownload(w, info.Size)
 	http.ServeContent(w, r, "", info.ModTime, body)
 }
 
@@ -531,6 +537,8 @@ func serveVariant(w http.ResponseWriter, r *http.Request, cfg DownloadConfig, fi
 	}
 	header[httpheader.ContentType] = []string{contentType}
 	header[httpheader.XContentTypeOptions] = []string{"nosniff"}
+	secheaders.ForFileBody(header, !credentialed(r))
+	liftForDownload(w, info.Size)
 	http.ServeContent(w, r, "", info.ModTime, body)
 }
 

@@ -167,7 +167,9 @@ type Transition struct {
 	// snake_case, unique across every state machine of the model. Methods name
 	// it "<Model>.<name>" (the model's simple message name).
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	// Source states; "*" = every state except `to`. Required.
+	// Source states; "*" = every state except `to` and the `terminal` ones
+	// (a terminal state has no way out; naming one here explicitly is
+	// refused). Required.
 	From []string `protobuf:"bytes,2,rep,name=from,proto3" json:"from,omitempty"`
 	// Target state. Must not be in `from`.
 	To string `protobuf:"bytes,3,opt,name=to,proto3" json:"to,omitempty"`
@@ -183,7 +185,22 @@ type Transition struct {
 	Require string `protobuf:"bytes,6,opt,name=require,proto3" json:"require,omitempty"`
 	// What a failed `require` answers (FAILED_PRECONDITION). Empty = the
 	// catalogue's PRECONDITION_FAILED entry.
-	Refusal       *ContractRefusal `protobuf:"bytes,7,opt,name=refusal,proto3" json:"refusal,omitempty"`
+	Refusal *ContractRefusal `protobuf:"bytes,7,opt,name=refusal,proto3" json:"refusal,omitempty"`
+	// The entry points that may start the transition. Unset = any: whoever
+	// the rest of the transition admits, whatever the call came in through.
+	// Set, the transition is made only by a call that ENTERED the deployment
+	// through one of the listed entry points (or by the calls that entry's
+	// code makes on its behalf); a call that entered anywhere else is refused
+	// with PERMISSION_DENIED, detail ENTRY_NOT_ALLOWED, before the row is read.
+	// `entry: {}` with nothing listed is refused at codegen.
+	//
+	// The entry is established by generated code, never by the client: the
+	// gateway stamps the method it serves (after it strips every
+	// client-supplied `x-w17-*` key), the event subscriber the subscription
+	// it delivers to, the scheduler the scheduled command it runs; every hop
+	// after that relays it unchanged, so a business method's storage calls
+	// keep the entry of the call that reached the business method.
+	Entry         *TransitionEntry `protobuf:"bytes,8,opt,name=entry,proto3" json:"entry,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -267,16 +284,100 @@ func (x *Transition) GetRefusal() *ContractRefusal {
 	return nil
 }
 
+func (x *Transition) GetEntry() *TransitionEntry {
+	if x != nil {
+		return x.Entry
+	}
+	return nil
+}
+
+// TransitionEntry — where a call that starts a transition may have entered.
+// Each name must resolve in the transition's domain at codegen; an unknown
+// one is refused.
+type TransitionEntry struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Public methods, "<module>.<Service>.<Method>" (the spelling of REST refs
+	// and endpoint permissions): a call made to that method through a
+	// generated surface — REST, gRPC, MCP, the admin, a person's CLI command.
+	// An event subscriber's delivery or a scheduled run of the same method is
+	// NOT this entry: list it under `subscribers` / `schedules`.
+	Methods []string `protobuf:"bytes,1,rep,name=methods,proto3" json:"methods,omitempty"`
+	// Event subscriptions, by their handler "<module>.<Service>.<Method>" (a
+	// Subscription.handler of the domain's (w17.event_subscribers)): the
+	// subscriber's delivery of an event to that handler.
+	Subscribers []string `protobuf:"bytes,2,rep,name=subscribers,proto3" json:"subscribers,omitempty"`
+	// Scheduled CLI commands, by their method "<module>.<Service>.<Method>"
+	// (a method whose (w17.cli) declares a schedule): a scheduled run of that
+	// command.
+	Schedules     []string `protobuf:"bytes,3,rep,name=schedules,proto3" json:"schedules,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TransitionEntry) Reset() {
+	*x = TransitionEntry{}
+	mi := &file_w17_contract_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TransitionEntry) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TransitionEntry) ProtoMessage() {}
+
+func (x *TransitionEntry) ProtoReflect() protoreflect.Message {
+	mi := &file_w17_contract_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TransitionEntry.ProtoReflect.Descriptor instead.
+func (*TransitionEntry) Descriptor() ([]byte, []int) {
+	return file_w17_contract_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *TransitionEntry) GetMethods() []string {
+	if x != nil {
+		return x.Methods
+	}
+	return nil
+}
+
+func (x *TransitionEntry) GetSubscribers() []string {
+	if x != nil {
+		return x.Subscribers
+	}
+	return nil
+}
+
+func (x *TransitionEntry) GetSchedules() []string {
+	if x != nil {
+		return x.Schedules
+	}
+	return nil
+}
+
 // TransitionActor — rules about the caller of a transition.
 type TransitionActor struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// UNSPECIFIED = ACTOR_KIND_USER.
 	Kind ActorKind `protobuf:"varint,1,opt,name=kind,proto3,enum=w17.ActorKind" json:"kind,omitempty"`
 	// A column holding an earlier actor: the caller must be someone else
-	// (four eyes). Refused with DIFFERENT_ACTOR_REQUIRED.
+	// (four eyes). Refused with DIFFERENT_ACTOR_REQUIRED — also when the
+	// column is NULL: with no earlier actor recorded, four eyes cannot be
+	// shown, so the rule fails closed.
 	DistinctFrom string `protobuf:"bytes,2,opt,name=distinct_from,json=distinctFrom,proto3" json:"distinct_from,omitempty"`
 	// A column holding an earlier actor: the caller must be that user (only
-	// the submitter withdraws). Refused with SAME_ACTOR_REQUIRED.
+	// the submitter withdraws). Refused with SAME_ACTOR_REQUIRED, also when
+	// the column is NULL.
 	SameAs string `protobuf:"bytes,3,opt,name=same_as,json=sameAs,proto3" json:"same_as,omitempty"`
 	// A column the caller's user id is written into when the transition
 	// succeeds. The request cannot supply it.
@@ -287,7 +388,7 @@ type TransitionActor struct {
 
 func (x *TransitionActor) Reset() {
 	*x = TransitionActor{}
-	mi := &file_w17_contract_proto_msgTypes[2]
+	mi := &file_w17_contract_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -299,7 +400,7 @@ func (x *TransitionActor) String() string {
 func (*TransitionActor) ProtoMessage() {}
 
 func (x *TransitionActor) ProtoReflect() protoreflect.Message {
-	mi := &file_w17_contract_proto_msgTypes[2]
+	mi := &file_w17_contract_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -312,7 +413,7 @@ func (x *TransitionActor) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TransitionActor.ProtoReflect.Descriptor instead.
 func (*TransitionActor) Descriptor() ([]byte, []int) {
-	return file_w17_contract_proto_rawDescGZIP(), []int{2}
+	return file_w17_contract_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *TransitionActor) GetKind() ActorKind {
@@ -356,7 +457,7 @@ type ContractRefusal struct {
 
 func (x *ContractRefusal) Reset() {
 	*x = ContractRefusal{}
-	mi := &file_w17_contract_proto_msgTypes[3]
+	mi := &file_w17_contract_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -368,7 +469,7 @@ func (x *ContractRefusal) String() string {
 func (*ContractRefusal) ProtoMessage() {}
 
 func (x *ContractRefusal) ProtoReflect() protoreflect.Message {
-	mi := &file_w17_contract_proto_msgTypes[3]
+	mi := &file_w17_contract_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -381,7 +482,7 @@ func (x *ContractRefusal) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ContractRefusal.ProtoReflect.Descriptor instead.
 func (*ContractRefusal) Descriptor() ([]byte, []int) {
-	return file_w17_contract_proto_rawDescGZIP(), []int{3}
+	return file_w17_contract_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *ContractRefusal) GetErrorCode() string {
@@ -422,7 +523,7 @@ type Contract struct {
 
 func (x *Contract) Reset() {
 	*x = Contract{}
-	mi := &file_w17_contract_proto_msgTypes[4]
+	mi := &file_w17_contract_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -434,7 +535,7 @@ func (x *Contract) String() string {
 func (*Contract) ProtoMessage() {}
 
 func (x *Contract) ProtoReflect() protoreflect.Message {
-	mi := &file_w17_contract_proto_msgTypes[4]
+	mi := &file_w17_contract_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -447,7 +548,7 @@ func (x *Contract) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Contract.ProtoReflect.Descriptor instead.
 func (*Contract) Descriptor() ([]byte, []int) {
-	return file_w17_contract_proto_rawDescGZIP(), []int{4}
+	return file_w17_contract_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *Contract) GetContext() *ContractContext {
@@ -492,7 +593,7 @@ type ContractContext struct {
 
 func (x *ContractContext) Reset() {
 	*x = ContractContext{}
-	mi := &file_w17_contract_proto_msgTypes[5]
+	mi := &file_w17_contract_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -504,7 +605,7 @@ func (x *ContractContext) String() string {
 func (*ContractContext) ProtoMessage() {}
 
 func (x *ContractContext) ProtoReflect() protoreflect.Message {
-	mi := &file_w17_contract_proto_msgTypes[5]
+	mi := &file_w17_contract_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -517,7 +618,7 @@ func (x *ContractContext) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ContractContext.ProtoReflect.Descriptor instead.
 func (*ContractContext) Descriptor() ([]byte, []int) {
-	return file_w17_contract_proto_rawDescGZIP(), []int{5}
+	return file_w17_contract_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *ContractContext) GetRequireIdentity() bool {
@@ -547,7 +648,7 @@ type ContractRow struct {
 
 func (x *ContractRow) Reset() {
 	*x = ContractRow{}
-	mi := &file_w17_contract_proto_msgTypes[6]
+	mi := &file_w17_contract_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -559,7 +660,7 @@ func (x *ContractRow) String() string {
 func (*ContractRow) ProtoMessage() {}
 
 func (x *ContractRow) ProtoReflect() protoreflect.Message {
-	mi := &file_w17_contract_proto_msgTypes[6]
+	mi := &file_w17_contract_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -572,7 +673,7 @@ func (x *ContractRow) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ContractRow.ProtoReflect.Descriptor instead.
 func (*ContractRow) Descriptor() ([]byte, []int) {
-	return file_w17_contract_proto_rawDescGZIP(), []int{6}
+	return file_w17_contract_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *ContractRow) GetModel() string {
@@ -660,7 +761,7 @@ const file_w17_contract_proto_rawDesc = "" +
 	"\vtransitions\x18\x02 \x03(\v2\x0f.w17.TransitionR\vtransitions\x12\x1a\n" +
 	"\bterminal\x18\x03 \x03(\tR\bterminal\x12\x1b\n" +
 	"\tdelete_in\x18\x04 \x03(\tR\bdeleteIn\x12\x1b\n" +
-	"\tno_delete\x18\x05 \x01(\bR\bnoDelete\"\xda\x01\n" +
+	"\tno_delete\x18\x05 \x01(\bR\bnoDelete\"\x86\x02\n" +
 	"\n" +
 	"Transition\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
@@ -671,7 +772,12 @@ const file_w17_contract_proto_rawDesc = "" +
 	"permission\x12*\n" +
 	"\x05actor\x18\x05 \x01(\v2\x14.w17.TransitionActorR\x05actor\x12\x18\n" +
 	"\arequire\x18\x06 \x01(\tR\arequire\x12.\n" +
-	"\arefusal\x18\a \x01(\v2\x14.w17.ContractRefusalR\arefusal\"\x89\x01\n" +
+	"\arefusal\x18\a \x01(\v2\x14.w17.ContractRefusalR\arefusal\x12*\n" +
+	"\x05entry\x18\b \x01(\v2\x14.w17.TransitionEntryR\x05entry\"k\n" +
+	"\x0fTransitionEntry\x12\x18\n" +
+	"\amethods\x18\x01 \x03(\tR\amethods\x12 \n" +
+	"\vsubscribers\x18\x02 \x03(\tR\vsubscribers\x12\x1c\n" +
+	"\tschedules\x18\x03 \x03(\tR\tschedules\"\x89\x01\n" +
 	"\x0fTransitionActor\x12\"\n" +
 	"\x04kind\x18\x01 \x01(\x0e2\x0e.w17.ActorKindR\x04kind\x12#\n" +
 	"\rdistinct_from\x18\x02 \x01(\tR\fdistinctFrom\x12\x17\n" +
@@ -714,38 +820,40 @@ func file_w17_contract_proto_rawDescGZIP() []byte {
 }
 
 var file_w17_contract_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_w17_contract_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
+var file_w17_contract_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
 var file_w17_contract_proto_goTypes = []any{
 	(ActorKind)(0),                      // 0: w17.ActorKind
 	(*StateMachine)(nil),                // 1: w17.StateMachine
 	(*Transition)(nil),                  // 2: w17.Transition
-	(*TransitionActor)(nil),             // 3: w17.TransitionActor
-	(*ContractRefusal)(nil),             // 4: w17.ContractRefusal
-	(*Contract)(nil),                    // 5: w17.Contract
-	(*ContractContext)(nil),             // 6: w17.ContractContext
-	(*ContractRow)(nil),                 // 7: w17.ContractRow
-	(*descriptorpb.FieldOptions)(nil),   // 8: google.protobuf.FieldOptions
-	(*descriptorpb.MethodOptions)(nil),  // 9: google.protobuf.MethodOptions
-	(*descriptorpb.ServiceOptions)(nil), // 10: google.protobuf.ServiceOptions
+	(*TransitionEntry)(nil),             // 3: w17.TransitionEntry
+	(*TransitionActor)(nil),             // 4: w17.TransitionActor
+	(*ContractRefusal)(nil),             // 5: w17.ContractRefusal
+	(*Contract)(nil),                    // 6: w17.Contract
+	(*ContractContext)(nil),             // 7: w17.ContractContext
+	(*ContractRow)(nil),                 // 8: w17.ContractRow
+	(*descriptorpb.FieldOptions)(nil),   // 9: google.protobuf.FieldOptions
+	(*descriptorpb.MethodOptions)(nil),  // 10: google.protobuf.MethodOptions
+	(*descriptorpb.ServiceOptions)(nil), // 11: google.protobuf.ServiceOptions
 }
 var file_w17_contract_proto_depIdxs = []int32{
 	2,  // 0: w17.StateMachine.transitions:type_name -> w17.Transition
-	3,  // 1: w17.Transition.actor:type_name -> w17.TransitionActor
-	4,  // 2: w17.Transition.refusal:type_name -> w17.ContractRefusal
-	0,  // 3: w17.TransitionActor.kind:type_name -> w17.ActorKind
-	6,  // 4: w17.Contract.context:type_name -> w17.ContractContext
-	7,  // 5: w17.Contract.row:type_name -> w17.ContractRow
-	8,  // 6: w17.state:extendee -> google.protobuf.FieldOptions
-	9,  // 7: w17.contract:extendee -> google.protobuf.MethodOptions
-	10, // 8: w17.contract_service:extendee -> google.protobuf.ServiceOptions
-	1,  // 9: w17.state:type_name -> w17.StateMachine
-	5,  // 10: w17.contract:type_name -> w17.Contract
-	6,  // 11: w17.contract_service:type_name -> w17.ContractContext
-	12, // [12:12] is the sub-list for method output_type
-	12, // [12:12] is the sub-list for method input_type
-	9,  // [9:12] is the sub-list for extension type_name
-	6,  // [6:9] is the sub-list for extension extendee
-	0,  // [0:6] is the sub-list for field type_name
+	4,  // 1: w17.Transition.actor:type_name -> w17.TransitionActor
+	5,  // 2: w17.Transition.refusal:type_name -> w17.ContractRefusal
+	3,  // 3: w17.Transition.entry:type_name -> w17.TransitionEntry
+	0,  // 4: w17.TransitionActor.kind:type_name -> w17.ActorKind
+	7,  // 5: w17.Contract.context:type_name -> w17.ContractContext
+	8,  // 6: w17.Contract.row:type_name -> w17.ContractRow
+	9,  // 7: w17.state:extendee -> google.protobuf.FieldOptions
+	10, // 8: w17.contract:extendee -> google.protobuf.MethodOptions
+	11, // 9: w17.contract_service:extendee -> google.protobuf.ServiceOptions
+	1,  // 10: w17.state:type_name -> w17.StateMachine
+	6,  // 11: w17.contract:type_name -> w17.Contract
+	7,  // 12: w17.contract_service:type_name -> w17.ContractContext
+	13, // [13:13] is the sub-list for method output_type
+	13, // [13:13] is the sub-list for method input_type
+	10, // [10:13] is the sub-list for extension type_name
+	7,  // [7:10] is the sub-list for extension extendee
+	0,  // [0:7] is the sub-list for field type_name
 }
 
 func init() { file_w17_contract_proto_init() }
@@ -759,7 +867,7 @@ func file_w17_contract_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_w17_contract_proto_rawDesc), len(file_w17_contract_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   7,
+			NumMessages:   8,
 			NumExtensions: 3,
 			NumServices:   0,
 		},

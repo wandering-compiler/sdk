@@ -165,6 +165,14 @@ func User(ctx context.Context, c codes.Code, method, code, userMsgid string, opt
 	return errcore.User(ctx, c, method, code, userMsgid, opts)
 }
 
+// WithParams is grpcerr.WithParams for generated code, which imports this
+// package alone: the msgid's `{placeholder}` holes, filled by the
+// translation (the storage tier's security-contract refusal fills them from
+// the refused row's columns).
+func WithParams(params map[string]string) errcore.Option {
+	return func(o *errcore.Options) { o.Params = params }
+}
+
 // forCaller is errcore.Caller with no field.
 func forCaller(ctx context.Context, c codes.Code, method, dev, code, userMsgid string, params map[string]string) error {
 	return errcore.Caller(ctx, c, method, dev, code, "", userMsgid, params)

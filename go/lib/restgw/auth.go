@@ -675,7 +675,7 @@ func (c *authCache) evict() {
 // one cache entry. It is safe to key on despite being client-settable
 // in principle, because [StripReservedHeadersMiddleware] removes any
 // inbound copy: at auth time the value is always the gateway's own.
-var defaultAuthCacheKeyHeaders = []string{httpheader.Authorization, httpheader.Cookie, "X-Api-Key", CredentialHeader}
+var defaultAuthCacheKeyHeaders = []string{httpheader.Authorization, httpheader.Cookie, headerAPIKey, CredentialHeader}
 
 // authCacheKnownNonCredHeaders is the curated allowlist of request
 // headers KNOWN not to carry a credential — standard representation /

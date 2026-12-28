@@ -36,6 +36,28 @@ func AdmitPrincipal(l *ratelimit.Limiter, w http.ResponseWriter, r *http.Request
 	return false
 }
 
+// AdmitPrincipalStream counts an authenticated stream (SSE, WebSocket)
+// against the streams its caller holds open: per principal — p's user_id —
+// and per client address ([ratelimit.Limiter.OpenPrincipalStream];
+// [ratelimit.DefaultMaxStreams] unless `<PREFIX>_PRINCIPAL_RATELIMIT_MAX_STREAMS`
+// states another cap). It spends no token — [AdmitPrincipal] charges the
+// call — and reports false after writing the 429 when the caller already
+// holds the cap. An admitted stream stops counting when its request ends
+// (the handler returned), so the call site needs nothing more. A nil
+// limiter admits every stream.
+func AdmitPrincipalStream(l *ratelimit.Limiter, w http.ResponseWriter, r *http.Request, p reqmeta.Principal) bool {
+	if l == nil {
+		return true
+	}
+	open, release := l.OpenPrincipalStream(p.UserID(), r)
+	if !open {
+		WriteTooManyRequestsCtx(r.Context(), w)
+		return false
+	}
+	context.AfterFunc(r.Context(), release)
+	return true
+}
+
 // PrincipalOf is the user_id (field 2) of a marshalled auth response, "" when
 // it has none or does not parse.
 func PrincipalOf(authResp []byte) string {

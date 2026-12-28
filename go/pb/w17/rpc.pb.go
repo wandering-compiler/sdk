@@ -175,9 +175,19 @@ type RpcApi struct {
 	// partner — the surface is a partner API (`w17/partner.proto`): documented
 	// for third parties, the schemas it lists written under `api/`. Only on a
 	// further surface (`rpc[_<audience>].<name>.proto`). Unset: an app API.
-	Partner       *PartnerApi `protobuf:"bytes,17,opt,name=partner,proto3" json:"partner,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Partner *PartnerApi `protobuf:"bytes,17,opt,name=partner,proto3" json:"partner,omitempty"`
+	// The largest message the listener accepts, and the largest answer it
+	// sends, in bytes. Zero (the default) is gRPC's own 4 MiB, which a
+	// surface keeps unless a call it serves carries more in one message: the
+	// receive limit bounds what one call makes the server allocate before
+	// any handler or permission check runs, so it is raised only for a
+	// surface that needs it, and stated here where review sees it (the
+	// pentest's W17-STATIC-03 reads it: more than 64 MiB is no limit). The
+	// console's own surface sets it, for the compiler calls that carry a
+	// whole proto tree in one message.
+	MaxMessageBytes uint32 `protobuf:"varint,18,opt,name=max_message_bytes,json=maxMessageBytes,proto3" json:"max_message_bytes,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *RpcApi) Reset() {
@@ -327,6 +337,13 @@ func (x *RpcApi) GetPartner() *PartnerApi {
 		return x.Partner
 	}
 	return nil
+}
+
+func (x *RpcApi) GetMaxMessageBytes() uint32 {
+	if x != nil {
+		return x.MaxMessageBytes
+	}
+	return 0
 }
 
 // RpcMethod is one method's settings on a gRPC surface — `RpcApi.methods`.
@@ -838,7 +855,7 @@ var File_w17_rpc_proto protoreflect.FileDescriptor
 
 const file_w17_rpc_proto_rawDesc = "" +
 	"\n" +
-	"\rw17/rpc.proto\x12\x03w17\x1a google/protobuf/descriptor.proto\x1a\x12w17/audience.proto\x1a\x11w17/partner.proto\x1a\x18w17/request_events.proto\x1a\x0ew17/rest.proto\"\xe0\x05\n" +
+	"\rw17/rpc.proto\x12\x03w17\x1a google/protobuf/descriptor.proto\x1a\x12w17/audience.proto\x1a\x11w17/partner.proto\x1a\x18w17/request_events.proto\x1a\x0ew17/rest.proto\"\x8c\x06\n" +
 	"\x06RpcApi\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\tR\aversion\x12 \n" +
@@ -860,7 +877,8 @@ const file_w17_rpc_proto_rawDesc = "" +
 	"\vgeo_methods\x18\x0f \x03(\v2\v.w17.RpcGeoR\n" +
 	"geoMethods\x12(\n" +
 	"\amethods\x18\x10 \x03(\v2\x0e.w17.RpcMethodR\amethods\x12)\n" +
-	"\apartner\x18\x11 \x01(\v2\x0f.w17.PartnerApiR\apartner\"\x9b\x02\n" +
+	"\apartner\x18\x11 \x01(\v2\x0f.w17.PartnerApiR\apartner\x12*\n" +
+	"\x11max_message_bytes\x18\x12 \x01(\rR\x0fmaxMessageBytes\"\x9b\x02\n" +
 	"\tRpcMethod\x12\x10\n" +
 	"\x03ref\x18\x01 \x01(\tR\x03ref\x12!\n" +
 	"\fexclude_auth\x18\x02 \x01(\bR\vexcludeAuth\x123\n" +

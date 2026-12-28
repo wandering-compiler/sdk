@@ -109,6 +109,18 @@ func TestMCPCaller_OAuthExchange(t *testing.T) {
 		t.Errorf("an isError result: %v, want a NOT_FOUND CallError", err)
 	}
 
+	// AccessToken hands out the token the calls present, without a new
+	// exchange; a caller without WithOAuth, or no session, has none.
+	if tok, err := c.AccessToken(context.Background(), "sess"); err != nil || tok != "mcp-token" || tokens != 1 {
+		t.Errorf("AccessToken = %q, %v (exchanges %d), want mcp-token from the kept exchange", tok, err, tokens)
+	}
+	if _, err := NewMCPCaller(mcpSrv.URL+"/mcp", nil).AccessToken(context.Background(), "sess"); err == nil {
+		t.Error("AccessToken without WithOAuth: no error")
+	}
+	if _, err := c.AccessToken(context.Background(), ""); err == nil {
+		t.Error("AccessToken of no session: no error")
+	}
+
 	fresh := NewMCPCaller(mcpSrv.URL+"/mcp", nil).WithOAuth(MCPOAuth{Issuer: asSrv.URL, REST: rest, Approve: &approve})
 	_, err = fresh.Call(context.Background(), Endpoint{Ref: "app.X.Y", ToolName: "y"}, map[string]any{}, "", nil, "", nil)
 	if ce, ok := err.(*CallError); !ok || ce.Code != "UNAUTHENTICATED" {

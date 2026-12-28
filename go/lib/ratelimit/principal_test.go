@@ -5,10 +5,20 @@ import (
 	"time"
 )
 
-func TestNewPrincipal_OffUnlessDeclaredOrSwitchedOn(t *testing.T) {
-	if l := NewPrincipal("PT1", "REST", 0, 0); l != nil {
-		t.Fatal("nothing declared and nothing set built a limiter")
+// rateOffCapOn: the per-minute rate is off (nothing is spent), the stream cap
+// — on by default — is what the limiter is for.
+func rateOffCapOn(t *testing.T, l *Limiter, what string) {
+	t.Helper()
+	if l == nil || !l.rateOff() || l.cfg.MaxStreams != DefaultMaxStreams {
+		t.Fatalf("%s: want a streams-only limiter (rate off, cap %d), got %+v", what, DefaultMaxStreams, l)
 	}
+	if ok, _ := l.AllowPrincipal("p", 1_000); !ok {
+		t.Fatalf("%s: the rate is off, a call must not be charged", what)
+	}
+}
+
+func TestNewPrincipal_OffUnlessDeclaredOrSwitchedOn(t *testing.T) {
+	rateOffCapOn(t, NewPrincipal("PT1", "REST", 0, 0), "nothing declared and nothing set")
 	t.Setenv("PT2_PRINCIPAL_RATELIMIT_PER_MINUTE", "120")
 	l := NewPrincipal("PT2", "REST", 0, 0)
 	if l == nil || l.cfg.PerMinute != 120 || l.cfg.Burst != DefaultPrincipalBurst {
@@ -30,9 +40,7 @@ func TestNewPrincipal_Precedence(t *testing.T) {
 		t.Fatalf("the other transport takes the scope: %+v", l.cfg)
 	}
 	t.Setenv("PT5_PRINCIPAL_RATELIMIT_REST_PER_MINUTE", "0")
-	if l := NewPrincipal("PT5", "REST", 60, 5); l != nil {
-		t.Fatal("<= 0 did not switch a declared limit off")
-	}
+	rateOffCapOn(t, NewPrincipal("PT5", "REST", 60, 5), "<= 0 switching a declared limit off")
 }
 
 // One bucket per principal; a call spends its cost; another principal is not

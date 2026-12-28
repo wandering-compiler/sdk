@@ -27,6 +27,7 @@ import (
 func TestDecodeRequest_RoundTrip(t *testing.T) {
 	body := strings.NewReader(`"hello"`)
 	req := httptest.NewRequest(http.MethodPost, "/x", body)
+	req.Header.Set("Content-Type", "application/json")
 
 	got := &wrapperspb.StringValue{}
 	if err := restgw.DecodeRequest(req, got); err != nil {
@@ -42,6 +43,7 @@ func TestDecodeRequest_RoundTrip(t *testing.T) {
 func TestDecodeRequest_EmptyNoop(t *testing.T) {
 	for _, body := range []string{"", "   ", "null", "  null  \n"} {
 		req := httptest.NewRequest(http.MethodPost, "/x", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
 		got := &wrapperspb.StringValue{}
 		if err := restgw.DecodeRequest(req, got); err != nil {
 			t.Errorf("body=%q: unexpected err: %v", body, err)
@@ -55,6 +57,7 @@ func TestDecodeRequest_EmptyNoop(t *testing.T) {
 // Malformed JSON surfaces as an `invalid JSON` error wrap.
 func TestDecodeRequest_BadJSON(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/x", strings.NewReader("{not valid"))
+	req.Header.Set("Content-Type", "application/json")
 	err := restgw.DecodeRequest(req, &wrapperspb.StringValue{})
 	if err == nil || !strings.Contains(err.Error(), "invalid JSON") {
 		t.Errorf("expected invalid-JSON err; got %v", err)

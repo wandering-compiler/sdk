@@ -253,6 +253,7 @@ func (errBody) Close() error             { return nil }
 // DecodeRequest surfaces a read failure as an error.
 func TestDecodeRequest_ReadError(t *testing.T) {
 	r := httptest.NewRequest(http.MethodPost, "/", errBody{})
+	r.Header.Set("Content-Type", "application/json")
 	err := restgw.DecodeRequest(r, &wrapperspb.StringValue{})
 	if err == nil || !strings.Contains(err.Error(), "reading request body") {
 		t.Errorf("want read error, got %v", err)
@@ -444,7 +445,7 @@ func TestProcessFilePart_ConfigGuards(t *testing.T) {
 // ProcessFilePart surfaces a driver Put failure (after streaming the
 // body to the temp file).
 func TestProcessFilePart_DriverPutError(t *testing.T) {
-	body, ct := buildMultipart(t, map[string]string{"file": "ok.pdf=payload"})
+	body, ct := buildMultipart(t, map[string]string{"file": "ok.pdf=%PDF-payload"})
 	r := httptest.NewRequest(http.MethodPost, "/u", body)
 	r.Header.Set("Content-Type", ct)
 	if err := r.ParseMultipartForm(1 << 20); err != nil {
@@ -464,7 +465,7 @@ func TestProcessFilePart_DriverPutError(t *testing.T) {
 // ProcessFilePart surfaces a temp-dir creation failure (TmpDir under
 // a non-directory path).
 func TestProcessFilePart_TmpDirError(t *testing.T) {
-	body, ct := buildMultipart(t, map[string]string{"file": "ok.pdf=payload"})
+	body, ct := buildMultipart(t, map[string]string{"file": "ok.pdf=%PDF-payload"})
 	r := httptest.NewRequest(http.MethodPost, "/u", body)
 	r.Header.Set("Content-Type", ct)
 	if err := r.ParseMultipartForm(1 << 20); err != nil {

@@ -157,7 +157,15 @@ func WriteDecodeError(ctx context.Context, w http.ResponseWriter, err error) {
 	var detail FieldError
 	var nameErr *protojsonx.JSONNameError
 	var inputErr *protojsonx.InputError
+	var mediaErr *UnsupportedMediaTypeError
 	switch {
+	case errors.As(err, &mediaErr):
+		// 415, not 400: the body was refused for its type, before any
+		// decoder ran. The envelope keeps the canonical INVALID_ARGUMENT
+		// code (415 has no gRPC code of its own) and does not echo the
+		// media type back.
+		writeRefusalStatus(ctx, w, http.StatusUnsupportedMediaType, codes.InvalidArgument, err.Error())
+		return
 	case errors.As(err, &nameErr):
 		detail = FieldError{Field: nameErr.Key, Code: CodeUseProtoName, Params: map[string]string{"proto_name": nameErr.Want}}
 	case errors.As(err, &inputErr):

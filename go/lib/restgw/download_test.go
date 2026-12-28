@@ -65,6 +65,22 @@ func TestServeDownload_NoContentSniffXSS(t *testing.T) {
 	if ns := rec.Header().Get("X-Content-Type-Options"); ns != "nosniff" {
 		t.Errorf("X-Content-Type-Options = %q, want nosniff", ns)
 	}
+	// No other site loads the file as a subresource, nor shares a
+	// browsing-context group with it when it is opened.
+	if v := rec.Header().Get("Cross-Origin-Resource-Policy"); v != "cross-origin" {
+		t.Errorf("a public file's Cross-Origin-Resource-Policy = %q, want cross-origin", v)
+	}
+	for _, name := range []string{"Authorization", "Cookie", "X-Api-Key"} {
+		r, private := httptest.NewRequest(http.MethodGet, "/api/files/static/avatars/evil", nil), httptest.NewRecorder()
+		r.Header.Set(name, "x")
+		restgw.ServeDownload(private, r, cfg)
+		if v := private.Header().Get("Cross-Origin-Resource-Policy"); v != "same-site" {
+			t.Errorf("a file asked for with %s: Cross-Origin-Resource-Policy = %q, want same-site", name, v)
+		}
+	}
+	if v := rec.Header().Get("Cross-Origin-Opener-Policy"); v != "same-origin" {
+		t.Errorf("Cross-Origin-Opener-Policy = %q, want same-origin", v)
+	}
 }
 
 func TestServeDownload_ServesObject(t *testing.T) {
