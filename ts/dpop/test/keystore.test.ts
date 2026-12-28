@@ -27,6 +27,48 @@ async function signsWith(pair: CryptoKeyPair): Promise<boolean> {
 }
 
 describe("MemoryKeyStore and loadOrCreateKey", () => {
+  it("makes the key the store pins with keyAlg (a store that persists only P-256)", async () => {
+    // A project store that writes the key as a P-256 JWK and imports it back
+    // as P-256: without keyAlg it was given an Ed25519 key it cannot import,
+    // and its next load returned nothing (the key lost, the session with it).
+    let saved: JsonWebKey | undefined;
+    const p256Store: KeyStore = {
+      needsExtractableKey: true,
+      keyAlg: "ES256",
+      async load() {
+        if (!saved) return undefined;
+        const alg = { name: "ECDSA", namedCurve: "P-256" };
+        const privateKey = await crypto.subtle.importKey("jwk", saved, alg, true, ["sign"]);
+        const pub = { ...saved };
+        delete pub.d;
+        delete pub.key_ops;
+        const publicKey = await crypto.subtle.importKey("jwk", pub, alg, true, ["verify"]);
+        return { privateKey, publicKey };
+      },
+      async save(pair) {
+        saved = await crypto.subtle.exportKey("jwk", pair.privateKey);
+      },
+      clear() {
+        saved = undefined;
+        return Promise.resolve();
+      },
+    };
+    const a = await loadOrCreateKey(p256Store);
+    expect(a.alg).toBe("ES256");
+    const b = await loadOrCreateKey(p256Store);
+    expect(b.thumbprint).toBe(a.thumbprint);
+    expect(await signsWith(b.keyPair)).toBe(true);
+
+    const ed = await loadOrCreateKey(Object.assign(new MemoryKeyStore(), { keyAlg: "EdDSA" as const }));
+    expect(ed.alg).toBe("EdDSA");
+  });
+
+  it("FallbackKeyStore pins the algorithm of the store in use", () => {
+    const primary = Object.assign(new MemoryKeyStore(), { keyAlg: "ES256" as const });
+    expect(new FallbackKeyStore(primary).keyAlg).toBe("ES256");
+    expect(new FallbackKeyStore(new MemoryKeyStore()).keyAlg).toBeUndefined();
+  });
+
   it("creates a key once, then loads the same one", async () => {
     const store = new MemoryKeyStore();
     expect(await store.load()).toBeUndefined();
