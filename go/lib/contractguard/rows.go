@@ -262,7 +262,7 @@ func (s *rowsServer) check(ctx context.Context, row *Row, rawKey string) error {
 	if err != nil {
 		return err
 	}
-	var conn Querier = row.DB
+	conn := row.DB
 	query := row.Query
 	tx, adopted, release, aerr := txregistry.AdoptTx(ctx, s.reg, row.Connection)
 	if aerr != nil {

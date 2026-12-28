@@ -53,6 +53,9 @@ func usernames(t *testing.T, a *Applier) []string {
 		}
 		out = append(out, s)
 	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
 	return out
 }
 

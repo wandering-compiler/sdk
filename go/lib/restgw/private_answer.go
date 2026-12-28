@@ -45,7 +45,7 @@ func privateAnswer(h http.Header, r *http.Request) {
 }
 
 // headerAPIKey is the API key's request header, canonical.
-const headerAPIKey = "X-Api-Key"
+const headerAPIKey = "X-Api-Key" //nolint:gosec // G101: a header's name, not a credential
 
 // credentialed reports a request that carried a credential.
 func credentialed(r *http.Request) bool {

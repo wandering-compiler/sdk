@@ -19,10 +19,10 @@ var bigAnswer = []byte(strings.Repeat("x", 32<<20))
 const giveUp = 2 * time.Second
 
 // serveNoReader runs h behind mw on a real listener, sends one request with
-// the given headers from a client that then never reads, and answers the
-// error the handler's write ended with (nil when the write completed) and
-// how long it took.
-func serveNoReader(t *testing.T, mw func(http.Handler) http.Handler, hdr string, h func(http.ResponseWriter, *http.Request) error) (error, time.Duration) {
+// the given headers from a client that then never reads, and answers how
+// long the handler's write took and the error it ended with (nil when the
+// write completed).
+func serveNoReader(t *testing.T, mw func(http.Handler) http.Handler, hdr string, h func(http.ResponseWriter, *http.Request) error) (time.Duration, error) {
 	t.Helper()
 	type result struct {
 		err  error
@@ -46,9 +46,9 @@ func serveNoReader(t *testing.T, mw func(http.Handler) http.Handler, hdr string,
 	fmt.Fprintf(c, "GET / HTTP/1.1\r\nHost: x\r\n%s\r\n", hdr)
 	select {
 	case r := <-done:
-		return r.err, r.took
+		return r.took, r.err
 	case <-time.After(giveUp):
-		return nil, giveUp
+		return giveUp, nil
 	}
 }
 
@@ -61,7 +61,7 @@ func writeBig(w http.ResponseWriter, _ *http.Request) error {
 // write returns an error instead of pinning the goroutine for as long as the
 // client keeps the connection open.
 func TestResponseWriteDeadline_CutsAClientThatStopsReading(t *testing.T) {
-	err, took := serveNoReader(t, ResponseWriteDeadline(200*time.Millisecond), "", writeBig)
+	took, err := serveNoReader(t, ResponseWriteDeadline(200*time.Millisecond), "", writeBig)
 	if err == nil {
 		t.Fatalf("the write to a client that never reads completed (or never returned) after %v", took)
 	}
@@ -73,7 +73,7 @@ func TestResponseWriteDeadline_CutsAClientThatStopsReading(t *testing.T) {
 // Red without the middleware: the same write blocks until the test gives up.
 func TestResponseWriteDeadline_WithoutItTheWriteBlocks(t *testing.T) {
 	none := func(h http.Handler) http.Handler { return h }
-	if err, took := serveNoReader(t, none, "", writeBig); err != nil || took < giveUp {
+	if took, err := serveNoReader(t, none, "", writeBig); err != nil || took < giveUp {
 		t.Fatalf("without a deadline the write ended with %v after %v; this test no longer shows what the deadline is for", err, took)
 	}
 }
@@ -100,15 +100,15 @@ func TestResponseWriteDeadline_NeverBoundsAStream(t *testing.T) {
 		}
 		return slowFrames(w, r)
 	}
-	if err, _ := serveNoReader(t, mw, "", viaHeaders); err != nil {
+	if _, err := serveNoReader(t, mw, "", viaHeaders); err != nil {
 		t.Errorf("a stream started with WriteSSEHeaders was cut: %v", err)
 	}
 	// The control: the same slow frames on a plain request ARE cut.
-	if err, _ := serveNoReader(t, mw, "", slowFrames); err == nil {
+	if _, err := serveNoReader(t, mw, "", slowFrames); err == nil {
 		t.Errorf("slow frames on a plain request were not cut: the stream checks above prove nothing")
 	}
 	for _, hdr := range []string{"Accept: text/event-stream\r\n", "Upgrade: websocket\r\nConnection: Upgrade\r\n"} {
-		if err, took := serveNoReader(t, mw, hdr, writeBig); err == nil || took >= giveUp {
+		if took, err := serveNoReader(t, mw, hdr, writeBig); err == nil || took >= giveUp {
 			t.Errorf("a client that never reads switched its deadline off with %q", hdr)
 		}
 	}
@@ -119,7 +119,7 @@ func TestResponseWriteDeadline_NeverBoundsAStream(t *testing.T) {
 func TestResponseWriteDeadlinePerWrite(t *testing.T) {
 	post := func(*http.Request) bool { return false }
 	mw := ResponseWriteDeadlinePerWrite(200*time.Millisecond, post)
-	if err, took := serveNoReader(t, mw, "", writeBig); err == nil || took >= giveUp {
+	if took, err := serveNoReader(t, mw, "", writeBig); err == nil || took >= giveUp {
 		t.Errorf("a client that never reads was not cut: %v after %v", err, took)
 	}
 	slowTool := func(w http.ResponseWriter, _ *http.Request) error {
@@ -136,11 +136,11 @@ func TestResponseWriteDeadlinePerWrite(t *testing.T) {
 		}
 		return nil
 	}
-	if err, took := serveNoReader(t, mw, "", slowTool); err != nil || took >= giveUp {
+	if took, err := serveNoReader(t, mw, "", slowTool); err != nil || took >= giveUp {
 		t.Errorf("a tool slower than the bound was cut: %v after %v", err, took)
 	}
 	stream := ResponseWriteDeadlinePerWrite(200*time.Millisecond, func(r *http.Request) bool { return r.Method == http.MethodGet })
-	if err, took := serveNoReader(t, stream, "", writeBig); err != nil || took < giveUp {
+	if took, err := serveNoReader(t, stream, "", writeBig); err != nil || took < giveUp {
 		t.Errorf("the listener's own stream was bounded: %v after %v", err, took)
 	}
 }
