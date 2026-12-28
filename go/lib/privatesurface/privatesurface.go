@@ -40,6 +40,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/wandering-compiler/sdk/go/internal/callmeta"
+	"github.com/wandering-compiler/sdk/go/lib/i18n"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 )
 
@@ -248,8 +249,13 @@ func Caller(ctx context.Context, proxyID string) (Identity, error) {
 // the key a device proof was verified for (a 0.3 caller's device, restated
 // as that key — see [Forwarded]), the client's address, the host,
 // REST prefix and surface it was asked on, the method, the organization selector rule,
-// the audience and its membership kinds, the MCP resource, and the product
-// asking. The private gateway passes these on from an admitted caller — a
+// the audience and its membership kinds, the MCP resource, the product
+// asking, and the person's language and format locale (w17-language,
+// w17-format-locale: what the request asked for, so a refusal the backend
+// renders — the auth plugin's ORG_NOT_MEMBER behind a product's gateway — is
+// in the person's language, not the identity's default; until 0.3.6 the
+// private gateway dropped them and every such refusal was English). The
+// private gateway passes these on from an admitted caller — a
 // gateway of an admitted domain, by its certificate — and drops every other
 // gateway-owned key it receives (x-w17-user, x-w17-scope-*, labels): those
 // are stamped from an auth answer, never stated by a caller.
@@ -265,6 +271,8 @@ var ForwardedKeys = []string{
 	principal.AudienceKey,
 	principal.MembershipKindsKey,
 	principal.ProductKey,
+	i18n.LanguageMetadataKey,
+	i18n.FormatLocaleMetadataKey,
 }
 
 // Facts are the facts an admitted caller stated ([Forwarded]): read-only,
