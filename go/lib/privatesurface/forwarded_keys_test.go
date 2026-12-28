@@ -18,6 +18,8 @@ import (
 // verification, never stated by a caller — must never cross.
 func TestForwardedKeys_IsExactlyTheStatedFacts(t *testing.T) {
 	want := []string{
+		"w17-format-locale",
+		"w17-language",
 		"x-w17-audience",
 		"x-w17-client-addr",
 		"x-w17-dpop-jkt",
@@ -99,5 +101,26 @@ func TestForwarded_DeviceCrossesAsTheProofKey(t *testing.T) {
 				t.Errorf("backend DeviceID %q: only its own gateway states a device", dev)
 			}
 		})
+	}
+}
+
+// The person's language crosses to the backend: the auth plugin renders a
+// refusal (ORG_NOT_MEMBER behind a product's gateway) in it. Until 0.3.6 the
+// private gateway dropped it and every such refusal came back in English.
+func TestForwarded_CarriesThePersonsLanguage(t *testing.T) {
+	alpha := privatesurface.Identity{Domain: "alpha", Bundle: "alpha-admin"}
+	ctx := callmetatest.ClientContext(context.Background(), metadata.Pairs(
+		"w17-language", "cs",
+		"w17-format-locale", "cs-CZ",
+	))
+	facts, err := privatesurface.Forwarded(ctx, alpha)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := facts.Get("w17-language"); !slices.Equal(got, []string{"cs"}) {
+		t.Errorf("w17-language = %v, want [cs]", got)
+	}
+	if got := facts.Get("w17-format-locale"); !slices.Equal(got, []string{"cs-CZ"}) {
+		t.Errorf("w17-format-locale = %v, want [cs-CZ]", got)
 	}
 }
