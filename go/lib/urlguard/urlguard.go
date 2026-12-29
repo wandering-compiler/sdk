@@ -315,8 +315,9 @@ func SetRedirectHosts(list []string) {
 
 // RedirectTarget reports whether raw is a target the server may send a
 // browser to: a path on the same site (it starts with one `/`, never `//`,
-// `/\` or an encoded slash), or an absolute https URL (http for a loopback
-// host) whose host is on the allow-list. An empty raw is not judged here
+// `/\` or an encoded slash), an absolute https URL whose host is on the
+// allow-list, or an http(s) URL to a loopback host (a native app's callback,
+// RFC 8252: on no allow-list). An empty raw is not judged here
 // (true): emptiness is the field's `required` rule.
 func RedirectTarget(raw string) bool {
 	if raw == "" {
@@ -359,8 +360,16 @@ func CheckRedirectTarget(raw string) string {
 	if host == "" {
 		return "no host"
 	}
-	if scheme == "http" && HostClass(host) != "loopback" {
+	loopback := HostClass(host) == "loopback"
+	if scheme == "http" && !loopback {
 		return "http to a host that is not loopback"
+	}
+	// A loopback host is the caller's own machine: a native app's callback
+	// (RFC 8252 §7.3, any port, never registered — as the auth plugin's CLI
+	// login admits it). No deployment serves it, so the allow-list, built
+	// from what a deployment serves, never names it.
+	if loopback {
+		return ""
 	}
 	if !currentHosts().allows(host) {
 		return "host is not on the allow-list (" + RedirectHostsEnv + ")"

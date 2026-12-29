@@ -135,6 +135,19 @@ func TestRedirectTargetFailsClosed(t *testing.T) {
 	if RedirectTarget("https://app.example.com/") {
 		t.Fatal("an absolute URL passed with no allow-list")
 	}
+	// A native app's loopback callback (RFC 8252 §7.3) is on no allow-list:
+	// a deployment's list names what it serves, never 127.0.0.1. Refused, a
+	// CLI login through a redirect_target field failed everywhere.
+	for _, raw := range []string{"http://127.0.0.1:53682/callback", "http://[::1]:8080/cb", "http://localhost/cb", "https://127.0.0.1:9000/cb"} {
+		if !RedirectTarget(raw) {
+			t.Errorf("RedirectTarget(%q) = false (%s), want a loopback callback admitted", raw, CheckRedirectTarget(raw))
+		}
+	}
+	for _, raw := range []string{"http://127.0.0.1.evil.example/cb", "http://user@127.0.0.1/cb", "http://10.0.0.1/cb", "https://169.254.169.254/"} {
+		if RedirectTarget(raw) {
+			t.Errorf("RedirectTarget(%q) = true, want refused", raw)
+		}
+	}
 	if !RedirectTarget("/x") {
 		t.Fatal("a relative path refused with no allow-list")
 	}
