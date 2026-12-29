@@ -50,7 +50,10 @@ type Cli struct {
 	// with no namespace and no positional bindings.
 	Command string `protobuf:"bytes,1,opt,name=command,proto3" json:"command,omitempty"`
 	// schedule — run this command on a schedule in every deployed
-	// environment (a nightly import, a reminder sweep, offers that expire).
+	// environment (a nightly import, a reminder sweep, offers that expire),
+	// unless the environment turns it off in its infra.yaml
+	// (`environments.<env>.workloads.<workload>.schedules: { <job>: false }`,
+	// the job named by the command's words joined by "-"): no code change.
 	// The generated deployment runs it as a job of the image of the bundle
 	// that carries the CLI (`<binary> cli --each-organization <command>`),
 	// once per tick for the whole environment (never once per replica): the
