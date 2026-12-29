@@ -211,12 +211,29 @@ func TestProbeTLS_ASilentServerIsAnError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = ln.Close() }()
-	go func() {
+	// The accepted connections are held open until the test ends: one dropped
+	// is closed by its finalizer once the GC runs, and the probe then sees a
+	// refused handshake (no error, by design) instead of a silent server —
+	// the test failed so under -race in CI.
+	held := make(chan net.Conn, 16)
+	defer func() {
+		_ = ln.Close()
 		for {
-			if _, err := ln.Accept(); err != nil {
+			select {
+			case c := <-held:
+				_ = c.Close()
+			default:
 				return
 			}
+		}
+	}()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			held <- c
 		}
 	}()
 	if res, err := ProbeTLS(context.Background(), TLSProbe{Addr: ln.Addr().String(), Timeout: 200 * time.Millisecond}); err == nil {
