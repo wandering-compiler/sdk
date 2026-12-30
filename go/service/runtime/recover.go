@@ -18,8 +18,8 @@ import (
 // recoveryUnaryInterceptor is the process-wide gRPC panic net. It is
 // installed first (outermost) in every [GRPCComponent]'s unary chain
 // so it catches a panic in ANY downstream interceptor or handler —
-// including gRPC servers not produced by grpcgen (the rpc gateway),
-// which carry no per-handler `defer grpcerrgen.RecoverPanic`. For
+// including a gRPC server not produced by grpcgen (a hand-written edge),
+// which carries no per-handler `defer grpcerrgen.RecoverPanic`. For
 // grpcgen handlers it is a harmless second line of defence.
 //
 // It is also where health calls leave the chain: see health.go.
@@ -43,7 +43,32 @@ func recoveryUnaryInterceptor(
 	// The call's incoming metadata parsed into the typed Meta the SDK reads
 	// (internal/callmeta), and grpc-go's raw incoming side emptied: here,
 	// outermost, before anything below reads the call.
-	ctx = obscore.WithRequestScope(callmeta.AdoptWire(ctx))
+	return recoveredUnary(callmeta.AdoptWire(ctx), req, info, handler)
+}
+
+// edgeRecoveryUnaryInterceptor is [recoveryUnaryInterceptor] for a public
+// edge ([Config.PublicEdge]): its client's metadata is NOT adopted as a
+// tier's trusted Meta. grpc-go's raw incoming side stays for the edge's own
+// auth interceptor to read as untrusted input (principal.GatewayAuthMD,
+// principal.SanitizeGatewayMD), and the incoming Meta is the one that
+// interceptor installs after verifying the caller (principal.WithGatewayMD)
+// — none before it, so a client's x-w17-user is never an envelope.
+func edgeRecoveryUnaryInterceptor(
+	ctx context.Context,
+	req any,
+	info *grpc.UnaryServerInfo,
+	handler grpc.UnaryHandler,
+) (resp any, err error) {
+	return recoveredUnary(ctx, req, info, handler)
+}
+
+func recoveredUnary(
+	ctx context.Context,
+	req any,
+	info *grpc.UnaryServerInfo,
+	handler grpc.UnaryHandler,
+) (resp any, err error) {
+	ctx = obscore.WithRequestScope(ctx)
 	defer func() {
 		if r := recover(); r != nil {
 			obscore.ReportError(ctx, fmt.Errorf("PANIC %s: %v\n%s", info.FullMethod, r, debug.Stack()))
@@ -77,7 +102,28 @@ func recoveryStreamInterceptor(
 	info *grpc.StreamServerInfo,
 	handler grpc.StreamHandler,
 ) (err error) {
-	if ctx := obscore.WithRequestScope(callmeta.AdoptWire(ss.Context())); ctx != ss.Context() {
+	return recoveredStream(srv, ss, callmeta.AdoptWire(ss.Context()), info, handler)
+}
+
+// edgeRecoveryStreamInterceptor is [edgeRecoveryUnaryInterceptor] for a
+// stream: the client's metadata is left raw for the edge's auth.
+func edgeRecoveryStreamInterceptor(
+	srv any,
+	ss grpc.ServerStream,
+	info *grpc.StreamServerInfo,
+	handler grpc.StreamHandler,
+) (err error) {
+	return recoveredStream(srv, ss, ss.Context(), info, handler)
+}
+
+func recoveredStream(
+	srv any,
+	ss grpc.ServerStream,
+	ctx context.Context,
+	info *grpc.StreamServerInfo,
+	handler grpc.StreamHandler,
+) (err error) {
+	if ctx := obscore.WithRequestScope(ctx); ctx != ss.Context() {
 		ss = scopedStream{ServerStream: ss, ctx: ctx}
 	}
 	defer func() {

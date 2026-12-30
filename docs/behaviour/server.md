@@ -33,7 +33,9 @@ gRPC server options built by `runtime.GRPCComponent`, in order:
 4. `grpcserver.TLSServerOption` from the process environment, when the internal-TLS switch is on (S17).
 5. `grpc.UnaryInterceptor(recovery)` and `grpc.StreamInterceptor(recoveryStream)` — grpc-go's singular
    interceptor slot, which it always runs ahead of every chained interceptor, so recovery is outermost.
-   Recovery also gives each request its own error-tracker scope (S8, S20).
+   Recovery also gives each request its own error-tracker scope (S8, S20). On a tier it adopts the
+   caller's metadata as trusted (the incoming Meta) and empties grpc-go's raw side; with
+   `cfg.PublicEdge` it adopts nothing (S8.7).
 6. `grpc.ChainUnaryInterceptor(cfg.UnaryInterceptors...)` — when the slice is non-empty.
 7. `cfg.ServerOptions...` — appended last; a singular interceptor option here is refused at start.
 
@@ -295,9 +297,13 @@ client settings are paired so pings are never rejected as `too_many_pings`.
 | S8.4 | A non-panicking call MUST pass through unchanged. | `TestRecoveryUnaryInterceptor_PassThrough` |
 | S8.5 | A stream panic on the handler's goroutine MUST return `Internal`. | `TestRecoveryStreamInterceptor_RecoversPanic` |
 | S8.6 | Every unary and stream request MUST run with its own error-tracker scope (`observx.WithRequestScope`), so breadcrumbs recorded while serving it are attached only to its own events (S20.7). | `TestRecoveryInterceptors_GiveEachRequestItsOwnScope` |
+| S8.7 | With `Config.PublicEdge` the client's metadata MUST stay raw for the edge's own auth interceptor (`principal.GatewayAuthMD` returns its credential) and MUST NOT be adopted as trusted: a client's `x-w17-user` is no principal until the interceptor stamps one (`principal.WithGatewayMD`). | `TestPublicEdge_TheEdgesAuthReadsTheCredentialAndNoForgedPrincipal` |
+| S8.8 | Without it (a tier, the default) the caller's metadata MUST be adopted as trusted and grpc-go's raw incoming side emptied. | `TestPublicEdge_ATierTakesItsCallersMetadataAsTrusted` |
 
 **Deliberate limits.**
 - Panics on goroutines the handler spawns are not caught (documented in the source).
+- A server clients call directly with a tier's default takes their `x-w17-*` as verified: a hand-written
+  public edge on `GRPCComponent` sets `PublicEdge`.
 
 ## S9. gRPC server lifecycle
 
