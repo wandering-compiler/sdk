@@ -101,6 +101,21 @@ type Config struct {
 	// hand the same chain to inprocgrpc.WithStreamInterceptors.
 	UnaryInterceptors []grpc.UnaryServerInterceptor
 
+	// PublicEdge marks a server that clients call directly — a hand-written
+	// public edge with its own auth interceptor — rather than a tier that
+	// only w17 processes call. A tier's server takes its caller's metadata
+	// as trusted (the incoming Meta: x-w17-user is the envelope the
+	// gateway stamped) and empties grpc-go's raw side. On a public edge
+	// that would hand the client's own x-w17-user to the handlers as a
+	// verified identity, and leave the edge's auth interceptor no
+	// credential to read. With PublicEdge the raw metadata stays as the
+	// client sent it, read as untrusted input (principal.GatewayAuthMD for
+	// the credential, principal.SanitizeGatewayMD for the allow-list), and
+	// the incoming Meta is empty until the interceptor installs the
+	// verified one (principal.WithGatewayMD) — as on the generated rpc
+	// surface. Default false: a tier.
+	PublicEdge bool
+
 	// ServerOptions is an escape hatch for additional raw
 	// grpc.ServerOption values (creds, keepalive, extra stats
 	// handlers). Appended after the otelgrpc handler, the internal
@@ -243,14 +258,19 @@ func serverOptions(cfg Config, lookup grpcserver.LookupFunc, handlers *inflight)
 	}
 	// Recovery is the OUTERMOST interceptor so it catches a panic in any
 	// downstream interceptor or handler — including servers not produced
-	// by grpcgen (the rpc gateway) that carry no per-handler recover. It
+	// by grpcgen (a hand-written edge) that carry no per-handler recover. It
 	// takes grpc-go's singular interceptor slot, which grpc-go always
 	// runs ahead of every chained interceptor: a caller's
 	// grpc.UnaryInterceptor in cfg.ServerOptions would otherwise claim
 	// that slot and run outside the net. grpc-go refuses a second
 	// singular interceptor, which server.Run returns as an error.
-	opts = append(opts, grpc.UnaryInterceptor(recoveryUnaryInterceptor))
-	opts = append(opts, grpc.StreamInterceptor(recoveryStreamInterceptor))
+	if cfg.PublicEdge {
+		opts = append(opts, grpc.UnaryInterceptor(edgeRecoveryUnaryInterceptor))
+		opts = append(opts, grpc.StreamInterceptor(edgeRecoveryStreamInterceptor))
+	} else {
+		opts = append(opts, grpc.UnaryInterceptor(recoveryUnaryInterceptor))
+		opts = append(opts, grpc.StreamInterceptor(recoveryStreamInterceptor))
+	}
 	// Handler tracking is the first chained interceptor, so it counts a
 	// request for as long as any of the caller's interceptors or the
 	// handler itself is running on it.
