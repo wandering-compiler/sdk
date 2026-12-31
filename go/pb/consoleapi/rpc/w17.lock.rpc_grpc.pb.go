@@ -18,7 +18,6 @@ import (
 	context "context"
 	applyfetch "github.com/wandering-compiler/sdk/go/pb/applyfetch"
 	auth "github.com/wandering-compiler/sdk/go/pb/consoleapi/auth"
-	checkpoints "github.com/wandering-compiler/sdk/go/pb/consoleapi/checkpoints"
 	deploy "github.com/wandering-compiler/sdk/go/pb/consoleapi/deploy"
 	initiatives "github.com/wandering-compiler/sdk/go/pb/consoleapi/initiatives"
 	review "github.com/wandering-compiler/sdk/go/pb/consoleapi/review"
@@ -35,224 +34,6 @@ import (
 // is compatible with the grpc package it is being compiled against.
 // Requires gRPC-Go v1.64.0 or later.
 const _ = grpc.SupportPackageIsVersion9
-
-const (
-	CheckpointMutation_Advance_FullMethodName = "/w17lock.console.rpc.CheckpointMutation/Advance"
-)
-
-// CheckpointMutationClient is the client API for CheckpointMutation service.
-//
-// For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
-//
-// Console public gRPC API — initiatives, snapshots, review, environments, and the re-hosted compiler codegen.
-type CheckpointMutationClient interface {
-	// Advance — upsert the checkpoint to a new IR. The conflict target is
-	// the unique key; on conflict we overwrite the IR + provenance and
-	// bump updated_at (created_at stays — it's immutable).
-	Advance(ctx context.Context, in *checkpoints.AdvanceCheckpointReq, opts ...grpc.CallOption) (*checkpoints.AdvanceCheckpointResp, error)
-}
-
-type checkpointMutationClient struct {
-	cc grpc.ClientConnInterface
-}
-
-func NewCheckpointMutationClient(cc grpc.ClientConnInterface) CheckpointMutationClient {
-	return &checkpointMutationClient{cc}
-}
-
-func (c *checkpointMutationClient) Advance(ctx context.Context, in *checkpoints.AdvanceCheckpointReq, opts ...grpc.CallOption) (*checkpoints.AdvanceCheckpointResp, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(checkpoints.AdvanceCheckpointResp)
-	err := c.cc.Invoke(ctx, CheckpointMutation_Advance_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-// CheckpointMutationServer is the server API for CheckpointMutation service.
-// All implementations must embed UnimplementedCheckpointMutationServer
-// for forward compatibility.
-//
-// Console public gRPC API — initiatives, snapshots, review, environments, and the re-hosted compiler codegen.
-type CheckpointMutationServer interface {
-	// Advance — upsert the checkpoint to a new IR. The conflict target is
-	// the unique key; on conflict we overwrite the IR + provenance and
-	// bump updated_at (created_at stays — it's immutable).
-	Advance(context.Context, *checkpoints.AdvanceCheckpointReq) (*checkpoints.AdvanceCheckpointResp, error)
-	mustEmbedUnimplementedCheckpointMutationServer()
-}
-
-// UnimplementedCheckpointMutationServer must be embedded to have
-// forward compatible implementations.
-//
-// NOTE: this should be embedded by value instead of pointer to avoid a nil
-// pointer dereference when methods are called.
-type UnimplementedCheckpointMutationServer struct{}
-
-func (UnimplementedCheckpointMutationServer) Advance(context.Context, *checkpoints.AdvanceCheckpointReq) (*checkpoints.AdvanceCheckpointResp, error) {
-	return nil, status.Error(codes.Unimplemented, "method Advance not implemented")
-}
-func (UnimplementedCheckpointMutationServer) mustEmbedUnimplementedCheckpointMutationServer() {}
-func (UnimplementedCheckpointMutationServer) testEmbeddedByValue()                            {}
-
-// UnsafeCheckpointMutationServer may be embedded to opt out of forward compatibility for this service.
-// Use of this interface is not recommended, as added methods to CheckpointMutationServer will
-// result in compilation errors.
-type UnsafeCheckpointMutationServer interface {
-	mustEmbedUnimplementedCheckpointMutationServer()
-}
-
-func RegisterCheckpointMutationServer(s grpc.ServiceRegistrar, srv CheckpointMutationServer) {
-	// If the following call panics, it indicates UnimplementedCheckpointMutationServer was
-	// embedded by pointer and is nil.  This will cause panics if an
-	// unimplemented method is ever invoked, so we test this at initialization
-	// time to prevent it from happening at runtime later due to I/O.
-	if t, ok := srv.(interface{ testEmbeddedByValue() }); ok {
-		t.testEmbeddedByValue()
-	}
-	s.RegisterService(&CheckpointMutation_ServiceDesc, srv)
-}
-
-func _CheckpointMutation_Advance_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(checkpoints.AdvanceCheckpointReq)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(CheckpointMutationServer).Advance(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: CheckpointMutation_Advance_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(CheckpointMutationServer).Advance(ctx, req.(*checkpoints.AdvanceCheckpointReq))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-// CheckpointMutation_ServiceDesc is the grpc.ServiceDesc for CheckpointMutation service.
-// It's only intended for direct use with grpc.RegisterService,
-// and not to be introspected or modified (even as a copy)
-var CheckpointMutation_ServiceDesc = grpc.ServiceDesc{
-	ServiceName: "w17lock.console.rpc.CheckpointMutation",
-	HandlerType: (*CheckpointMutationServer)(nil),
-	Methods: []grpc.MethodDesc{
-		{
-			MethodName: "Advance",
-			Handler:    _CheckpointMutation_Advance_Handler,
-		},
-	},
-	Streams:  []grpc.StreamDesc{},
-	Metadata: "domains/console/w17.lock.rpc.proto",
-}
-
-const (
-	CheckpointQuery_Get_FullMethodName = "/w17lock.console.rpc.CheckpointQuery/Get"
-)
-
-// CheckpointQueryClient is the client API for CheckpointQuery service.
-//
-// For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
-type CheckpointQueryClient interface {
-	// Get — the (project_id, user_id, initiative) lookup. Unique index
-	// guarantees ≤1 row.
-	Get(ctx context.Context, in *checkpoints.GetCheckpointReq, opts ...grpc.CallOption) (*checkpoints.GetCheckpointResp, error)
-}
-
-type checkpointQueryClient struct {
-	cc grpc.ClientConnInterface
-}
-
-func NewCheckpointQueryClient(cc grpc.ClientConnInterface) CheckpointQueryClient {
-	return &checkpointQueryClient{cc}
-}
-
-func (c *checkpointQueryClient) Get(ctx context.Context, in *checkpoints.GetCheckpointReq, opts ...grpc.CallOption) (*checkpoints.GetCheckpointResp, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(checkpoints.GetCheckpointResp)
-	err := c.cc.Invoke(ctx, CheckpointQuery_Get_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-// CheckpointQueryServer is the server API for CheckpointQuery service.
-// All implementations must embed UnimplementedCheckpointQueryServer
-// for forward compatibility.
-type CheckpointQueryServer interface {
-	// Get — the (project_id, user_id, initiative) lookup. Unique index
-	// guarantees ≤1 row.
-	Get(context.Context, *checkpoints.GetCheckpointReq) (*checkpoints.GetCheckpointResp, error)
-	mustEmbedUnimplementedCheckpointQueryServer()
-}
-
-// UnimplementedCheckpointQueryServer must be embedded to have
-// forward compatible implementations.
-//
-// NOTE: this should be embedded by value instead of pointer to avoid a nil
-// pointer dereference when methods are called.
-type UnimplementedCheckpointQueryServer struct{}
-
-func (UnimplementedCheckpointQueryServer) Get(context.Context, *checkpoints.GetCheckpointReq) (*checkpoints.GetCheckpointResp, error) {
-	return nil, status.Error(codes.Unimplemented, "method Get not implemented")
-}
-func (UnimplementedCheckpointQueryServer) mustEmbedUnimplementedCheckpointQueryServer() {}
-func (UnimplementedCheckpointQueryServer) testEmbeddedByValue()                         {}
-
-// UnsafeCheckpointQueryServer may be embedded to opt out of forward compatibility for this service.
-// Use of this interface is not recommended, as added methods to CheckpointQueryServer will
-// result in compilation errors.
-type UnsafeCheckpointQueryServer interface {
-	mustEmbedUnimplementedCheckpointQueryServer()
-}
-
-func RegisterCheckpointQueryServer(s grpc.ServiceRegistrar, srv CheckpointQueryServer) {
-	// If the following call panics, it indicates UnimplementedCheckpointQueryServer was
-	// embedded by pointer and is nil.  This will cause panics if an
-	// unimplemented method is ever invoked, so we test this at initialization
-	// time to prevent it from happening at runtime later due to I/O.
-	if t, ok := srv.(interface{ testEmbeddedByValue() }); ok {
-		t.testEmbeddedByValue()
-	}
-	s.RegisterService(&CheckpointQuery_ServiceDesc, srv)
-}
-
-func _CheckpointQuery_Get_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(checkpoints.GetCheckpointReq)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(CheckpointQueryServer).Get(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: CheckpointQuery_Get_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(CheckpointQueryServer).Get(ctx, req.(*checkpoints.GetCheckpointReq))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-// CheckpointQuery_ServiceDesc is the grpc.ServiceDesc for CheckpointQuery service.
-// It's only intended for direct use with grpc.RegisterService,
-// and not to be introspected or modified (even as a copy)
-var CheckpointQuery_ServiceDesc = grpc.ServiceDesc{
-	ServiceName: "w17lock.console.rpc.CheckpointQuery",
-	HandlerType: (*CheckpointQueryServer)(nil),
-	Methods: []grpc.MethodDesc{
-		{
-			MethodName: "Get",
-			Handler:    _CheckpointQuery_Get_Handler,
-		},
-	},
-	Streams:  []grpc.StreamDesc{},
-	Metadata: "domains/console/w17.lock.rpc.proto",
-}
 
 const (
 	Codegen_PlaceGenerate_FullMethodName           = "/w17lock.console.rpc.Codegen/PlaceGenerate"
@@ -284,6 +65,8 @@ const (
 // CodegenClient is the client API for Codegen service.
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
+//
+// Console public gRPC API — initiatives, snapshots, review, environments, and the re-hosted compiler codegen.
 type CodegenClient interface {
 	// PlaceGenerate — where a `w17ctl codegen` run goes. Codegen runs on the
 	// cluster: the console checks
@@ -665,6 +448,8 @@ func (c *codegenClient) DumpFixtures(ctx context.Context, in *w17compiler.DumpFi
 // CodegenServer is the server API for Codegen service.
 // All implementations must embed UnimplementedCodegenServer
 // for forward compatibility.
+//
+// Console public gRPC API — initiatives, snapshots, review, environments, and the re-hosted compiler codegen.
 type CodegenServer interface {
 	// PlaceGenerate — where a `w17ctl codegen` run goes. Codegen runs on the
 	// cluster: the console checks

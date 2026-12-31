@@ -11453,7 +11453,7 @@ type PlanIRRequest struct {
 	// observed is what the caller's databases ACTUALLY contain right now, read
 	// straight out of them.
 	//
-	// `base` is what the console BELIEVES they contain — the checkpoint it
+	// `base` is what the client BELIEVES they contain — the checkpoint it
 	// recorded after the last apply — and the two can disagree without anybody
 	// noticing: a database edited by hand, a `--target` pointed somewhere else,
 	// a branch whose checkpoint belongs to a different tree. The plan is then

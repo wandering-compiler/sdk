@@ -42,7 +42,6 @@ pb: protoc-image
 	$(PROTOC_GRPC) \
 		domains/console/initiatives/initiatives.proto \
 		domains/console/review/review.proto \
-		domains/console/checkpoints/checkpoints.proto \
 		domains/console/auth/business/auth_service.proto
 
 check-pb: pb
