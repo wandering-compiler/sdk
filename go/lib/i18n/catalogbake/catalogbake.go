@@ -63,7 +63,7 @@ func (c Catalog) Lang() string {
 
 // FrontendTable merges per-domain catalogs into the app client's table,
 // `{lang: {msgid: msgstr}}`, in the order given: a msgid two catalogs of one
-// language both carry takes the LAST one's msgstr. msgid is the translation
+// language both carry takes the msgstr of the LAST one that translates it. msgid is the translation
 // key, and identical English across domains shares a translation by design.
 //
 // Every entry is kept, an untranslated one too (its empty msgstr makes the
@@ -80,6 +80,11 @@ func FrontendTable(cats []Catalog) map[string]map[string]string {
 			out[lang] = map[string]string{}
 		}
 		for _, e := range i18n.EntriesFromPO(c.Body) {
+			// Not translated here is no answer: it does not take away the
+			// translation another catalog gave the same sentence.
+			if e.Msgstr == "" && out[lang][e.Msgid] != "" {
+				continue
+			}
 			out[lang][e.Msgid] = e.Msgstr
 		}
 	}

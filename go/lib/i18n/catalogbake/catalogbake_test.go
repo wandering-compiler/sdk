@@ -35,6 +35,11 @@ func TestFrontendTable_LastWinsAndKeepsUntranslated(t *testing.T) {
 	if len(got) != 1 {
 		t.Errorf("a catalog without a language is skipped: %v", got)
 	}
+	// The last catalog has the sentence and no translation of it.
+	got = FrontendTable(append(cats, Catalog{Path: "w17/languages/web/app/cs.po", Body: po(t, "cs", i18n.POEntry{Msgid: "Hi"})}))
+	if got["cs"]["Hi"] != "Nazdar" {
+		t.Errorf("an untranslated entry hid another catalog's translation: %q", got["cs"]["Hi"])
+	}
 	if FrontendTable(nil) != nil {
 		t.Error("no catalogs → nil")
 	}

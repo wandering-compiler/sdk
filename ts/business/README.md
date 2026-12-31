@@ -260,6 +260,27 @@ value no placeholder reads — at the call's line, as Go's extractor warns (a
 sentence written in MessageFormat 2 is not checked). Test files (`*.test.ts`, `*.spec.ts`) and
 `.d.ts` files are skipped.
 
+A web app's own copy, translated through its generated client, is read by a
+second command:
+
+```
+npx w17-business extract-web --root . --clients web/api web > i18n-extract.json
+```
+
+`--clients` names the generated clients' directories (`DIR=NAME` for one whose
+`package.json` is not on disk yet), the arguments the app
+directories to read (`.ts`, `.tsx`, `.js`, `.jsx`, `.vue`, `.svelte`). It reads
+the msgid of the client's `t`, of what its `useT()` and `translator()` return
+(through variables, hooks, `useMemo`, `computed`, `$derived`, and parameters or
+props typed `TranslateFn`) and of `msg`,
+wherever the name was imported from the client: relatively, through the app's
+tsconfig `paths` or a usual bundler alias, by the client's package name, or
+through a module of the app that re-exports it. A file that uses one of them
+and does not parse fails the command: a sentence missing from the catalog would
+read as one the app dropped. Only `msg` warns about a
+sentence that is not a constant; a placeholder mismatch warns as above. `w17ctl
+codegen` runs both commands for you.
+
 ## API
 
 | | |

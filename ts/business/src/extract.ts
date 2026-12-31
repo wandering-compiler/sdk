@@ -92,13 +92,18 @@ export function compareUtf8(a: string, b: string): number {
 // Go's unicode.IsSpace, for strings.TrimSpace.
 const GO_SPACE = /^[\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]*$/;
 
+/** Whether a sentence is only space: never a catalog entry. */
+export function isBlank(msgid: string): boolean {
+  return GO_SPACE.test(msgid);
+}
+
 interface Parsed {
   path: string;
   sf: ts.SourceFile;
 }
 
 /** The constant string `e` evaluates to, or undefined. */
-function evalString(e: ts.Expression, lookupConst: (name: string) => string | undefined): string | undefined {
+export function evalString(e: ts.Expression, lookupConst: (name: string) => string | undefined): string | undefined {
   if (ts.isStringLiteral(e) || ts.isNoSubstitutionTemplateLiteral(e)) return e.text;
   if (ts.isParenthesizedExpression(e)) return evalString(e.expression, lookupConst);
   if (ts.isBinaryExpression(e) && e.operatorToken.kind === ts.SyntaxKind.PlusToken) {
@@ -165,7 +170,7 @@ function isNothing(e: ts.Expression): boolean {
  * (a variable, a spread, a method), which the harvest cannot see into. `null`
  * or `undefined` passes nothing. Go's paramNames.
  */
-function paramNames(e: ts.Expression, consts: (name: string) => string | undefined): string[] | undefined {
+export function paramNames(e: ts.Expression, consts: (name: string) => string | undefined): string[] | undefined {
   e = unwrap(e);
   if (isNothing(e)) return [];
   if (!ts.isObjectLiteralExpression(e)) return undefined;
@@ -280,6 +285,23 @@ export function checkParams(msgid: string, passed: readonly string[]): string[] 
   return out;
 }
 
+/** A directory's constants, evaluated on demand (a const may name another). */
+function constResolver(decls: ReadonlyMap<string, ts.Expression>): (name: string) => string | undefined {
+  const done = new Map<string, string | undefined>();
+  const active = new Set<string>();
+  const r = (name: string): string | undefined => {
+    if (done.has(name)) return done.get(name);
+    const e = decls.get(name);
+    if (e === undefined || active.has(name)) return undefined;
+    active.add(name);
+    const v = evalString(e, r);
+    active.delete(name);
+    done.set(name, v);
+    return v;
+  };
+  return r;
+}
+
 /** Read the sentences out of files. */
 export function harvest(files: readonly SourceFile[]): Result {
   const all: Parsed[] = [];
@@ -299,25 +321,10 @@ export function harvest(files: readonly SourceFile[]): Result {
     topLevelConsts(sf, m);
   }
 
-  // A directory's constants, evaluated on demand (a const may name another).
   const resolvers = new Map<string, (name: string) => string | undefined>();
   const resolverFor = (dir: string) => {
     let r = resolvers.get(dir);
-    if (r !== undefined) return r;
-    const decls = constDecls.get(dir) ?? new Map<string, ts.Expression>();
-    const done = new Map<string, string | undefined>();
-    const active = new Set<string>();
-    r = (name: string): string | undefined => {
-      if (done.has(name)) return done.get(name);
-      const e = decls.get(name);
-      if (e === undefined || active.has(name)) return undefined;
-      active.add(name);
-      const v = evalString(e, r!);
-      active.delete(name);
-      done.set(name, v);
-      return v;
-    };
-    resolvers.set(dir, r);
+    if (r === undefined) resolvers.set(dir, (r = constResolver(constDecls.get(dir) ?? new Map())));
     return r;
   };
 
@@ -353,7 +360,7 @@ export function harvest(files: readonly SourceFile[]): Result {
               );
             }
           } else {
-            if (!GO_SPACE.test(msgid)) {
+            if (!isBlank(msgid)) {
               let at = locs.get(msgid);
               if (at === undefined) {
                 at = new Set();
