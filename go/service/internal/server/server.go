@@ -8,9 +8,9 @@
 // It is the w17-owned replacement for the generic gox/grpcx/server
 // the generated bundles used to import: same Config shape (so the
 // migration is a package-path swap), trimmed to exactly what w17
-// needs. Observability (Sentry + OTel) is NOT wired here — that's
+// needs. Observability (Sentry) is NOT wired here — that's
 // composed one level up in [runtime.Serve], which passes the
-// otelgrpc stats handler + interceptor chain in via ServerOptions.
+// interceptor chain in via ServerOptions.
 // Use this package directly when you want the bare lifecycle
 // without the observability bootstrap.
 package server
@@ -77,8 +77,8 @@ type Config struct {
 	ShutdownTimeout time.Duration
 
 	// ServerOptions are passed verbatim to grpc.NewServer — the
-	// seam through which [runtime.Serve] injects the otelgrpc
-	// stats handler + the w17 interceptor chain (rollback, emit).
+	// seam through which [runtime.Serve] injects the w17
+	// interceptor chain (rollback, emit).
 	ServerOptions []grpc.ServerOption
 
 	// RegisterServices registers gRPC services on the server.

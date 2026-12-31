@@ -8,7 +8,6 @@ Every call does what Go's generated inter-tier client does (sdk/go/core/grpcx
 - sends the context's outgoing metadata (transaction routing, paging the author
   forwarded) and its deadline as ``grpc-timeout``; a context already done is
   refused before anything is sent, as a gRPC client refuses it;
-- injects W3C trace context when OpenTelemetry is on;
 - retries ``UNAVAILABLE`` — and a connection that failed in transport, which
   grpc-go reports as ``UNAVAILABLE`` — and nothing else: 3 attempts, backoff
   0.1s × 2 up to 1s with jitter, under the channel's retry throttle (100 tokens,
@@ -40,7 +39,7 @@ from grpclib.const import Cardinality, Status
 from grpclib.exceptions import GRPCError, StreamTerminatedError
 from grpclib.metadata import Deadline
 
-from . import observability, paging, principal, sysevents, tlsconfig
+from . import paging, principal, sysevents, tlsconfig
 from .context import Context, CtxError, Metadata
 from .descriptors import MethodInfo, Pool, default_pool
 from .errors import StatusDetailsCodec
@@ -145,7 +144,7 @@ class Conn:
             st = Status.DEADLINE_EXCEEDED if why is CtxError.DEADLINE_EXCEEDED else Status.CANCELLED
             raise GRPCError(st, str(why or CtxError.CANCELED))
         ctx = principal.forward_to_outgoing(ctx)
-        pairs = observability.inject_trace(ctx.outgoing.pairs())
+        pairs = ctx.outgoing.pairs()
         # Public API only: grpclib measures a Deadline on time.monotonic(), as ctx does.
         rem = ctx.time_remaining()
         deadline = Deadline.from_timeout(max(rem, 0.0)) if rem is not None else None

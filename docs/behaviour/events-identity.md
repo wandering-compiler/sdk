@@ -30,7 +30,7 @@ eventbus's live fan-out consumer. Packages: `go/lib/eventbus`, `go/lib/restgw`
 | I17 | Shared value validators | `go/lib/typere/typere.go` — `UUID`, `Slug`, `URL`, `MAC`, `ValidEmail`, `FitsDecimal` |
 | I18 | Random tokens | `go/lib/randstr/randstr.go` — `Token` |
 | I19 | Request event pipeline | `go/lib/eventlog/pipeline.go` — `New`, `Pipeline.Submit`, `Pipeline.Close`, `Batch` |
-| I20 | Request event recorder | `go/lib/eventlog/recorder.go` — `Open`, `NewRecorder`, `Surface`, `Record`; `http.go` — `HTTPMiddleware`, `Begin`; `conn.go` — `Surface.Conn`; `natssink.go` — `NATSSink`, `EnsureStream`; `redisstream.go` — `RedisSink`; `otel.go` |
+| I20 | Request event recorder | `go/lib/eventlog/recorder.go` — `Open`, `NewRecorder`, `Surface`, `Record`; `http.go` — `HTTPMiddleware`, `Begin`; `conn.go` — `Surface.Conn`; `natssink.go` — `NATSSink`, `EnsureStream`; `redisstream.go` — `RedisSink` |
 | I21 | Request event consumers | `go/lib/eventlog/consumer.go` — `MarketingConsumer`, `AuditConsumer`, `Consumers`, `DecodeBatch` |
 | I22 | Plugin hooks | `go/lib/pluginhook/pluginhook.go` — `Conn`, `Lazy`, `Late`, `Unary`, `ErrNotConnected` |
 
@@ -795,7 +795,7 @@ before outgoing, else `LocaleFromContext`; Accept-Language lists are negotiated.
 **Code.** `go/lib/eventlog/pipeline.go` — `New`, `Config`, `Pipeline.Submit`, `Pipeline.Close`, `Pipeline.Stats`, `Batch`, `Failure`
 
 **Purpose.** Carries the record of every request a gateway serves to a sink (the event
-bus, OTel) without a goroutine per request: the request hands a pointer to a queue, one
+bus) without a goroutine per request: the request hands a pointer to a queue, one
 batcher encodes the records into batches, one sender delivers each batch.
 
 **Configuration.**
@@ -803,7 +803,6 @@ batcher encodes the records into batches, one sender delivers each batch.
 | Setting | Default / effect |
 |---|---|
 | `Size`, `Encode`, `Sink`, `Fail` | required; `Size` runs on the request path, the rest in the background |
-| `EncodeFailed` | optional: encodes, for `Fail`, a record that never reached a batch (on the submitter's goroutine); default `Encode` |
 | `BatchBytes` | required (> 64): a batch's largest encoded size, the sink's limit |
 | `BatchItems` | 1000: a batch closes at this many records |
 | `BatchPeriod` | 10ms: a batch closes this long after its first record |
@@ -847,11 +846,11 @@ field 2 each record as `Encode` wrote it, so a consumer decodes it with its own 
 
 ## I20. Request event recorder
 
-**Code.** `go/lib/eventlog/recorder.go` — `Open`, `NewRecorder`, `Recorder.Surface`, `Surface.Start`, `Record`; `go/lib/eventlog/http.go` — `Surface.HTTPMiddleware`, `Begin`; `go/lib/eventlog/conn.go` — `Surface.Conn`; `go/lib/eventlog/natssink.go` — `NATSSink`, `EnsureStream`, `NATSBatchBytes`; `go/lib/eventlog/redisstream.go` — `RedisSink`, `IsRedisDSN`; `go/lib/eventlog/otel.go`
+**Code.** `go/lib/eventlog/recorder.go` — `Open`, `NewRecorder`, `Recorder.Surface`, `Surface.Start`, `Record`; `go/lib/eventlog/http.go` — `Surface.HTTPMiddleware`, `Begin`; `go/lib/eventlog/conn.go` — `Surface.Conn`; `go/lib/eventlog/natssink.go` — `NATSSink`, `EnsureStream`, `NATSBatchBytes`; `go/lib/eventlog/redisstream.go` — `RedisSink`, `IsRedisDSN`
 
 **Purpose.** Records the requests of a gateway's surfaces into the request event stream:
 one record per request on `w17.requests.<domain>.<api>` (the `W17_REQUESTS` stream), for
-the project's marketing and audit consumers, and — sampled — into the telemetry backend.
+the project's marketing and audit consumers.
 A surface hook starts a `Record` (the request path's one allocation), fills it and finishes
 it; the batcher builds the envelope: the request and response by their redaction plans
 (S22) under the per-domain lock's oneof numbers, then the `w17.RequestEventMeta`.
@@ -883,7 +882,6 @@ it; the batcher builds the envelope: the request and response by their redaction
 | I20.9 | `Surface.Conn` MUST record a request's first call of a recorded method into the request's record and pass every other call through. | `TestConn_RecordsTheRequestsBackendCall` |
 | I20.10 | The caller MUST be read from the stamped metadata, outgoing or incoming, and an interceptor's untyped request and response MUST be recorded. | `TestRecord_SetCallerFromContext`, `TestRecord_InterceptorShape` |
 | I20.11 | `Open` MUST start with NATS not up yet, and `Close` MUST close the connection it owns; `Open` and `Consumers.Serve` MUST NOT return the DSN's password in an error, a DSN that does not parse included. | `TestOpen_StartsBeforeNATSAndOwnsTheConnection`, `TestOpenAndServe_ABadDSNIsNotEchoedWithItsPassword` |
-| I20.12 | A sampled record MUST reach the telemetry sink as a log record joined to its span, its body the record without its planned-out fields; without a sink nothing MUST be rendered; a record refused before it reached a batch MUST NOT be rendered. | `TestTelemetrySink_EmitsTheRecordJoinedToItsSpan`, `TestTelemetrySink_OffWithoutASink`, `TestRecorder_ARefusedRecordIsNotRenderedToTelemetry` |
 | I20.13 | A sync audit record MUST hold its caller until its batch is stored; a later `Finish` MUST do nothing. | `TestRecorder_SyncAuditWaitsForTheAck` |
 | I20.14 | The sync wait MUST NOT outlast `SyncWait`; the record MUST still be delivered after the request went on. | `TestRecorder_SyncAuditWaitIsBounded` |
 | I20.15 | Marketing MUST never wait, whatever the method's mode. | `TestRecorder_SyncIsAuditOnly` |

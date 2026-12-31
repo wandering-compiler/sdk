@@ -12,10 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"go.opentelemetry.io/otel"
-	sdktrace "go.opentelemetry.io/otel/sdk/trace"
-	"go.opentelemetry.io/otel/sdk/trace/tracetest"
-	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
@@ -33,36 +29,6 @@ func ping(conn *grpc.ClientConn) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	return conn.Invoke(ctx, "/test.Ping/Ping", &emptypb.Empty{}, &emptypb.Empty{})
-}
-
-// Every RPC gets a server span from the stats handler — also one an
-// interceptor refuses before the handler runs.
-func TestServerOptions_EveryRPCHasAServerSpan(t *testing.T) {
-	rec := tracetest.NewSpanRecorder()
-	prev := otel.GetTracerProvider()
-	otel.SetTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(rec)))
-	t.Cleanup(func() { otel.SetTracerProvider(prev) })
-
-	refuse := func(context.Context, any, *grpc.UnaryServerInfo, grpc.UnaryHandler) (any, error) {
-		return nil, status.Error(codes.PermissionDenied, "no")
-	}
-	conn := serveWithOptions(t, Config{UnaryInterceptors: []grpc.UnaryServerInterceptor{refuse}}, nil)
-	if err := ping(conn); status.Code(err) != codes.PermissionDenied {
-		t.Fatalf("call = %v, want the interceptor's refusal", err)
-	}
-
-	deadline := time.Now().Add(3 * time.Second)
-	for {
-		for _, s := range rec.Ended() {
-			if s.SpanKind() == trace.SpanKindServer && strings.Contains(s.Name(), "test.Ping/Ping") {
-				return
-			}
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("no server span for the refused call; spans = %d", len(rec.Ended()))
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
 }
 
 // cfg.UnaryInterceptors run in slice order, the first outermost.

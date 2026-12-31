@@ -11,7 +11,6 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/wandering-compiler/sdk/go/core/tracectx"
-	"github.com/wandering-compiler/sdk/go/internal/otelhook"
 	syseventspb "github.com/wandering-compiler/sdk/go/pb/w17/sysevents"
 )
 
@@ -52,9 +51,6 @@ type OutboundOptions struct {
 	// Method is the HTTP method, URLTemplate the destination's path
 	// template (never the raw URL), ServerAddress the host called.
 	Method, URLTemplate, ServerAddress string
-	// AttemptsKey is the attribute [Outbound.SetAttempts] sets on an OTel
-	// span ("" → w17.egress.attempts).
-	AttemptsKey string
 	// Attrs are further attributes (Outbound.attributes).
 	Attrs []Attr
 }
@@ -64,12 +60,10 @@ type OutboundOptions struct {
 // process recording nothing), and safe for concurrent use.
 type Outbound struct {
 	rec   *Recorder
-	span  otelhook.Span
 	trace Trace
 	// chain is what the call is made under (ChainFromContext).
 	chain []string
 	start time.Time
-	key   string // the attempts attribute
 
 	mu    sync.Mutex
 	out   *syseventspb.Outbound
@@ -94,56 +88,29 @@ func OutboundFromContext(ctx context.Context) *Outbound {
 // records it into the process's Recorder ([Process]) as one KIND_CLIENT
 // event.
 //
-// With package observx linked (code generated for w17 0.2 and older) the
-// call is also the OTel client span it always was, with the same name and
-// attributes. With neither a Recorder nor observx it returns ctx unchanged
-// and a nil *Outbound.
+// Without a Recorder it returns ctx unchanged and a nil *Outbound.
 func StartOutbound(ctx context.Context, peer string, o OutboundOptions) (context.Context, *Outbound) {
 	rec := Process()
-	if rec != nil && rec.closed.Load() {
-		rec = nil
-	}
-	startSpan := otelhook.StartSpan
-	if rec == nil && startSpan == nil {
+	if rec == nil || rec.closed.Load() {
 		return ctx, nil
 	}
 	name := o.Name
 	if name == "" {
 		name = strings.TrimSpace(peer + " " + o.Method + " " + o.URLTemplate)
 	}
-	ob := &Outbound{rec: rec, start: time.Now(), key: o.AttemptsKey, out: &syseventspb.Outbound{
+	ob := &Outbound{rec: rec, start: time.Now(), out: &syseventspb.Outbound{
 		Peer: peer, Method: o.Method, UrlTemplate: o.URLTemplate, ServerAddress: o.ServerAddress, Name: name,
 	}}
-	if ob.key == "" {
-		ob.key = "w17.egress.attempts"
-	}
 	for _, a := range o.Attrs {
 		ob.setAttr(a)
 	}
-	if startSpan != nil {
-		kvs := make([]otelhook.KV, 0, 4+len(o.Attrs))
-		kvs = append(kvs, otelhook.KV{Key: "peer.service", Value: peer})
-		if o.Method != "" {
-			kvs = append(kvs, otelhook.KV{Key: "http.request.method", Value: o.Method})
-		}
-		if o.URLTemplate != "" {
-			kvs = append(kvs, otelhook.KV{Key: "url.template", Value: o.URLTemplate})
-		}
-		if o.ServerAddress != "" {
-			kvs = append(kvs, otelhook.KV{Key: "server.address", Value: o.ServerAddress})
-		}
-		kvs = append(kvs, hookKVs(o.Attrs)...)
-		ctx, ob.span = startSpan(ctx, name, otelhook.SpanClient, kvs...)
+	ob.chain = ChainFromContext(ctx)
+	if parent, ok := TraceFromContext(ctx); ok {
+		ob.trace = parent.Child()
+	} else {
+		ob.trace = tracectx.New("")
 	}
-	if rec != nil {
-		ob.chain = ChainFromContext(ctx)
-		if parent, ok := TraceFromContext(ctx); ok {
-			ob.trace = parent.Child()
-		} else {
-			ob.trace = tracectx.New("")
-		}
-		ctx = withTrace(ctx, ob.trace)
-	}
+	ctx = withTrace(ctx, ob.trace)
 	return context.WithValue(ctx, outboundKey{}, ob), ob
 }
 
@@ -163,9 +130,6 @@ func (o *Outbound) SetAttempts(n int) {
 	o.mu.Lock()
 	o.out.Attempts = uint32(max(n, 0)) //nolint:gosec // G115: clamped at 0; attempts are few.
 	o.mu.Unlock()
-	if o.span != nil {
-		o.span.SetAttributes(otelhook.KV{Key: o.key, Value: n})
-	}
 }
 
 // SetHTTPStatus records the HTTP status the last attempt was answered.
@@ -176,9 +140,6 @@ func (o *Outbound) SetHTTPStatus(code int) {
 	o.mu.Lock()
 	o.out.HttpStatus = uint32(max(code, 0)) //nolint:gosec // G115: an HTTP status is a small positive int.
 	o.mu.Unlock()
-	if o.span != nil {
-		o.span.SetAttributes(otelhook.KV{Key: "http.response.status_code", Value: code})
-	}
 }
 
 // SetAttrs sets further attributes of the call.
@@ -191,9 +152,6 @@ func (o *Outbound) SetAttrs(attrs ...Attr) {
 		o.setAttr(a)
 	}
 	o.mu.Unlock()
-	if o.span != nil {
-		o.span.SetAttributes(hookKVs(attrs)...)
-	}
 }
 
 func (o *Outbound) setAttr(a Attr) {
@@ -219,9 +177,6 @@ func (o *Outbound) Note(name string, attrs ...Attr) {
 	o.mu.Lock()
 	o.out.Notes = append(o.out.Notes, n)
 	o.mu.Unlock()
-	if o.span != nil {
-		o.span.AddEvent(name, hookKVs(attrs)...)
-	}
 }
 
 // End ends the call with its outcome — err nil on success — and records
@@ -238,15 +193,6 @@ func (o *Outbound) End(err error) {
 	o.ended = true
 	out := o.out
 	o.mu.Unlock()
-	if o.span != nil {
-		if err != nil {
-			o.span.SetError(err.Error())
-		}
-		o.span.End()
-	}
-	if o.rec == nil {
-		return
-	}
 	ev := &syseventspb.SystemEvent{
 		Kind:          syseventspb.Kind_KIND_CLIENT,
 		StartUnixNano: o.start.UnixNano(),
@@ -282,14 +228,6 @@ func (r *Recorder) recordOutbound(ev *syseventspb.SystemEvent) {
 	r.mu.RUnlock()
 	r.enqueued.Add(1)
 	r.in.add(r.in.enqueued, 1)
-}
-
-func hookKVs(attrs []Attr) []otelhook.KV {
-	out := make([]otelhook.KV, len(attrs))
-	for i, a := range attrs {
-		out[i] = otelhook.KV{Key: a.Key, Value: a.Value}
-	}
-	return out
 }
 
 func attrString(v any) string {

@@ -137,7 +137,7 @@ func sanitizeInstanceID(s string) string {
 // path, so its panic is NOT caught by the per-handler gRPC recover
 // or the REST middleware — uncaught, it takes down the whole
 // process. Here the panic value + stack are routed through observx
-// (Sentry + OTel; a panic is always "not noise" per quality.md
+// (Sentry, else the log; a panic is always "not noise" per quality.md
 // §Sentry), and the returned error flows into the transport's normal
 // delivery-failure path (NAK / retry / DLQ), so a poisoned message
 // is retried or dead-lettered — never fatal. Every transport's

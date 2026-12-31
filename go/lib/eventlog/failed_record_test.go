@@ -4,22 +4,12 @@ import (
 	"context"
 	"testing"
 
-	sdklog "go.opentelemetry.io/otel/sdk/log"
-
-	"github.com/wandering-compiler/sdk/go/core/observx/requestlog"
 	w17pb "github.com/wandering-compiler/sdk/go/pb/w17"
 )
 
 // A record that never reached a batch (refused: the pipeline closed, no
-// room) goes to the failure path, encoded on the caller's goroutine; it must
-// not also be rendered to the telemetry backend there, as if it had been
-// recorded.
-func TestRecorder_ARefusedRecordIsNotRenderedToTelemetry(t *testing.T) {
-	exp := &collectingExporter{}
-	lp := sdklog.NewLoggerProvider(sdklog.WithProcessor(sdklog.NewSimpleProcessor(exp)))
-	requestlog.Use(lp)
-	t.Cleanup(func() { requestlog.Use(nil); _ = lp.Shutdown(context.Background()) })
-
+// room) goes to the failure path with its encoding.
+func TestRecorder_ARefusedRecordFailsWithItsEncoding(t *testing.T) {
 	r, c := newTestRecorder(t, map[w17pb.RequestApi]Purposes{w17pb.RequestApi_REQUEST_API_REST: {Audit: true}})
 	s := r.Surface(w17pb.RequestApi_REQUEST_API_REST)
 	closeRecorder(t, r)
@@ -29,11 +19,6 @@ func TestRecorder_ARefusedRecordIsNotRenderedToTelemetry(t *testing.T) {
 
 	if len(c.fails) != 1 || len(c.fails[0].Records) != 1 {
 		t.Fatalf("failures = %+v; want the refused record on the failure path with its encoding", c.fails)
-	}
-	exp.mu.Lock()
-	defer exp.mu.Unlock()
-	if len(exp.recs) != 0 {
-		t.Fatalf("%d telemetry records for a record that was refused", len(exp.recs))
 	}
 }
 

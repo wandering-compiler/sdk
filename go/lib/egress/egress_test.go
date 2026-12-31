@@ -12,9 +12,6 @@ import (
 	"time"
 
 	"github.com/bufbuild/protocompile"
-	"go.opentelemetry.io/otel"
-	sdktrace "go.opentelemetry.io/otel/sdk/trace"
-	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -474,10 +471,7 @@ message Entry { string id = 1 [(w17.egress_field) = { name: "id" }]; }
 // A transport error's text is the request URL, query and all; an api_key
 // sent in the query must not ride out in the status, nor in a retry event.
 func TestCall_TransportErrorDoesNotCarryTheQueryKey(t *testing.T) {
-	rec := tracetest.NewSpanRecorder()
-	prev := otel.GetTracerProvider()
-	otel.SetTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(rec)))
-	t.Cleanup(func() { otel.SetTracerProvider(prev) })
+	events := recordProcess(t)
 
 	dsn, err := ParseDSN("http://127.0.0.1:1/v2?auth=api_key&in=query&key_name=apikey&key=SECRET-KEY-1")
 	if err != nil {
@@ -495,18 +489,13 @@ func TestCall_TransportErrorDoesNotCarryTheQueryKey(t *testing.T) {
 		t.Errorf("the key leaked: %v", err)
 	}
 	retries := 0
-	for _, sp := range rec.Ended() {
-		if strings.Contains(sp.Status().Description, "SECRET-KEY-1") {
-			t.Errorf("span %q status leaks the key: %s", sp.Name(), sp.Status().Description)
+	for _, ev := range events() {
+		if strings.Contains(ev.String(), "SECRET-KEY-1") {
+			t.Errorf("the call's event leaks the key: %s", ev)
 		}
-		for _, ev := range sp.Events() {
-			if ev.Name == "egress.retry" {
+		for _, n := range ev.GetOutbound().GetNotes() {
+			if n.GetName() == "egress.retry" {
 				retries++
-			}
-			for _, a := range ev.Attributes {
-				if strings.Contains(a.Value.String(), "SECRET-KEY-1") {
-					t.Errorf("span %q event %s leaks the key: %s", sp.Name(), ev.Name, a.Value.String())
-				}
 			}
 		}
 	}

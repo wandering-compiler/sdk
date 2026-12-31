@@ -1,17 +1,15 @@
 package restgw_test
 
 import (
-	"fmt"
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
-	"go.opentelemetry.io/otel"
-	sdktrace "go.opentelemetry.io/otel/sdk/trace"
-	"go.opentelemetry.io/otel/sdk/trace/tracetest"
-
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
+	"github.com/wandering-compiler/sdk/go/lib/sysevents"
+	syseventspb "github.com/wandering-compiler/sdk/go/pb/w17/sysevents"
 )
 
 const (
@@ -32,32 +30,30 @@ func capabilityRoutes(next http.HandlerFunc) http.Handler {
 	return r
 }
 
-// The span of a capability-link request names neither credential: not the
-// path segment, not the query value, in no attribute and not in its name.
+// The system event of a capability-link request — what the traces are
+// exported from — names neither credential: not the path segment, not the
+// query value.
 func TestURLCredential_NeverReachesTheTrace(t *testing.T) {
-	sr := tracetest.NewSpanRecorder()
-	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(sr))
-	prev := otel.GetTracerProvider()
-	otel.SetTracerProvider(tp)
-	t.Cleanup(func() { otel.SetTracerProvider(prev); _ = tp.Shutdown(t.Context()) })
+	var got []*syseventspb.SystemEvent
+	sink := &sysevents.MemorySink{}
+	sink.Subscribe(func(b *syseventspb.SystemEvents) { got = append(got, b.GetEvents()...) })
+	rec := sysevents.New(sysevents.Config{Service: "gw", Sink: sink})
 
-	h := restgw.ObservabilityMiddleware(capabilityRoutes(func(w http.ResponseWriter, _ *http.Request) {
+	h := restgw.ObservabilityMiddleware(rec.HTTPMiddleware(sysevents.HTTPOptions{})(capabilityRoutes(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
-	}), "gw", restgw.RequestIDConfig{})
+	})), "gw", restgw.RequestIDConfig{})
 	r := httptest.NewRequest(http.MethodGet, "/public/invoices/"+pathSecret+"?t="+querySecret, nil)
 	h.ServeHTTP(httptest.NewRecorder(), r)
-
-	spans := sr.Ended()
-	if len(spans) == 0 {
-		t.Fatal("no span recorded")
+	if err := rec.Close(context.Background()); err != nil {
+		t.Fatal(err)
 	}
-	for _, s := range spans {
-		seen := s.Name()
-		for _, a := range s.Attributes() {
-			seen += fmt.Sprintf(" %s=%s", a.Key, a.Value.String())
-		}
-		if strings.Contains(seen, pathSecret) || strings.Contains(seen, querySecret) {
-			t.Errorf("span carries a URL credential: %s", seen)
+
+	if len(got) == 0 {
+		t.Fatal("no event recorded")
+	}
+	for _, ev := range got {
+		if seen := ev.String(); strings.Contains(seen, pathSecret) || strings.Contains(seen, querySecret) {
+			t.Errorf("the event carries a URL credential: %s", seen)
 		}
 	}
 }
@@ -100,22 +96,13 @@ func TestURLCredential_NeverReachesARedirect(t *testing.T) {
 // in the request path: the report goes to the error tracker, which is not
 // where a bearer secret belongs.
 func TestURLCredential_NeverReachesAPanicReport(t *testing.T) {
-	ctx, sr, end := tracedContext(t)
 	h := restgw.RecoverPanicMiddleware(restgw.ObservabilityMiddleware(capabilityRoutes(func(http.ResponseWriter, *http.Request) {
 		panic("boom under a capability link")
 	}), "gw", restgw.RequestIDConfig{}))
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/public/invoices/"+pathSecret+"?t="+querySecret, nil).WithContext(ctx))
-	end()
-
-	var out string
-	for _, s := range sr.Ended() {
-		for _, e := range s.Events() {
-			for _, a := range e.Attributes {
-				out += " " + a.Value.String()
-			}
-		}
-	}
+	out := captureLog(t, func() {
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/public/invoices/"+pathSecret+"?t="+querySecret, nil))
+	})
 	if rec.Code != http.StatusInternalServerError || !strings.Contains(out, "boom under a capability link") {
 		t.Fatalf("status %d, report %q; want a reported panic", rec.Code, out)
 	}

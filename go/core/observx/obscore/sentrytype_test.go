@@ -1,4 +1,4 @@
-package observx
+package obscore
 
 import (
 	"context"
@@ -22,7 +22,7 @@ func TestSentryExceptionTypesAreReadable(t *testing.T) {
 		want []string // innermost first, as sent
 	}{
 		"wrapped typed error": {fmt.Errorf("save invoice: %w", fmt.Errorf("insert: %w", &pgError{"23505"})),
-			[]string{"observx.pgError", "observx.pgError", "observx.pgError"}},
+			[]string{"obscore.pgError", "obscore.pgError", "obscore.pgError"}},
 		"bare errors.New":    {errors.New("boom"), []string{"Error"}},
 		"wrapped errors.New": {fmt.Errorf("load: %w", errors.New("no rows")), []string{"Error", "Error"}},
 		"grpc status": {fmt.Errorf("call billing: %w", status.Error(codes.Unavailable, "down")),

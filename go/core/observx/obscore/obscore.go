@@ -1,19 +1,14 @@
-// Package obscore is the OpenTelemetry-free core of w17's observability:
+// Package obscore is the core of w17's observability:
 // the error reports (Sentry, else a rate-limited stderr line), the
 // request data a report carries, and the one Config a binary's supervisor
 // initialises it from.
 //
-// It is what code generated for w17 0.3 and later reports through: those
-// binaries record their calls as system events (lib/sysevents) and link
-// no OpenTelemetry SDK. Package observx (core/observx) is this package
-// plus the OpenTelemetry setup that code generated for w17 0.2 and older
-// relies on — its traces, metrics and request logs: importing observx
-// installs that setup here ([SetTelemetry]), and every name of this
-// package is also observx's.
+// It is what generated code reports through. The calls themselves, their
+// traces and the metrics are system events (lib/sysevents); nothing here
+// links an OpenTelemetry SDK.
 //
 // A report's trace and span ids are the system-event trace of the call
-// ([tracectx.FromContext]); with the OpenTelemetry setup installed and no
-// such trace, the active OTel span's.
+// ([tracectx.FromContext]).
 //
 // Breadcrumbs belong to one request: an entry point (the gRPC recovery
 // interceptor, the REST recovery middleware, an MCP tool call) gives the
@@ -43,14 +38,10 @@ import (
 	"github.com/getsentry/sentry-go"
 
 	"github.com/wandering-compiler/sdk/go/core/tracectx"
-	"github.com/wandering-compiler/sdk/go/internal/otelhook"
 )
 
 // Config carries the bootstrap input for [MustInit]. Only
-// ServiceName is required; everything else is opt-in. The OTel fields
-// (OTelEndpoint, OTelTLS, SampleRate, EnableMetrics, ConfigAttrs) take
-// effect only with package observx linked (code generated for w17 0.2 and
-// older); otherwise they are carried and ignored.
+// ServiceName is required; everything else is opt-in.
 //
 // Env conventions across the project:
 //
@@ -58,11 +49,8 @@ import (
 //     storage + gateway binary reads the same key).
 //   - <PREFIX>_* envs are per-binary (CORS / TLS / pool
 //     tuning vary per deploy).
-//   - SDK-canonical envs (OTEL_SERVICE_NAME,
-//     OTEL_EXPORTER_OTLP_ENDPOINT) override the
-//     corresponding Config fields when set, so k8s OTel-
-//     operator-injected envs Just Work without the operator
-//     having to set both forms.
+//   - OTEL_SERVICE_NAME overrides ServiceName when set, so an
+//     operator re-tags a deployed binary without rebuilding it.
 //   - Empty env value = unset = default behavior. Explicit
 //     "0" / "false" / etc override defaults (e.g.
 //     W17_SENTRY_DSN= → stderr fallback; explicit
@@ -82,111 +70,28 @@ import (
 //     reads cleanest in isolation, then stay consistent
 //     within themselves.
 type Config struct {
-	// ServiceName identifies the binary in Sentry +
-	// OTel as the originating service. Required —
-	// MustInit returns an error when empty so misconfig
-	// fails loudly at boot rather than silently producing
-	// untagged telemetry. Convention: lowercase
+	// ServiceName identifies the binary in Sentry as the
+	// originating service. Required — MustInit returns an error
+	// when empty so misconfig fails loudly at boot rather than
+	// silently producing untagged reports. Convention: lowercase
 	// kebab-case (`app-storage`, `billing-storage`,
 	// `app-gateway-rest`).
 	ServiceName string
 
 	// ServiceVersion identifies the binary's build —
-	// typically a git sha or semver. Empty leaves OTel
-	// resource attribute unset; Sentry's Release tag also
-	// stays empty (you can configure it via the env after).
+	// typically a git sha or semver. Empty leaves
+	// Sentry's Release tag empty.
 	ServiceVersion string
 
 	// Environment identifies the deployment stage
 	// ("prod" / "staging" / "dev"). Empty stays empty in
-	// both Sentry + OTel resource.
+	// Sentry.
 	Environment string
 
 	// SentryDSN enables Sentry reporting when non-empty.
 	// Format follows Sentry's standard DSN URL. Empty =
 	// no Sentry; ReportError falls through to log.Printf.
 	SentryDSN string
-
-	// OTelEndpoint enables OTLP/gRPC trace export when
-	// non-empty. Standard OTel collector endpoint shape
-	// (`localhost:4317`, `otel-collector:4317`). Empty =
-	// no OTel export; ctx-attached spans still work via
-	// the global TracerProvider's noop default — handlers
-	// can still call `tracer.Start(ctx, ...)` without
-	// erroring; spans simply aren't exported anywhere.
-	OTelEndpoint string
-
-	// OTelTLS is the transport security of the OTLP export.
-	// Empty falls back to the W17_OTEL_TLS env var; both empty
-	// means "follow the internal mesh": the exporter dials TLS
-	// exactly when a w17 client would (W17_INTERNAL_TLS on or
-	// terminated), with the same CA and client pair, and
-	// plaintext only when the mesh switch is off.
-	//
-	//   - "on" / "true" / "1" / "yes": TLS whatever the mesh
-	//     switch says (W17_INTERNAL_TLS_CA and the client pair
-	//     are used when set, else the system roots).
-	//   - "off" / "false" / "0" / "no": plaintext, the explicit
-	//     operator opt-out. With the mesh switch on this is
-	//     logged as a warning at init.
-	//
-	// Any other value fails [MustInit]. Span status descriptions
-	// carry error text, so telemetry travels with the same
-	// protection as the traffic it describes.
-	OTelTLS string
-
-	// SampleRate is the OTel trace sample rate for traces
-	// this service starts (0..1). 0 (default) → 1.0 (100%
-	// sampling) when OTel is enabled; explicitly set to a
-	// fraction for prod where full sampling is too noisy. A
-	// request that arrives with a sampling decision from its
-	// caller keeps that decision (parent-based), so a trace
-	// is not cut into pieces by services with different
-	// rates. A value outside 0..1 (or NaN) fails [MustInit].
-	// Sentry's TracesSampleRate stays at gox/sentryx's
-	// default 0.2 (Sentry has its own pricing-driven
-	// sampling story).
-	SampleRate float64
-
-	// EnableMetrics turns on a Prometheus MeterProvider
-	// alongside the trace TracerProvider. Gateways set this
-	// true so otelhttp's auto-instrumentation pipes
-	// `http.server.request.duration` etc into a Prom
-	// registry that restgw.MountMetricsListener exposes on
-	// /metrics. Storage binaries leave it false — they
-	// don't run an HTTP listener for /metrics today.
-	//
-	// Independent of OTelEndpoint — metrics can be on
-	// without an OTLP trace exporter (Prom-only deploys),
-	// or both, or neither.
-	EnableMetrics bool
-
-	// ConfigAttrs is the binary's declared env-var surface,
-	// published as OTel resource attributes so a deployed
-	// binary's configuration is inspectable from the trace
-	// backend. Generated `main.go` builds this from the same
-	// lock env declaration the typed EnvConfig comes from.
-	//
-	// Each non-secret attr with a non-empty value becomes a
-	// resource attribute keyed `w17.config.<lower(key)>`. Attrs
-	// flagged Secret are dropped ENTIRELY — the value never
-	// enters the attribute slice — so a secret cannot leak into
-	// telemetry by construction. See [ConfigAttr].
-	ConfigAttrs []ConfigAttr
-}
-
-// ConfigAttr is one declared env var the binary may publish as an
-// OTel resource attribute. The Secret flag is authoritative: a
-// secret attr is excluded from export regardless of its Value.
-type ConfigAttr struct {
-	// Key is the env var name (e.g. "APP_FEATURE_FLAG"). Exported
-	// lowercased under the `w17.config.` namespace.
-	Key string
-	// Value is the resolved env value. Empty values are skipped.
-	Value string
-	// Secret, when true, drops this attr from the exported set —
-	// the value is never added as a resource attribute.
-	Secret bool
 }
 
 var (
@@ -195,51 +100,13 @@ var (
 	sentryClient  *sentry.Client // the client MustInit bound; nil when off
 	debugEvents   bool
 	cfg           Config
-	// telemetryOn: the installed Telemetry's Init succeeded and its
-	// Shutdown is owed.
-	telemetryOn bool
 )
-
-// EnvOTelTLS is the env fallback for [Config.OTelTLS].
-const EnvOTelTLS = "W17_OTEL_TLS"
 
 // Test seams.
 var (
 	// sentryBeforeSend, when set, is installed as Sentry's BeforeSend.
 	sentryBeforeSend func(*sentry.Event, *sentry.EventHint) *sentry.Event
 )
-
-// Telemetry is the OpenTelemetry setup package observx installs
-// ([SetTelemetry]): the trace, metric and log providers [MustInit] starts
-// and [Shutdown] flushes, and the span a report annotates. Its methods
-// are called with this package's lock held, except the span ones.
-type Telemetry interface {
-	// Init starts the providers c asks for; requestLogs: request records
-	// go to the telemetry backend too (request data mode all, sampled
-	// above 0). It returns c as it applied it (the endpoint and transport
-	// it resolved). On error it leaves nothing running.
-	Init(c Config, requestLogs bool) (Config, error)
-	// Shutdown flushes and stops what Init started.
-	Shutdown(ctx context.Context) error
-	// SpanError marks the active span failed with err and adds the
-	// request data event (request; nil when there is none).
-	SpanError(ctx context.Context, err error, request []otelhook.KV)
-	// SpanEvent adds an event to the active span; never marks it failed.
-	SpanEvent(ctx context.Context, name, message string)
-	// SpanIDs are the active span's trace and span ids in hex.
-	SpanIDs(ctx context.Context) (traceID, spanID string, ok bool)
-}
-
-var telemetry Telemetry
-
-// SetTelemetry installs the OpenTelemetry setup; package observx calls it
-// from its init. nil removes it. Not for a running process: call it before
-// MustInit.
-func SetTelemetry(t Telemetry) {
-	mu.Lock()
-	defer mu.Unlock()
-	telemetry = t
-}
 
 // MustInit initialises observability and returns an error on bootstrap
 // failure (it does not panic, despite the name) — the generated binary's
@@ -267,9 +134,8 @@ func initLocked(c Config) error {
 	_ = shutdownLocked(sdctx)
 	cancel()
 
-	// All-or-nothing: a step below can fail after Sentry or the OTel
-	// providers are installed; tear down whatever was installed on any
-	// error return. Runs before the deferred mu.Unlock (defers are LIFO),
+	// All-or-nothing: tear down whatever was installed on any error
+	// return. Runs before the deferred mu.Unlock (defers are LIFO),
 	// so mu is still held for shutdownLocked.
 	success := false
 	defer func() {
@@ -289,9 +155,6 @@ func initLocked(c Config) error {
 	if c.ServiceName == "" {
 		return errors.New("observx: ServiceName required")
 	}
-	if math.IsNaN(c.SampleRate) || c.SampleRate < 0 || c.SampleRate > 1 {
-		return fmt.Errorf("observx: SampleRate %v is outside 0..1 (0 means sample every trace)", c.SampleRate)
-	}
 
 	// cfg, debugEvents and the request-data mode are staged here and
 	// assigned only once every step below succeeded: a failed (re-)init
@@ -306,10 +169,10 @@ func initLocked(c Config) error {
 		debug = true
 	}
 
-	// W17_OBSERVX_REQUEST_DATA / _SAMPLE — how far request data travels
+	// W17_OBSERVX_REQUEST_DATA — how far request data travels
 	// (requestdata.go). A value that does not parse refuses the boot, like
 	// any other bad telemetry setting.
-	mode, sample, err := readRequestDataEnv(os.Getenv)
+	mode, err := readRequestDataEnv(os.Getenv)
 	if err != nil {
 		return err
 	}
@@ -337,27 +200,16 @@ func initLocked(c Config) error {
 		sentryClient = sentry.CurrentHub().Client()
 	}
 
-	// The OpenTelemetry providers, when package observx is linked (code
-	// generated for w17 0.2 and older). Without it the OTel fields of c
-	// are not used: telemetry is system events.
-	if telemetry != nil {
-		applied, err := telemetry.Init(c, mode == RequestDataAll && sample > 0)
-		if err != nil {
-			return err
-		}
-		telemetryOn = true
-		c = applied
-	}
 	cfg = c
 	debugEvents = debug
-	requestMode, requestSample = mode, sample
+	requestMode = mode
 	success = true
 	return nil
 }
 
 // Shutdown flushes any buffered telemetry and closes the exporters. The
 // supervisor calls it on the way down so SIGTERM-graceful shutdown gives
-// Sentry (and OTel) time to push the final batch. Returns the first error
+// Sentry time to push the final batch. Returns the first error
 // encountered; callers typically log + ignore (we're shutting down
 // anyway).
 //
@@ -373,15 +225,34 @@ func Shutdown(ctx context.Context) error {
 	return shutdownLocked(ctx)
 }
 
+// sentryCloseTimeout bounds [closeSentry].
+const sentryCloseTimeout = 2 * time.Second
+
+// closeSentry closes the client, giving up on it after [sentryCloseTimeout] or
+// at ctx's end. Close waits for the requests still on their way, each bounded
+// only by the transport's 30 s client timeout: a Sentry server that accepts
+// and never answers would hold the process that long after the flush already
+// gave up. What is left behind ends with those requests.
+func closeSentry(ctx context.Context, c *sentry.Client) {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		c.Close()
+	}()
+	t := time.NewTimer(sentryCloseTimeout)
+	defer t.Stop()
+	select {
+	case <-done:
+	case <-t.C:
+	case <-ctx.Done():
+	}
+}
+
 // shutdownLocked is the body of [Shutdown]; the caller MUST hold mu.
 func shutdownLocked(ctx context.Context) error {
 	var firstErr error
-	if telemetryOn && telemetry != nil {
-		firstErr = telemetry.Shutdown(ctx)
-	}
-	telemetryOn = false
 	if sentryEnabled {
-		if !sentry.Flush(2*time.Second) && firstErr == nil {
+		if !sentry.Flush(2 * time.Second) {
 			firstErr = errors.New("observx: sentry flush timed out")
 		}
 	}
@@ -392,7 +263,7 @@ func shutdownLocked(ctx context.Context) error {
 		if sentry.CurrentHub().Client() == sentryClient {
 			sentry.CurrentHub().BindClient(nil)
 		}
-		sentryClient.Close()
+		closeSentry(ctx, sentryClient)
 		sentryClient = nil
 	}
 	for _, l := range limiters {
@@ -427,44 +298,30 @@ func DebugEvents() bool {
 // scrubLog escapes CR/LF in a string before it reaches a line-oriented
 // log sink, so an error value carrying attacker-influenced text cannot
 // forge additional log lines (codeql go/log-injection). Used only on the
-// log.Printf fallback paths; the Sentry and OTel sinks structure the value
-// themselves and need no scrubbing.
+// log.Printf fallback paths; Sentry structures the value itself and
+// needs no scrubbing.
 func scrubLog(s string) string {
 	return strings.NewReplacer("\n", `\n`, "\r", `\r`).Replace(s)
 }
 
 // traceIDs are the trace and span ids a report is tagged with: the call's
-// system-event trace, else the active OTel span's (with the OTel setup
-// installed).
+// system-event trace.
 func traceIDs(ctx context.Context) (traceID, spanID string, ok bool) {
 	if t, ok := tracectx.FromContext(ctx); ok && t.Valid() {
 		return t.TraceIDString(), t.SpanIDString(), true
 	}
-	if t := currentTelemetry(); t != nil {
-		return t.SpanIDs(ctx)
-	}
 	return "", "", false
-}
-
-func currentTelemetry() Telemetry {
-	mu.Lock()
-	defer mu.Unlock()
-	return telemetry
 }
 
 // ReportError is the unified error-reporting entry point.
 // Always:
 //
-//  1. Attaches the err to the OTel active span (if any) via
-//     RecordError + SetStatus(Error) so the trace shows the
-//     failed call with the error attached.
-//  2. Forwards to Sentry (when configured) with trace_id +
-//     span_id + service tags as breadcrumb context. The
-//     Sentry event references the OTel trace so devs can
-//     pivot between the two tools.
-//  3. Falls back to log.Printf when neither Sentry nor OTel
-//     is configured — dev / test envs don't need anything
-//     external.
+//  1. Forwards to Sentry (when configured) with trace_id +
+//     span_id + service tags. The ids are the call's system-event
+//     trace, so devs can pivot between Sentry and the traces the
+//     telemetry plugin exports.
+//  2. Falls back to log.Printf when Sentry is off — dev / test
+//     envs don't need anything external.
 //
 // nil err is a no-op; safe to defer-call.
 func ReportError(ctx context.Context, err error) {
@@ -478,16 +335,7 @@ func ReportError(ctx context.Context, err error) {
 	mu.Lock()
 	enabled := sentryEnabled
 	svc := cfg.ServiceName
-	tel := telemetry
 	mu.Unlock()
-
-	if tel != nil {
-		var attrs []otelhook.KV
-		if req != nil {
-			attrs = req.spanAttrs()
-		}
-		tel.SpanError(ctx, err, attrs)
-	}
 
 	if !enabled {
 		// No Sentry → log.Printf fallback. Matches
@@ -535,21 +383,18 @@ func ReportError(ctx context.Context, err error) {
 // when triaging but is NOT a fault — e.g. a DB constraint
 // violation that the gRPC layer successfully mapped to a
 // user-facing InvalidArgument. Routine, user-correctable failures
-// must not raise Sentry issues nor mark the OTel span failed; that
-// is exactly what separates them from [ReportError].
+// must not raise Sentry issues; that is exactly what separates them from [ReportError].
 //
 // Gated behind the W17_OBSERVX_DEBUG knob (off by default): these
 // events are pure noise in normal operation and only wanted while
 // chasing a specific issue. When off, ReportEvent is a no-op, so
 // it stays cheap to leave on hot validation paths. When on it:
 //
-//  1. Adds an OTel span EVENT (never SetStatus(Error)) so the
-//     trace records the condition without marking the span failed.
-//  2. Adds a Sentry breadcrumb (never CaptureException) so the
+//  1. Adds a Sentry breadcrumb (never CaptureException) so the
 //     context rides along with any LATER real exception on the
 //     same hub, without itself raising a Sentry issue.
-//  3. Falls back to a `debug:`-prefixed log.Printf when neither
-//     exporter is configured.
+//  2. Falls back to a `debug:`-prefixed log.Printf when Sentry
+//     is off.
 //
 // nil err is a no-op; safe to defer-call.
 func ReportEvent(ctx context.Context, err error) {
@@ -560,18 +405,10 @@ func ReportEvent(ctx context.Context, err error) {
 	mu.Lock()
 	enabled := debugEvents
 	sentryOn := sentryEnabled
-	tel := telemetry
 	mu.Unlock()
 
 	if !enabled {
 		return
-	}
-
-	if tel != nil {
-		// Span EVENT only — deliberately NOT SetStatus(Error), the span
-		// stays successful; we just annotate it with the handled
-		// condition.
-		tel.SpanEvent(ctx, "observx.event", err.Error())
 	}
 
 	if !sentryOn {
@@ -591,7 +428,7 @@ func ReportEvent(ctx context.Context, err error) {
 // permission, an input that would not parse, a scope that did not match.
 //
 // It sits between the other two on purpose. [ReportError] is for faults
-// somebody has to look at: it marks the span failed and raises a Sentry issue,
+// somebody has to look at: it raises a Sentry issue,
 // which a caller sending a malformed id should never do. [ReportEvent] is for
 // context worth carrying if something later goes wrong, and it is SILENT unless
 // W17_OBSERVX_DEBUG is on.
@@ -604,8 +441,7 @@ func ReportEvent(ctx context.Context, err error) {
 // default would move that leak rather than close it, and would leave an
 // operator with a 403 and no reason on either side.
 //
-// So: span EVENT (never SetStatus(Error)), Sentry breadcrumb (never
-// CaptureException), and a log line — always, with no knob in front of it.
+// So: a Sentry breadcrumb (never CaptureException) and a log line — always, with no knob in front of it.
 //
 // nil err is a no-op; safe to defer-call.
 func ReportRefusal(ctx context.Context, err error) {
@@ -615,12 +451,7 @@ func ReportRefusal(ctx context.Context, err error) {
 
 	mu.Lock()
 	sentryOn := sentryEnabled
-	tel := telemetry
 	mu.Unlock()
-
-	if tel != nil {
-		tel.SpanEvent(ctx, "observx.refusal", err.Error())
-	}
 
 	if sentryOn {
 		addBreadcrumb(ctx, &sentry.Breadcrumb{

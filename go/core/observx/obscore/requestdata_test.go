@@ -1,4 +1,4 @@
-package observx
+package obscore
 
 import (
 	"context"
@@ -6,19 +6,13 @@ import (
 	"errors"
 	"strings"
 	"testing"
-	"time"
 
-	"go.opentelemetry.io/otel/attribute"
-	lognoop "go.opentelemetry.io/otel/log/noop"
-	sdktrace "go.opentelemetry.io/otel/sdk/trace"
-	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
-	"github.com/wandering-compiler/sdk/go/core/observx/requestlog"
 	"github.com/wandering-compiler/sdk/go/internal/callmeta/callmetatest"
 	"github.com/wandering-compiler/sdk/go/lib/redact"
 )
@@ -105,41 +99,6 @@ func TestReportError_WithoutSentryLogsTheRequest(t *testing.T) {
 	}
 }
 
-func TestReportError_SpanEventOnlyOnTheFailingSpan(t *testing.T) {
-	resetForTest(t)
-	silenceLog(t)
-	rec := tracetest.NewSpanRecorder()
-	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(rec))
-	t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
-
-	ctx, span := tp.Tracer("t").Start(context.Background(), "failing")
-	ReportError(WithRequest(ctx, "/m", sampleRequest()), errors.New("boom"))
-	span.End()
-	_, ok := tp.Tracer("t").Start(WithRequest(context.Background(), "/m", sampleRequest()), "fine")
-	ok.End()
-
-	spans := rec.Ended()
-	if len(spans) != 2 {
-		t.Fatalf("want 2 spans, got %d", len(spans))
-	}
-	var data string
-	for _, ev := range spans[0].Events() {
-		if ev.Name == "observx.request" {
-			for _, a := range ev.Attributes {
-				if a.Key == attribute.Key("request.data") {
-					data = a.Value.AsString()
-				}
-			}
-		}
-	}
-	if !strings.Contains(data, `"name":"Jana Nováková"`) || strings.Contains(data, "DECOY") {
-		t.Fatalf("span event request.data = %q", data)
-	}
-	if len(spans[1].Events()) != 0 {
-		t.Fatalf("a span that did not fail got events: %v", spans[1].Events())
-	}
-}
-
 func TestReportError_TypeWithoutPlanIsOmitted(t *testing.T) {
 	events := captureSentry(t)
 	silenceLog(t)
@@ -167,7 +126,7 @@ func TestReportError_LargeRequestIsCut(t *testing.T) {
 }
 
 // The ceiling bounds the request's wire form; its JSON rendering is what
-// travels (the Sentry context, the span attribute, the log line), and a
+// travels (the Sentry context, the log line), and a
 // string of control characters renders six bytes for each one. The rendered
 // form is bounded too: past it the data is omitted, saying why.
 func TestReportError_TheRenderedRequestIsBoundedToo(t *testing.T) {
@@ -191,16 +150,12 @@ func TestReportError_TheRenderedRequestIsBoundedToo(t *testing.T) {
 
 func TestRequestDataEnv(t *testing.T) {
 	for _, c := range []struct {
-		mode, sample string
-		ok           bool
-	}{
-		{"all", "0.25", true}, {"ERRORS", "", true}, {"off", "1", true},
-		{"some", "", false}, {"all", "1.5", false}, {"all", "-0.1", false}, {"all", "NaN", false}, {"all", "x", false},
-	} {
-		t.Run(c.mode+"/"+c.sample, func(t *testing.T) {
+		mode string
+		ok   bool
+	}{{"all", true}, {"ERRORS", true}, {"off", true}, {"", true}, {"some", false}} {
+		t.Run(c.mode, func(t *testing.T) {
 			resetForTest(t)
 			t.Setenv(EnvRequestData, c.mode)
-			t.Setenv(EnvRequestDataSample, c.sample)
 			err := MustInit(Config{ServiceName: "svc"})
 			if (err == nil) != c.ok {
 				t.Fatalf("MustInit err = %v, want ok=%v", err, c.ok)
@@ -209,38 +164,6 @@ func TestRequestDataEnv(t *testing.T) {
 				t.Fatalf("error does not name the knob: %v", err)
 			}
 		})
-	}
-}
-
-func TestSampleRequestData(t *testing.T) {
-	for _, c := range []struct {
-		mode, sample string
-		want         bool
-	}{{"all", "1", true}, {"all", "0", false}, {"errors", "1", false}, {"off", "1", false}} {
-		resetForTest(t)
-		t.Setenv(EnvRequestData, c.mode)
-		t.Setenv(EnvRequestDataSample, c.sample)
-		if err := MustInit(Config{ServiceName: "svc"}); err != nil {
-			t.Fatal(err)
-		}
-		if got := SampleRequestData(); got != c.want {
-			t.Errorf("%s/%s: SampleRequestData = %v", c.mode, c.sample, got)
-		}
-	}
-	resetForTest(t)
-	t.Setenv(EnvRequestData, "all")
-	t.Setenv(EnvRequestDataSample, "0.5")
-	if err := MustInit(Config{ServiceName: "svc"}); err != nil {
-		t.Fatal(err)
-	}
-	n := 0
-	for i := 0; i < 4000; i++ {
-		if SampleRequestData() {
-			n++
-		}
-	}
-	if n < 1600 || n > 2400 {
-		t.Errorf("sample 0.5: %d of 4000", n)
 	}
 }
 
@@ -253,56 +176,5 @@ func TestWithRequest_OffStoresNothing(t *testing.T) {
 	ctx := context.Background()
 	if WithRequest(ctx, "/m", sampleRequest()) != ctx {
 		t.Fatal("mode off stored the request")
-	}
-}
-
-func TestSampleRequestTelemetry_NeedsASink(t *testing.T) {
-	resetForTest(t)
-	if err := MustInit(Config{ServiceName: "svc"}); err != nil {
-		t.Fatal(err)
-	}
-	if SampleRequestTelemetry() {
-		t.Fatal("telemetry sampled with no sink installed")
-	}
-	UseRequestLogger(lognoop.NewLoggerProvider())
-	t.Cleanup(func() { UseRequestLogger(nil) })
-	if !SampleRequestTelemetry() {
-		t.Fatal("mode all, sample 1, a sink: not sampled")
-	}
-	resetForTest(t)
-	t.Setenv(EnvRequestData, "errors")
-	if err := MustInit(Config{ServiceName: "svc"}); err != nil {
-		t.Fatal(err)
-	}
-	UseRequestLogger(lognoop.NewLoggerProvider())
-	if SampleRequestTelemetry() {
-		t.Fatal("mode errors sends every request to telemetry")
-	}
-}
-
-// With an OTel endpoint and mode all, MustInit installs the logs pipeline
-// as the sink; mode errors does not; Shutdown removes it.
-func TestMustInit_InstallsTheRequestLogsPipeline(t *testing.T) {
-	for _, c := range []struct {
-		mode string
-		want bool
-	}{{"all", true}, {"errors", false}} {
-		resetForTest(t)
-		t.Setenv(EnvRequestData, c.mode)
-		t.Setenv(EnvOTelTLS, "off")
-		if err := MustInit(Config{ServiceName: "svc", OTelEndpoint: "127.0.0.1:1"}); err != nil {
-			t.Fatal(err)
-		}
-		got := requestlog.Provider() != nil
-		if got != c.want {
-			t.Errorf("mode %s: sink installed = %v", c.mode, got)
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		_ = Shutdown(ctx)
-		cancel()
-		left := requestlog.Provider() != nil
-		if left {
-			t.Errorf("mode %s: Shutdown left the sink", c.mode)
-		}
 	}
 }

@@ -142,30 +142,6 @@ def test_sentry_scrub_redacts_credentials_and_secret_fields():
     assert "t0ken" not in str(out)
 
 
-def test_otel_init_refuses_a_bad_tls_value():
-    with pytest.raises(ValueError, match="W17_OTEL_TLS"):
-        observability.init("svc", environ={"W17_OTEL_ENDPOINT": "otel:4317", "W17_OTEL_TLS": "maybe"})
-
-
-def test_otel_propagates_traceparent_when_on():
-    obs = observability.init("svc", environ={"W17_OTEL_ENDPOINT": "127.0.0.1:1"})
-    try:
-        from opentelemetry import trace
-
-        from w17_business.context import Context
-
-        tp = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
-        parent = observability.extract_trace(Context(incoming={"traceparent": tp}))
-        with observability.tracer().start_as_current_span("x", context=parent):
-            pairs = observability.inject_trace([("a", "b")])
-        d = dict(pairs)
-        assert d["traceparent"].split("-")[1] == "0af7651916cd43dd8448eb211c80319c"
-        assert trace.get_current_span() is not None
-    finally:
-        obs.shutdown(timeout=0.1)
-    assert observability.inject_trace([("a", "b")]) == [("a", "b")], "off again: nothing injected"
-
-
 async def test_a_plugin_hook_without_a_handler_stops_the_boot(chdir_tmp):
     import dataclasses
 

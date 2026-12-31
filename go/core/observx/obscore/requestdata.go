@@ -5,20 +5,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math/rand/v2"
-	"strconv"
 	"strings"
 
 	"github.com/getsentry/sentry-go"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/wandering-compiler/sdk/go/internal/otelhook"
 	"github.com/wandering-compiler/sdk/go/lib/principal"
 	"github.com/wandering-compiler/sdk/go/lib/redact"
 )
 
-// Request data: what of a request an error report and a trace carry.
+// Request data: what of a request an error report carries.
 //
 // An entry point stores a POINTER to the decoded request with [WithRequest] —
 // nothing is encoded on the request path. Only when [ReportError] runs is the
@@ -27,21 +24,13 @@ import (
 //
 //   - Sentry: a `request` context (method, type, the fields as JSON, what was
 //     cut) and the tags `method`, `org_id`, `user_id`;
-//   - OTel (with package observx's setup installed): an `observx.request`
-//     event on the failing span — never on a span that did not fail;
 //   - the stderr fallback line, when Sentry is off.
 //
 // W17_OBSERVX_REQUEST_DATA chooses how far the data travels:
 //
-//	all     (default) errors carry it, and so does every request's record in
-//	        the request stream's telemetry sink, sampled by
-//	        W17_OBSERVX_REQUEST_DATA_SAMPLE (0–1, default 1) — see [SampleRequestData]
-//	        (the sink is package observx's OTel log export)
-//	errors  only errors carry it
+//	all     (default) an error carries it
+//	errors  the same as all
 //	off     nothing carries it; [WithRequest] stores nothing
-//
-// Spans are recorded at their own sampling either way; only the data is
-// sampled, and an error carries it whenever the mode is not off.
 
 // RequestDataMode is the value of W17_OBSERVX_REQUEST_DATA.
 type RequestDataMode int
@@ -62,13 +51,11 @@ func (m RequestDataMode) String() string {
 	return "all"
 }
 
-const (
-	EnvRequestData       = "W17_OBSERVX_REQUEST_DATA"
-	EnvRequestDataSample = "W17_OBSERVX_REQUEST_DATA_SAMPLE"
-)
+// EnvRequestData names the variable [RequestDataMode] is read from.
+const EnvRequestData = "W17_OBSERVX_REQUEST_DATA"
 
 // requestDataCeiling bounds the encoded request an error carries: far under
-// Sentry's event limit and an OTel attribute's practical size.
+// Sentry's event limit.
 const requestDataCeiling = 16 << 10
 
 // requestDataRenderedCeiling bounds the JSON rendering of that request,
@@ -77,13 +64,10 @@ const requestDataCeiling = 16 << 10
 // characters that would render six bytes each is omitted instead.
 const requestDataRenderedCeiling = 4 * requestDataCeiling
 
-var (
-	requestMode   = RequestDataAll
-	requestSample = 1.0
-)
+var requestMode = RequestDataAll
 
-// readRequestDataEnv parses the two knobs; the caller holds mu.
-func readRequestDataEnv(lookup func(string) string) (RequestDataMode, float64, error) {
+// readRequestDataEnv parses the knob; the caller holds mu.
+func readRequestDataEnv(lookup func(string) string) (RequestDataMode, error) {
 	mode := RequestDataAll
 	switch v := strings.ToLower(strings.TrimSpace(lookup(EnvRequestData))); v {
 	case "", "all":
@@ -92,17 +76,9 @@ func readRequestDataEnv(lookup func(string) string) (RequestDataMode, float64, e
 	case "off":
 		mode = RequestDataOff
 	default:
-		return 0, 0, fmt.Errorf("observx: %s=%q: want all, errors or off", EnvRequestData, v)
+		return 0, fmt.Errorf("observx: %s=%q: want all, errors or off", EnvRequestData, v)
 	}
-	sample := 1.0
-	if v := strings.TrimSpace(lookup(EnvRequestDataSample)); v != "" {
-		f, err := strconv.ParseFloat(v, 64)
-		if err != nil || f < 0 || f > 1 || f != f {
-			return 0, 0, fmt.Errorf("observx: %s=%q: want a number from 0 to 1", EnvRequestDataSample, v)
-		}
-		sample = f
-	}
-	return mode, sample, nil
+	return mode, nil
 }
 
 // RequestData reports the configured mode.
@@ -110,19 +86,6 @@ func RequestData() RequestDataMode {
 	mu.Lock()
 	defer mu.Unlock()
 	return requestMode
-}
-
-// SampleRequestData decides, for one request, whether its data goes to the
-// telemetry sink of the request stream: true in mode all with the sample's
-// probability, false otherwise. Errors do not ask it.
-func SampleRequestData() bool {
-	mu.Lock()
-	mode, sample := requestMode, requestSample
-	mu.Unlock()
-	if mode != RequestDataAll || sample <= 0 {
-		return false
-	}
-	return sample >= 1 || rand.Float64() < sample //nolint:gosec // G404: a telemetry sample, nothing to guess
 }
 
 type requestKey struct{}
@@ -211,22 +174,6 @@ func (r *requestReport) sentryContext() sentry.Context {
 		c["truncated"] = r.cut
 	}
 	return c
-}
-
-// spanAttrs are the `observx.request` span event's attributes.
-func (r *requestReport) spanAttrs() []otelhook.KV {
-	attrs := []otelhook.KV{
-		{Key: "request.method", Value: r.method},
-		{Key: "request.type", Value: r.typ},
-	}
-	if r.omitted != "" {
-		return append(attrs, otelhook.KV{Key: "request.omitted", Value: r.omitted})
-	}
-	attrs = append(attrs, otelhook.KV{Key: "request.data", Value: string(r.data)})
-	if len(r.cut) > 0 {
-		attrs = append(attrs, otelhook.KV{Key: "request.truncated", Value: r.cut})
-	}
-	return attrs
 }
 
 func (r *requestReport) logSuffix() string {

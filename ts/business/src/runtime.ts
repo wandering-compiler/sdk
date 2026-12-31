@@ -7,7 +7,7 @@
  * 1. read the manifest, load `descriptor_set` into the pool;
  * 2. the config (a value that does not parse, or a required key with no
  *    value, stops the boot naming it);
- * 3. Sentry and OpenTelemetry from `W17_SENTRY_DSN` / `W17_OTEL_*`;
+ * 3. Sentry from `W17_SENTRY_DSN`;
  * 4. the buses: NATS and/or Redis Streams, each DSN resolved through the
  *    secrets chain; a bus whose DSN is empty is off and its events are
  *    dropped, as Go leaves the dispatcher nil;
@@ -46,7 +46,7 @@ import { KvAlias, ObjectAlias } from "./stores.js";
 import { HealthService } from "./health.js";
 import * as i18n from "./i18n.js";
 import * as loadstat from "./loadstat.js";
-import { type Manifest, applyEnvLegacy, contract03, emitsOf, invalidatesOf, load, manifestPath } from "./manifest.js";
+import { type Manifest, applyEnvLegacy, emitsOf, invalidatesOf, load, manifestPath } from "./manifest.js";
 import * as observability from "./observability.js";
 import * as principal from "./principal.js";
 import * as reflection from "./reflection.js";
@@ -332,9 +332,7 @@ export class App {
       throw e;
     }
     try {
-      // A tier generated at w17 0.3 (its manifest's contract) runs without
-      // OpenTelemetry: its telemetry is the system events.
-      this.obs = await observability.init(m.bundle, { scrubFields: this.cfg.secretEnvNames(), environ: this.env, otel: !contract03(m) });
+      this.obs = await observability.init(m.bundle, { scrubFields: this.cfg.secretEnvNames(), environ: this.env });
     } catch (e) {
       throw new BootError(`observability: ${msgOf(e)}`);
     }

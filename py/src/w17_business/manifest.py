@@ -16,8 +16,6 @@ spec ``bundles/business-manifest`` is the contract; this module is its reader:
 - ``env_legacy`` lists the env variables the 0.3 contract renamed, each with
   its 0.2 names: ``apply_env_legacy`` fills the new name from an old one at
   boot (saying once to rename it), before anything reads the environment;
-- ``contract_03`` tells a manifest codegen 0.3 wrote from an older one: a
-  0.3 tier runs without OpenTelemetry (its telemetry is the system events);
 - ``system_events`` (optional, any format) names the tier's service on the
   system-event stream: ``{"service": "<name>"}``; absent, null or without a
   service, it is the bundle. The broker is the ``events`` section's;
@@ -86,7 +84,7 @@ SUPPORTED_FORMAT = SUPPORTED_FORMATS[-1]  # the highest format this SDK reads
 # The features a manifest's ``requires`` may name: the ones this SDK has.
 KNOWN_FEATURES = frozenset(("companion", "stores"))
 
-# The only file service a manifest may name (bizcompanion.FilesService).
+# The only file service a manifest may name (companion.FilesService).
 FILES_SERVICE = "w17.common.files.W17Files"
 
 # The only store service a manifest may name (the companion's StoresService).
@@ -367,18 +365,6 @@ class Manifest:
     extra: dict[str, Any] = field(default_factory=dict, compare=False, hash=False)
 
     @property
-    def contract_03(self) -> bool:
-        """Whether codegen 0.3 or newer wrote the manifest (its 0.3 contract).
-
-        Codegen 0.3 always writes ``format`` 2 (the schema major) and names a
-        companion in ``requires``, and lists its renamed variables in
-        ``env_legacy``; 0.2 wrote format 1 without a companion and format 2
-        only with one, never ``requires`` or ``env_legacy``. So: either 0.3 key
-        set, or format 2 without a companion. A 0.3 tier has no OpenTelemetry:
-        its telemetry is the system events (``runtime``)."""
-        return bool(self.requires or self.env_legacy) or (self.format >= 2 and self.companion is None)
-
-    @property
     def system_events_service(self) -> str:
         """The tier's service name on the system-event stream."""
         return self.system_events.service if self.system_events else self.bundle
@@ -442,7 +428,7 @@ def _unique(values: Iterable[str], what: str) -> None:
 
 # --- the companion section ------------------------------------------------------
 #
-# The Go companion (bizcompanion.Load) decodes this section into typed structs
+# The Go companion (companion.Load) decodes this section into typed structs
 # and refuses what does not fit them; these readers refuse the same, so the
 # companion and the tier agree on which manifests boot: a string field takes a
 # string, an integer one an integer in its Go type's range (uint32, uint64), a
@@ -729,7 +715,7 @@ def _check_stores(s: StoreSection) -> None:
                          f"which is not under its alias {p.alias}'s path {alias_path}")
 
 
-# Then what bizcompanion.Companion.check refuses: the required fields, a name
+# Then what companion.Companion.check refuses: the required fields, a name
 # listed twice, a placement on an unknown connection, a file service other
 # than FILES_SERVICE.
 def _companion(d: dict) -> Companion | None:
@@ -928,7 +914,7 @@ def from_dict(d: dict, base_dir: str = ".") -> Manifest:
         raise ManifestError(f"manifest: language {language!r} is not python — this is the Python business SDK")
     requires = _requires(d)
     env_legacy = _env_legacy(d)
-    # The keys the Go companion decodes (bizcompanion.Load) are read with its
+    # The keys the Go companion decodes (companion.Load) are read with its
     # rules, so the two agree on which manifests boot: a string key takes a
     # string (null is ""), domain and env_prefix are required — codegen always
     # writes env_prefix, and a value derived from the domain is a guess that

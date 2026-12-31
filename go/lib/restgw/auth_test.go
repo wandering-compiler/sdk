@@ -65,7 +65,7 @@ func TestClassifyAuthScheme(t *testing.T) {
 // WITHOUT the permission the caller lacked.
 //
 // The permission name (`tasks.Task#delete`) would put service and method names
-// in a browser. It goes to the operator (observx.ReportRefusal); what a caller
+// in a browser. It goes to the operator (obscore.ReportRefusal); what a caller
 // gets is the code plus the catalog's sentence for it.
 func TestWriteForbidden(t *testing.T) {
 	t.Run("no reason", func(t *testing.T) {
@@ -676,7 +676,7 @@ func TestAuth_CachedAuthFunc_HitsDoNotShareABackingArray(t *testing.T) {
 }
 
 // captureLog collects what `fn` wrote to the standard logger. In a test binary
-// no OTel or Sentry exporter is configured, so that logger IS the operator's
+// Sentry is not configured, so that logger IS the operator's
 // channel — the same fallback observx documents for dev.
 func captureLog(t *testing.T, fn func()) string {
 	t.Helper()

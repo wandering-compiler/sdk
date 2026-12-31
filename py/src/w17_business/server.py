@@ -34,7 +34,7 @@ the served service with its middleware. A direct call on your class skips the
 emit, and nothing fails — exactly the Go rule.
 
 Over the wire the runtime adds, outside that chain: the context (incoming
-metadata, deadline, method), an OpenTelemetry server span, the mapping of
+metadata, deadline, method), the mapping of
 exceptions to statuses (see ``errors``), and the call's system event
 (``sysevents``: one per served call, unary or streaming). No emit on a
 streaming method, as in Go.
@@ -422,16 +422,6 @@ async def _mark_answered(stream, st: GRPCError) -> None:
         pass  # headers already went out: the status is in the trailers anyway
 
 
-def _span(ctx: Context, path: str):
-    tr = observability.tracer()
-    if tr is None:
-        return None
-    from opentelemetry.trace import SpanKind
-
-    return tr.start_as_current_span(path, context=observability.extract_trace(ctx), kind=SpanKind.SERVER,
-                                    attributes={"rpc.system": "grpc", "rpc.method": path})
-
-
 def _handler(m: _Method, served: Served) -> grpclib.const.Handler:
     info, reg = m.info, m.registry
     path = info.path
@@ -456,19 +446,8 @@ def _handler(m: _Method, served: Served) -> grpclib.const.Handler:
                 call, ctx = started
         code, message = 0, ""
         reg._enter()
-        span = _span(ctx, path)
         try:
-            if span is None:
-                await body(ctx, call)
-            else:
-                with span as s:
-                    try:
-                        await body(ctx, call)
-                    except BaseException as e:
-                        from opentelemetry.trace import Status as OStatus, StatusCode
-
-                        s.set_status(OStatus(StatusCode.ERROR, str(e)))
-                        raise
+            await body(ctx, call)
         except (asyncio.CancelledError, TimeoutError):
             ctx.cancel()
             if call is not None:

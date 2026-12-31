@@ -21,13 +21,6 @@ dependencies = [
     # google.rpc.Status: grpclib encodes status details (w17.ErrorDetail) with it.
     "googleapis-common-protos>=1.66",
     "sentry-sdk>=2.20,<3",
-    "opentelemetry-api>=1.30,<2",
-    "opentelemetry-sdk>=1.30,<2",
-    "opentelemetry-exporter-otlp-proto-grpc>=1.30,<2",
-    # OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf (the standard's default), what
-    # a cloud's agent injects. Same release train as the gRPC exporter: both
-    # pin opentelemetry-exporter-otlp-proto-common to their own version.
-    "opentelemetry-exporter-otlp-proto-http>=1.30,<2",
     "nats-py>=2.9,<3",
     "redis>=5.2,<9",
     # A deploy target without NATS (Azure) gives a Service Bus connection

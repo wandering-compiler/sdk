@@ -1,6 +1,6 @@
 // Package eventlog carries the request event stream: every request a gateway
 // serves, as a record, to the sinks that want it (the event bus for marketing
-// and audit consumers, OTel for the telemetry backend) — without a goroutine
+// and audit consumers, the telemetry backend) — without a goroutine
 // per request and without ever failing or blocking a request for long.
 //
 // [Pipeline] is the two-stage pipeline the generated gateway layer feeds:
@@ -73,10 +73,6 @@ type Config[T any] struct {
 	Size func(T) int
 	// Encode appends one record's wire form to dst (the redacted envelope).
 	Encode func(dst []byte, item T) ([]byte, error)
-	// EncodeFailed, when set, encodes an item that never reached a batch
-	// for Fail, on the submitter's goroutine; default Encode. A recorder
-	// uses it to skip what only a stored record does (telemetry).
-	EncodeFailed func(dst []byte, item T) ([]byte, error)
 	// Sink delivers a batch. The batch's buffer is reused once Sink returns:
 	// a sink must not keep it.
 	Sink func(ctx context.Context, b *Batch) error
@@ -437,7 +433,7 @@ func (p *Pipeline[T]) failBare(reason error) error {
 // failItem encodes one item that never reached a batch and fails it.
 func (p *Pipeline[T]) failItem(item T, reason error) error {
 	var rec []byte
-	if b, err := p.encodeFailed(item); err == nil {
+	if b, err := p.encode(nil, item); err == nil {
 		rec = b
 	}
 	f := Failure{Err: reason, Count: 1}
@@ -446,18 +442,6 @@ func (p *Pipeline[T]) failItem(item T, reason error) error {
 	}
 	p.fail(f)
 	return reason
-}
-
-func (p *Pipeline[T]) encodeFailed(item T) (out []byte, err error) {
-	if p.cfg.EncodeFailed == nil {
-		return p.encode(nil, item)
-	}
-	defer func() {
-		if r := recover(); r != nil {
-			out, err = nil, p.recovered("EncodeFailed", r)
-		}
-	}()
-	return p.cfg.EncodeFailed(nil, item)
 }
 
 func (p *Pipeline[T]) encode(dst []byte, item T) (out []byte, err error) {

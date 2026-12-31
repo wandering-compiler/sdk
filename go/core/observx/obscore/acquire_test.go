@@ -1,11 +1,11 @@
-package observx
+package obscore
 
 import (
 	"context"
 	"errors"
 	"testing"
 
-	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
+	"github.com/getsentry/sentry-go"
 )
 
 func acquireForTest(t *testing.T, c Config) func(context.Context) error {
@@ -18,47 +18,42 @@ func acquireForTest(t *testing.T, c Config) func(context.Context) error {
 	return release
 }
 
-func liveMeterProvider() bool {
+func liveClient() *sentry.Client {
 	mu.Lock()
 	defer mu.Unlock()
-	return meterProvider != nil
+	return sentryClient
 }
 
 // INVARIANT: holds with the same Config share one setup; it stays live
 // until the LAST hold is released, and only that release shuts it down.
 func TestAcquire_SameConfigSharesUntilLastRelease(t *testing.T) {
 	resetForTest(t)
-	c := Config{ServiceName: "svc", EnableMetrics: true}
+	c := Config{ServiceName: "svc", SentryDSN: fakeDSN}
 	first := acquireForTest(t, c)
-	mu.Lock()
-	installed := meterProvider
-	mu.Unlock()
+	installed := liveClient()
 
 	second := acquireForTest(t, c)
-	mu.Lock()
-	same := meterProvider == installed
-	mu.Unlock()
-	if !same {
-		t.Fatal("second Acquire with the same Config replaced the meter provider under the first")
+	if liveClient() != installed {
+		t.Fatal("second Acquire with the same Config replaced the Sentry client under the first")
 	}
 
 	if err := first(context.Background()); err != nil {
 		t.Fatalf("first release: %v", err)
 	}
-	if !liveMeterProvider() {
+	if liveClient() == nil {
 		t.Fatal("releasing one of two holds shut observability down under the other")
 	}
 	if err := first(context.Background()); err != nil {
 		t.Fatalf("second call of the same release: %v, want a no-op", err)
 	}
-	if !liveMeterProvider() {
+	if liveClient() == nil {
 		t.Fatal("calling a release twice dropped a second hold")
 	}
 	if err := second(context.Background()); err != nil {
 		t.Fatalf("last release: %v", err)
 	}
-	if liveMeterProvider() {
-		t.Fatal("last release left the meter provider installed")
+	if liveClient() != nil {
+		t.Fatal("last release left the Sentry client installed")
 	}
 }
 
@@ -66,12 +61,10 @@ func TestAcquire_SameConfigSharesUntilLastRelease(t *testing.T) {
 // direct Shutdown are refused with ErrHeld and change nothing.
 func TestAcquire_HeldStateIsNotReplaced(t *testing.T) {
 	resetForTest(t)
-	acquireForTest(t, Config{ServiceName: "first", EnableMetrics: true})
-	mu.Lock()
-	installed := meterProvider
-	mu.Unlock()
+	acquireForTest(t, Config{ServiceName: "first", SentryDSN: fakeDSN})
+	installed := liveClient()
 
-	if _, err := Acquire(Config{ServiceName: "second", EnableMetrics: true}); !errors.Is(err, ErrHeld) {
+	if _, err := Acquire(Config{ServiceName: "second", SentryDSN: fakeDSN}); !errors.Is(err, ErrHeld) {
 		t.Errorf("Acquire with a different Config = %v, want ErrHeld", err)
 	}
 	if err := MustInit(Config{ServiceName: "second"}); !errors.Is(err, ErrHeld) {
@@ -81,13 +74,11 @@ func TestAcquire_HeldStateIsNotReplaced(t *testing.T) {
 		t.Errorf("Shutdown while held = %v, want ErrHeld", err)
 	}
 
-	mu.Lock()
-	defer mu.Unlock()
-	if meterProvider != installed {
-		t.Error("the held meter provider was replaced or shut down")
+	if liveClient() != installed {
+		t.Error("the held Sentry client was replaced or shut down")
 	}
-	if obscore.Current().ServiceName != "first" {
-		t.Errorf("service name = %q, want the held %q", obscore.Current().ServiceName, "first")
+	if Current().ServiceName != "first" {
+		t.Errorf("service name = %q, want the held %q", Current().ServiceName, "first")
 	}
 }
 

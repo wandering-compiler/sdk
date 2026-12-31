@@ -10,7 +10,6 @@
  *   author forwarded) and its deadline; a context already done is refused
  *   before anything is sent, as a gRPC client refuses it, and cancelling the
  *   context cancels the call;
- * - injects W3C trace context when OpenTelemetry is on;
  * - retries `UNAVAILABLE` and nothing else: 3 attempts, backoff 0.1s × 2 up
  *   to 1s, under the channel's retry throttle (100 tokens, 0.1 per success) —
  *   `grpcclient.DefaultServiceConfig`, which grpc-js applies as grpc-go does
@@ -39,7 +38,6 @@ import { fromBinary, toBinary, type DescMessage, type Message } from "@bufbuild/
 import { Context, Metadata } from "./context.js";
 import { type AnyMessage, type MethodInfo, type Pool, getDefaultPool } from "./descriptors.js";
 import { STATUS_DETAILS_KEY, Code, StatusError } from "./errors.js";
-import * as observability from "./observability.js";
 import * as paging from "./paging.js";
 import { upstreamStatus } from "./egress.js";
 import * as principal from "./principal.js";
@@ -164,7 +162,7 @@ export class Conn {
       throw new StatusError(err === "context deadline exceeded" ? Code.DEADLINE_EXCEEDED : Code.CANCELLED, err);
     }
     const out = principal.forwardToOutgoing(ctx);
-    const md = toGrpcMetadata(observability.injectTrace(out, out.outgoing.pairs()));
+    const md = toGrpcMetadata(out.outgoing.pairs());
     const rem = ctx.timeRemaining();
     const options: GrpcCallOptions = rem === undefined ? {} : { deadline: new Date(Date.now() + Math.max(rem, 0)) };
     return { ctx, md, options };

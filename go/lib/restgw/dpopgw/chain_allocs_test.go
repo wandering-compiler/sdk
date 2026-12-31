@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/wandering-compiler/sdk/go/internal/otelhook"
 	"github.com/wandering-compiler/sdk/go/lib/envgate"
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 	"github.com/wandering-compiler/sdk/go/lib/restgw/dpopgw"
@@ -106,9 +105,6 @@ func chain(t testing.TB) (http.Handler, func()) {
 func TestChainAllocs(t *testing.T) {
 	if raceEnabled {
 		t.Skip("the race detector's instrumentation allocates")
-	}
-	if otelhook.HTTPHandler != nil {
-		t.Fatal("observx is linked into this test binary: the chain would take the 0.2 OTel path")
 	}
 	h, closeRec := chain(t)
 	defer closeRec()

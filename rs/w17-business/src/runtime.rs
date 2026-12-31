@@ -8,7 +8,7 @@
 //! 2. read the manifest, refuse a `language` other than `rust`, and refuse a
 //!    descriptor set other than the one the binary was compiled from;
 //! 3. the config (a value that does not parse, or a required key with no
-//!    value, stops the boot naming it), Sentry and OpenTelemetry;
+//!    value, stops the boot naming it), Sentry;
 //! 4. the buses: NATS and/or Redis Streams, each DSN resolved through the
 //!    secrets chain; a bus whose DSN is empty is off and its events are
 //!    dropped, as Go leaves the dispatcher nil; the system-event recorder
@@ -408,15 +408,8 @@ impl App {
         };
         let cfg = Config::load(&manifest.config, &env, resolver.as_ref())
             .map_err(|e| BootError::new(e.0))?;
-        // A tier generated at w17 0.3 (its manifest's contract) runs without
-        // OpenTelemetry: its telemetry is the system events.
-        observability::init_with(
-            &manifest.bundle,
-            cfg.secret_env_names(),
-            &env,
-            !manifest.contract_03(),
-        )
-        .map_err(|e| BootError::new(format!("observability: {e}")))?;
+        observability::init(&manifest.bundle, cfg.secret_env_names(), &env)
+            .map_err(|e| BootError::new(format!("observability: {e}")))?;
         // The project's translation catalogs (`<PREFIX>_I18N_DIR`); problems
         // are logged, a sentence without a catalog renders as its msgid.
         crate::i18n::load_from_env(&manifest.env_prefix, &env);

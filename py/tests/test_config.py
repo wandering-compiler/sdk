@@ -218,7 +218,7 @@ def test_manifest_required_fields(tmp_path):
             {"method": "/a.S/M", "event": "a.E", "envelope_field": "e", "channel": "c", "topic": "t"}]}))
 
 
-# The top level the Go companion decodes (bizcompanion.Load), refused as it
+# The top level the Go companion decodes (companion.Load), refused as it
 # refuses it: the same table in every SDK's unit tests (py, ts, rs).
 _TOP_LEVEL_REFUSALS = [
     ({"format": "1"}, "format"),

@@ -331,9 +331,8 @@ func Wrap(ctx context.Context, method string, err error, registry *ConstraintReg
 	if !ok {
 		// Not a constraint error — internal failure.
 		// User-facing message stays generic; raw err goes
-		// to lib/observx (Sentry + OTel active span both get
-		// tagged with service metadata + trace_id; stderr
-		// fallback when neither exporter is configured).
+		// to obscore (Sentry, tagged with service metadata +
+		// trace_id; stderr fallback without a DSN).
 		obscore.ReportError(ctx, fmt.Errorf("%s: %w", method, err))
 		// Marked, so the gateway that writes this INTERNAL does not report it
 		// a second time, without the cause (obscore.MarkReported).
@@ -367,8 +366,7 @@ func Wrap(ctx context.Context, method string, err error, registry *ConstraintReg
 	}
 	// Successfully-mapped constraint violation — a routine,
 	// user-correctable failure (dup email, CHECK, NOT NULL), NOT a
-	// server fault. It must NOT raise a Sentry exception nor mark
-	// the OTel span failed (mirrors how Stage-1 proto-validation
+	// server fault. It must NOT raise a Sentry exception (mirrors how Stage-1 proto-validation
 	// failures, which also return InvalidArgument, stay off the
 	// exception channel). The original constraint identity (PG
 	// ConstraintName, table, raw SQLSTATE message) still rides the

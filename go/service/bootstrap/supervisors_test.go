@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"go.opentelemetry.io/otel"
+	"github.com/getsentry/sentry-go"
 
 	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
 	"github.com/wandering-compiler/sdk/go/service/bootstrap"
@@ -17,7 +17,7 @@ import (
 // finishes first does not shut it down under the other; with a different
 // Config the second is refused.
 func TestRun_SecondSupervisorDoesNotSwapObservability(t *testing.T) {
-	obs := obscore.Config{ServiceName: "bootstrap-shared", EnableMetrics: true}
+	obs := obscore.Config{ServiceName: "bootstrap-shared", SentryDSN: "https://abc123@127.0.0.1/1"}
 	ctxA, cancelA := context.WithCancel(context.Background())
 	started := make(chan struct{})
 	doneA := make(chan error, 1)
@@ -29,14 +29,17 @@ func TestRun_SecondSupervisorDoesNotSwapObservability(t *testing.T) {
 		}))
 	}()
 	<-started
-	provider := otel.GetMeterProvider()
+	client := sentry.CurrentHub().Client()
+	if client == nil {
+		t.Fatal("the first supervisor bound no Sentry client")
+	}
 
 	// Same Config: runs, and its end leaves A's telemetry working.
 	if err := bootstrap.Run(context.Background(), obs, bootstrap.Func(func(context.Context) error { return nil })); err != nil {
 		t.Fatalf("second supervisor with the same Config: %v", err)
 	}
-	if got := otel.GetMeterProvider(); got != provider {
-		t.Error("a second supervisor replaced the global meter provider under the first")
+	if got := sentry.CurrentHub().Client(); got != client {
+		t.Error("a second supervisor replaced or shut down the Sentry client under the first")
 	}
 
 	// Different Config: refused before any component starts.

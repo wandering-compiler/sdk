@@ -402,8 +402,7 @@ export function traceFromContext(ctx: Context): Trace | undefined {
 /**
  * The handler's ctx: the call's trace on it ({@link traceFromContext}) and
  * its `traceparent` on the outgoing metadata, so the handler's own calls
- * carry this call as their parent (OpenTelemetry's propagation, when it is
- * on, replaces it with its own span).
+ * carry this call as their parent.
  */
 export function withTrace(ctx: Context, t: Trace): Context {
   return ctx.withValue(TRACE, t).withOutgoing(ctx.outgoing.withSet(TRACEPARENT_KEY, traceparent(t)));

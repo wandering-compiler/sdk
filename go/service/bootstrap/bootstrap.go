@@ -4,12 +4,9 @@
 // otherwise re-rolls by hand:
 //
 //   - observability: a single [obscore.Acquire] for the whole
-//     process (+ a bounded flush on the way down). The supervisor links
-//     no OpenTelemetry: code generated for w17 0.3 records its calls as
-//     system events. Code generated for w17 0.2 and older imports
-//     package observx (its Config is obscore's), whose init installs the
-//     OTel providers this init then starts — the same traces and metrics
-//     as before;
+//     process (+ a bounded flush on the way down). Calls, traces and
+//     metrics are not its business: the generated code records them as
+//     system events;
 //   - OS signals: one SIGINT/SIGTERM/SIGHUP handler that cancels a
 //     shared context — components never install their own; a second
 //     signal during the drain exits at once;
@@ -155,8 +152,8 @@ func RunGraceful(parent context.Context, obs obscore.Config, resources []func(co
 	defer func() {
 		flushCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		// observx is going away, so its own failure (spans or events
-		// that did not reach the collector) can only go to the log.
+		// obscore is going away, so its own failure (events that did
+		// not reach Sentry) can only go to the log.
 		if err := releaseObs(flushCtx); err != nil {
 			log.Printf("bootstrap: observability flush: %v", err)
 		}
@@ -199,7 +196,7 @@ func RunGraceful(parent context.Context, obs obscore.Config, resources []func(co
 			// binary funnels through, so recovering here converts a
 			// component panic into a terminal error + a shared-ctx
 			// cancel (sibling drain), and routes the value + stack
-			// through observx (Sentry + OTel) — never an os.Exit-style
+			// through obscore (Sentry, else the log) — never an os.Exit-style
 			// crash. A panic is always "not noise" (quality.md
 			// §Sentry).
 			defer func() {

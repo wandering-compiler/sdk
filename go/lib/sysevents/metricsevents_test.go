@@ -205,7 +205,7 @@ func TestOutbound_ChildOfTheCall(t *testing.T) {
 }
 
 // Outside a served call an outbound call is a new root; without a process
-// Recorder (and no OTel) it is a no-op the caller need not check.
+// Recorder it is a no-op the caller need not check.
 func TestOutbound_RootAndNoRecorder(t *testing.T) {
 	ctx, ob := StartOutbound(context.Background(), "mail", OutboundOptions{})
 	if ob != nil || OutboundFromContext(ctx) != nil {

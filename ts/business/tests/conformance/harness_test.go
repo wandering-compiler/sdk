@@ -8,7 +8,7 @@
 // JetStream broker consumed through sdk/go's own eventbus subscriber; and a
 // client that calls the business tier under test like a gateway would,
 // stamping the principal metadata a gateway stamps; and the tier's business
-// companion — sdk/go/service/bizcompanion from this checkout, over the
+// companion — sdk/go/service/companion from this checkout, over the
 // suite's manifest — in front of a fake third-party API (the echo egress
 // client's upstream) and two temp-dir file stores.
 //
@@ -60,7 +60,7 @@ import (
 	"github.com/wandering-compiler/sdk/go/lib/reqmeta/authority"
 	distxpb "github.com/wandering-compiler/sdk/go/pb/common/distx"
 	w17pb "github.com/wandering-compiler/sdk/go/pb/w17"
-	bizcompanion "github.com/wandering-compiler/sdk/go/service/companion"
+	"github.com/wandering-compiler/sdk/go/service/companion"
 	"github.com/wandering-compiler/sdk/go/service/tx/distx"
 	"github.com/wandering-compiler/sdk/go/service/tx/txregistry"
 )
@@ -283,12 +283,12 @@ func (h *harness) startCompanion(dir string, closers *[]func()) error {
 	if err := os.Setenv(envMediaRoot, media); err != nil {
 		return err
 	}
-	cfg, err := bizcompanion.Load(filepath.Join("service", "w17-business.json"))
+	cfg, err := companion.Load(filepath.Join("service", "w17-business.json"))
 	if err != nil {
 		return err
 	}
 	srv := grpc.NewServer(grpc.ChainUnaryInterceptor(h.companionUnary), grpc.ChainStreamInterceptor(h.companionStream))
-	closer, err := bizcompanion.Register(context.Background(), srv, cfg, os.LookupEnv)
+	closer, err := companion.Register(context.Background(), srv, cfg, os.LookupEnv)
 	if err != nil {
 		return err
 	}

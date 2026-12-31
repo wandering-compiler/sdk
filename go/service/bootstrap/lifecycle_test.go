@@ -14,8 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"go.opentelemetry.io/otel"
-
 	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
 	"github.com/wandering-compiler/sdk/go/service/bootstrap"
 )
@@ -133,7 +131,7 @@ func TestShutdownDeadline_UnparseableIsLoggedAndDefaulted(t *testing.T) {
 	}
 }
 
-// The telemetry flush at the end of a run is bounded at 5s: a collector that
+// The telemetry flush at the end of a run is bounded at 5s: a Sentry server that
 // accepts the connection and never answers does not hold the process past
 // it.
 func TestRun_ObservabilityFlushIsBoundedAtFiveSeconds(t *testing.T) {
@@ -152,18 +150,17 @@ func TestRun_ObservabilityFlushIsBoundedAtFiveSeconds(t *testing.T) {
 		}
 	}()
 
-	obs := obscore.Config{ServiceName: "bootstrap-flush-bound", OTelEndpoint: l.Addr().String(), OTelTLS: "off"}
-	traced := bootstrap.Func(func(ctx context.Context) error {
-		_, span := otel.Tracer("bootstrap-test").Start(ctx, "pending-at-shutdown")
-		span.End()
+	obs := obscore.Config{ServiceName: "bootstrap-flush-bound", SentryDSN: "http://abc123@" + l.Addr().String() + "/1"}
+	failing := bootstrap.Func(func(ctx context.Context) error {
+		obscore.ReportError(ctx, errors.New("pending at shutdown"))
 		return nil
 	})
 	start := time.Now()
-	if err := bootstrap.Run(context.Background(), obs, traced); err != nil {
+	if err := bootstrap.Run(context.Background(), obs, failing); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 	if took := time.Since(start); took > 7*time.Second {
-		t.Fatalf("Run returned after %v with an unresponsive collector, want the flush bounded at ~5s", took.Round(100*time.Millisecond))
+		t.Fatalf("Run returned after %v with an unresponsive Sentry server, want the flush bounded at ~5s", took.Round(100*time.Millisecond))
 	}
 }
 

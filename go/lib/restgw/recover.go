@@ -3,8 +3,7 @@
 // gateway's top middleware layer: any panic in a downstream
 // middleware OR handler converts to HTTP 500 with the standard
 // error envelope; the panic value + stack trace go to
-// `lib/obscore.ReportError` (Sentry + OTel span tagged + log
-// fallback). The panic VALUE never escapes to the client —
+// `lib/obscore.ReportError` (Sentry, else the log). The panic VALUE never escapes to the client —
 // envelope message is the INTERNAL code's catalog sentence, in the
 // request's language.
 //
@@ -34,8 +33,7 @@ import (
 //
 //  1. debug.Stack() + the panic value get formatted into an
 //     error and routed through obscore.ReportError(ctx, err)
-//     — Sentry event with service tags + active OTel span
-//     gets the error attached.
+//     — a Sentry event with service tags, else a log line.
 //  2. Response: HTTP 500 with the standard restgw envelope
 //     (`{"error":{"code":"INTERNAL","message":"internal
 //     error"}}`). When the panic fires AFTER WriteHeader has
@@ -103,7 +101,7 @@ func RecoverPanicMiddleware(next http.Handler) http.Handler {
 // there is invisible to RecoverPanicMiddleware (different goroutine),
 // so without this the whole gateway process crashes, dropping every
 // concurrent connection. On panic it routes value + stack through
-// observx (Sentry + OTel; a panic is always "not noise") and closes
+// obscore (Sentry, else the log; a panic is always "not noise") and closes
 // the connection with an internal-error status — the panic value
 // never reaches the client. Generated pumps emit
 // `defer restgw.RecoverWSPump(ctx, conn, "Service.Method")` as the

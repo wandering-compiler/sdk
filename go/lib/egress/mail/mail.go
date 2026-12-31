@@ -234,12 +234,10 @@ func (c *caller) send(ctx context.Context, in *w17pb.MailMessage) (*w17pb.MailRe
 	if err != nil {
 		return nil, callError(codes.InvalidArgument, c.client, ReasonInvalid, err.Error(), nil)
 	}
-	// The send is a CLIENT span: a system event of the process's recorder,
-	// and with observx linked (w17 0.2 and older) the OTel client span.
+	// The send is a CLIENT span: a system event of the process's recorder.
 	ctx, span := sysevents.StartOutbound(ctx, c.client, sysevents.OutboundOptions{
 		Name:          c.client + " send",
 		ServerAddress: c.dsn.Server(),
-		AttemptsKey:   "w17.mail.attempts",
 		Attrs: []sysevents.Attr{
 			sysevents.String("w17.mail.provider", string(c.dsn.Provider)),
 			sysevents.Int("w17.mail.recipients", len(m.recipients())),

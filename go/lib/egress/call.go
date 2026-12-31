@@ -243,14 +243,12 @@ func (c *caller) do(ctx context.Context, m *method, in, out proto.Message) error
 	if wire.IsSOAP(m.call) {
 		where = m.call.GetOperationId()
 	}
-	// The call is a CLIENT span: a system event of the process's recorder,
-	// and with observx linked (w17 0.2 and older) the OTel client span.
+	// The call is a CLIENT span: a system event of the process's recorder.
 	ctx, span := sysevents.StartOutbound(ctx, c.client, sysevents.OutboundOptions{
 		Name:          c.client + " " + m.call.GetMethod() + " " + where,
 		Method:        m.call.GetMethod(),
 		URLTemplate:   where,
 		ServerAddress: cv.base.Host,
-		AttemptsKey:   "w17.egress.attempts",
 	})
 	err = c.attempts(ctx, span, m, in, out, cv)
 	if c.budget != nil {

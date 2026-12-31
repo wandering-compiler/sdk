@@ -15,7 +15,7 @@
 //!   with its 0.2 names: [`apply_env_legacy`] fills the new name from an old
 //!   one at boot (saying once to rename it), before anything reads the
 //!   environment;
-//! - the keys the Go companion decodes (`bizcompanion.Load`) are read with
+//! - the keys the Go companion decodes (`companion.Load`) are read with
 //!   its rules: `domain` and `env_prefix` are required strings, `bundle` and
 //!   `descriptor_set` strings that default as Go defaults them;
 //! - format 2 is format 1 plus the `companion` section; a manifest whose
@@ -42,7 +42,7 @@ pub const SUPPORTED_FORMATS: &[i64] = &[1, 2];
 pub const LANGUAGE: &str = "rust";
 /// The features a manifest's `requires` may name: the ones this SDK has.
 pub const KNOWN_FEATURES: &[&str] = &["companion", "stores"];
-/// The only file service a manifest may name (bizcompanion.FilesService).
+/// The only file service a manifest may name (companion.FilesService).
 pub const FILES_SERVICE: &str = "w17.common.files.W17Files";
 /// The only store service a manifest may name (companion.StoresService).
 pub const STORES_SERVICE: &str = "w17.common.stores.W17Stores";
@@ -384,20 +384,6 @@ pub struct SystemEvents {
 }
 
 impl Manifest {
-    /// Whether codegen 0.3 or newer wrote the manifest (its 0.3 contract).
-    ///
-    /// Codegen 0.3 always writes `format` 2 (the schema major), names a
-    /// companion in `requires` and lists its renamed variables in
-    /// `env_legacy`; 0.2 wrote format 1 without a companion and format 2 only
-    /// with one, never `requires` or `env_legacy`. So: either 0.3 key set, or
-    /// format 2 without a companion. A 0.3 tier has no OpenTelemetry: its
-    /// telemetry is the system events.
-    pub fn contract_03(&self) -> bool {
-        !self.requires.is_empty()
-            || !self.env_legacy.is_empty()
-            || (self.format >= 2 && self.companion.is_none())
-    }
-
     /// The service name system events are recorded under: the
     /// `system_events.service`, else the bundle.
     pub fn system_events_service(&self) -> &str {
@@ -502,7 +488,7 @@ fn default_text(v: Option<&Value>) -> String {
 
 // --- the keys Go decodes ---------------------------------------------------------
 //
-// The Go companion (bizcompanion.Load) decodes the top level's format,
+// The Go companion (companion.Load) decodes the top level's format,
 // domain, bundle, env_prefix and descriptor_set, and the whole companion
 // section, into typed structs and refuses what does not fit them; these
 // readers refuse the same, so the companion and the tier agree on which
@@ -738,7 +724,7 @@ fn delivery_of(e: &Obj) -> Result<Option<Delivery>, ManifestError> {
     }))
 }
 
-// Then what bizcompanion.Companion.check refuses: the required fields, a
+// Then what companion.Companion.check refuses: the required fields, a
 // name listed twice, a placement on an unknown connection, a file service
 // other than FILES_SERVICE.
 fn companion_of(d: &Obj) -> Result<Option<Companion>, ManifestError> {

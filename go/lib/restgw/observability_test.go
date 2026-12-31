@@ -9,11 +9,7 @@ import (
 	"github.com/wandering-compiler/sdk/go/lib/restgw"
 )
 
-// ObservabilityMiddleware combines
-// otelhttp wrap + RequestID + span attribute. The
-// "request_id on span" property is observable only when an
-// SDK tracer is wired (otherwise span.IsRecording is false);
-// the simpler smoke is end-to-end behaviour:
+// ObservabilityMiddleware, end to end:
 //
 //   - Header echoed back on the response
 //   - ctx carries the ID for downstream lookup

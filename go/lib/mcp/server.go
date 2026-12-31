@@ -431,7 +431,7 @@ func Hint(v bool) *bool { return &v }
 // returns an MCP error result instead of relying on the vendored
 // mark3labs/mcp-go to recover it — if it doesn't, one bad tool call
 // would crash the whole gateway process. The panic value + stack go to
-// observx (Sentry + OTel; always "not noise"); the client gets a
+// obscore (Sentry, else the log; always "not noise"); the client gets a
 // generic error result and the connection stays up.
 func recoverTool(name string, h mcpserver.ToolHandlerFunc) mcpserver.ToolHandlerFunc {
 	return func(ctx context.Context, req mcp.CallToolRequest) (res *mcp.CallToolResult, err error) {

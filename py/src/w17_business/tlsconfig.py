@@ -160,24 +160,3 @@ def server_context(env: Mapping[str, str] | None = None) -> ssl.SSLContext | Non
         ctx.verify_mode = ssl.CERT_REQUIRED
     ctx.set_alpn_protocols(["h2"])
     return ctx
-
-
-def otlp_credentials(env: Mapping[str, str]):
-    """grpcio channel credentials for the OTLP exporter, from the mesh's CA and
-    client pair (system roots when no CA is set)."""
-    import grpc
-
-    def read(name: str) -> bytes | None:
-        p = env.get(name, "")
-        if p and os.path.exists(p):
-            with open(p, "rb") as f:
-                return f.read()
-        return None
-
-    if terminated(env.get(ENV_INTERNAL_TLS, "")):
-        return grpc.ssl_channel_credentials()
-    return grpc.ssl_channel_credentials(
-        root_certificates=read(ENV_INTERNAL_TLS_CA),
-        private_key=read(ENV_INTERNAL_TLS_KEY),
-        certificate_chain=read(ENV_INTERNAL_TLS_CERT),
-    )
