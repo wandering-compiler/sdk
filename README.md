@@ -80,6 +80,12 @@ further language gets its own top-level directory and README when it lands.
 - `make sync-admin-dpop` copies `ts/dpop/src` into `ts/admin-runtime/src/dpop`;
   `make check-admin-dpop` (CI) fails when that copy has drifted.
 
+`scripts/check-leaks.sh` (CI, every push) refuses an internal reference: a
+private host, a ticket, a project's name. Its patterns are a CI secret, so a
+fork's pull request fails it and a maintainer checks it. Maintainers with the
+platform's checkout beside this one enable the same check before a push, which
+also shows the text: `git config core.hooksPath .githooks`.
+
 ## What lives here vs. not
 
 - **Here (public):** anything a consumer compiles against — a business handler, a
