@@ -159,9 +159,11 @@ func (r *Registry) Snapshot() *syseventspb.MetricsSnapshot {
 	insts := slices.Clone(r.insts)
 	r.mu.Unlock()
 	s := &syseventspb.MetricsSnapshot{StartUnixNano: r.start.UnixNano(), TimeUnixNano: time.Now().UnixNano()}
+	var series []*syseventspb.MetricSeries
 	for _, in := range insts {
-		s.Series = in.appendSeries(s.Series)
+		series = in.appendSeries(series)
 	}
+	s.Series = series
 	return s
 }
 
@@ -366,8 +368,9 @@ func (h *Histogram) appendSeries(out []*syseventspb.MetricSeries) []*syseventspb
 		// values are being recorded.
 		var n uint64
 		for i := range s.buckets {
-			hd.BucketCounts[i] = s.buckets[i].Load()
-			n += hd.BucketCounts[i]
+			c := s.buckets[i].Load()
+			hd.BucketCounts[i] = c
+			n += c
 		}
 		hd.Count = n
 		hd.Sum = math.Float64frombits(s.sumBits.Load())
