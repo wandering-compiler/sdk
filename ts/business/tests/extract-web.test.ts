@@ -16,14 +16,14 @@ afterEach(() => {
 });
 
 /** The sentences and warnings of an app of these files, its client at api/. */
-function read(files: Record<string, string>) {
+function read(files: Record<string, string>, clients = ["api"]) {
   const root = mkdtempSync(join(tmpdir(), "web-"));
   dirs.push(root);
   for (const [p, body] of Object.entries(files)) {
     mkdirSync(dirname(join(root, p)), { recursive: true });
     writeFileSync(join(root, p), body);
   }
-  const res = harvestWeb(root, ["api"], ["."], collectWeb(root, ["api"], ["."]));
+  const res = harvestWeb(root, clients, ["."], collectWeb(root, ["api"], ["."]));
   return { msgids: res.messages.map((m) => m.msgid), warnings: res.warnings, broken: res.broken, messages: res.messages };
 }
 
@@ -173,6 +173,71 @@ tr.value("Computed");
       ["Typed promise", "Awaited", "Props object", "FC", "Memo", "useMemo", "Destructured", "ReturnType", "Computed", "Vue prop", "Unwrapped", "Reactive", "Derived by"].sort(),
     );
   });
+
+  it("reads the names a Vue component's options and props give its template", () => {
+    const head = `import { translator, useT, type TranslateFn } from "./api";`;
+    const got = read({
+      "a.vue": `<script setup lang="ts">${head} const props = defineProps<{ t: TranslateFn }>();</script><template>{{ t("Props") }}</template>`,
+      "b.vue": `<script>${head} export default { setup() { return { t: useT() }; } }</script><template>{{ t("Setup") }}</template>`,
+      "c.vue": `<script>${head} export default { computed: { t() { return translator(this.lang); }, other() { return 1; } } }</script><template>{{ t("Computed") }}{{ other("No") }}</template>`,
+      "d.svelte": `<script>import { derived } from "svelte/store"; ${head} const t = derived(lang, ($l) => translator($l));</script>{$t("Store")}`,
+    });
+    expect(got.msgids).toEqual(["Computed", "Props", "Setup", "Store"]);
+  });
+
+  it("reads nested tables and enums", () => {
+    const got = read({
+      "copy.ts": `export const TITLE = "Of a module"; export enum L { Save = "Save", N = 1 }`,
+      "a.ts": `import { t, msg } from "./api"; import * as copy from "./copy"; import { L } from "./copy";
+const C = { header: { title: "Nested" }, list: [{ label: "First" }, { label: "Second" }] } as const;
+const S = { open: { label: "Open" }, "in use": { label: "In use" } };
+t("cs", C.header.title); t("cs", S[s].label); t("cs", L.Save); t("cs", copy.TITLE); msg(C.list[0].label);`,
+    });
+    expect(got.msgids).toEqual(["First", "In use", "Nested", "Of a module", "Open", "Save", "Second"]);
+    expect(got.warnings).toEqual([]);
+  });
+
+  it("resolves a referenced tsconfig, a module's namespace and a package not on disk", () => {
+    const got = read(
+      {
+        "tsconfig.json": `{ "files": [], "references": [{ "path": "./tsconfig.node.json" }, { "path": "./tsconfig.app.json" }] }`,
+        "tsconfig.app.json": `{ "compilerOptions": { "paths": { "@client": ["./api/index.ts"] } } }`,
+        "i18n.ts": `export * from "./api"; export * as api from "./api"; export const msg = (s: string) => s;`,
+        "a.ts": `import { t } from "@client"; import * as i from "./i18n"; import { api, msg } from "./i18n"; import { t as u } from "@acme/client";
+t("cs", "Paths"); i.t("cs", "Module"); api.t("cs", "Exported namespace"); u("cs", "Package"); msg("Hidden by a local export");
+export const f = function t() { return t("cs", "Its own name"); };`,
+        "b.ts": `import { useT, type TranslateFn } from "./api"; interface Base { t: TranslateFn } interface P extends Base { n: number }
+export const A = (p: P) => p.t("Inherited");
+function useCopy() { if (x) { return useT(); } try { return null; } catch { return null; } }
+useCopy()("Early return");`,
+      },
+      ["api=@acme/client"],
+    );
+    expect(got.msgids).toEqual(["Early return", "Exported namespace", "Inherited", "Module", "Package", "Paths"]);
+  });
+
+  it("does not take a component's data for a script that does not parse", () => {
+    const got = read({
+      "a.svelte": `<script>import { t } from "./api";</script><svelte:head><script type="application/ld+json">{"@context":"x","@type":"y"}</script>
+{@html \`<script type="application/ld+json">\${JSON.stringify(schema)}</script>\`}</svelte:head>{t("cs", "Title")}`,
+      "b.vue": `<script src="./a.js"/><script setup>import { t } from "./api";</script><template>{{ t("cs", "After") }}</template>`,
+    });
+    expect(got.broken).toEqual([]);
+    expect(got.msgids).toEqual(["After", "Title"]);
+  });
+
+  it("reads large and self-referential sources in time", () => {
+    const fields = "abcdefghijkl".split("").map((c) => `${c}: N;`).join(" ");
+    const chain = Array.from({ length: 40 }, (_, i) => `const s${i + 1} = q ? s${i} : s${i};`).join("\n");
+    const got = read({
+      "types.ts": `import { t } from "./api"; interface N { ${fields} } export const f = (n: N) => n.x();
+const s0 = "Chained";\n${chain}\nt("cs", s40); const a = b, b = a, c = { d: c.d }; t("cs", a); t("cs", c.d);`,
+      "data.ts": `export const s = ${Array(20000).fill('"abc"').join(" +\n")}; export const q = z${".where(1)".repeat(5000)};`,
+      "big.vue": `<script setup>import { useT } from "./api"; const t = useT();</script>\n<template>\n${Array.from({ length: 5000 }, (_, i) => `<p>{{ t("Line ${i}") }}</p>`).join("\n")}\n</template>`,
+    });
+    expect(got.msgids).toHaveLength(5001);
+    expect(got.messages.find((m) => m.msgid === "Line 4999")?.locations).toEqual(["big.vue:5002"]);
+  }, 20_000);
 
   it("says which file it could not read", () => {
     const got = read({ "a.ts": `import { t } from "./api";\nt("cs", "Lost"`, "other.js": `type X = <<<` });

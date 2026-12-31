@@ -267,7 +267,8 @@ second command:
 npx w17-business extract-web --root . --clients web/api web > i18n-extract.json
 ```
 
-`--clients` names the generated clients' directories, the arguments the app
+`--clients` names the generated clients' directories (`DIR=NAME` for one whose
+`package.json` is not on disk yet), the arguments the app
 directories to read (`.ts`, `.tsx`, `.js`, `.jsx`, `.vue`, `.svelte`). It reads
 the msgid of the client's `t`, of what its `useT()` and `translator()` return
 (through variables, hooks, `useMemo`, `computed`, `$derived`, and parameters or

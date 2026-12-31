@@ -109,7 +109,8 @@ const USAGE = `usage: w17-business [serve|health|extract|extract-web] [options]
   extract-web  the same catalog, of the sentences a web app translates
             through its generated client (t, useT, translator, msg)
             --root DIR            locations are relative to it (required)
-            --clients A,B         the generated clients' directories (required)
+            --clients A,B         the generated clients' directories (required);
+                                  DIR=NAME gives a package name not on disk
             APP...                the app directories to read (default DIR)
 `;
 
