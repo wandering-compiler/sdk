@@ -2779,6 +2779,14 @@ message ClassifyIRRequest {
   // breaking changes; "dev" (or empty) warns. Any other spelling is refused
   // with InvalidArgument — never read as "dev".
   string mode = 3;
+  // project_id compares head with what the project's environments run (the
+  // schema each deploy recorded) instead of with base. base and mode are then
+  // refused: the server holds both, per environment. The answer is
+  // ClassifyIRResponse.environments. Nothing is recorded.
+  string project_id = 4;
+  // environment narrows project_id to one environment. Empty = every
+  // environment of the project that runs something.
+  string environment = 5;
 }
 
 // ClassifyIRResponse mirrors compat.Report on the wire (a flat, typed
@@ -2791,6 +2799,32 @@ message ClassifyIRResponse {
   string action = 3;
   // blocked is a convenience for action == "block" (the merge-time refusal).
   bool blocked = 4;
+  // environments answers a request with a project_id: one entry per
+  // environment compared, by name. findings above stays empty then;
+  // max_severity, action and blocked are the most severe of the entries.
+  repeated EnvironmentCompat environments = 5;
+  // environments_checked says the server read project_id. A server older than
+  // the field ignores it and leaves this false: nothing was compared.
+  bool environments_checked = 6;
+  // live says the project has released into a prod environment. Until then a
+  // schema may change in any way, and environments is empty.
+  bool live = 7;
+}
+
+// EnvironmentCompat is head compared with what one environment runs.
+message EnvironmentCompat {
+  string environment = 1;
+  // mode is the environment's: "prod" blocks a breaking change, "dev" warns.
+  string mode = 2;
+  // baseline_environment is the environment whose release was compared: this
+  // one, or — it runs nothing yet — the newest prod release's.
+  string baseline_environment = 3;
+  // baseline_commit is the commit that release deployed (may be empty).
+  string baseline_commit = 4;
+  repeated CompatFinding findings = 5;
+  string max_severity = 6;  // "SAFE" | "WARN" | "BREAKING"
+  string action = 7;        // "allow" | "warn" | "block"
+  bool blocked = 8;
 }
 
 // CompatFinding is one classified change — a wire mirror of compat.Finding.
