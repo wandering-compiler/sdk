@@ -13,19 +13,13 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
-
-	"github.com/wandering-compiler/sdk/go/internal/otelhook"
 )
 
 func TestDialOpts_InsecureVsTLS(t *testing.T) {
 	// Both postures return the four base opts (principal-forwarding
 	// unary + stream interceptors, service config, keepalive) plus a
-	// transport-credentials opt = 5, and the OTel stats handler on top
-	// when observx installed it (w17 0.2 and older).
-	want := 5
-	if otelhook.GRPCClientStatsHandler != nil {
-		want++
-	}
+	// transport-credentials opt = 5.
+	const want = 5
 	insecureOpts := DialOpts(false)
 	if len(insecureOpts) != want {
 		t.Errorf("DialOpts(false) len = %d, want %d", len(insecureOpts), want)

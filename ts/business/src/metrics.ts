@@ -8,10 +8,6 @@
  * at the drain), and the domain's telemetry subscriber exports what the
  * snapshots say (OTLP, Prometheus). Values are cumulative since the registry
  * started: a lost or repeated snapshot does not corrupt a total.
- *
- * A tier generated before w17 0.3 still exports through OpenTelemetry: its
- * observability setup mirrors every measurement onto the OTel meter through
- * {@link Registry.setMirror}; this module never loads OpenTelemetry.
  */
 
 /** OpenTelemetry's default explicit bucket boundaries (Go: metrics.DefaultBounds). */
@@ -33,22 +29,10 @@ export interface Desc {
   readonly unit: string;
   readonly description: string;
   readonly kind: number;
-  /** The instrumentation scope a mirror records it under. */
+  /** The instrumentation scope: the module that owns it. */
   readonly scope: string;
   /** A histogram's bucket boundaries, ascending. */
   readonly bounds: readonly number[];
-}
-
-/**
- * Takes every measurement as it is made, besides the registry (an
- * OpenTelemetry bridge). Each method is called once per instrument and
- * returns the function that records its measurements; undefined records
- * nothing.
- */
-export interface Mirror {
-  counter(d: Desc): ((n: number, attrs: Attrs) => void) | undefined;
-  histogram(d: Desc): ((v: number, attrs: Attrs) => void) | undefined;
-  gauge(d: Desc): ((v: number, attrs: Attrs) => void) | undefined;
 }
 
 /** One instrument at one attribute set, as a snapshot reports it. */
@@ -118,13 +102,9 @@ function canonical(attrs: Attrs | undefined): Record<string, string> {
 abstract class Instrument<B> {
   readonly desc: Desc;
   protected readonly by = new Map<string, B>();
-  /** @internal */
-  mirror: ((v: number, attrs: Attrs) => void) | undefined;
   constructor(d: Desc) {
     this.desc = d;
   }
-  /** @internal */
-  abstract setMirror(m: Mirror | undefined): void;
   /** @internal */
   abstract series(): Series[];
   protected get(attrs: Attrs | undefined, mk: (a: Record<string, string>) => B): B {
@@ -140,18 +120,15 @@ abstract class Instrument<B> {
 
 /** A Counter at one attribute set. */
 export class BoundCounter {
-  readonly #c: Counter;
   readonly attrs: Record<string, string>;
   #v = 0;
-  constructor(c: Counter, attrs: Record<string, string>) {
-    this.#c = c;
+  constructor(attrs: Record<string, string>) {
     this.attrs = attrs;
   }
   /** Add n (≥ 0; a negative n is ignored). */
   add(n: number): void {
     if (!(n >= 0)) return;
     this.#v += n;
-    this.#c.mirror?.(n, this.attrs);
   }
   get value(): number {
     return this.#v;
@@ -161,13 +138,10 @@ export class BoundCounter {
 /** A monotonic sum. */
 export class Counter extends Instrument<BoundCounter> {
   bind(attrs?: Attrs): BoundCounter {
-    return this.get(attrs, (a) => new BoundCounter(this, a));
+    return this.get(attrs, (a) => new BoundCounter(a));
   }
   add(n: number, attrs?: Attrs): void {
     this.bind(attrs).add(n);
-  }
-  setMirror(m: Mirror | undefined): void {
-    this.mirror = m?.counter(this.desc);
   }
   series(): Series[] {
     const d = this.desc;
@@ -212,7 +186,6 @@ export class BoundHistogram {
     }
     this.buckets[lo]!++;
     this.sum += v;
-    this.#h.mirror?.(v, this.attrs);
   }
 }
 
@@ -223,9 +196,6 @@ export class Histogram extends Instrument<BoundHistogram> {
   }
   record(v: number, attrs?: Attrs): void {
     this.bind(attrs).record(v);
-  }
-  setMirror(m: Mirror | undefined): void {
-    this.mirror = m?.histogram(this.desc);
   }
   series(): Series[] {
     const d = this.desc;
@@ -245,16 +215,13 @@ export class Histogram extends Instrument<BoundHistogram> {
 
 /** A Gauge at one attribute set. */
 export class BoundGauge {
-  readonly #g: Gauge;
   readonly attrs: Record<string, string>;
   #v = 0;
-  constructor(g: Gauge, attrs: Record<string, string>) {
-    this.#g = g;
+  constructor(attrs: Record<string, string>) {
     this.attrs = attrs;
   }
   set(v: number): void {
     this.#v = v;
-    this.#g.mirror?.(v, this.attrs);
   }
   get value(): number {
     return this.#v;
@@ -264,13 +231,10 @@ export class BoundGauge {
 /** The last value set. */
 export class Gauge extends Instrument<BoundGauge> {
   bind(attrs?: Attrs): BoundGauge {
-    return this.get(attrs, (a) => new BoundGauge(this, a));
+    return this.get(attrs, (a) => new BoundGauge(a));
   }
   set(v: number, attrs?: Attrs): void {
     this.bind(attrs).set(v);
-  }
-  setMirror(m: Mirror | undefined): void {
-    this.mirror = m?.gauge(this.desc);
   }
   series(): Series[] {
     const d = this.desc;
@@ -292,18 +256,6 @@ export class Registry {
   readonly startUnixNano = nowNs();
   readonly #insts: AnyInstrument[] = [];
   readonly #byName = new Map<string, AnyInstrument>();
-  #mirror: Mirror | undefined;
-
-  /** Make m take every measurement from now on, of every instrument; undefined stops mirroring. */
-  setMirror(m: Mirror | undefined): void {
-    this.#mirror = m;
-    for (const i of this.#insts) i.setMirror(m);
-  }
-
-  /** @internal */
-  get mirror(): Mirror | undefined {
-    return this.#mirror;
-  }
 
   #register<T extends AnyInstrument>(cls: new (d: Desc) => T, d: Desc): T {
     const i = this.#byName.get(d.name);
@@ -315,7 +267,6 @@ export class Registry {
     const n = new cls(d);
     this.#byName.set(d.name, n);
     this.#insts.push(n);
-    if (this.#mirror !== undefined) n.setMirror(this.#mirror);
     return n;
   }
 

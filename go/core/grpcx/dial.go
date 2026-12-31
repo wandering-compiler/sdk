@@ -13,7 +13,6 @@ import (
 	"google.golang.org/grpc/keepalive"
 
 	"github.com/wandering-compiler/sdk/go/internal/callmeta"
-	"github.com/wandering-compiler/sdk/go/internal/otelhook"
 	"github.com/wandering-compiler/sdk/go/lib/grpcclient"
 	"github.com/wandering-compiler/sdk/go/lib/paging"
 )
@@ -59,12 +58,11 @@ var defaultClientKeepalive = keepalive.ClientParameters{
 }
 
 // DialOpts returns the standard client dial options for a w17 backend:
-// an OTel client stats handler (so client spans chain into the server's
-// trace) plus transport credentials — TLS when enabled is true,
+// the metadata relay, retries and keepalive, plus transport credentials — TLS when enabled is true,
 // insecure (plain h2c) otherwise.
 //
 // Generated clients packages pass the result straight into
-// Pool.Connect, so the otel + credentials imports live here once
+// Pool.Connect, so the credentials imports live here once
 // instead of in every generated package.
 //
 // When enabled, the TLS posture is refined by the SAME stack-wide
@@ -81,11 +79,7 @@ var defaultClientKeepalive = keepalive.ClientParameters{
 // bool is decided by the caller from the global switch — see
 // [InternalTLSEnabled]; the whole stack is TLS or none of it is.
 func DialOpts(enabled bool) []grpc.DialOption {
-	var opts []grpc.DialOption
-	if h := otelhook.GRPCClientStatsHandler; h != nil {
-		opts = append(opts, grpc.WithStatsHandler(h()))
-	}
-	opts = append(opts,
+	opts := []grpc.DialOption{
 		// The serializer innermost: what crosses is the hop's typed metadata
 		// (callmeta.ForHop: the caller's outgoing side with the verified
 		// principal relayed) and nothing else — see the principal relay below.
@@ -93,7 +87,7 @@ func DialOpts(enabled bool) []grpc.DialOption {
 		grpc.WithChainStreamInterceptor(callmeta.StreamClientInterceptor),
 		grpc.WithDefaultServiceConfig(defaultServiceConfig),
 		grpc.WithKeepaliveParams(defaultClientKeepalive),
-	)
+	}
 	if !enabled {
 		return append(opts, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	}

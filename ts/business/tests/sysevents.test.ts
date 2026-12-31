@@ -547,26 +547,6 @@ describe("in-process metrics", () => {
     expect(r.snapshot().series.map((s) => [s.kind, s.intValue])).toEqual([[metrics.KIND_COUNTER, 1n]]);
   });
 
-  it("a mirror takes every measurement of existing and later instruments", () => {
-    const r = new metrics.Registry();
-    const seen: unknown[] = [];
-    const c = r.counter("c", "", "", { scope: "sc" });
-    r.setMirror({
-      counter: (d) => (n, a) => seen.push([d.name, d.scope, n, a]),
-      histogram: (d) => (v, a) => seen.push([d.name, d.scope, v, a]),
-      gauge: () => undefined,
-    });
-    c.add(1, { k: "v" });
-    r.histogram("h", "", "").record(0.5);
-    r.gauge("g", "", "").set(1);
-    expect(seen).toEqual([
-      ["c", "sc", 1, { k: "v" }],
-      ["h", "", 0.5, {}],
-    ]);
-    r.setMirror(undefined);
-    c.add(1);
-    expect(seen).toHaveLength(2);
-  });
 });
 
 describe("served calls", () => {

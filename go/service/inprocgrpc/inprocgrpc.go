@@ -20,12 +20,7 @@
 // injected ClientSet, the admin handlers' client). Tier-to-tier calls
 // then run as plain in-process function calls.
 //
-// Tracing stays functional: with package observx linked (w17 0.2 and
-// older) every call opens an OTel span named after
-// the gRPC method, so a composed binary's traces show the same per-hop
-// breakdown the networked deployment would (one span per call instead
-// of the wire transport's client+server span pair — the same process,
-// so one span is correct). Request metadata the caller set as OUTGOING
+// Request metadata the caller set as OUTGOING
 // (the wire convention — `x-w17-user`, `w17-language`, …) is flipped to
 // INCOMING so server handlers reading metadata.FromIncomingContext see
 // exactly what the transport would have delivered — and the handler's own
@@ -81,28 +76,9 @@ import (
 	grpcerrgen "github.com/wandering-compiler/sdk/go/core/grpcerr/gen"
 	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
 	"github.com/wandering-compiler/sdk/go/internal/callmeta"
-	"github.com/wandering-compiler/sdk/go/internal/otelhook"
 	"github.com/wandering-compiler/sdk/go/lib/paging"
 	"github.com/wandering-compiler/sdk/go/service/tx/txscope"
 )
-
-// startSpan opens the call's internal OTel span when package observx
-// installed the OTel instrumentation (code generated for w17 0.2 and
-// older); otherwise the call opens none — a 0.3 binary records it as a
-// system event through the tier's interceptors.
-func startSpan(ctx context.Context, method string) (context.Context, otelhook.Span) {
-	if start := otelhook.StartSpan; start != nil {
-		return start(ctx, method, otelhook.SpanInternal)
-	}
-	return ctx, noSpan{}
-}
-
-type noSpan struct{}
-
-func (noSpan) SetAttributes(...otelhook.KV)    {}
-func (noSpan) AddEvent(string, ...otelhook.KV) {}
-func (noSpan) SetError(string)                 {}
-func (noSpan) End()                            {}
 
 // Conn is an in-process gRPC bridge — see the package doc. One Conn
 // represents one backend tier; register that tier's servers on it (via
@@ -322,8 +298,7 @@ func (c *Conn) RegisterService(sd *grpc.ServiceDesc, impl any) {
 // args / reply are the caller's already-typed request / response
 // messages; the handler receives a shallow proto-copy of args (the
 // grpc handler contract allocates its own request value) and its result
-// is copied back into reply. Wrapped in an OTel span + metadata flip
-// (see the package doc).
+// is copied back into reply. Wrapped in a metadata flip (see the package doc).
 //
 // CallOptions: [grpc.Header] and [grpc.Trailer] are honoured — the handler's
 // grpc.SetHeader / grpc.SendHeader / grpc.SetTrailer land in them, as they
@@ -359,12 +334,9 @@ func (c *Conn) invoke(ctx context.Context, method string, args, reply any, opts 
 
 	// The server context first, from the caller's context exactly as the
 	// caller passed it (serverContext hands over a gateway build only when
-	// it is handed the very context the build returned); the span goes
-	// on top, as NewStream's does.
+	// it is handed the very context the build returned).
 	ctx, sts := serveUnary(ctx, method)
 
-	ctx, span := startSpan(ctx, method)
-	defer span.End()
 	// A re-hosted unary handler runs in-process on the caller's
 	// goroutine, so an uncaught panic would crash the whole composed
 	// binary. Mirror the wire server's recover net (and NewStream's):
@@ -388,9 +360,7 @@ func (c *Conn) invoke(ctx context.Context, method string, args, reply any, opts 
 	}
 	resp, err := e.handler(e.impl, ctx, dec, c.interceptor)
 	if err != nil {
-		err = contextStatus(err)
-		span.SetError(err.Error())
-		return err
+		return contextStatus(err)
 	}
 	// The response is MOVED into the reply, not copied: see "Who owns a
 	// message" in the package doc.
@@ -633,8 +603,7 @@ func (c *Conn) NewStream(ctx context.Context, desc *grpc.StreamDesc, method stri
 	// caller's, so caller cancellation (or abandoning the stream) cancels
 	// the handler's context too.
 	serverBase := serverContext(ctx)
-	spanCtx, span := startSpan(serverBase, method)
-	serverCtx, cancel := context.WithCancel(spanCtx)
+	serverCtx, cancel := context.WithCancel(serverBase)
 
 	p := &inprocStream{
 		clientCtx:   ctx,
@@ -647,11 +616,9 @@ func (c *Conn) NewStream(ctx context.Context, desc *grpc.StreamDesc, method stri
 	}
 
 	go func() {
-		defer span.End()
 		defer func() {
 			if r := recover(); r != nil {
-				// Route value+stack through observx (Sentry + the OTel
-				// span) so the panic is visible in telemetry, then finish
+				// Route value+stack through observx (Sentry) so the panic is visible in telemetry, then finish
 				// the stream with a GENERIC Internal — the panic value
 				// never reaches the client (in a single-binary deploy the
 				// gateway relays this status to external callers). Mirrors
@@ -665,11 +632,7 @@ func (c *Conn) NewStream(ctx context.Context, desc *grpc.StreamDesc, method stri
 		// standalone bundle's grpc.ChainStreamInterceptor would. Without
 		// this the two deployments could not agree even if the composed
 		// wiring passed a chain — see [WithStreamInterceptors].
-		err := contextStatus(c.dispatchStream(e, method, desc, p))
-		if err != nil {
-			span.SetError(err.Error())
-		}
-		p.finish(err)
+		p.finish(contextStatus(c.dispatchStream(e, method, desc, p)))
 	}()
 
 	return clientStream{p: p}, nil

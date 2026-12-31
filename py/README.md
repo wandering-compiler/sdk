@@ -205,35 +205,16 @@ naming its replacement): `for_user` / `for_user_with` → `user_error`;
 
 Environment read by the runtime itself, as the Go runtime reads it:
 `W17_INTERNAL_TLS` (`_CERT`, `_KEY`, `_CA`, `_CLIENT_CA`), `W17_SENTRY_DSN`,
-`W17_OTEL_ENDPOINT`, `W17_OTEL_TLS`, `W17_ENV`, `W17_SERVICE_VERSION`,
+`W17_ENV`, `W17_SERVICE_VERSION`,
 `W17_SECRETS_MODE`, `W17_SECRETS_AGE_KEY(_FILE)` (the age path — `.secrets.age`,
 `W17_SECRETS_MODE=age` — is deprecated since w17 0.3 and logs a warning once
 at boot; w17 0.4 removes it: secret values come from the console, set with
 `w17ctl secrets set` and handed to the process as env by `w17ctl secrets fetch`).
 
-A tier generated at w17 0.3 or later (codegen's 0.3 manifest contract:
-`format` 2 with `requires` / `env_legacy`, or without a companion) runs
-without OpenTelemetry: no OpenTelemetry module is even imported, the
-`OTEL_*` / `W17_OTEL_*` variables below are ignored (said once at boot), and
-its traces and metrics are the system events below, which the domain's
-telemetry subscriber exports (OTLP, Prometheus). Sentry stays. A tier
-generated before 0.3 keeps OpenTelemetry exactly as follows (the packages stay
-dependencies of `w17-business`, so its install does not change).
-
-Telemetry goes to one of two shapes of destination. w17's own is
-`W17_OTEL_ENDPOINT` (or an `OTEL_EXPORTER_OTLP_ENDPOINT` without a scheme):
-`host:port` of an OTLP/gRPC collector, TLS from `W17_OTEL_TLS` or the internal
-mesh. The standard one is what a cloud's agent injects: an
-`OTEL_EXPORTER_OTLP_ENDPOINT` URL or a per-signal
-`OTEL_EXPORTER_OTLP_{TRACES,METRICS,LOGS}_ENDPOINT`, over
-`OTEL_EXPORTER_OTLP_PROTOCOL` `http/protobuf` (the default) or `grpc` (any
-other value refuses the boot); OpenTelemetry itself reads the endpoints,
-`OTEL_EXPORTER_OTLP_HEADERS`, certificates and plaintext for `http://` from
-the process environment. Either way traces and metrics are pushed — metrics
-every `OTEL_METRIC_EXPORT_INTERVAL` ms (60 s) through the global meter
-provider, since a cloud's backend has no `/metrics` to scrape.
-`OTEL_TRACES_EXPORTER=none` / `OTEL_METRICS_EXPORTER=none` switch one signal
-off; `OTEL_SERVICE_NAME` overrides the service name.
+The runtime links no OpenTelemetry: its traces and metrics are the system
+events below, which the domain's telemetry subscriber exports (OTLP,
+Prometheus). `W17_OTEL_ENDPOINT` and `OTEL_EXPORTER_OTLP_*` are ignored (said
+once at boot); `OTEL_SERVICE_NAME` overrides the service name in Sentry.
 
 System events: every call the tier serves (unary or streaming) becomes one
 `w17.sysevents.SystemEvent`, written in batches to the domain's broker —
@@ -264,9 +245,7 @@ egress client's or the upload connection's name, its code, its upstream HTTP
 status when the error carries one; the companion receives that span as its
 `traceparent`. `sysevents.start_outbound(ctx, peer, ...)` records any other
 outbound call the same way. Every batch carries `W17_ENV` and
-`W17_SERVICE_VERSION`. Before 0.3, the registry is also mirrored onto the
-OpenTelemetry meter provider when metrics are pushed.
-
+`W17_SERVICE_VERSION`.
 ## Load reporting
 
 When `W17_LOAD_DSN` names a NATS server (`nats://`, `tls://`; the stack's

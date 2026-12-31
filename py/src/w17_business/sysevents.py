@@ -35,8 +35,7 @@ call wait for room before its handler runs, up to 50 ms, and then answers
 
 The trace context is read from the incoming ``traceparent`` (a new root
 without one); each call has its own span id, and the handler's outgoing
-calls carry ``traceparent`` naming the call's span as their parent (OTel's
-propagator replaces it when OpenTelemetry is on). ``trace_from_context(ctx)``
+calls carry ``traceparent`` naming the call's span as their parent. ``trace_from_context(ctx)``
 returns it.
 
 Each call also records its chain (``SystemEvent.chain``): the origins of the

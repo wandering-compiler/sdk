@@ -14,7 +14,7 @@ import type { AnyMessage } from "../src/descriptors.ts";
 import * as egress from "../src/egress.ts";
 import { Code, StatusError, encodeRpcStatus, errorInfo } from "../src/errors.ts";
 import * as files from "../src/files.ts";
-import { ManifestError, applyEnvLegacy, contract03, fromObject, load, parseJSON, resetEnvLegacyWarnings } from "../src/manifest.ts";
+import { ManifestError, applyEnvLegacy, fromObject, load, parseJSON, resetEnvLegacyWarnings } from "../src/manifest.ts";
 import { BootError, Clients } from "../src/runtime.ts";
 import { Registry, toServiceError } from "../src/server.ts";
 import * as sysevents from "../src/sysevents.ts";
@@ -115,17 +115,6 @@ describe("manifest format 2", () => {
     d.requires = ["companion"];
     d.companion = null;
     expect(() => fromObject(d)).toThrow('manifest: requires "companion" but has no companion section');
-  });
-
-  it("contract03 tells a manifest codegen 0.3 wrote", () => {
-    const d = conformance();
-    delete d.requires;
-    expect(contract03(fromObject(d))).toBe(false); // 0.2: format 2 only with a companion, no requires
-    expect(contract03(fromObject({ ...d, requires: ["companion"] }))).toBe(true);
-    expect(contract03(fromObject({ ...d, env_legacy: [{ env: "A_B", legacy: ["C"] }] }))).toBe(true);
-    // 0.3 writes format 2 with no companion; 0.2 never did.
-    expect(contract03(fromObject({ ...d, companion: null }))).toBe(true);
-    expect(contract03(fromObject({ ...d, companion: null, format: 1 }))).toBe(false);
   });
 
   it("reads env_legacy", () => {
@@ -233,7 +222,7 @@ describe("manifest format 2", () => {
 
   // Every field refuses a value of another JSON type, and an integer one
   // anything but an integer in its Go type's range — the set the Go
-  // companion's TestLoadRefusals carries (bizcompanion decodes into typed
+  // companion's TestLoadRefusals carries (companion decodes into typed
   // structs).
   const STRINGS: [string[], string[]][] = [
     [[], ["address_env", "default_address"]],

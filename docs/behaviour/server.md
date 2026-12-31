@@ -6,15 +6,15 @@ health, internal-mesh TLS, observability bootstrap and the in-process gRPC bridg
 Packages: `go/service/bootstrap`, `go/service/runtime`, `go/service/internal/server`,
 `go/service/inprocgrpc`, `go/service/healthcheck`, `go/lib/grpcserver`,
 `go/lib/grpcclient` (internal-mesh TLS and dial defaults only), `go/core/lifecycle`,
-`go/core/healthz`, `go/core/observx`, `go/lib/redact`, `go/lib/privatesurface`,
-`go/service/bizcompanion` (its process shape only).
+`go/core/healthz`, `go/core/observx/obscore`, `go/lib/redact`, `go/lib/privatesurface`,
+`go/service/companion` (its process shape only).
 
 ## Process shape
 
 ```
 main
- └─ bootstrap.Run / RunGraceful(parent ctx, observx.Config, [resources], components...)
-     ├─ observx.MustInit            (once per process; error → Run returns it, nothing started)
+ └─ bootstrap.Run / RunGraceful(parent ctx, obscore.Config, [resources], components...)
+     ├─ obscore.Acquire             (once per process; error → Run returns it, nothing started)
      ├─ SIGINT / SIGTERM / SIGHUP → cancel shared ctx; a second one during the drain → exit status 1
      ├─ goroutine per Component  ── first to return cancels shared ctx
      │    └─ runtime.GRPCComponent → internal/server.Run
@@ -22,22 +22,21 @@ main
      │          serve … ctx.Done → health NOT_SERVING → lifecycle.StopGRPC(bounded) → OnShutdown (cfg.Shutdowns, 30s) → nil
      ├─ wait for every component      ┐ bounded together by W17_SHUTDOWN_DEADLINE_SECONDS (20s)
      ├─ resources[i](ctx: deadline − margin) ┘ (RunGraceful only, in order; errors reported)
-     └─ observx.Shutdown(5s)
+     └─ release: flush and close Sentry (5s)
 ```
 
 gRPC server options built by `runtime.GRPCComponent`, in order:
 
-1. `grpc.StatsHandler(otelgrpc.NewServerHandler())` — per-RPC server span, outside every interceptor.
-2. `grpc.KeepaliveEnforcementPolicy{MinTime: 10s, PermitWithoutStream: true}`.
-3. `grpc.KeepaliveParams{Time: 30s, Timeout: 10s}`.
-4. `grpcserver.TLSServerOption` from the process environment, when the internal-TLS switch is on (S17).
-5. `grpc.UnaryInterceptor(recovery)` and `grpc.StreamInterceptor(recoveryStream)` — grpc-go's singular
+1. `grpc.KeepaliveEnforcementPolicy{MinTime: 10s, PermitWithoutStream: true}`.
+2. `grpc.KeepaliveParams{Time: 30s, Timeout: 10s}`.
+3. `grpcserver.TLSServerOption` from the process environment, when the internal-TLS switch is on (S17).
+4. `grpc.UnaryInterceptor(recovery)` and `grpc.StreamInterceptor(recoveryStream)` — grpc-go's singular
    interceptor slot, which it always runs ahead of every chained interceptor, so recovery is outermost.
    Recovery also gives each request its own error-tracker scope (S8, S20). On a tier it adopts the
    caller's metadata as trusted (the incoming Meta) and empties grpc-go's raw side; with
    `cfg.PublicEdge` it adopts nothing (S8.7).
-6. `grpc.ChainUnaryInterceptor(cfg.UnaryInterceptors...)` — when the slice is non-empty.
-7. `cfg.ServerOptions...` — appended last; a singular interceptor option here is refused at start.
+5. `grpc.ChainUnaryInterceptor(cfg.UnaryInterceptors...)` — when the slice is non-empty.
+6. `cfg.ServerOptions...` — appended last; a singular interceptor option here is refused at start.
 
 ## Features
 
@@ -61,12 +60,12 @@ gRPC server options built by `runtime.GRPCComponent`, in order:
 | S16 | `health` subcommand | `go/service/healthcheck/healthcheck.go` — `Run`, `Dispatch`, `Options` |
 | S17 | Internal-mesh TLS, server side | `go/lib/grpcserver/grpcserver.go` — `TLSServerOption` |
 | S18 | Internal-mesh TLS, client side, and dial defaults | `go/lib/grpcclient/grpcclient.go` — `Dial`, `TLSDialOption`, `InternalTLSEnabled` |
-| S19 | Observability bootstrap | `go/core/observx/observx.go` — `MustInit`, `Shutdown`, `Tracer` |
-| S20 | Error, event and refusal reporting | `go/core/observx/observx.go` — `ReportError`, `ReportEvent`, `ReportRefusal`; `go/core/observx/requestdata.go` — `WithRequest` |
+| S19 | Observability bootstrap | `go/core/observx/obscore/obscore.go` — `MustInit`, `Shutdown`; `acquire.go` — `Acquire` |
+| S20 | Error, event and refusal reporting | `go/core/observx/obscore/obscore.go` — `ReportError`, `ReportEvent`, `ReportRefusal`; `requestdata.go` — `WithRequest` |
 | S21 | In-process gRPC bridge | `go/service/inprocgrpc/inprocgrpc.go` — `New`, `Conn`, `Invoke`, `NewStream` |
 | S22 | Redacted records | `go/lib/redact/redact.go` — `Register`, `Set.Append` |
 | S23 | Private surfaces | `go/lib/privatesurface/privatesurface.go` — `ServerTLS`, `ClientTLS`, `SelfTLS`, `ProxyID`, `Caller`, `Admit`, `Forwarded`, `ToBackend`, `Dial` |
-| S24 | Business companion process | `go/service/bizcompanion/main.go` — `Main`, `Component`, `ListenAddr`, `ServiceName` |
+| S24 | Business companion process | `go/service/companion/main.go` — `Main`, `Component`, `ListenAddr`, `ServiceName` |
 
 ## S1. Component supervisor
 
@@ -80,7 +79,7 @@ concurrently on one shared context. The first to return, for any reason, stops t
 | Setting | Default | Invalid or edge values |
 |---|---|---|
 | `parent context.Context` | — | cancelling it stops every component |
-| `obs observx.Config` | see S19 | an init error is returned before any component starts |
+| `obs obscore.Config` | see S19 | an init error is returned before any component starts |
 | `comps ...Component` | — | zero components → returns `nil` at once |
 | `W17_SHUTDOWN_DEADLINE_SECONDS` (environment, `bootstrap.EnvShutdownDeadline`) | 20s (`bootstrap.DefaultShutdownDeadline`) | read once at start; `0` or negative → no bound; not a whole number → logged, default applies |
 
@@ -99,7 +98,7 @@ every component's context.
 | S1.6 | Observability MUST be flushed, bounded at 5s, after components and resources finish, including when a component failed at boot. | `TestRun_ObservabilityReleasedAfterComponentsFinish`, `TestRun_ObservabilityFlushIsBoundedAtFiveSeconds` |
 | S1.7 | With no components, Run MUST return `nil` at once. | `TestRun_NoComponents_ReturnsNil` |
 | S1.8 | Error reporting MUST NOT deadlock: each component reports at most once into a buffer sized to the component count. | `TestRun_EveryComponentFailingAtOnceDoesNotDeadlock` |
-| S1.9 | From the moment shutdown starts (the shared context is cancelled for any reason), the component drain and the resource teardown together MUST finish within the shutdown deadline; on overrun Run returns an error naming `W17_SHUTDOWN_DEADLINE_SECONDS` without waiting for the components, the error is reported through `observx.ReportError`, and the teardown context is cancelled. | `TestRun_ShutdownDeadlineBoundsAStuckComponent`, `TestRunGraceful_ShutdownDeadlineBoundsResourceTeardown` |
+| S1.9 | From the moment shutdown starts (the shared context is cancelled for any reason), the component drain and the resource teardown together MUST finish within the shutdown deadline; on overrun Run returns an error naming `W17_SHUTDOWN_DEADLINE_SECONDS` without waiting for the components, the error is reported through `obscore.ReportError`, and the teardown context is cancelled. | `TestRun_ShutdownDeadlineBoundsAStuckComponent`, `TestRunGraceful_ShutdownDeadlineBoundsResourceTeardown` |
 | S1.10 | On overrun, a component error reported before the deadline MUST be returned together with the deadline error. | `TestRun_ShutdownDeadlineKeepsTheComponentError` |
 | S1.11 | A deadline of `0` MUST remove the bound; an unparseable value MUST be logged and the default applied. | `TestRun_ShutdownDeadlineZeroIsUnbounded`, `TestShutdownDeadline_UnparseableIsLoggedAndDefaulted` |
 | S1.12 | The default deadline plus the 5s observability flush MUST end before a 30s orchestrator grace period. | `TestDefaultShutdownDeadline_FitsTheCommonGracePeriod` |
@@ -145,7 +144,7 @@ drain instead of a process crash.
 
 | ID | Guarantee | Test |
 |---|---|---|
-| S3.1 | A panic in `Component.Run` MUST be recovered, reported through `observx.ReportError` with value and stack, returned as an error, and cancel the shared context. | `TestRun_ComponentPanic_RecoversDrainsSiblingAndReturnsErr` |
+| S3.1 | A panic in `Component.Run` MUST be recovered, reported through `obscore.ReportError` with value and stack, returned as an error, and cancel the shared context. | `TestRun_ComponentPanic_RecoversDrainsSiblingAndReturnsErr` |
 | S3.2 | The returned error MUST carry the panic value and stack trace. | `TestRun_ComponentPanic_RecoversDrainsSiblingAndReturnsErr` |
 
 **Deliberate limits.**
@@ -174,7 +173,7 @@ after every transport has drained, so in-flight requests keep their pools.
 | S4.4 | Closers MUST run even when a component failed. | `TestRunGraceful_ClosersRunWhenAComponentFailed` |
 | S4.5 | The whole phase MUST be bounded by the shutdown deadline (S1.9) — by 30 s when the deadline is off — and the deadline's passing cancels the closers' context; Run returns at the deadline even when a closer ignores its context. | `TestRunGraceful_ShutdownDeadlineBoundsResourceTeardown`, `TestRunGraceful_ResourceTeardownIsBoundedAtThirtySeconds` |
 | S4.6 | A resource MUST NOT be closed while a request still uses it. | `TestGRPCComponent_AbandonedHandlerHoldsResources`, `TestRunGraceful_HeldResourcesAreNotClosed`, `TestGRPCComponent_ShutdownHooksWaitForHandlersAfterForcedStop` |
-| S4.7 | A closer's error MUST be reported through `observx.ReportError`; later closers still run and Run's result stays the components' verdict. | `TestRunGraceful_ResourceCloserErrorIsReported` |
+| S4.7 | A closer's error MUST be reported through `obscore.ReportError`; later closers still run and Run's result stays the components' verdict. | `TestRunGraceful_ResourceCloserErrorIsReported` |
 | S4.8 | The closers' context MUST end before the shutdown deadline, by `TeardownMargin`, so a closer that waits on it to give up can report what it cut off and return, and the closers after it still run; a deadline that passes mid-teardown MUST name the closer still running. | `TestRunGraceful_ACloserGetsTimeToGiveUpInsideTheDeadline`, `TestRunGraceful_ShutdownDeadlineBoundsResourceTeardown` |
 
 **Deliberate limits.**
@@ -184,7 +183,7 @@ after every transport has drained, so in-flight requests keep their pools.
 
 **Code.** `go/service/runtime/runtime.go` — `GRPCComponent`, `Serve`, `Config`, `ObservxConfig`
 
-**Purpose.** Packages the gRPC server lifecycle as a component: span handler, keepalive,
+**Purpose.** Packages the gRPC server lifecycle as a component: keepalive,
 recovery, caller interceptors, listen/serve, bounded stop, then shutdown hooks.
 `Serve` is `bootstrap.Run(ctx, cfg.ObservxConfig(), GRPCComponent(cfg))`.
 
@@ -195,10 +194,6 @@ recovery, caller interceptors, listen/serve, bounded stop, then shutdown hooks.
 | `ServiceName` | required by observability init (unless `OTEL_SERVICE_NAME` is set) | empty → `Serve` returns `observx: ServiceName required` |
 | `ServiceVersion`, `Environment` | empty is passed through | — |
 | `SentryDSN` | empty = error tracker off | a bad DSN makes init fail |
-| `OTelEndpoint` | empty → `OTEL_EXPORTER_OTLP_ENDPOINT`; still empty → no trace export | — |
-| `OTelTLS` | empty → `W17_OTEL_TLS`; still empty → follows `W17_INTERNAL_TLS` (S19) | an unrecognised value makes init fail |
-| `SampleRate` | `0` → 1.0 | outside 0..1 or NaN → init fails and `Serve` returns the error |
-| `EnableMetrics` | false | — |
 | `Addr` | required | empty → `server: address is required`; a bad address fails at listen and is returned |
 | `Reflection` | false | true without `ReflectionAuth` or `ReflectionUnauthenticated` → start-up error naming both (S10) |
 | `ReflectionAuth` | nil | runs on every reflection stream (S10) |
@@ -219,13 +214,13 @@ recovery, caller interceptors, listen/serve, bounded stop, then shutdown hooks.
 | S5.1 | The component MUST serve until the context is cancelled, then stop within `ShutdownTimeout`. | `TestGRPCComponent_ServesAndDrains`, `TestGRPCComponent_StopsWithinShutdownTimeout` |
 | S5.2 | `Shutdowns` MUST run after the server has stopped, in order, with nil entries skipped. | `TestGRPCComponent_ServesAndDrains`, `TestGRPCComponent_ShutdownHookErrorIsReported` |
 | S5.3 | With no `Shutdowns`, nothing runs. | `TestGRPCComponent_NoShutdowns` |
-| S5.4 | `ObservxConfig()` MUST copy every observability field, including `OTelTLS`. | `TestObservxConfig_Projection` |
+| S5.4 | `ObservxConfig()` MUST copy every observability field. | `TestObservxConfig_Projection` |
 | S5.5 | `Serve` MUST run one component under the supervisor and return on context cancel. | `TestServe_StandaloneLifecycle` |
 | S5.6 | A clean, context-driven stop MUST return `nil` (the `Component` contract) from `GRPCComponent`, `Serve` and `bootstrap.Run` with a gRPC component. | `TestGRPCComponent_CleanStopReturnsNil` |
 | S5.7 | A shutdown that has to force-stop (S12) MUST still run `Shutdowns` once the handlers have returned; when a handler is still running after the grace, the hooks MUST be skipped and reported rather than run under it (S4.6). | `TestGRPCComponent_ShutdownHooksWaitForHandlersAfterForcedStop`, `TestGRPCComponent_AbandonedHandlerHoldsResources` |
 | S5.8 | The server MUST NOT start serving before `RegisterServices` succeeded. | `TestRun_DoesNotServeBeforeRegistrationReturns` |
 | S5.9 | The listener MUST NOT leak on a registration error. | `TestRun_RegisterError` |
-| S5.10 | A failing shutdown hook MUST be reported through `observx.ReportError`, and the later hooks still run. | `TestGRPCComponent_ShutdownHookErrorIsReported` |
+| S5.10 | A failing shutdown hook MUST be reported through `obscore.ReportError`, and the later hooks still run. | `TestGRPCComponent_ShutdownHookErrorIsReported` |
 | S5.11 | With the internal-TLS switch on, the listener MUST serve TLS and MUST NOT serve a plaintext client. | `TestGRPCComponent_ServesInternalTLS` |
 | S5.12 | A misconfigured switch (on without certificate and key, or an unrecognised value) MUST fail the start with an error naming `W17_INTERNAL_TLS`. | `TestGRPCComponent_InternalTLSMisconfigurationFailsStart` |
 | S5.13 | `ShutdownTimeout` `0` MUST mean 10s and a negative value MUST mean unbounded, so the opt-out from S14 stays unbounded. | `TestShutdownTimeout_EnvOptOutStaysUnbounded` |
@@ -243,7 +238,6 @@ under "Process shape").
 
 | ID | Guarantee | Test |
 |---|---|---|
-| S6.1 | The OpenTelemetry stats handler MUST be installed, so every RPC, including one that fails in an interceptor, has a server span. | `TestServerOptions_EveryRPCHasAServerSpan` |
 | S6.2 | Recovery MUST be outermost (grpc-go's singular interceptor slot), so it catches panics in every caller-supplied unary interceptor and in the handler, and the server keeps serving. | `TestGRPCComponent_RecoveryWrapsCallerInterceptors` |
 | S6.3 | `cfg.UnaryInterceptors` MUST run in slice order, outermost first. | `TestServerOptions_UnaryInterceptorsRunInSliceOrder` |
 | S6.4 | `cfg.ServerOptions` MUST be able to override keepalive and add credentials (they come later in the option list). | `TestServerOptions_CallerCredentialsOverrideInternalTLS`, `TestGRPCComponent_CallerKeepaliveOverridesTheDefault` |
@@ -293,10 +287,10 @@ client settings are paired so pings are never rejected as `too_many_pings`.
 |---|---|---|
 | S8.1 | A unary panic MUST return `codes.Internal` with the message `"<method>: internal error"`. | `TestRecoveryUnaryInterceptor_RecoversPanic` |
 | S8.2 | The panic value and stack MUST NOT reach the client. | `TestRecoveryUnaryInterceptor_RecoversPanic` |
-| S8.3 | Value and stack MUST be reported through `observx.ReportError` with the method name. | `TestRecoveryInterceptors_ReportValueStackAndMethod` |
+| S8.3 | Value and stack MUST be reported through `obscore.ReportError` with the method name. | `TestRecoveryInterceptors_ReportValueStackAndMethod` |
 | S8.4 | A non-panicking call MUST pass through unchanged. | `TestRecoveryUnaryInterceptor_PassThrough` |
 | S8.5 | A stream panic on the handler's goroutine MUST return `Internal`. | `TestRecoveryStreamInterceptor_RecoversPanic` |
-| S8.6 | Every unary and stream request MUST run with its own error-tracker scope (`observx.WithRequestScope`), so breadcrumbs recorded while serving it are attached only to its own events (S20.7). | `TestRecoveryInterceptors_GiveEachRequestItsOwnScope` |
+| S8.6 | Every unary and stream request MUST run with its own error-tracker scope (`obscore.WithRequestScope`), so breadcrumbs recorded while serving it are attached only to its own events (S20.7). | `TestRecoveryInterceptors_GiveEachRequestItsOwnScope` |
 | S8.7 | With `Config.PublicEdge` the client's metadata MUST stay raw for the edge's own auth interceptor (`principal.GatewayAuthMD` returns its credential) and MUST NOT be adopted as trusted: a client's `x-w17-user` is no principal until the interceptor stamps one (`principal.WithGatewayMD`). | `TestPublicEdge_TheEdgesAuthReadsTheCredentialAndNoForgedPrincipal` |
 | S8.8 | Without it (a tier, the default) the caller's metadata MUST be adopted as trusted and grpc-go's raw incoming side emptied. | `TestPublicEdge_ATierTakesItsCallersMetadataAsTrusted` |
 
@@ -564,7 +558,7 @@ variables with S16 and S18.
 
 **Code.** `go/lib/grpcclient/grpcclient.go` — `Dial`, `TLSDialOption`, `ClientTLSConfig`, `InternalTLSEnabled`, default service config
 
-**Purpose.** One dial path: TLS posture from the same switch, OpenTelemetry propagation, a
+**Purpose.** One dial path: TLS posture from the same switch, a
 retry service config, and keepalive.
 
 **Configuration.**
@@ -593,72 +587,53 @@ retry service config, and keepalive.
 | S18.8 | No path MUST skip certificate verification. | `TestMeshDialers_NeverSkipCertificateVerification` |
 | S18.9 | In `terminated` mode the client MUST verify against the system roots only: `W17_INTERNAL_TLS_CA` and the client pair MUST be ignored, and a warning MUST name the ignored variables. | `TestClientTLSConfig_TerminatedUsesSystemRootsOnly`, `TestInternalTLS_Terminated` |
 | S18.10 | An unrecognised switch value MUST be refused at dial construction with an error naming the variable, the value and the accepted spellings. | `TestTLSDialOption_UnrecognisedSwitchIsRefused`, `TestCheckInternalTLS` |
-| S18.11 | `ClientTLSConfig` MUST return no configuration when the switch is off, and otherwise the same configuration `TLSDialOption` dials with, so other clients (the telemetry exporter, S19) share one posture. | `TestClientTLSConfig_OffIsNil`, `TestClientTLSConfig_TerminatedUsesSystemRootsOnly` |
+| S18.11 | `ClientTLSConfig` MUST return no configuration when the switch is off, and otherwise the same configuration `TLSDialOption` dials with, so other clients share one posture. | `TestClientTLSConfig_OffIsNil`, `TestClientTLSConfig_TerminatedUsesSystemRootsOnly` |
 
 ## S19. Observability bootstrap
 
-**Code.** `go/core/observx/observx.go` — `MustInit`, `Shutdown`, `Tracer`
+**Code.** `go/core/observx/obscore/obscore.go` — `MustInit`, `Shutdown`; `go/core/observx/obscore/acquire.go` — `Acquire`
 
-**Purpose.** One init for the error tracker (Sentry), the OTLP trace exporter, an optional
-Prometheus meter provider, and W3C propagation.
+**Purpose.** One init for the error tracker (Sentry) and the reporting knobs. Traces and metrics are
+the system events (`go/lib/sysevents`), which the domain's telemetry subscriber exports; no
+package of the module links OpenTelemetry or the Prometheus client.
 
 **Configuration.**
 
 | Input | Default / effect |
 |---|---|
 | `ServiceName` | required; overridden by `OTEL_SERVICE_NAME` when that is non-empty |
-| `OTelEndpoint` | falls back to `OTEL_EXPORTER_OTLP_ENDPOINT`; 10s construction context |
-| `OTelTLS` / `W17_OTEL_TLS` | empty → follow the internal mesh: TLS exactly when a w17 client dials TLS (`W17_INTERNAL_TLS` on or `terminated`), with the same CA and client pair (system roots under `terminated`); plaintext when the switch is off. `on` / `true` / `1` / `yes` → TLS whatever the switch says. `off` / `false` / `0` / `no` → plaintext, logged when the mesh is on. Any other value → init error |
-| `SampleRate` | `0` → 1.0; parent-based: a request that carries its caller's sampling decision keeps it, the rate applies to traces this service starts. Outside 0..1 or NaN → init error |
 | `SentryDSN` | on when non-empty; traces sample rate fixed at 0.2 |
-| `EnableMetrics` | Prometheus reader on the global meter provider |
-| `ConfigAttrs` | non-secret, non-empty values → resource attribute `w17.config.<lower(key)>`; secret entries dropped |
 | `W17_OBSERVX_DEBUG` | `1` / `true` / `yes` / `on` turns on `ReportEvent`; read at init only |
 | `W17_OBSERVX_REQUEST_DATA` | `all` (default, also empty) / `errors` / `off`, any case: how far request data travels (S20). Any other value → init error naming the variable; read at init only |
-| `W17_OBSERVX_REQUEST_DATA_SAMPLE` | `0`–`1`, default `1`: the share of requests whose data the request stream's telemetry sink records in mode `all` (`SampleRequestData`); errors are not sampled. Outside 0..1, NaN or not a number → init error |
 
-**Shares.** Package globals (tracer, exporter, meter provider, tracker flag, debug flag,
-config, log budgets) plus the OpenTelemetry globals (tracer provider, propagator, meter
-provider) and the global Sentry hub. Every component in the process sees the same state.
-The export transport reads the internal-mesh variables through `grpcclient.ClientTLSConfig`
-(S18).
+**Shares.** Package globals (tracker flag, debug flag, config, log budgets) and the global
+Sentry hub. Every component in the process sees the same state.
 
 **Guarantees.**
 
 | ID | Guarantee | Test |
 |---|---|---|
 | S19.1 | An empty service name MUST be an error. | `TestMustInit_ServiceNameRequired` |
-| S19.2 | With no exporters, init MUST succeed and be cheap. | `TestMustInit_NoExporters_OK` |
-| S19.3 | The full stack MUST initialise with agreeing resource schema URLs. | `TestMustInit_FullStack` |
-| S19.4 | Environment overrides for service name and endpoint MUST apply with the documented precedence. | `TestMustInit_OTelServiceNameOverride`, `TestMustInit_OTelServiceNameEmptyKeepsConfig`, `TestMustInit_OTelEndpointFallback`, `TestMustInit_W17OTelEndpointWinsOverFallback` |
-| S19.5 | A failure part-way through init MUST tear down whatever was installed (all or nothing), and MUST leave the settings it read (the configuration, the debug-event switch, the request-data mode and sample) as the last successful init set them. | `TestMustInit_SentryInitError`, `TestMustInit_FailureAfterSentryTearsItDown`, `TestShutdown_UnbindsTheSentryClient`, `TestMustInit_AFailedReinitLeavesTheSettingsUnapplied` |
-| S19.6 | Re-init MUST shut down the previous providers first. | `TestMustInit_ReinitShutsDownThePreviousProviders` |
+| S19.2 | Without a Sentry DSN, init MUST succeed and be cheap. | `TestMustInit_NoExporters_OK` |
+| S19.4 | A non-empty `OTEL_SERVICE_NAME` MUST override the service name. | `TestMustInit_OTelServiceNameOverride`, `TestMustInit_OTelServiceNameEmptyKeepsConfig` |
+| S19.5 | A failure part-way through init MUST tear down whatever was installed (all or nothing), and MUST leave the settings it read (the configuration, the debug-event switch, the request-data mode) as the last successful init set them. | `TestMustInit_SentryInitError`, `TestShutdown_UnbindsTheSentryClient`, `TestMustInit_AFailedReinitLeavesTheSettingsUnapplied` |
+| S19.6 | The flush and close at shutdown MUST be bounded: a Sentry server that accepts and never answers MUST NOT hold the process past ~5s. | `TestRun_ObservabilityFlushIsBoundedAtFiveSeconds` |
 | S19.7 | `Shutdown` MUST be safe with nothing initialised. | `TestShutdown_NilSafe` |
-| S19.8 | Secret config attributes MUST NOT be exported. | `TestConfigResourceAttrsExcludeSecrets` |
-| S19.9 | `Tracer()` MUST never return nil. | `TestTracer_ReturnsNonNil` |
-| S19.10 | After `Shutdown` or a failed init, the global tracer and meter providers MUST NOT point at shut-down instances: each is reset to a no-op provider when it is still the one observx installed. | `TestShutdown_ResetsGlobalProviders`, `TestMustInit_FailureResetsGlobalProviders` |
-| S19.11 | Telemetry export MUST follow the deployment's transport-security posture: TLS whenever the internal-mesh switch is on, presenting the mesh's client pair to a collector that requires one, plaintext only when the switch is off or the operator opts out explicitly. | `TestOTLPExport_FollowsInternalTLS`, `TestOTLPExport_PresentsTheMeshClientPair`, `TestOTLPExport_PlaintextOnlyWhenOffOrOptedOut` |
-| S19.12 | `OTelTLS=on` MUST force TLS with the switch off; an explicit opt-out while the mesh is on MUST be logged; an unrecognised value MUST fail init with an error naming `W17_OTEL_TLS`. | `TestOTLPExport_FollowsInternalTLS`, `TestOTLPExport_PlaintextOnlyWhenOffOrOptedOut`, `TestMustInit_RejectsUnknownOTelTLS` |
-| S19.13 | Sampling MUST be parent-based: an incoming sampling decision is kept whatever the local rate. | `TestSampler_HonoursTheParentDecision` |
-| S19.14 | A `SampleRate` outside 0..1, or NaN, MUST fail init instead of being clamped or ignored. | `TestMustInit_RejectsSampleRateOutsideZeroToOne` |
-| S19.15 | An unrecognised `W17_OBSERVX_REQUEST_DATA`, or a `_SAMPLE` outside 0..1, NaN or not a number, MUST fail init with an error naming the variable. | `TestRequestDataEnv` |
-| S19.16 | With an OTel endpoint and request data `all` (sample above 0), init MUST install the OTLP logs pipeline as the request telemetry sink; mode `errors` MUST NOT; `Shutdown` MUST remove it. | `TestMustInit_InstallsTheRequestLogsPipeline` |
-
-**Deliberate limits.**
-- An exporter that is down at start is not an error: OTLP over gRPC connects lazily, and the batcher drops spans later.
+| S19.15 | An unrecognised `W17_OBSERVX_REQUEST_DATA` MUST fail init with an error naming the variable. | `TestRequestDataEnv` |
+| S19.17 | No package of the module, its tests included, MUST reach OpenTelemetry or the Prometheus client. | `TestNoPackageLinksOpenTelemetry` |
 
 ## S20. Error, event and refusal reporting
 
-**Code.** `go/core/observx/observx.go` — `ReportError`, `ReportEvent`, `ReportRefusal`, `WithRequestScope`; `go/core/observx/requestdata.go` — `WithRequest`, `RequestData`, `SampleRequestData`
+**Code.** `go/core/observx/obscore/obscore.go` — `ReportError`, `ReportEvent`, `ReportRefusal`, `WithRequestScope`; `go/core/observx/obscore/requestdata.go` — `WithRequest`, `RequestData`
 
-**Purpose.** Three channels: faults (span error plus error-tracker issue), debug events
+**Purpose.** Three channels: faults (an error-tracker issue), debug events
 (gated by `W17_OBSERVX_DEBUG`), and refusals (always recorded, never an issue).
 `WithRequestScope` gives a request its own error-tracker hub, so breadcrumbs stay with the
 request that recorded them. `WithRequest` records the request being served (a pointer,
 nothing encoded); a fault reported for it carries the request, redacted by its plan (S22)
 and cut to 16 KB of wire form (its JSON rendering bounded at 64 KB): in the error tracker as a `request` context (method, type, the fields as
 JSON, the cut paths) with the tags `method`, `org_id`, `user_id` (from the scopes the
-gateway threads), on the failing span as an `observx.request` event, and on the stderr
+gateway threads), and on the stderr
 fallback line. The gRPC recovery interceptors (`service/runtime`, `core/grpcerr`) call it
 for every unary request.
 
@@ -672,21 +647,17 @@ at `Shutdown`.
 | ID | Guarantee | Test |
 |---|---|---|
 | S20.1 | A nil error MUST be a no-op on all three. | `TestReportError_NilNoOp`, `TestReportRefusal_RecordsWithoutRaising` |
-| S20.2 | `ReportError` MUST mark the active span as failed and record the error. | `TestReportError_AttachesToActiveOTelSpan` |
 | S20.3 | Without the error tracker, `ReportError` MUST log to stderr with CR/LF escaped, within the log budget (S20.8). | `TestReportError_StderrFallback`, `TestReportError_StderrFallbackEscapesLineBreaks` |
-| S20.4 | With the error tracker, the event MUST carry service, trace_id and span_id tags. | `TestReportError_SentryPath` |
-| S20.5 | `ReportEvent` MUST be a no-op unless the debug knob is on; when on it adds a span event and never sets error status. | `TestReportEvent_OffByDefault_NoOp`, `TestReportEvent_DebugKnob_StderrFallback`, `TestReportEvent_SpanEvent_NoErrorStatus`, `TestReportEvent_SentryBreadcrumb` |
-| S20.6 | `ReportRefusal` MUST always record (span event, and a log line within the log budget), never set error status and never raise an issue. | `TestReportRefusal_RecordsWithoutRaising` |
+| S20.4 | With the error tracker, the event MUST carry the service and, inside a call, the trace_id and span_id of its system event as tags. | `TestReportError_TagsTheCallsTrace` |
+| S20.5 | `ReportEvent` MUST be a no-op unless the debug knob is on; when on it records a breadcrumb (a log line without the error tracker) and never raises an issue. | `TestReportEvent_OffByDefault_NoOp`, `TestReportEvent_DebugKnob_StderrFallback`, `TestReportEvent_SentryBreadcrumb` |
+| S20.6 | `ReportRefusal` MUST always record (a breadcrumb, and a log line within the log budget) and never raise an issue. | `TestReportRefusal_RecordsWithoutRaising` |
 | S20.7 | One request's breadcrumbs MUST NOT be attached to another request's event: breadcrumbs are recorded only on the hub the request's context carries (none without one), and `ReportError` without a request hub MUST drop the shared hub's breadcrumbs. | `TestReportError_DoesNotCarryAnotherRequestsBreadcrumbs`, `TestRequestScope_KeepsBreadcrumbsPerRequest` |
 | S20.8 | Log volume from client-driven refusals, and from the error and debug fallbacks, MUST be bounded per channel; suppressed lines MUST be counted and the count logged with the next written line and at `Shutdown`. | `TestReportRefusal_LogVolumeIsBounded`, `TestShutdown_ReportsPendingSuppressedLines` |
 | S20.9 | `WithRequestScope` on a context that already carries a hub MUST return it unchanged, so a nested entry point (an in-process call) stays in its caller's request. | `TestRequestScope_KeepsBreadcrumbsPerRequest` |
-| S20.10 | A fault reported for a recorded request MUST carry its plain fields and MUST NOT carry a field its plan leaves out — in the error tracker, on the span and on the stderr line. | `TestReportError_CarriesTheRedactedRequest`, `TestReportError_SpanEventOnlyOnTheFailingSpan`, `TestReportError_WithoutSentryLogsTheRequest` |
-| S20.11 | The request data MUST go only on a failing span, never on one that did not report a fault. | `TestReportError_SpanEventOnlyOnTheFailingSpan` |
+| S20.10 | A fault reported for a recorded request MUST carry its plain fields and MUST NOT carry a field its plan leaves out — in the error tracker and on the stderr line. | `TestReportError_CarriesTheRedactedRequest`, `TestReportError_WithoutSentryLogsTheRequest` |
 | S20.12 | Modes `all` and `errors` MUST attach the request to a fault; mode `off` MUST attach nothing and `WithRequest` MUST store nothing. | `TestReportError_ModeErrorsStillCarriesIt_ModeOffDoesNot`, `TestWithRequest_OffStoresNothing` |
-| S20.13 | A request type without a plan MUST be omitted (the context says why), never written whole; a request over the size bound (16 KB of its wire form) MUST be cut and its cut paths named; a cut request whose JSON rendering — what the error tracker, the span and the log line carry — is still over 64 KB MUST be omitted, saying why. | `TestReportError_TypeWithoutPlanIsOmitted`, `TestReportError_LargeRequestIsCut`, `TestReportError_TheRenderedRequestIsBoundedToo` |
+| S20.13 | A request type without a plan MUST be omitted (the context says why), never written whole; a request over the size bound (16 KB of its wire form) MUST be cut and its cut paths named; a cut request whose JSON rendering — what the error tracker and the log line carry — is still over 64 KB MUST be omitted, saying why. | `TestReportError_TypeWithoutPlanIsOmitted`, `TestReportError_LargeRequestIsCut`, `TestReportError_TheRenderedRequestIsBoundedToo` |
 | S20.14 | Both gRPC recovery interceptors MUST record the unary request, so a fault reported while serving it carries it. | `TestRecoverUnary_ErrorCarriesTheRequest` (`service/runtime`, `core/grpcerr`) |
-| S20.15 | `SampleRequestData` MUST be false outside mode `all` and with sample 0, true with sample 1, and hold the configured share otherwise. | `TestSampleRequestData` |
-| S20.16 | `SampleRequestTelemetry` MUST be false without a sink and outside mode `all`, so no record is rendered for nobody. | `TestSampleRequestTelemetry_NeedsASink` |
 
 **Deliberate limits.**
 - A request whose entry point did not call `WithRequestScope` records no breadcrumbs. The SDK's entry points call it (the gRPC recovery interceptors, the REST recovery middleware, MCP tool calls); a hand-written entry point must call it too.
@@ -854,7 +825,7 @@ health probe dials its own listener with `SelfTLS`.
 
 ## S24. Business companion process
 
-**Code.** `go/service/bizcompanion/main.go` — `Main`, `Component`, `ListenAddr`, `ServiceName`, `ManifestEnv`, `ShutdownTimeout`
+**Code.** `go/service/companion/main.go` — `Main`, `Component`, `ListenAddr`, `ServiceName`, `ManifestEnv`, `ShutdownTimeout`
 
 **Purpose.** The whole `main` of the split business-companion bundle: the Go process that serves a
 non-Go business tier's egress clients and upload file stores (`W17Files`, D13) over gRPC, read from
@@ -867,7 +838,7 @@ the `health` subcommand (S16), the supervisor (S1) and the gRPC component (S5).
 |---|---|---|
 | `W17_COMPANION_MANIFEST` (`ManifestEnv`) | required | empty → error naming it; a manifest without a `companion` section → error ("needs no companion") |
 | `<PREFIX>_BUSINESS_COMPANION_LISTEN_ADDR` (`ListenEnv`) | `:50051` | one function (`ListenAddr`) for the server and for `health`, so the probe asks the port the server bound |
-| telemetry | service name `<domain>-business-companion`; `W17_SERVICE_VERSION`, `W17_ENV`, `W17_SENTRY_DSN`, `W17_OTEL_ENDPOINT` read directly | `SampleRate`, `EnableMetrics` and `ConfigAttrs` are left at their defaults (every trace sampled, no metrics listener, no config attributes); the S19 environment fallbacks (`OTEL_SERVICE_NAME`, `OTEL_EXPORTER_OTLP_ENDPOINT`, `W17_OTEL_TLS`) apply |
+| telemetry | service name `<domain>-business-companion`; `W17_SERVICE_VERSION`, `W17_ENV`, `W17_SENTRY_DSN` read directly | `OTEL_SERVICE_NAME` overrides the name (S19) |
 | drain | `ShutdownTimeout` 10s | — |
 
 **Shares.** Everything S1, S5 and S19 share; the secret chain (D17) for the egress clients' DSNs.
@@ -876,9 +847,6 @@ the `health` subcommand (S16), the supervisor (S1) and the gRPC component (S5).
 
 | ID | Guarantee | Test |
 |---|---|---|
-| S24.1 | `<binary> health` MUST probe the companion's gRPC listener (S16, `Final: true`) without reading secrets or starting a server; otherwise the companion MUST serve under `bootstrap.Run` with `runtime.GRPCComponent` (internal TLS, health, recovery, the per-RPC span) until SIGINT/SIGTERM, closing what `Register` opened in its shutdown hook. | `TestMainServesAndProbes` |
+| S24.1 | `<binary> health` MUST probe the companion's gRPC listener (S16, `Final: true`) without reading secrets or starting a server; otherwise the companion MUST serve under `bootstrap.Run` with `runtime.GRPCComponent` (internal TLS, health, recovery) until SIGINT/SIGTERM, closing what `Register` opened in its shutdown hook. | `TestMainServesAndProbes` |
 | S24.2 | A missing manifest variable, or a manifest whose business tier needs no companion, MUST be an error before anything is served. | `TestMainRefusals` |
-
-**Deliberate limits.**
-- Its telemetry surface is narrower than a generated main's (see the configuration table); a deployment that needs sampling or a metrics listener on the companion has no knob for it.
 

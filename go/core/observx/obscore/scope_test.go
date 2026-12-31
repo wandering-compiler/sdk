@@ -1,4 +1,4 @@
-package observx
+package obscore
 
 import (
 	"bytes"
@@ -11,27 +11,22 @@ import (
 	"time"
 
 	"github.com/getsentry/sentry-go"
-	"go.opentelemetry.io/otel/codes"
-	sdktrace "go.opentelemetry.io/otel/sdk/trace"
-	"go.opentelemetry.io/otel/sdk/trace/tracetest"
-
-	"github.com/wandering-compiler/sdk/go/core/observx/internal/coretest"
 )
 
-// captureSentry initialises observx with Sentry on and returns the events
+// captureSentry initialises the package with Sentry on and returns the events
 // it would send.
 func captureSentry(t *testing.T) func() []*sentry.Event {
 	t.Helper()
 	resetForTest(t)
 	var mu sync.Mutex
 	var events []*sentry.Event
-	coretest.SetSentryBeforeSend(func(e *sentry.Event, _ *sentry.EventHint) *sentry.Event {
+	setSentryBeforeSend(func(e *sentry.Event, _ *sentry.EventHint) *sentry.Event {
 		mu.Lock()
 		events = append(events, e)
 		mu.Unlock()
 		return nil
 	})
-	t.Cleanup(func() { coretest.SetSentryBeforeSend(nil) })
+	t.Cleanup(func() { setSentryBeforeSend(nil) })
 	if err := MustInit(Config{ServiceName: "svc", SentryDSN: fakeDSN}); err != nil {
 		t.Fatal(err)
 	}
@@ -113,42 +108,24 @@ func TestRequestScope_KeepsBreadcrumbsPerRequest(t *testing.T) {
 	}
 }
 
-// A refusal adds a span event and a log line; it never marks the span
-// failed and never raises an issue. A nil refusal or event does nothing.
+// A refusal adds a breadcrumb and a log line; it never raises an issue. A
+// nil refusal or event does nothing.
 func TestReportRefusal_RecordsWithoutRaising(t *testing.T) {
 	events := captureSentry(t)
 	buf := silenceLog(t)
-
-	rec := tracetest.NewSpanRecorder()
-	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(rec))
-	t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
-	ctx, span := tp.Tracer("svc").Start(WithRequestScope(context.Background()), "op")
+	ctx := WithRequestScope(context.Background())
 	ReportRefusal(ctx, errors.New("denied"))
 	ReportRefusal(ctx, nil)
 	ReportEvent(ctx, nil)
-	span.End()
-
-	ended := rec.Ended()
-	if len(ended) != 1 {
-		t.Fatalf("want 1 span, got %d", len(ended))
-	}
-	if ended[0].Status().Code == codes.Error {
-		t.Error("a refusal marked the span failed")
-	}
-	n := 0
-	for _, e := range ended[0].Events() {
-		if e.Name == "observx.refusal" {
-			n++
-		}
-	}
-	if n != 1 {
-		t.Errorf("want 1 refusal span event, got %d", n)
-	}
 	if len(events()) != 0 {
 		t.Error("a refusal raised a Sentry event")
 	}
 	if c := strings.Count(buf.String(), "refused:"); c != 1 {
 		t.Errorf("want 1 refusal log line, got %d: %q", c, buf.String())
+	}
+	ReportError(ctx, errors.New("later fault"))
+	if got := events(); len(got) != 1 || breadcrumbText(got[0]) != "denied\n" {
+		t.Errorf("a later fault of the request carries %d event(s), want one with the refusal's breadcrumb", len(got))
 	}
 }
 
@@ -163,7 +140,7 @@ func TestReportRefusal_LogVolumeIsBounded(t *testing.T) {
 	buf := silenceLog(t)
 
 	now := time.Unix(1_700_000_000, 0)
-	coretest.SetRefusalClock(func() time.Time { return now })
+	setRefusalClock(func() time.Time { return now })
 
 	for i := 0; i < 10_000; i++ {
 		ReportRefusal(context.Background(), errors.New("bad token"))

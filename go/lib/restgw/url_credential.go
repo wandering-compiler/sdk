@@ -48,7 +48,6 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/wandering-compiler/sdk/go/internal/otelhook"
 	"github.com/wandering-compiler/sdk/go/internal/reqstate"
 	"github.com/wandering-compiler/sdk/go/lib/httpheader"
 	"github.com/wandering-compiler/sdk/go/lib/httproute"
@@ -173,15 +172,12 @@ func URLCredentialFromQuery(r *http.Request, name string) string {
 // cache entry and be served each other's identity).
 //
 // The value is also registered with the request's redactor, so the
-// request path the trace and a panic report carry name it as
+// request path a panic report carries names it as
 // `{credential}` instead (see [redactedPath]).
 func WithURLCredential(r *http.Request, value string) *http.Request {
 	if value != "" {
 		if rd := redactorFrom(r.Context()); rd != nil {
 			rd.Add(value)
-		}
-		if set := otelhook.SetSpanAttributes; set != nil {
-			set(r.Context(), otelhook.KV{Key: "url.path", Value: redactedPath(r)})
 		}
 	}
 	cloned := r.Clone(r.Context())

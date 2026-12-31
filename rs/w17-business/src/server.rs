@@ -77,7 +77,7 @@ use crate::{
     events::{self, Dispatcher, EnvelopeBuilder},
     manifest::{Emit, Invalidate},
     metadata::Metadata,
-    observability::{self, ServerSpan},
+    observability,
     pb::w17::sysevents::Kind,
     sysevents::{Call, Recorder, Tap},
     txscope::{self, Outcome},
@@ -442,19 +442,10 @@ pub(crate) fn panic_text(p: &(dyn std::any::Any + Send)) -> String {
 
 /// Everything a call holds until its response body ends: the context's
 /// cancellation (cancelled when the call ends or the caller goes away), the
-/// in-flight count, the server span.
+/// in-flight count.
 struct CallGuards {
     _cancel: Option<CancelOnDrop>,
     _inflight: Option<InflightGuard>,
-    span: Option<ServerSpan>,
-}
-
-impl Drop for CallGuards {
-    fn drop(&mut self) {
-        if let Some(s) = self.span.take() {
-            s.end(None);
-        }
-    }
 }
 
 /// The response body of a served call: ends with a status trailer when the
@@ -477,7 +468,7 @@ struct ServerBody {
     deadline: Option<Pin<Box<tokio::time::Sleep>>>,
     kill: Option<Pin<Box<tokio_util::sync::WaitForCancellationFutureOwned>>>,
     ended: bool,
-    guards: CallGuards,
+    _guards: CallGuards,
     /// The call's system event, finished by the trailers the caller is sent.
     call: Option<Call>,
 }
@@ -588,9 +579,6 @@ impl ServerBody {
                     this.path,
                     panic_text(p.as_ref())
                 ));
-                if let Some(s) = this.guards.span.take() {
-                    s.end(Some("panic"));
-                }
                 this.ended = true;
                 return Poll::Ready(Some(Ok(Frame::trailers(status_trailers(
                     Status::internal(format!("{}: internal error", this.path)),
@@ -607,11 +595,6 @@ impl ServerBody {
                 let Some(st) = Status::from_header_map(&trailers) else {
                     return Poll::Ready(Some(Ok(Frame::trailers(trailers))));
                 };
-                if st.code() != tonic::Code::Ok
-                    && let Some(s) = this.guards.span.take()
-                {
-                    s.end(Some(st.message()));
-                }
                 Poll::Ready(Some(Ok(Frame::trailers(
                     match finish_for_user(&st, &this.path, &this.language) {
                         Some(user) => status_trailers(user),
@@ -696,7 +679,6 @@ impl Served {
         let mut guards = CallGuards {
             _cancel: None,
             _inflight: None,
-            span: None,
         };
         let mut deadline: Option<Instant> = None;
         let mut sink: Option<HeaderSink> = None;
@@ -718,8 +700,6 @@ impl Served {
             );
             guards._cancel = Some(CancelOnDrop::new(token, clock));
             guards._inflight = Some(InflightGuard::enter(&shared));
-            let (ctx, span) = observability::start_server_span(ctx, req.headers(), &path);
-            guards.span = Some(span);
             req.extensions_mut().insert(ctx.clone());
             ctx
         } else {
@@ -755,12 +735,7 @@ impl Served {
                     call = Some(c);
                 }
                 Ok(None) => {}
-                Err(st) => {
-                    if let Some(s) = guards.span.take() {
-                        s.end(Some(st.message()));
-                    }
-                    return st.into_http();
-                }
+                Err(st) => return st.into_http(),
             }
         }
 
@@ -829,9 +804,6 @@ impl Served {
             Ok(Err(e)) => match e {},
             Err(p) => {
                 observability::report_error(&format!("PANIC {path}: {}", panic_text(p.as_ref())));
-                if let Some(s) = guards.span.take() {
-                    s.end(Some("panic"));
-                }
                 let st = Status::internal(format!("{path}: internal error"));
                 end_call(&mut call, &st);
                 return st.into_http();
@@ -840,9 +812,6 @@ impl Served {
 
         if wire && let Some(st) = Status::from_header_map(resp.headers()) {
             // A trailers-only answer: the handler returned a status.
-            if let Some(s) = guards.span.take() {
-                s.end(Some(st.message()));
-            }
             if let Some(user) = finish_for_user(&st, &path, &language) {
                 end_call(&mut call, &user);
                 return answer(user);
@@ -913,7 +882,7 @@ impl Served {
                 deadline: deadline.map(|d| Box::pin(tokio::time::sleep_until(d.into()))),
                 kill: Some(Box::pin(shared.kill.clone().cancelled_owned())),
                 ended: false,
-                guards,
+                _guards: guards,
                 call,
             })
         })

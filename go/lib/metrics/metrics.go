@@ -14,10 +14,6 @@
 // ([Counter.With], [Histogram.With], [Gauge.With]) adds with atomics; the
 // unbound forms look the series up in a sync.Map first.
 //
-// A binary that still exports through OpenTelemetry (code generated for
-// w17 0.2 and older) mirrors every measurement onto the OTel meter through
-// [Registry.SetMirror]; the bridge lives with the OTel setup, never here.
-//
 // # Compatibility
 //
 // This package is runtime support for generated code and carries no
@@ -68,35 +64,18 @@ const (
 type Desc struct {
 	Name, Unit, Description string
 	Kind                    Kind
-	// Scope is the instrumentation scope a mirror records it under (the
-	// package that owns it).
+	// Scope is the instrumentation scope: the package that owns it.
 	Scope string
 	// Bounds are a histogram's bucket boundaries.
 	Bounds []float64
-	// Integer: a histogram whose values are whole numbers (a mirror records
-	// them as integers).
-	Integer bool
 }
 
 // Option configures an instrument.
 type Option func(*Desc)
 
-// Integer marks a histogram's values as whole numbers.
-func Integer() Option { return func(d *Desc) { d.Integer = true } }
-
-// Scope names the instrumentation scope (the owning package) an
-// instrument is mirrored under.
+// Scope names the instrumentation scope (the owning package) of an
+// instrument.
 func Scope(name string) Option { return func(d *Desc) { d.Scope = name } }
-
-// Mirror takes every measurement as it is made, besides the registry: an
-// OpenTelemetry bridge for binaries that still export through the OTel SDK.
-// Each method is called once per instrument and returns the function that
-// records its measurements; nil records nothing.
-type Mirror interface {
-	Counter(d Desc) func(n int64, attrs []Attr)
-	Histogram(d Desc) func(v float64, attrs []Attr)
-	Gauge(d Desc) func(v int64, attrs []Attr)
-}
 
 // Registry is a set of instruments.
 type Registry struct {
@@ -105,14 +84,12 @@ type Registry struct {
 	mu     sync.Mutex
 	insts  []instrument
 	byName map[string]instrument
-	mirror Mirror
 }
 
 // instrument is what the registry keeps of each kind.
 type instrument interface {
 	desc() *Desc
 	appendSeries(out []*syseventspb.MetricSeries) []*syseventspb.MetricSeries
-	setMirror(m Mirror)
 }
 
 // NewRegistry is an empty registry started now.
@@ -125,17 +102,6 @@ var Default = NewRegistry()
 
 // Start is when the registry started: the start of every cumulative value.
 func (r *Registry) Start() time.Time { return r.start }
-
-// SetMirror makes m take every measurement from now on, of every
-// instrument, existing or created later; nil stops mirroring.
-func (r *Registry) SetMirror(m Mirror) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.mirror = m
-	for _, in := range r.insts {
-		in.setMirror(m)
-	}
-}
 
 // register returns the instrument named d.Name, made by mk when there is
 // none. An existing instrument of another kind is not returned: the caller
@@ -153,9 +119,6 @@ func register[T instrument](r *Registry, d Desc, mk func(*Desc) T) T {
 	t := mk(&d)
 	r.byName[d.Name] = t
 	r.insts = append(r.insts, t)
-	if r.mirror != nil {
-		t.setMirror(r.mirror)
-	}
 	return t
 }
 
@@ -278,24 +241,12 @@ func attrMap(attrs []Attr) map[string]string {
 	return m
 }
 
-// mirrorFn holds an instrument's mirror function.
-type mirrorFn[F any] struct{ p atomic.Pointer[F] }
-
-func (m *mirrorFn[F]) set(f F, ok bool) {
-	if !ok {
-		m.p.Store(nil)
-		return
-	}
-	m.p.Store(&f)
-}
-
 // ---- Counter ----
 
 // Counter is a monotonic sum.
 type Counter struct {
 	d      *Desc
 	series seriesSet[BoundCounter]
-	mirror mirrorFn[func(int64, []Attr)]
 }
 
 // BoundCounter is a Counter at one attribute set.
@@ -306,15 +257,6 @@ type BoundCounter struct {
 }
 
 func (c *Counter) desc() *Desc { return c.d }
-
-func (c *Counter) setMirror(m Mirror) {
-	if m == nil {
-		c.mirror.set(nil, false)
-		return
-	}
-	f := m.Counter(*c.d)
-	c.mirror.set(f, f != nil)
-}
 
 // With is the counter bound to attrs.
 func (c *Counter) With(attrs ...Attr) *BoundCounter {
@@ -333,9 +275,6 @@ func (b *BoundCounter) Add(n int64) {
 		return
 	}
 	b.v.Add(n)
-	if f := b.c.mirror.p.Load(); f != nil {
-		(*f)(n, b.attrs)
-	}
 }
 
 // Value is the series' total.
@@ -362,7 +301,6 @@ func (c *Counter) appendSeries(out []*syseventspb.MetricSeries) []*syseventspb.M
 type Histogram struct {
 	d      *Desc
 	series seriesSet[BoundHistogram]
-	mirror mirrorFn[func(float64, []Attr)]
 }
 
 // BoundHistogram is a Histogram at one attribute set.
@@ -375,15 +313,6 @@ type BoundHistogram struct {
 }
 
 func (h *Histogram) desc() *Desc { return h.d }
-
-func (h *Histogram) setMirror(m Mirror) {
-	if m == nil {
-		h.mirror.set(nil, false)
-		return
-	}
-	f := m.Histogram(*h.d)
-	h.mirror.set(f, f != nil)
-}
 
 // With is the histogram bound to attrs.
 func (h *Histogram) With(attrs ...Attr) *BoundHistogram {
@@ -401,20 +330,9 @@ func (h *Histogram) Record(v float64, attrs ...Attr) { h.With(attrs...).Record(v
 // Record records v. NaN is ignored.
 func (b *BoundHistogram) Record(v float64) { b.RecordN(v, 1) }
 
-// MaxMirrorRepeat caps how many times [BoundHistogram.RecordN] hands one
-// weighted value to a [Mirror]. A mirror's histogram takes one observation
-// per call (as OpenTelemetry's does — it has no count, and a value
-// multiplied by the weight would land in another bucket), so RecordN
-// repeats the call; a weight comes from the wire (SystemEvent.weight, a
-// uint32), and an uncapped repeat would let one event cost billions of
-// calls. Past the cap the mirror undercounts that value; the registry's own
-// series always record the full weight.
-const MaxMirrorRepeat = 128
-
 // RecordN records v as n observations of the same value: n lands in v's
 // bucket and in the count, n·v in the sum. A reader of sampled events
-// records each event with its weight. NaN and n == 0 are ignored. A mirror
-// sees v min(n, [MaxMirrorRepeat]) times.
+// records each event with its weight. NaN and n == 0 are ignored.
 func (b *BoundHistogram) RecordN(v float64, n uint64) {
 	if b == nil || n == 0 || math.IsNaN(v) {
 		return
@@ -431,11 +349,6 @@ func (b *BoundHistogram) RecordN(v float64, n uint64) {
 		}
 	}
 	b.count.Add(n)
-	if f := b.h.mirror.p.Load(); f != nil {
-		for range min(n, MaxMirrorRepeat) {
-			(*f)(v, b.attrs)
-		}
-	}
 }
 
 // Count is how many values the series recorded.
@@ -472,7 +385,6 @@ func (h *Histogram) appendSeries(out []*syseventspb.MetricSeries) []*syseventspb
 type Gauge struct {
 	d      *Desc
 	series seriesSet[BoundGauge]
-	mirror mirrorFn[func(int64, []Attr)]
 }
 
 // BoundGauge is a Gauge at one attribute set.
@@ -483,15 +395,6 @@ type BoundGauge struct {
 }
 
 func (g *Gauge) desc() *Desc { return g.d }
-
-func (g *Gauge) setMirror(m Mirror) {
-	if m == nil {
-		g.mirror.set(nil, false)
-		return
-	}
-	f := m.Gauge(*g.d)
-	g.mirror.set(f, f != nil)
-}
 
 // With is the gauge bound to attrs.
 func (g *Gauge) With(attrs ...Attr) *BoundGauge {
@@ -510,9 +413,6 @@ func (b *BoundGauge) Set(v int64) {
 		return
 	}
 	b.v.Store(v)
-	if f := b.g.mirror.p.Load(); f != nil {
-		(*f)(v, b.attrs)
-	}
 }
 
 // Value is the last value set.

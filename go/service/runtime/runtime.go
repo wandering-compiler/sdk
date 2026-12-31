@@ -2,12 +2,8 @@
 // binary. [GRPCComponent] packages the gRPC server lifecycle as a
 // [bootstrap.Component]:
 //
-//   - the per-RPC OTel server span via the standard otelgrpc stats
-//     handler, when package observx (code generated for w17 0.2 and
-//     older) is linked; a 0.3 binary records its calls as system events
-//     through its interceptors instead;
-//   - the caller's interceptor chain (rollback, eventbus emit, …)
-//     chained after it;
+//   - the caller's interceptor chain (system events, rollback, eventbus
+//     emit, …);
 //   - the internal-mesh TLS posture from the stack-wide switch
 //     ([grpcserver.TLSServerOption]);
 //   - the gRPC server lifecycle (listen / reflection / health /
@@ -40,7 +36,6 @@ import (
 
 	"github.com/wandering-compiler/sdk/go/core/lifecycle"
 	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
-	"github.com/wandering-compiler/sdk/go/internal/otelhook"
 	"github.com/wandering-compiler/sdk/go/lib/grpcserver"
 	"github.com/wandering-compiler/sdk/go/service/bootstrap"
 	"github.com/wandering-compiler/sdk/go/service/internal/server"
@@ -52,14 +47,10 @@ import (
 // server lifecycle.
 type Config struct {
 	// --- observability (→ obscore.Config) ---
-	ServiceName    string  // required; lowercase kebab-case (e.g. "app-storage")
-	ServiceVersion string  // build id / sha; optional
-	Environment    string  // prod / staging / dev; optional
-	SentryDSN      string  // empty = Sentry off
-	OTelEndpoint   string  // empty = OTLP trace export off
-	OTelTLS        string  // OTLP transport: "" follows W17_INTERNAL_TLS; see obscore.Config.OTelTLS
-	SampleRate     float64 // 0 → 100% when OTel on
-	EnableMetrics  bool    // Prometheus MeterProvider (gateways)
+	ServiceName    string // required; lowercase kebab-case (e.g. "app-storage")
+	ServiceVersion string // build id / sha; optional
+	Environment    string // prod / staging / dev; optional
+	SentryDSN      string // empty = Sentry off
 
 	// --- server ---
 	Addr string // listen address; required
@@ -83,8 +74,7 @@ type Config struct {
 	// explicit opt-out — waits for every in-flight RPC with no bound.
 	ShutdownTimeout time.Duration
 
-	// UnaryInterceptors are chained AFTER the otelgrpc stats
-	// handler — the w17 runtime interceptors (tx rollback,
+	// UnaryInterceptors are chained in slice order — the w17 runtime interceptors (tx rollback,
 	// eventbus emit) go here. Empty = none.
 	//
 	// DEPLOYMENT PARITY. This serves the STANDALONE deployment only: a
@@ -118,7 +108,7 @@ type Config struct {
 
 	// ServerOptions is an escape hatch for additional raw
 	// grpc.ServerOption values (creds, keepalive, extra stats
-	// handlers). Appended after the otelgrpc handler, the internal
+	// handlers). Appended after the internal
 	// TLS credentials and the chained UnaryInterceptors, so a later
 	// single-valued option (keepalive, creds) overrides the default.
 	//
@@ -157,16 +147,11 @@ func (cfg Config) ObservxConfig() obscore.Config {
 		ServiceVersion: cfg.ServiceVersion,
 		Environment:    cfg.Environment,
 		SentryDSN:      cfg.SentryDSN,
-		OTelEndpoint:   cfg.OTelEndpoint,
-		OTelTLS:        cfg.OTelTLS,
-		SampleRate:     cfg.SampleRate,
-		EnableMetrics:  cfg.EnableMetrics,
 	}
 }
 
 // GRPCComponent wraps the gRPC server lifecycle as a
-// [bootstrap.Component]: builds the server with the otelgrpc span
-// handler + the caller's interceptors, serves until its context is
+// [bootstrap.Component]: builds the server with the caller's interceptors, serves until its context is
 // cancelled, then drains cfg.Shutdowns. Observability is NOT
 // initialised here — the supervisor owns it (see [Config.ObservxConfig]).
 // Use this to compose a gRPC binary alongside other components in a
@@ -224,13 +209,6 @@ func serverOptions(cfg Config, lookup grpcserver.LookupFunc, handlers *inflight)
 	}
 
 	opts := make([]grpc.ServerOption, 0, len(cfg.ServerOptions)+8)
-	// The otelgrpc stats handler creates the per-RPC server span that
-	// observx reads in error paths + business code reads via
-	// trace.SpanFromContext — installed only with observx linked (w17
-	// 0.2 and older); otherwise no tracing SDK is involved.
-	if h := otelhook.GRPCServerStatsHandler; h != nil {
-		opts = append(opts, grpc.StatsHandler(h()))
-	}
 	// Keepalive — the SERVER half of the paired posture set by the
 	// w17 clients (lib/grpcclient + toolkit/grpcx dial with Time=30s,
 	// PermitWithoutStream=true). EnforcementPolicy PERMITS those pings;

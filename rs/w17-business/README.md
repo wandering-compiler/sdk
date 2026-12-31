@@ -350,38 +350,15 @@ Deprecated, removed in 0.4: `for_user`, `for_user_dev`, `for_user_with`
 | `Config`, `Secret` | configuration |
 
 Health (`grpc.health.v1`), reflection (`<PREFIX>_GRPC_REFLECTION=1`), internal
-TLS (`W17_INTERNAL_TLS*`), Sentry (`W17_SENTRY_DSN`) and OpenTelemetry are the
+TLS (`W17_INTERNAL_TLS*`) and Sentry (`W17_SENTRY_DSN`) are the
 runtime's, read from the same variables as the Go tier.
 
-A tier generated at w17 0.3 or later (codegen's 0.3 manifest contract:
-`format` 2 with `requires` / `env_legacy`, or without a companion —
-`Manifest::contract_03`) runs without OpenTelemetry: no tracer or meter
-provider, propagator or exporter is built or installed (the OpenTelemetry
-crates stay dependencies — the API's no-op globals cost nothing — so a 0.2
-tier's build does not change; no cargo feature is needed to pick a mode), the
-`OTEL_*` / `W17_OTEL_*` variables below are ignored (said once at boot), and
-its traces and metrics are the system events below, which the domain's
-telemetry subscriber exports (OTLP, Prometheus). Sentry stays. A tier
-generated before 0.3 keeps OpenTelemetry exactly as follows
-(`observability::init`; `init_with(…, false)` is the 0.3 path).
+The runtime links no OpenTelemetry: its traces and metrics are the system
+events below, which the domain's telemetry subscriber exports (OTLP,
+Prometheus). `W17_OTEL_ENDPOINT` and `OTEL_EXPORTER_OTLP_*` are ignored (said
+once at boot); `OTEL_SERVICE_NAME` overrides the service name in Sentry.
 
-OpenTelemetry exports traces and pushes metrics (every
-`OTEL_METRIC_EXPORT_INTERVAL`, default 60 s — a cloud's backend has no
-`/metrics` to scrape) to one of two destinations:
-
-- `W17_OTEL_ENDPOINT` (or an `OTEL_EXPORTER_OTLP_ENDPOINT` with no scheme):
-  `host:port` of an OTLP/gRPC collector, TLS from `W17_OTEL_TLS` or the
-  internal mesh;
-- the standard variables a cloud's agent or a collector sidecar injects: an
-  `OTEL_EXPORTER_OTLP_ENDPOINT` that is a URL, or a per-signal
-  `OTEL_EXPORTER_OTLP_{TRACES,METRICS}_ENDPOINT`, over
-  `OTEL_EXPORTER_OTLP_PROTOCOL` (`http/protobuf`, the default, or `grpc`; any
-  other value fails the boot), with `OTEL_EXPORTER_OTLP_HEADERS` (a backend's
-  key), `OTEL_EXPORTER_OTLP_TIMEOUT` / `_COMPRESSION` and
-  `OTEL_EXPORTER_OTLP_CERTIFICATE` / `_CLIENT_CERTIFICATE` / `_CLIENT_KEY`.
-
-`OTEL_TRACES_EXPORTER=none` / `OTEL_METRICS_EXPORTER=none` switches one signal
-off; `OTEL_SERVICE_NAME` overrides the service name. On SIGTERM the tier drains under ONE budget, `max(30 s,
+On SIGTERM the tier drains under ONE budget, `max(30 s,
 shutdown_timeout_seconds)`: NOT_SERVING, the in-flight calls finish, the ones
 still running are cancelled, the work committed transactions owe, the
 shutdown hooks, the system events still queued and the bus close, each
@@ -423,9 +400,7 @@ code (read from the trailers; `CANCELLED` when the reader drops the stream
 first), its upstream HTTP status when the error carries one; the companion
 receives that span as its `traceparent`. `sysevents::start_outbound(&ctx,
 peer, OutboundOptions { .. })` records any other outbound call the same way.
-Every batch carries `W17_ENV` and `W17_SERVICE_VERSION`. Before 0.3, the
-registry is also mirrored onto the OpenTelemetry meter provider while metrics
-are pushed.
+Every batch carries `W17_ENV` and `W17_SERVICE_VERSION`.
 
 ### Load reporting
 

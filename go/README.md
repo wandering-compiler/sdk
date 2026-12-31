@@ -16,17 +16,16 @@ zero dependency on the compiler internals. See the parent
 ## Start here: `service/runtime.Serve`
 
 One call stands up a wandering-compiler gRPC service binary — observability
-(Sentry + OTel), the per-RPC span, your interceptor chain, the gRPC lifecycle
+(Sentry), your interceptor chain, the gRPC lifecycle
 (listen / reflection / health / signal-driven graceful stop), and bounded
 teardown. It is the single front door; every generated bundle `main.go`
 bootstraps through it.
 
 ```go
 err := runtime.Serve(ctx, runtime.Config{
-    ServiceName:  "app",                          // required
-    SentryDSN:    os.Getenv("W17_SENTRY_DSN"),    // empty = Sentry off
-    OTelEndpoint: os.Getenv("W17_OTEL_ENDPOINT"), // empty = export off
-    Addr:         ":50051",
+    ServiceName: "app",                       // required
+    SentryDSN:   os.Getenv("W17_SENTRY_DSN"), // empty = Sentry off
+    Addr:        ":50051",
     UnaryInterceptors: []grpc.UnaryServerInterceptor{ /* rollback, emit, … */ },
     RegisterServices: func(s *grpc.Server) error {
         pb.RegisterFooServer(s, fooHandler)
@@ -56,10 +55,9 @@ at once, and the drain plus teardown must finish within
 flush inside the common 30s orchestrator grace period; `0` removes the bound).
 Under a shorter grace period (`docker stop` waits 10s) lower it accordingly.
 
-Telemetry export (`OTelEndpoint`) follows the same TLS switch: with
-`W17_INTERNAL_TLS` on or `terminated` the OTLP exporter dials TLS with the
-mesh's CA and client pair; `W17_OTEL_TLS=off` is the explicit opt-out to
-plaintext, `W17_OTEL_TLS=on` forces TLS with the mesh off.
+The module links no OpenTelemetry and no Prometheus client: calls, traces and
+metrics are system events (`lib/sysevents`, `lib/metrics`), which the domain's
+telemetry subscriber exports.
 
 ---
 
@@ -78,12 +76,8 @@ carries a compatibility promise: the allowlist below does.
 ```
 sdk/go/
 ├── core/       ← foundation both tiers (and other languages, conceptually) share
-│   ├── observx/     Sentry + OTel as code generated for w17 0.2 and older uses
-│   │   │            them: obscore's names plus the OTel providers; importing it
-│   │   │            installs the OTel instrumentation into the shared packages.
-│   │   ├── obscore/ the OpenTelemetry-free core (0.3): Config, Sentry,
-│   │   │            ReportError/Event/Refusal tagged with the call's trace.
-│   │   └── requestlog/ the 0.2 request records' OTel log sink.
+│   ├── observx/obscore/ Sentry and the reports: Config, ReportError/Event/
+│   │                Refusal tagged with the call's trace.
 │   ├── tracectx/    a call's W3C trace context, carried on its context.
 │   ├── grpcx/       gRPC client utilities: Pool + DialOpts (retry + keepalive
 │   │                service-config, the paired defaults).
@@ -104,8 +98,6 @@ sdk/go/
 │   │                gRPC lifecycle it composes lives in service/internal/server.
 │   ├── bootstrap/   the Component supervisor for composed `-server` binaries.
 │   │                RunGraceful drains the transport, THEN closes resources.
-│   ├── bizcompanion/ package companion for code generated before codegen 0.3,
-│   │                with OpenTelemetry (a 0.3 companion imports companion/).
 │   ├── companion/   the business companion: egress clients + file storage
 │   │                served over gRPC to a Python / TypeScript business tier.
 │   │                Main is the split bundle's whole main; Load + Register
@@ -216,7 +208,7 @@ hand-written client or tool) may import:**
 | `lib/i18n`, `lib/typere`, `lib/randstr` | translation, typed regexes, random ids |
 | `lib/urlguard` | `Fetchable` / `RedirectTarget`: the same checks `(w17.field).fetched_url` / `redirect_target` generate, for a URL a handler takes from elsewhere |
 | `lib/storage` | named stores and aliases |
-| `core/grpcx`, `core/observx` (`ReportError` and kin), `core/tracectx` | dialling, error reporting, the trace of a call |
+| `core/grpcx`, `core/observx/obscore` (`ReportError` and kin), `core/tracectx` | dialling, error reporting, the trace of a call |
 | `service/runtime`, `service/bootstrap` | standing up a binary by hand |
 | `pb/w17/**`, `pb/common/**` | the annotation vocabulary and shared wire types |
 

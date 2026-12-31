@@ -11,17 +11,12 @@
 //!
 //! The hot path is lock-free once an instrument is bound to its attributes
 //! ([`Counter::bind`], …): an add is an atomic.
-//!
-//! A tier generated before w17 0.3 still exports through OpenTelemetry: its
-//! observability setup mirrors every measurement onto the OTel meter
-//! through [`Registry::set_mirror`]; this module knows nothing of
-//! OpenTelemetry.
 
 use std::{
     collections::HashMap,
     fmt,
     sync::{
-        Arc, Mutex, OnceLock, RwLock,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicI64, AtomicU64, Ordering},
     },
     time::{SystemTime, UNIX_EPOCH},
@@ -52,26 +47,10 @@ pub struct Desc {
     pub unit: String,
     pub description: String,
     pub kind: MetricKind,
-    /// The instrumentation scope a mirror records it under.
+    /// The instrumentation scope: the module that owns it.
     pub scope: String,
     /// A histogram's bucket boundaries, ascending.
     pub bounds: Vec<f64>,
-}
-
-/// What a mirror records a counter's adds with.
-pub type CounterFn = Arc<dyn Fn(u64, &Attrs) + Send + Sync>;
-/// What a mirror records a histogram's values with.
-pub type HistogramFn = Arc<dyn Fn(f64, &Attrs) + Send + Sync>;
-/// What a mirror records a gauge's values with.
-pub type GaugeFn = Arc<dyn Fn(i64, &Attrs) + Send + Sync>;
-
-/// Takes every measurement as it is made, besides the registry (an
-/// OpenTelemetry bridge). Each method is called once per instrument and
-/// returns what records its measurements; `None` records nothing.
-pub trait Mirror: Send + Sync {
-    fn counter(&self, d: &Desc) -> Option<CounterFn>;
-    fn histogram(&self, d: &Desc) -> Option<HistogramFn>;
-    fn gauge(&self, d: &Desc) -> Option<GaugeFn>;
 }
 
 fn now_ns() -> i64 {
@@ -145,7 +124,6 @@ impl<S> SeriesSet<S> {
 struct CounterInner {
     desc: Desc,
     series: SeriesSet<CounterSeries>,
-    mirror: RwLock<Option<CounterFn>>,
 }
 
 struct CounterSeries {
@@ -160,7 +138,6 @@ pub struct Counter(Arc<CounterInner>);
 /// A [`Counter`] at one attribute set.
 #[derive(Clone)]
 pub struct BoundCounter {
-    c: Arc<CounterInner>,
     s: Arc<CounterSeries>,
 }
 
@@ -171,10 +148,7 @@ impl Counter {
             attrs: a,
             v: AtomicI64::new(0),
         });
-        BoundCounter {
-            c: self.0.clone(),
-            s,
-        }
+        BoundCounter { s }
     }
 
     /// Adds `n` to the series at `attrs`.
@@ -194,15 +168,6 @@ impl BoundCounter {
         self.s
             .v
             .fetch_add(i64::try_from(n).unwrap_or(i64::MAX), Ordering::Relaxed);
-        if let Some(f) = self
-            .c
-            .mirror
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .as_ref()
-        {
-            f(n, &self.s.attrs);
-        }
     }
 
     /// The series' total.
@@ -216,7 +181,6 @@ impl BoundCounter {
 struct HistogramInner {
     desc: Desc,
     series: SeriesSet<HistogramSeries>,
-    mirror: RwLock<Option<HistogramFn>>,
 }
 
 struct HistogramSeries {
@@ -280,15 +244,6 @@ impl BoundHistogram {
         ) {
             old = now;
         }
-        if let Some(f) = self
-            .h
-            .mirror
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .as_ref()
-        {
-            f(v, &self.s.attrs);
-        }
     }
 
     /// How many values the series recorded.
@@ -306,7 +261,6 @@ impl BoundHistogram {
 struct GaugeInner {
     desc: Desc,
     series: SeriesSet<GaugeSeries>,
-    mirror: RwLock<Option<GaugeFn>>,
 }
 
 struct GaugeSeries {
@@ -321,7 +275,6 @@ pub struct Gauge(Arc<GaugeInner>);
 /// A [`Gauge`] at one attribute set.
 #[derive(Clone)]
 pub struct BoundGauge {
-    g: Arc<GaugeInner>,
     s: Arc<GaugeSeries>,
 }
 
@@ -332,10 +285,7 @@ impl Gauge {
             attrs: a,
             v: AtomicI64::new(0),
         });
-        BoundGauge {
-            g: self.0.clone(),
-            s,
-        }
+        BoundGauge { s }
     }
 
     /// Sets the series at `attrs` to `v`.
@@ -348,15 +298,6 @@ impl BoundGauge {
     /// Sets the value.
     pub fn set(&self, v: i64) {
         self.s.v.store(v, Ordering::Relaxed);
-        if let Some(f) = self
-            .g
-            .mirror
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .as_ref()
-        {
-            f(v, &self.s.attrs);
-        }
     }
 
     /// The last value set.
@@ -375,23 +316,6 @@ enum Inst {
 }
 
 impl Inst {
-    fn set_mirror(&self, m: Option<&Arc<dyn Mirror>>) {
-        match self {
-            Inst::Counter(c) => {
-                *c.0.mirror.write().unwrap_or_else(|e| e.into_inner()) =
-                    m.and_then(|m| m.counter(&c.0.desc));
-            }
-            Inst::Histogram(h) => {
-                *h.0.mirror.write().unwrap_or_else(|e| e.into_inner()) =
-                    m.and_then(|m| m.histogram(&h.0.desc));
-            }
-            Inst::Gauge(g) => {
-                *g.0.mirror.write().unwrap_or_else(|e| e.into_inner()) =
-                    m.and_then(|m| m.gauge(&g.0.desc));
-            }
-        }
-    }
-
     fn append_series(&self, out: &mut Vec<MetricSeries>) {
         let series = |d: &Desc, attrs: &Attrs, value| MetricSeries {
             name: d.name.clone(),
@@ -449,7 +373,6 @@ impl Inst {
 pub struct Registry {
     start_unix_nano: i64,
     insts: Mutex<(Vec<Inst>, HashMap<String, Inst>)>,
-    mirror: RwLock<Option<Arc<dyn Mirror>>>,
 }
 
 impl fmt::Debug for Registry {
@@ -472,31 +395,12 @@ impl Registry {
         Registry {
             start_unix_nano: now_ns(),
             insts: Mutex::new((Vec::new(), HashMap::new())),
-            mirror: RwLock::new(None),
         }
     }
 
     /// When the registry started: the start of every cumulative value.
     pub fn start_unix_nano(&self) -> i64 {
         self.start_unix_nano
-    }
-
-    /// Makes `m` take every measurement from now on, of every instrument,
-    /// existing or created later; `None` stops mirroring.
-    pub fn set_mirror(&self, m: Option<Arc<dyn Mirror>>) {
-        let insts = self.insts.lock().unwrap_or_else(|e| e.into_inner());
-        *self.mirror.write().unwrap_or_else(|e| e.into_inner()) = m.clone();
-        for i in &insts.0 {
-            i.set_mirror(m.as_ref());
-        }
-    }
-
-    /// Whether a mirror is set.
-    pub fn mirrored(&self) -> bool {
-        self.mirror
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .is_some()
     }
 
     fn register(
@@ -515,12 +419,6 @@ impl Registry {
             return mk(d);
         }
         let i = mk(d.clone());
-        i.set_mirror(
-            self.mirror
-                .read()
-                .unwrap_or_else(|e| e.into_inner())
-                .as_ref(),
-        );
         g.1.insert(d.name, i.clone());
         g.0.push(i.clone());
         i
@@ -545,7 +443,7 @@ impl Registry {
     }
 
     /// The monotonic counter `name`, created on first use; `scope` is the
-    /// instrumentation scope a mirror records it under.
+    /// instrumentation scope: the module that owns it.
     pub fn counter(&self, name: &str, unit: &str, description: &str, scope: &str) -> Counter {
         let d = Self::desc(
             name,
@@ -559,7 +457,6 @@ impl Registry {
             Inst::Counter(Counter(Arc::new(CounterInner {
                 desc: d,
                 series: SeriesSet::default(),
-                mirror: RwLock::new(None),
             })))
         };
         match self.register(d, mk, |i| matches!(i, Inst::Counter(_))) {
@@ -595,7 +492,6 @@ impl Registry {
             Inst::Histogram(Histogram(Arc::new(HistogramInner {
                 desc: d,
                 series: SeriesSet::default(),
-                mirror: RwLock::new(None),
             })))
         };
         match self.register(d, mk, |i| matches!(i, Inst::Histogram(_))) {
@@ -618,7 +514,6 @@ impl Registry {
             Inst::Gauge(Gauge(Arc::new(GaugeInner {
                 desc: d,
                 series: SeriesSet::default(),
-                mirror: RwLock::new(None),
             })))
         };
         match self.register(d, mk, |i| matches!(i, Inst::Gauge(_))) {

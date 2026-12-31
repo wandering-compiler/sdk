@@ -329,19 +329,6 @@ export interface Manifest {
   readonly extra: Readonly<Record<string, unknown>>;
 }
 
-/**
- * Whether codegen 0.3 or newer wrote the manifest (its 0.3 contract).
- *
- * Codegen 0.3 always writes `format` 2 (the schema major), names a companion
- * in `requires` and lists its renamed variables in `env_legacy`; 0.2 wrote
- * format 1 without a companion and format 2 only with one, never `requires`
- * or `env_legacy`. So: either 0.3 key set, or format 2 without a companion.
- * A 0.3 tier has no OpenTelemetry: its telemetry is the system events.
- */
-export function contract03(m: Pick<Manifest, "format" | "companion" | "requires" | "envLegacy">): boolean {
-  return m.requires.length > 0 || m.envLegacy.length > 0 || (m.format >= 2 && m.companion === null);
-}
-
 /** A path of the manifest, resolved against its directory. */
 export function manifestPath(m: Manifest, rel: string): string {
   return isAbsolute(rel) ? rel : normalize(join(m.baseDir, rel));
@@ -461,7 +448,7 @@ function unique(values: readonly string[], what: string): void {
 
 // --- the companion section ---------------------------------------------------
 //
-// The Go companion (bizcompanion.Load) decodes this section into typed structs
+// The Go companion (companion.Load) decodes this section into typed structs
 // and refuses what does not fit them; these readers refuse the same, so the
 // companion and the tier agree on which manifests boot: a string field takes a
 // string, an integer one an integer in its Go type's range (uint32, uint64), a
@@ -470,9 +457,9 @@ function unique(values: readonly string[], what: string): void {
 // and one Go's encoding/json would match case-insensitively is refused (the Go
 // companion refuses it too); any other unknown key is ignored.
 
-/** The only file service a manifest may name (bizcompanion.FilesService). */
+/** The only file service a manifest may name (companion.FilesService). */
 export const FILES_SERVICE = "w17.common.files.W17Files";
-/** The only store service a manifest may name (bizcompanion.StoresService). */
+/** The only store service a manifest may name (companion.StoresService). */
 export const STORES_SERVICE = "w17.common.stores.W17Stores";
 
 const U32 = 4294967295n;
@@ -572,7 +559,7 @@ function objects(d: Obj, key: string, where: string): Obj[] {
   });
 }
 
-// Then what bizcompanion.Companion.check refuses: the required fields, a name
+// Then what companion.Companion.check refuses: the required fields, a name
 // listed twice, a placement on an unknown connection, a file service other
 // than FILES_SERVICE.
 function companionOf(d: Obj): Companion | null {
@@ -681,7 +668,7 @@ export function objectPath(p: string): string {
   return p;
 }
 
-// `companion.stores`: what bizcompanion.StoreSection.check refuses — a store
+// `companion.stores`: what companion.StoreSection.check refuses — a store
 // service other than STORES_SERVICE, the required fields, a store name or
 // alias key starting with w17 (the platform's), a name listed twice, a kind other than OBJECT or KV, eviction on an object store, an
 // alias whose kind is not its store's, a TTL on an object alias, a placement
@@ -956,7 +943,7 @@ export function fromObject(d: Obj, baseDir = "."): Manifest {
   }
   const requires = requiresOf(d);
   const envLegacy = envLegacyOf(d);
-  // The keys the Go companion decodes (bizcompanion.Load) are read with its
+  // The keys the Go companion decodes (companion.Load) are read with its
   // rules, so the two agree on which manifests boot: a string key takes a
   // string (null is ""), domain and env_prefix are required — codegen always
   // writes env_prefix, and a value derived from the domain is a guess that

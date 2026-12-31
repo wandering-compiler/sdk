@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -277,9 +276,9 @@ func TestUnary_ErrorCarriesCodeNotResponse(t *testing.T) {
 	}
 }
 
-// The w17 runtime owns the trace context: a span some tracing SDK left on
-// ctx is not a parent — only the incoming `traceparent` is.
-func TestTrace_RootAndNoOTelFallback(t *testing.T) {
+// A call without an incoming `traceparent` is a new root, and its outgoing
+// one names it.
+func TestTrace_Root(t *testing.T) {
 	sink := newCollect()
 	r := New(Config{Service: "orders", Sink: sink})
 	var outgoing []string
@@ -288,14 +287,10 @@ func TestTrace_RootAndNoOTelFallback(t *testing.T) {
 		outgoing = md.Get("traceparent")
 		return echo(ctx, req)
 	})
-	sc := trace.NewSpanContext(trace.SpanContextConfig{
-		TraceID: trace.TraceID{1, 2, 3}, SpanID: trace.SpanID{4, 5, 6}, TraceFlags: trace.FlagsSampled, Remote: true,
-	})
-	_, _ = call(t, r, trace.ContextWithSpanContext(context.Background(), sc), "otel", echo)
 	closeOK(t, r)
 
 	evs := sink.events()
-	if len(evs) != 2 {
+	if len(evs) != 1 {
 		t.Fatalf("events: %d", len(evs))
 	}
 	root := evs[0]
@@ -305,13 +300,6 @@ func TestTrace_RootAndNoOTelFallback(t *testing.T) {
 	tr, ok := ParseTraceparent(outgoing[0])
 	if !ok || string(tr.TraceID[:]) != string(root.GetTraceId()) || string(tr.SpanID[:]) != string(root.GetSpanId()) || tr.Flags != 1 {
 		t.Fatalf("root outgoing %v vs %v", outgoing, root)
-	}
-	otel := evs[1]
-	if tid := sc.TraceID(); string(otel.GetTraceId()) == string(tid[:]) {
-		t.Fatalf("the OTel span context on ctx became the call's trace: %x", otel.GetTraceId())
-	}
-	if len(otel.GetParentSpanId()) != 0 {
-		t.Fatalf("a call without a traceparent has a parent: %x", otel.GetParentSpanId())
 	}
 }
 

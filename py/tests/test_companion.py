@@ -83,18 +83,6 @@ def test_requires():
         from_dict(d)
 
 
-def test_contract_03_tells_a_manifest_codegen_0_3_wrote():
-    d = _conformance()
-    d.pop("requires", None)
-    assert not from_dict(d).contract_03, "0.2: format 2 only with a companion, no requires"
-    assert from_dict({**d, "requires": ["companion"]}).contract_03
-    assert from_dict({**d, "env_legacy": [{"env": "A_B", "legacy": ["C"]}]}).contract_03
-    no_comp = {**d, "companion": None}
-    assert from_dict(no_comp).contract_03, "0.3 writes format 2 with no companion; 0.2 never did"
-    assert not from_dict({**no_comp, "format": 1}).contract_03
-    assert not load(SHOP).contract_03
-
-
 def test_env_legacy_is_read():
     d = _conformance()
     assert from_dict(d).env_legacy == ()
@@ -171,7 +159,7 @@ def test_format_refusals():
 
 
 def test_companion_refusals_match_the_go_companion():
-    # The set bizcompanion.Companion.check refuses, refused here too.
+    # The set companion.Companion.check refuses, refused here too.
     def refused(edit, match):
         d = _conformance()
         edit(d["companion"])
@@ -205,7 +193,7 @@ def test_companion_refusals_match_the_go_companion():
 
 # Every field refuses a value of another JSON type, and an integer one anything
 # but an integer in its Go type's range — the set the Go companion's
-# TestLoadRefusals carries (bizcompanion decodes into typed structs).
+# TestLoadRefusals carries (companion decodes into typed structs).
 _STRINGS = {
     (): ("address_env", "default_address"),
     ("egress", 0): ("client", "service", "dsn_env"),

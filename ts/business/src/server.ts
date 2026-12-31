@@ -41,7 +41,7 @@
  * object skips the emit, and nothing fails — exactly the Go rule.
  *
  * Over the wire the runtime adds, outside that chain: the context (incoming
- * metadata, deadline, method), an OpenTelemetry server span, and the mapping
+ * metadata, deadline, method), and the mapping
  * of errors to statuses (see `errors`). No emit on a streaming method, as in
  * Go.
  */
@@ -547,28 +547,6 @@ function translated(d: AnyMessage, ctx: Context | undefined): AnyMessage {
   });
 }
 
-function startSpan(ctx: Context, path: string): [Context, { end(err?: unknown): void } | undefined] {
-  const tr = observability.tracer();
-  if (tr === undefined) return [ctx, undefined];
-  // Loaded already: observability.init imported it to make the tracer.
-  const api = observability.otelApi()!;
-  const parent = observability.extractTrace(ctx) ?? api.ROOT_CONTEXT;
-  const span = tr.startSpan(
-    path,
-    { kind: api.SpanKind.SERVER, attributes: { "rpc.system": "grpc", "rpc.method": path } },
-    parent,
-  );
-  return [
-    observability.withTrace(ctx, api.trace.setSpan(parent, span)),
-    {
-      end(err?: unknown) {
-        if (err !== undefined) span.setStatus({ code: api.SpanStatusCode.ERROR, message: observability.errorText(err, "json") });
-        span.end();
-      },
-    },
-  ];
-}
-
 /**
  * What a call's system event is built from, collected while it runs: the
  * request and response messages (unary; references, encoded through their
@@ -622,13 +600,10 @@ async function guarded(
       // this tier's origin added (w17-origins).
       root = recorder.handlerContext(root, admitted);
     }
-    const [ctx, span] = startSpan(root, path);
     try {
-      await body(ctx, rec);
-      span?.end();
+      await body(root, rec);
     } catch (e) {
-      span?.end(e);
-      const se = toServiceError(e, path, ctx);
+      const se = toServiceError(e, path, root);
       failed = true;
       code = se.code;
       message = se.details ?? "";

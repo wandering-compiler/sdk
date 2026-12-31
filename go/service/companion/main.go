@@ -54,8 +54,8 @@ func ServiceName(cfg *Config) string { return cfg.Domain + "-business-companion"
 // probes the listener (the image's HEALTHCHECK) instead.
 //
 // The server is the w17 gRPC runtime's (service/runtime): internal TLS per
-// W17_INTERNAL_TLS, grpc.health.v1, the per-RPC span, recovery, OTel and
-// Sentry from W17_OTEL_ENDPOINT / W17_SENTRY_DSN, and a drain of
+// W17_INTERNAL_TLS, grpc.health.v1, recovery, Sentry
+// from W17_SENTRY_DSN, and a drain of
 // [ShutdownTimeout].
 func Main() {
 	if err := run(context.Background(), os.Args[1:], os.Getenv); err != nil {
@@ -117,7 +117,6 @@ func run(ctx context.Context, args []string, getenv func(string) string) error {
 		ServiceVersion: getenv("W17_SERVICE_VERSION"),
 		Environment:    getenv("W17_ENV"),
 		SentryDSN:      getenv("W17_SENTRY_DSN"),
-		OTelEndpoint:   getenv("W17_OTEL_ENDPOINT"),
 	}, Component(cfg, addr))
 }
 

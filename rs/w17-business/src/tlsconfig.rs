@@ -214,25 +214,3 @@ pub fn leaf_server_name(cert_path: &str) -> Option<String> {
         _ => None,
     })
 }
-
-/// The OTLP exporter's TLS: the mesh's CA and client pair (system roots
-/// without a CA); system roots alone under `terminated`.
-pub fn otlp_tls(env: &Env) -> Result<ClientTlsConfig, String> {
-    if terminated(get(env, ENV_INTERNAL_TLS)) {
-        return Ok(ClientTlsConfig::new().with_native_roots());
-    }
-    let mut cfg = ClientTlsConfig::new();
-    let ca = get(env, ENV_INTERNAL_TLS_CA);
-    match std::fs::read(ca) {
-        Ok(pem) if !ca.is_empty() => cfg = cfg.ca_certificate(Certificate::from_pem(pem)),
-        _ => cfg = cfg.with_native_roots(),
-    }
-    let (cert, key) = (
-        get(env, ENV_INTERNAL_TLS_CERT),
-        get(env, ENV_INTERNAL_TLS_KEY),
-    );
-    if let (Ok(c), Ok(k)) = (std::fs::read(cert), std::fs::read(key)) {
-        cfg = cfg.identity(Identity::from_pem(c, k));
-    }
-    Ok(cfg)
-}

@@ -10,12 +10,10 @@
 //   - Attach the ID to the request context so downstream
 //     handlers can read it via `RequestIDFromContext`.
 //
-// Independent from OTel's W3C trace-id propagation: the request
-// ID survives boundaries that strip OTel headers (logs, audit
+// Independent from the W3C trace-id propagation: the request
+// ID survives boundaries that strip the trace headers (logs, audit
 // trails, customer-facing error pages) and is opaque to the
-// observability stack. When OTel is on, downstream code can
-// attach the request ID as a span attribute for correlation —
-// `RequestIDFromContext` is the lookup hook.
+// observability stack; `RequestIDFromContext` is the lookup hook.
 
 package restgw
 
@@ -91,12 +89,8 @@ func RequestIDFromContext(ctx context.Context) string {
 // request reaching `next`. See package doc.
 //
 // Generated REST gateways use
-// [ObservabilityMiddleware] (in otel.go) instead of stacking
-// this middleware separately — that combined wrap also tags
-// the OTel span with the request_id attribute in one ctx
-// mutation. This standalone form stays for non-OTel callers
-// (custom HTTP servers that want correlated logs without the
-// OTel pipeline).
+// [ObservabilityMiddleware]; this standalone form is for custom
+// HTTP servers that want correlated logs.
 func RequestIDMiddleware(cfg RequestIDConfig, next http.Handler) http.Handler {
 	header := requestIDHeaderKey(cfg.Header)
 	if cfg.Disabled {

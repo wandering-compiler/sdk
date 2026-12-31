@@ -210,17 +210,3 @@ export function leafServerName(certPath: string): string | undefined {
   }
   return undefined;
 }
-
-/** Credentials for the OTLP exporter: the mesh's CA and client pair (system roots without a CA). */
-export function otlpCredentials(env: Env): ChannelCredentials {
-  if (terminated(env[ENV_INTERNAL_TLS])) return credentials.createSsl();
-  const read = (name: string) => {
-    const p = env[name] ?? "";
-    try {
-      return p ? readFileSync(p) : null;
-    } catch {
-      return null;
-    }
-  };
-  return credentials.createSsl(read(ENV_INTERNAL_TLS_CA), read(ENV_INTERNAL_TLS_KEY), read(ENV_INTERNAL_TLS_CERT));
-}

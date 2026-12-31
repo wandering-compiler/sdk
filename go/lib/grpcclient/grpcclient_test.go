@@ -142,7 +142,7 @@ func TestTLSBuilders_NilLookupReadsTheEnvironment(t *testing.T) {
 
 // Dial returns a non-blocking ClientConn even when the address is
 // unreachable. First RPC surfaces the error — startup stays fast.
-// Verifies the convention-driven opts (TLS + otelgrpc) are wired and
+// Verifies the convention-driven opts (TLS) are wired and
 // don't break the dial path.
 func TestDial_NonBlocking(t *testing.T) {
 	conn, err := grpcclient.Dial("127.0.0.1:1", func(string) string { return "" })

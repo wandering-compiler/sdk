@@ -309,7 +309,7 @@ describe("manifest", () => {
       ).toThrow(/envelope is required/);
     }));
 
-  // The top level the Go companion decodes (bizcompanion.Load), refused as
+  // The top level the Go companion decodes (companion.Load), refused as
   // it refuses it: the same table in every SDK's unit tests (py, ts, rs).
   const TOP_LEVEL_REFUSALS: [Record<string, unknown>, RegExp][] = [
     [{ format: "1" }, /format/],

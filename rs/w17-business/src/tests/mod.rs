@@ -10,7 +10,7 @@ mod loadstat;
 mod manifest;
 mod mf2;
 mod misc;
-mod otlp;
+mod observability;
 mod redact;
 mod remote_emit;
 mod servicebus;

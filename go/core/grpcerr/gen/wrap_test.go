@@ -92,7 +92,7 @@ func TestWrap_RegistryHit_FK_EmitsFEFriendlyCode(t *testing.T) {
 	// an exception (the pre-fix code unconditionally CaptureException'd
 	// here, turning every dup/FK/CHECK into Sentry noise). The raw
 	// constraint identity now rides the non-exception debug channel
-	// (observx.ReportEvent, off by default), so the exception-fallback
+	// (obscore.ReportEvent, off by default), so the exception-fallback
 	// log stays empty here.
 	//
 	// NOTE: this updates the prior golden, which asserted the raw

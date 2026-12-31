@@ -71,7 +71,6 @@ struct Inner {
     tx: Option<Arc<Root>>,
     paging_forwarded: bool,
     response_headers: Option<HeaderSink>,
-    trace: Option<opentelemetry::Context>,
     /// The call's system-event trace context (see [`crate::sysevents`]):
     /// its outgoing calls carry its span as their parent.
     sysevent: Option<crate::sysevents::Trace>,
@@ -146,7 +145,6 @@ impl Ctx {
             tx: None,
             paging_forwarded: false,
             response_headers: None,
-            trace: None,
             sysevent: None,
             sysevent_chain: None,
             bidi: false,
@@ -323,7 +321,6 @@ impl Ctx {
             tx: None,
             paging_forwarded: false,
             response_headers: sink,
-            trace: None,
             sysevent: None,
             sysevent_chain: None,
             bidi,
@@ -349,14 +346,6 @@ impl Ctx {
 
     pub(crate) fn response_headers(&self) -> Option<&HeaderSink> {
         self.0.response_headers.as_ref()
-    }
-
-    pub(crate) fn trace(&self) -> Option<&opentelemetry::Context> {
-        self.0.trace.as_ref()
-    }
-
-    pub(crate) fn with_trace(&self, trace: opentelemetry::Context) -> Self {
-        self.with(|i| i.trace = Some(trace))
     }
 
     pub(crate) fn sysevent_trace(&self) -> Option<crate::sysevents::Trace> {

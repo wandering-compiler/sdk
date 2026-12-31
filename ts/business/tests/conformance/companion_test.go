@@ -20,7 +20,7 @@ import (
 )
 
 // The business companion: the tier reaches the echo egress client and the
-// notes-files store through the companion the harness runs (bizcompanion
+// notes-files store through the companion the harness runs (companion
 // over the suite's manifest), with Go's semantics end to end.
 
 func errorInfoOf(t *testing.T, err error) *errdetails.ErrorInfo {

@@ -7,13 +7,6 @@ the process registry ``DEFAULT``; the system-event recorder turns a
 domain's telemetry subscriber exports what the snapshots say (OTLP,
 Prometheus). Values are cumulative since the registry started: a lost or
 repeated snapshot does not corrupt a total.
-
-A tier generated before w17 0.3 still exports through OpenTelemetry: its
-observability setup mirrors every measurement onto the OTel meter through
-``Registry.set_mirror``; this module never imports OpenTelemetry.
-
-The tier runs on one event loop, so an instrument is a plain dict of series:
-no lock is taken on the request path.
 """
 
 from __future__ import annotations
@@ -23,7 +16,7 @@ import math
 import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
-from typing import Any, Protocol
+from typing import Any
 
 __all__ = [
     "DEFAULT",
@@ -33,7 +26,6 @@ __all__ = [
     "KIND_HISTOGRAM",
     "KIND_GAUGE",
     "Desc",
-    "Mirror",
     "Registry",
     "Counter",
     "Histogram",
@@ -59,8 +51,8 @@ Attrs = Mapping[str, str]
 
 @dataclass(frozen=True)
 class Desc:
-    """An instrument's description. ``scope`` is the instrumentation scope a
-    mirror records it under; ``integer`` marks a histogram of whole numbers."""
+    """An instrument's description. ``scope`` is the instrumentation
+    scope: the module that owns it."""
 
     name: str
     unit: str
@@ -68,19 +60,6 @@ class Desc:
     kind: int
     scope: str = ""
     bounds: tuple[float, ...] = ()
-    integer: bool = False
-
-
-class Mirror(Protocol):
-    """Takes every measurement as it is made, besides the registry (an
-    OpenTelemetry bridge). Each method is called once per instrument and
-    returns the function that records its measurements; None records nothing."""
-
-    def counter(self, d: Desc) -> Callable[[int, Attrs], None] | None: ...
-
-    def histogram(self, d: Desc) -> Callable[[float, Attrs], None] | None: ...
-
-    def gauge(self, d: Desc) -> Callable[[int, Attrs], None] | None: ...
 
 
 @dataclass
@@ -143,10 +122,6 @@ def _key(attrs: Attrs | None) -> tuple[tuple[str, str], ...]:
 class _Instrument:
     def __init__(self, d: Desc) -> None:
         self.desc = d
-        self._mirror: Callable[..., None] | None = None
-
-    def _set_mirror(self, m: Mirror | None) -> None:
-        raise NotImplementedError
 
     def _series(self) -> Iterable[Series]:
         raise NotImplementedError
@@ -167,8 +142,6 @@ class BoundCounter:
         if n < 0:
             return
         self.value += n
-        if self._c._mirror is not None:
-            self._c._mirror(n, self.attrs)
 
 
 class Counter(_Instrument):
@@ -187,9 +160,6 @@ class Counter(_Instrument):
 
     def add(self, n: int, attrs: Attrs | None = None) -> None:
         self.bind(attrs).add(n)
-
-    def _set_mirror(self, m: Mirror | None) -> None:
-        self._mirror = m.counter(self.desc) if m is not None else None
 
     def _series(self) -> Iterable[Series]:
         d = self.desc
@@ -219,8 +189,6 @@ class BoundHistogram:
             return
         self.buckets[bisect.bisect_left(self._h.desc.bounds, v)] += 1
         self.sum += v
-        if self._h._mirror is not None:
-            self._h._mirror(v, self.attrs)
 
 
 class Histogram(_Instrument):
@@ -239,9 +207,6 @@ class Histogram(_Instrument):
 
     def record(self, v: float, attrs: Attrs | None = None) -> None:
         self.bind(attrs).record(v)
-
-    def _set_mirror(self, m: Mirror | None) -> None:
-        self._mirror = m.histogram(self.desc) if m is not None else None
 
     def _series(self) -> Iterable[Series]:
         d = self.desc
@@ -263,8 +228,6 @@ class BoundGauge:
 
     def set(self, v: int) -> None:
         self.value = v
-        if self._g._mirror is not None:
-            self._g._mirror(v, self.attrs)
 
 
 class Gauge(_Instrument):
@@ -284,9 +247,6 @@ class Gauge(_Instrument):
     def set(self, v: int, attrs: Attrs | None = None) -> None:
         self.bind(attrs).set(v)
 
-    def _set_mirror(self, m: Mirror | None) -> None:
-        self._mirror = m.gauge(self.desc) if m is not None else None
-
     def _series(self) -> Iterable[Series]:
         d = self.desc
         for b in list(self._by.values()):
@@ -300,14 +260,6 @@ class Registry:
         self.start_unix_nano = time.time_ns()
         self._insts: list[_Instrument] = []
         self._by_name: dict[str, _Instrument] = {}
-        self._mirror: Mirror | None = None
-
-    def set_mirror(self, m: Mirror | None) -> None:
-        """Make ``m`` take every measurement from now on, of every instrument,
-        existing or created later; None stops mirroring."""
-        self._mirror = m
-        for i in self._insts:
-            i._set_mirror(m)
 
     def _register(self, cls: type, d: Desc) -> Any:
         i = self._by_name.get(d.name)
@@ -320,8 +272,6 @@ class Registry:
         i = cls(d)
         self._by_name[d.name] = i
         self._insts.append(i)
-        if self._mirror is not None:
-            i._set_mirror(self._mirror)
         return i
 
     def counter(self, name: str, unit: str, description: str, *, scope: str = "") -> Counter:
@@ -329,12 +279,11 @@ class Registry:
         return self._register(Counter, Desc(name, unit, description, KIND_COUNTER, scope=scope))
 
     def histogram(self, name: str, unit: str, description: str, bounds: Iterable[float] | None = None, *,
-                  scope: str = "", integer: bool = False) -> Histogram:
+                  scope: str = "") -> Histogram:
         """The histogram ``name``, created on first use with ``bounds`` (None →
         ``DEFAULT_BOUNDS``; ascending)."""
         b = tuple(float(x) for x in bounds) if bounds else DEFAULT_BOUNDS
-        return self._register(Histogram, Desc(name, unit, description, KIND_HISTOGRAM, scope=scope, bounds=b,
-                                              integer=integer))
+        return self._register(Histogram, Desc(name, unit, description, KIND_HISTOGRAM, scope=scope, bounds=b))
 
     def gauge(self, name: str, unit: str, description: str, *, scope: str = "") -> Gauge:
         """The gauge ``name``, created on first use: the last value set per series."""

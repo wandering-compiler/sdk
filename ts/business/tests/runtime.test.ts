@@ -541,29 +541,4 @@ describe("telemetry", () => {
     (cyclic.request as { data: Record<string, unknown> }).data.self = cyclic.request;
     expect(observability.scrubbedOrDropped(cyclic, [])).toBeNull();
   });
-
-  it("OTel init refuses a bad TLS value", async () => {
-    await expect(observability.init("svc", { environ: { W17_OTEL_ENDPOINT: "otel:4317", W17_OTEL_TLS: "maybe" } })).rejects.toThrow(/W17_OTEL_TLS/);
-  });
-
-  it("OTel propagates traceparent when on, through the explicit context", async () => {
-    const obs = await observability.init("svc", { environ: { W17_OTEL_ENDPOINT: "127.0.0.1:1" } });
-    try {
-      const api = observability.otelApi()!;
-      const tp = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01";
-      const ctx = new Context({ incoming: { traceparent: tp } });
-      const parent = observability.extractTrace(ctx)!;
-      const span = observability.tracer()!.startSpan("x", {}, parent);
-      const traced = observability.withTrace(ctx, api.trace.setSpan(parent, span));
-      const pairs = Object.fromEntries(observability.injectTrace(traced, [["a", "b"]]));
-      span.end();
-      expect(pairs.a).toBe("b");
-      expect(pairs.traceparent!.split("-")[1]).toBe("0af7651916cd43dd8448eb211c80319c");
-      // A context without the server's span injects nothing.
-      expect(observability.injectTrace(new Context(), [["a", "b"]])).toEqual([["a", "b"]]);
-    } finally {
-      await obs.shutdown(100);
-    }
-    expect(observability.injectTrace(new Context(), [["a", "b"]])).toEqual([["a", "b"]]); // off again
-  });
 });

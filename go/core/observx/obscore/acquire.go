@@ -31,8 +31,7 @@ func heldError(op string) error {
 // one composed binary share one observability setup instead of each
 // replacing the one the others are running on.
 //
-// The observability state is process-global: one tracer provider, one
-// meter provider, one Sentry hub. The first Acquire initialises it from
+// The observability state is process-global: one Sentry hub. The first Acquire initialises it from
 // c exactly as MustInit does. A later Acquire while any hold is live
 // shares that state when c is identical to the configuration it was
 // initialised from, and is refused with [ErrHeld] when it differs —

@@ -10,9 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	otelcodes "go.opentelemetry.io/otel/codes"
-	sdktrace "go.opentelemetry.io/otel/sdk/trace"
-	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/structpb"
@@ -199,70 +196,33 @@ func TestWriteBrowserRedirect_RefusalIsTheCatalogSentence(t *testing.T) {
 	}
 }
 
-// ---- unary error reports: classified, and on the request's trace ----
-
-func tracedContext(t *testing.T) (context.Context, *tracetest.SpanRecorder, func()) {
-	t.Helper()
-	sr := tracetest.NewSpanRecorder()
-	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(sr))
-	t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
-	ctx, span := tp.Tracer("test").Start(context.Background(), "request")
-	return ctx, sr, func() { span.End() }
-}
+// ---- unary error reports: classified ----
 
 // A NotFound or a validation failure is the caller's outcome: it goes to the
-// refusal channel and onto the request's span as an event, never as a span
-// error. A server fault still goes down the exception channel — on the same
-// span. Both used to be reported as errors with no request context at all.
-func TestWriteGRPCErrorCtx_ReportsByCodeOnTheRequestsTrace(t *testing.T) {
+// refusal channel. A server fault goes down the exception channel.
+func TestWriteGRPCErrorCtx_ReportsByCode(t *testing.T) {
 	for _, tc := range []struct {
-		code      codes.Code
-		wantLog   string
-		wantError bool
+		code    codes.Code
+		wantLog string
 	}{
-		{codes.NotFound, "refused:", false},
-		{codes.InvalidArgument, "refused:", false},
-		{codes.PermissionDenied, "refused:", false},
-		{codes.Internal, "error:", true},
-		{codes.Unavailable, "error:", true},
-		{codes.Unknown, "error:", true},
-		{codes.DataLoss, "error:", true},
+		{codes.NotFound, "refused:"},
+		{codes.InvalidArgument, "refused:"},
+		{codes.PermissionDenied, "refused:"},
+		{codes.Internal, "error:"},
+		{codes.Unavailable, "error:"},
+		{codes.Unknown, "error:"},
+		{codes.DataLoss, "error:"},
 		// A backend that ran out of time, or a method the server does
 		// not implement (a version skew), is the deployment's fault.
-		{codes.DeadlineExceeded, "error:", true},
-		{codes.Unimplemented, "error:", true},
+		{codes.DeadlineExceeded, "error:"},
+		{codes.Unimplemented, "error:"},
 	} {
 		t.Run(tc.code.String(), func(t *testing.T) {
-			ctx, sr, end := tracedContext(t)
 			logged := captureLog(t, func() {
-				restgw.WriteGRPCErrorCtx(ctx, httptest.NewRecorder(), grpcstatus.Error(tc.code, "Svc.Method: operator detail"))
+				restgw.WriteGRPCErrorCtx(context.Background(), httptest.NewRecorder(), grpcstatus.Error(tc.code, "Svc.Method: operator detail"))
 			})
-			end()
 			if !strings.Contains(logged, tc.wantLog) || !strings.Contains(logged, "operator detail") {
 				t.Errorf("logged %q, want a %q line with the operator detail", logged, tc.wantLog)
-			}
-			spans := sr.Ended()
-			if len(spans) != 1 {
-				t.Fatalf("spans = %d, want 1", len(spans))
-			}
-			s := spans[0]
-			if gotError := s.Status().Code == otelcodes.Error; gotError != tc.wantError {
-				t.Errorf("span error status = %v, want %v", gotError, tc.wantError)
-			}
-			if tc.wantError {
-				if len(s.Events()) == 0 {
-					t.Error("the fault was not recorded on the request's span")
-				}
-				return
-			}
-			found := false
-			for _, ev := range s.Events() {
-				if ev.Name == "observx.refusal" {
-					found = true
-				}
-			}
-			if !found {
-				t.Errorf("the refusal was not recorded on the request's span: %+v", s.Events())
 			}
 		})
 	}

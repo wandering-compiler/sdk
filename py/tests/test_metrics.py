@@ -77,28 +77,3 @@ def test_snapshot_is_cumulative_and_encodes_as_the_proto():
     hd = by["w17.test.h"].histogram
     assert list(hd.bounds) == list(metrics.DURATION_BOUNDS) and hd.count == 1 and hd.sum == 0.2
     assert list(hd.bucket_counts)[6] == 1 and len(hd.bucket_counts) == len(metrics.DURATION_BOUNDS) + 1
-
-
-def test_mirror_takes_every_measurement_of_existing_and_later_instruments():
-    r = metrics.Registry()
-    seen = []
-
-    class M:
-        def counter(self, d):
-            return lambda n, a: seen.append((d.name, d.scope, n, dict(a)))
-
-        def histogram(self, d):
-            return lambda v, a: seen.append((d.name, d.scope, v, dict(a)))
-
-        def gauge(self, d):
-            return None
-
-    c = r.counter("c", "", "", scope="sc")
-    r.set_mirror(M())
-    c.add(1, {"k": "v"})
-    r.histogram("h", "", "").record(0.5)
-    r.gauge("g", "", "").set(1)
-    assert seen == [("c", "sc", 1, {"k": "v"}), ("h", "", 0.5, {})]
-    r.set_mirror(None)
-    c.add(1)
-    assert len(seen) == 2

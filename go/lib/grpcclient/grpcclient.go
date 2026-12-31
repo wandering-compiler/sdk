@@ -8,10 +8,7 @@
 //     [TLSDialOption]); the dial helper reads one global env var,
 //     so no service can silently diverge from its neighbours.
 //   - W3C trace context propagates across every dial: the system-event
-//     recorder puts the call's `traceparent` on the outgoing metadata,
-//     and with package observx linked (code generated for w17 0.2 and
-//     older) the standard `otelgrpc.NewClientHandler()` stats handler
-//     chains the spans into the OTel pipeline observx configured.
+//     recorder puts the call's `traceparent` on the outgoing metadata.
 //   - resiliency is ON by default and uniform across every w17
 //     client: a retry service config ([DefaultServiceConfig])
 //     replays an RPC that failed `UNAVAILABLE` before any handler
@@ -74,7 +71,6 @@ import (
 	"google.golang.org/grpc/keepalive"
 
 	"github.com/wandering-compiler/sdk/go/internal/callmeta"
-	"github.com/wandering-compiler/sdk/go/internal/otelhook"
 	"github.com/wandering-compiler/sdk/go/lib/backendlimit"
 )
 
@@ -222,7 +218,7 @@ func InternalTLSDial(v string) bool {
 
 // Dial opens a non-blocking client connection to addr. Wires
 // the convention-driven dial options first (TLS posture from the
-// stack-wide `W17_INTERNAL_TLS` switch + otelgrpc trace propagation),
+// stack-wide `W17_INTERNAL_TLS` switch),
 // then appends `opts` so callers can layer per-call overrides
 // (UserAgent, custom interceptors, …).
 //
@@ -246,14 +242,11 @@ func Dial(addr string, lookup LookupFunc, opts ...grpc.DialOption) (*grpc.Client
 	if err != nil {
 		return nil, err
 	}
-	dialOpts := []grpc.DialOption{tlsOpt}
-	if h := otelhook.GRPCClientStatsHandler; h != nil {
-		dialOpts = append(dialOpts, grpc.WithStatsHandler(h()))
-	}
-	dialOpts = append(dialOpts,
+	dialOpts := []grpc.DialOption{
+		tlsOpt,
 		grpc.WithDefaultServiceConfig(DefaultServiceConfig),
 		grpc.WithKeepaliveParams(DefaultClientKeepalive),
-	)
+	}
 	// The SDK's one client-side serializer (internal/callmeta): the call
 	// carries the hop's typed metadata — the caller's outgoing side with the
 	// verified principal relayed, the trace context and chain of the call —

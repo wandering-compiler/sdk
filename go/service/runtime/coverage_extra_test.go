@@ -14,14 +14,10 @@ func TestObservxConfig_Projection(t *testing.T) {
 		ServiceVersion: "abc123",
 		Environment:    "prod",
 		SentryDSN:      "dsn",
-		OTelEndpoint:   "otel:4317",
-		OTelTLS:        "on",
-		SampleRate:     0.5,
-		EnableMetrics:  true,
 	}
 	o := cfg.ObservxConfig()
 	if o.ServiceName != "app-storage" || o.ServiceVersion != "abc123" || o.Environment != "prod" ||
-		o.SentryDSN != "dsn" || o.OTelEndpoint != "otel:4317" || o.SampleRate != 0.5 || !o.EnableMetrics || o.OTelTLS != "on" {
+		o.SentryDSN != "dsn" {
 		t.Errorf("ObservxConfig projection mismatch: %+v", o)
 	}
 }

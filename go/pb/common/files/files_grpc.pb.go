@@ -35,7 +35,7 @@ const (
 // is the value the field's column holds, byte for byte what kvfs.Put
 // returns and what the gateway's download endpoints read.
 //
-// The business companion (go/service/bizcompanion) serves it to a business
+// The business companion (go/service/companion) serves it to a business
 // tier written in another language; go/lib/kvfs/kvfsgrpc is the server.
 //
 // Every refusal is a status carrying a google.rpc.ErrorInfo with domain
@@ -127,7 +127,7 @@ func (c *w17FilesClient) Delete(ctx context.Context, in *DeleteRequest, opts ...
 // is the value the field's column holds, byte for byte what kvfs.Put
 // returns and what the gateway's download endpoints read.
 //
-// The business companion (go/service/bizcompanion) serves it to a business
+// The business companion (go/service/companion) serves it to a business
 // tier written in another language; go/lib/kvfs/kvfsgrpc is the server.
 //
 // Every refusal is a status carrying a google.rpc.ErrorInfo with domain

@@ -13,7 +13,6 @@
 //!   author forwarded) and its deadline (`grpc-timeout`); a context already
 //!   done is refused before anything is sent, and cancelling the context (or
 //!   its deadline passing) ends the call;
-//! - injects W3C trace context when OpenTelemetry is on;
 //! - retries `UNAVAILABLE` and nothing else: 3 attempts, backoff 0.1 s × 2 up
 //!   to 1 s, under a retry throttle (100 tokens, 0.1 per success) —
 //!   `grpcclient.DefaultServiceConfig`. A call is never retried once the
@@ -148,15 +147,13 @@ impl Outbound {
             }
         }
         // The call's own span is the parent of the calls it makes (Go's
-        // sysevents withTrace); OpenTelemetry's context, when it is on,
-        // replaces it below.
+        // sysevents withTrace).
         if let Some(t) = ctx.sysevent_trace()
             && !headers.contains_key(crate::sysevents::TRACEPARENT_KEY)
             && let Ok(v) = http::HeaderValue::from_str(&t.traceparent())
         {
             headers.insert(crate::sysevents::TRACEPARENT_KEY, v);
         }
-        observability::inject_trace(ctx, headers);
         headers.remove("grpc-timeout");
         if let Some(rem) = ctx.time_remaining() {
             headers.insert("grpc-timeout", encode_timeout(rem));

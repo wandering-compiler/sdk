@@ -3,7 +3,7 @@
 // NoteStorage is served by the Go harness (a real distributed-transaction
 // coordinator over SQLite); NoteService is the business tier under test, one
 // implementation per language, all answering the same way. The harness also
-// runs the business companion (sdk/go/service/bizcompanion) for the tier: the
+// runs the business companion (sdk/go/service/companion) for the tier: the
 // egress client clients.echo.EchoApi and the file store of NoteFile.file.
 // Change a message here and every implementation changes with it.
 syntax = "proto3";

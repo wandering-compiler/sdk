@@ -25,7 +25,7 @@ import (
 // It is also where health calls leave the chain: see health.go.
 //
 // On panic it captures the value + stack, routes both through observx
-// (Sentry + OTel active span, stderr fallback) tagged with the failing
+// (Sentry, stderr fallback) tagged with the failing
 // method, and returns a generic codes.Internal — the panic value never
 // escapes to the client (no internal-state leakage). A panic is always
 // "not noise" per quality.md §Sentry.

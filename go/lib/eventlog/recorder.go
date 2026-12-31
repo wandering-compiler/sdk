@@ -27,8 +27,8 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/wandering-compiler/sdk/go/core/observx/obscore"
+	"github.com/wandering-compiler/sdk/go/core/tracectx"
 	"github.com/wandering-compiler/sdk/go/internal/callmeta"
-	"github.com/wandering-compiler/sdk/go/internal/otelhook"
 	"github.com/wandering-compiler/sdk/go/internal/redisclient"
 	"github.com/wandering-compiler/sdk/go/lib/dsnredact"
 	"github.com/wandering-compiler/sdk/go/lib/redact"
@@ -275,7 +275,6 @@ func NewRecorder(ctx context.Context, cfg RecorderConfig) (*Recorder, error) {
 		p, err := New(Config[*Record]{
 			Size:         recordSize,
 			Encode:       r.encode,
-			EncodeFailed: r.encodeFailed,
 			Sink:         sf,
 			Fail:         r.fail,
 			Tag:          func(rec *Record) string { return rec.orgID },
@@ -411,8 +410,6 @@ type Record struct {
 
 	userID, orgID, kind, traceID, requestID string
 	callerService                           string
-	span                                    any  // the OTel span context (otelhook.SpanContext)
-	otel                                    bool // sampled for the telemetry sink
 	consent, consentKnown                   bool
 	purposes                                uint8 // bit 0 audit, bit 1 marketing
 
@@ -706,13 +703,9 @@ func (rec *Record) Finish(ctx context.Context, httpStatus int) {
 	s := rec.s
 	rec.dur = time.Since(rec.start)
 	rec.httpStatus = int32(httpStatus)
-	if spanOf := otelhook.SpanContext; spanOf != nil {
-		if id, sc, ok := spanOf(ctx); ok {
-			rec.traceID, rec.span = id, sc
-		}
+	if t, ok := tracectx.FromContext(ctx); ok && t.Valid() {
+		rec.traceID = t.TraceIDString()
 	}
-	// The telemetry sink: W17_OBSERVX_REQUEST_DATA=all, sampled.
-	rec.otel = otelhook.SampleRequestLog != nil && otelhook.SampleRequestLog()
 	if s.purposes.Audit {
 		rec.purposes |= purposeAudit
 	}
@@ -886,16 +879,6 @@ var metas = sync.Pool{New: func() any { return new(w17pb.RequestEventMeta) }}
 // encode writes one envelope: the request and response by their
 // redaction plans (cut to share the ceiling), then the meta.
 func (r *Recorder) encode(dst []byte, rec *Record) ([]byte, error) {
-	return r.encodeRecord(dst, rec, true)
-}
-
-// encodeFailed encodes a record that never reached a batch, for the failure
-// path: no telemetry, which only a recorded request gets.
-func (r *Recorder) encodeFailed(dst []byte, rec *Record) ([]byte, error) {
-	return r.encodeRecord(dst, rec, false)
-}
-
-func (r *Recorder) encodeRecord(dst []byte, rec *Record, telemetry bool) ([]byte, error) {
 	reqBudget := r.ceiling - 4<<10 // the meta's room
 	if rec.resp != nil {
 		reqBudget /= 2
@@ -964,11 +947,7 @@ func (r *Recorder) encodeRecord(dst []byte, rec *Record, telemetry bool) ([]byte
 	}
 	dst = protowire.AppendTag(dst, EnvelopeMetaField, protowire.BytesType)
 	dst = protowire.AppendVarint(dst, uint64(proto.Size(m)))
-	dst, err = proto.MarshalOptions{}.MarshalAppend(dst, m)
-	if err == nil && telemetry && rec.otel {
-		emitTelemetry(rec, m, dst[reqAt[0]:reqAt[1]], dst[respAt[0]:respAt[1]])
-	}
-	return dst, err
+	return proto.MarshalOptions{}.MarshalAppend(dst, m)
 }
 
 // appendRedacted writes msg as field num, redacted and cut to ceiling, and

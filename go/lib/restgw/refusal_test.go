@@ -56,7 +56,7 @@ func TestWriteBadInput(t *testing.T) {
 // A refusal is logged whether or not W17_OBSERVX_DEBUG is set.
 //
 // This is the assertion that would have caught the fix-by-deletion: routing the
-// operator's copy to observx.ReportEvent compiles, closes the leak, passes every
+// operator's copy to obscore.ReportEvent compiles, closes the leak, passes every
 // body assertion above, and tells the operator nothing in a default deployment.
 func TestWriteRefusal_ReachesTheOperatorWithNoKnobSet(t *testing.T) {
 	t.Setenv("W17_OBSERVX_DEBUG", "")

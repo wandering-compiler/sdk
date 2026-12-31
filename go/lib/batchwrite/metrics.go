@@ -18,7 +18,7 @@ const scope = "github.com/wandering-compiler/sdk/go/lib/batchwrite"
 
 var (
 	rowsC   = metrics.Default.Counter("w17.batchwrite.rows", "", "Rows of batched writes answered, by outcome.", metrics.Scope(scope))
-	sizeH   = metrics.Default.Histogram("w17.batchwrite.batch.size", "", "Rows per batch written.", nil, metrics.Integer(), metrics.Scope(scope))
+	sizeH   = metrics.Default.Histogram("w17.batchwrite.batch.size", "", "Rows per batch written.", nil, metrics.Scope(scope))
 	waitH   = metrics.Default.Histogram("w17.batchwrite.wait", "s", "A caller's wait from hand-in to answer.", nil, metrics.Scope(scope))
 	splitsC = metrics.Default.Counter("w17.batchwrite.splits", "", "Failed batch statements written again in halves.", metrics.Scope(scope))
 )

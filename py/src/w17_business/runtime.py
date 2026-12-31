@@ -6,7 +6,7 @@ does what Go's generated business ``main`` does:
 1. read the manifest, load ``descriptor_set`` into the pool;
 2. the config (a value that does not parse, or a required key with no value,
    stops the boot naming it);
-3. Sentry and OpenTelemetry from ``W17_SENTRY_DSN`` / ``W17_OTEL_*``; the
+3. Sentry from ``W17_SENTRY_DSN``; the
    translation catalogs: every ``*.po`` under ``<PREFIX>_I18N_DIR`` (unset or
    empty: none, every sentence renders as its msgid; a broken catalog is
    logged and what parses of it is served, as in Go);
@@ -313,13 +313,7 @@ class App:
             self.cfg = Config.load(m.config, self.env)
         except ConfigError as e:
             raise BootError(str(e)) from e
-        try:
-            # A tier generated at w17 0.3 (its manifest's contract) runs without
-            # OpenTelemetry: its telemetry is the system events.
-            self.obs = observability.init(m.bundle, scrub_fields=self.cfg.secret_env_names(), environ=self.env,
-                                          otel=not m.contract_03)
-        except ValueError as e:
-            raise BootError(f"observability: {e}") from e
+        self.obs = observability.init(m.bundle, scrub_fields=self.cfg.secret_env_names(), environ=self.env)
         self._catalogs()
         self.dispatcher = await self._bus()
         self.sysevents = await self._sysevents()

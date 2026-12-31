@@ -22,9 +22,7 @@
 // a composed binary that folds the companion calls [Load] and [Register] on
 // its internal listener.
 //
-// It links no OpenTelemetry: a codegen 0.3 companion reports through system
-// events. Package bizcompanion is the same companion for code generated
-// before 0.3, with the OpenTelemetry spans and metrics it always had.
+// Its calls are recorded as system events.
 //
 // The caller's principal, trace context and labels arrive as the call's
 // incoming metadata — what an egress handler receives in a Go tier, where

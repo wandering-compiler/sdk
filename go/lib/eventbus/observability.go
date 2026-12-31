@@ -141,7 +141,7 @@ const (
 // one line per delivered event would drown a real log, and nothing
 // promises them.
 //
-// Errors also go to observx so a project with Sentry / OTel wired
+// Errors also go to obscore so a project with Sentry wired
 // sees them where it already looks; the log line is the part that
 // works with no configuration at all.
 type DefaultObserver struct{}

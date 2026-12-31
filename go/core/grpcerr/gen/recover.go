@@ -17,7 +17,7 @@ import (
 // no per-handler `defer RecoverPanic` — chiefly the rpc gateway,
 // which builds its own grpc.Server. Installed outermost in the chain
 // it catches a panic in any downstream interceptor or handler,
-// routes value+stack through observx (Sentry + OTel; a panic is
+// routes value+stack through obscore (Sentry, else the log; a panic is
 // always "not noise"), and returns a generic Internal — the panic
 // value never reaches the client. Harmless on grpcgen handlers
 // (their inner defer recovers first). An UNAVAILABLE the chain
@@ -93,10 +93,9 @@ func RecoverPump(ctx context.Context, label string, errc chan<- error) {
 // On panic, it:
 //
 //  1. Captures the panic value + stack trace via debug.Stack().
-//  2. Routes both through lib/observx — Sentry + OTel
-//     active span both get the error tagged with service
-//     metadata + trace_id; stderr fallback when neither
-//     exporter is configured.
+//  2. Routes both through obscore — Sentry gets the error tagged
+//     with service metadata + trace_id; stderr fallback
+//     without a DSN.
 //  3. Assigns a generic gRPC Internal status to *errOut —
 //     carries the method identity so operator log lines tie
 //     back to the failing handler, but the panic VALUE never
@@ -115,12 +114,12 @@ func RecoverPanic(ctx context.Context, method string, errOut *error) {
 		return
 	}
 	stack := debug.Stack()
-	// Format the panic as a Go error so observx routes it
+	// Format the panic as a Go error so obscore routes it
 	// uniformly with Wrap's Internal fallback. The value
 	// goes through %v so both error-typed and bare
 	// panic(string) cases land in one shape. ctx propagates
-	// the OTel trace + service metadata so Sentry events +
-	// OTel spans cross-link.
+	// the call's trace + service metadata so a Sentry event
+	// links to its system event.
 	obscore.ReportError(ctx, fmt.Errorf("PANIC %s: %v\n%s", method, r, stack))
 	if errOut != nil {
 		*errOut = status.Errorf(codes.Internal, "%s: internal error", method)

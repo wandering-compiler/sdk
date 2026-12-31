@@ -34,7 +34,7 @@ http.Server
              └─ AudienceContextMiddleware     gateway stamps on outgoing metadata (outside the scrub)
                  └─ StripReservedHeadersMiddleware    drops X-W17-Credential
                      └─ CORSMiddleware                preflight answered here (204)
-                         └─ ObservabilityMiddleware   otelhttp span + request id
+                         └─ ObservabilityMiddleware   request id
                              └─ MetadataPropagation → MetadataRename → MetadataDefaultStamp
                                  └─ API router (lib/httproute)
                                      ├─ per-RPC handler: [AdmitPublic (Methods.For)] → [WithURLCredential / WithOrgFromPath]
@@ -67,7 +67,7 @@ tier → storage or other domains; adds the principal relay interceptors).
 | E8 | Organization from the path | `go/lib/restgw/org_from_path.go` — `WithOrgFromPath` |
 | E9 | Data-scope key helpers | `go/lib/restgw/scope.go` — `ScopeKey` |
 | E10 | Header → metadata propagation, rename, default stamp | `go/lib/restgw/metadata_propagation.go`, `metadata_rename.go` |
-| E11 | Request id, tracing, metrics | `go/lib/restgw/request_id.go`, `otel.go` — `ObservabilityMiddleware` |
+| E11 | Request id, metrics | `go/lib/restgw/request_id.go`, `observability.go` — `ObservabilityMiddleware` |
 | E12 | CORS | `go/lib/restgw/cors.go` — `CORSMiddleware` |
 | E13 | HTTP panic recovery | `go/lib/restgw/recover.go` — `RecoverPanicMiddleware` |
 | E14 | Per-RPC SSE helpers | `go/lib/restgw/streaming.go` — `WriteSSEHeaders`, `WriteSSEEvent` |
@@ -208,7 +208,7 @@ code's generic, translated sentence.
 (`go/lib/i18n`); context-free variants answer in the source locale.
 
 **Shares.** `grpcerr.UserMsgid` (E33), the single source of fallback sentences; SSE and WS error
-writers (E14, E15); refusal writers (E4); `observx` reporting. `ClientError` returns the code,
+writers (E14, E15); refusal writers (E4); `obscore` reporting. `ClientError` returns the code,
 sentence and field details the envelope carries without writing it; the MCP proxy (E27) builds its
 tool errors from it.
 
@@ -222,7 +222,7 @@ tool errors from it.
 | E3.4 | A non-status error (dial failure, transport) MUST become a generic 500 "internal error" without backend addresses | `TestWriteGRPCError_DialFailureDoesNotLeakBackendAddress`, `TestWriteGRPCError_PlainErr` |
 | E3.5 | Field-level `ErrorDetail`s MUST be forwarded as `details[]` | `TestWriteGRPCError_ForwardsFieldViolationDetails` |
 | E3.6 | A nil error MUST still produce a valid 500 envelope | `TestWriteGRPCError_NilErr` |
-| E3.7 | A client error MUST NOT be reported as a server fault: `WriteGRPCErrorCtx` classifies by code as the SSE and WS writers do, refusals going to the non-exception channel and faults to the exception channel; the faults are `Internal`, `Unknown`, `DataLoss`, `Unavailable`, `DeadlineExceeded` and `Unimplemented` (`IsServerFault`), every other code is a refusal; reports MUST carry the request's trace context | `TestWriteGRPCErrorCtx_ReportsByCodeOnTheRequestsTrace` |
+| E3.7 | A client error MUST NOT be reported as a server fault: `WriteGRPCErrorCtx` classifies by code as the SSE and WS writers do, refusals going to the non-exception channel and faults to the exception channel; the faults are `Internal`, `Unknown`, `DataLoss`, `Unavailable`, `DeadlineExceeded` and `Unimplemented` (`IsServerFault`), every other code is a refusal | `TestWriteGRPCErrorCtx_ReportsByCode` |
 
 **Deliberate limits.**
 - Request-level and field-level detail messages written by a backend are shown verbatim; the
@@ -242,7 +242,7 @@ the operator string goes to observability, the client gets a code and a catalog 
 context-free ones keep their signatures and answer in the source locale.
 
 **Shares.** `grpcerr.UserMsgid`, `grpcerr.CodeMissingPermission`; `Vocabulary()` (harvests the
-upload msgids); `observx.ReportRefusal`
+upload msgids); `obscore.ReportRefusal`
 (non-exception channel) versus `ReportError` (server faults).
 
 **Guarantees.**
@@ -484,12 +484,12 @@ context hands the map to the callee as the incoming metadata without copying it 
 
 ---
 
-## E11. Request id, tracing, metrics
+## E11. Request id, metrics
 
-**Code.** `go/lib/restgw/request_id.go` — request id validation; `go/lib/restgw/otel.go` — `ObservabilityMiddleware`, `MountMetricsListener`.
+**Code.** `go/lib/restgw/request_id.go` — request id validation; `go/lib/restgw/observability.go` — `ObservabilityMiddleware`, `MountMetricsListener`.
 
 **Purpose.** Attaches a request id (client-supplied if well-formed, else a UUIDv4), echoes it,
-tags the OTel span, and serves Prometheus metrics on an optional side port.
+and serves the in-process metrics in the Prometheus text format on an optional side port.
 
 **Configuration.**
 
@@ -505,7 +505,7 @@ tags the OTel span, and serves Prometheus metrics on an optional side port.
 |---|---|---|
 | E11.1 | A client id MUST be used only if it is 1–128 characters of `[A-Za-z0-9-_.:]`; otherwise it is replaced | `TestObservabilityMiddleware_RejectsMalformedRequestID_*` |
 | E11.2 | The chosen id MUST be echoed in the response header | `TestObservabilityMiddleware_EchoesIncomingID`, `TestRequestIDMiddleware_PropagatesIncoming` |
-| E11.3 | Disabled MUST mean no response header written and no context value; the request is passed on with a well-formed request-id header unchanged and a malformed, over-long or repeated one removed (the span is still created) | `TestObservabilityMiddleware_DisabledSkipsRequestID`, `TestRequestID_DisabledHandsOnOnlyAWellFormedHeader` |
+| E11.3 | Disabled MUST mean no response header written and no context value; the request is passed on with a well-formed request-id header unchanged and a malformed, over-long or repeated one removed | `TestObservabilityMiddleware_DisabledSkipsRequestID`, `TestRequestID_DisabledHandsOnOnlyAWellFormedHeader` |
 | E11.4 | A metrics listener failure MUST NOT fail startup | `TestMountMetricsListener_UnsetAndBindError` |
 | E11.5 | The request handed on MUST carry the chosen id as the only value of the request-id header, so header propagation (E10) forwards the validated or generated id, never the raw client value; the caller's header map MUST NOT be modified | `TestObservabilityMiddleware_BackendReceivesTheValidatedID` |
 
@@ -558,7 +558,7 @@ tags the OTel span, and serves Prometheus metrics on an optional side port.
 **Code.** `go/lib/restgw/recover.go` — `RecoverPanicMiddleware`, `RecoverWSPump`.
 
 **Purpose.** Converts a handler panic into a 500 envelope and an observability report, gives
-each request its own error-reporting scope (`observx.WithRequestScope`), and protects WS pump
+each request its own error-reporting scope (`obscore.WithRequestScope`), and protects WS pump
 goroutines.
 
 **Guarantees.**
@@ -1070,7 +1070,7 @@ unary gRPC call using the w17 JSON dialect.
 | Live sessions per process | `SessionLimits.Max`, else `W17_MCP_MAX_SESSIONS`, else 10 000 (`DefaultMaxSessions`) | Only a positive value is read. Past it an `initialize` (or a GET opening a new session) → 503 with `Retry-After` and a JSON-RPC error |
 | Live sessions per client address | `SessionLimits.MaxPerAddress`, else `W17_MCP_MAX_SESSIONS_PER_ADDRESS`, else 100 (`DefaultMaxSessionsPerAddress`) | Only a positive value is read. The address is resolved behind `SetTrustedProxies`. Past it → 429 with `Retry-After` |
 
-**Shares.** `protojsonx` (E29), `go/core/lifecycle` drain, `go/core/healthz`, `observx`;
+**Shares.** `protojsonx` (E29), `go/core/lifecycle` drain, `go/core/healthz`, `obscore`;
 `restgw.ClientError` (E3) for tool errors.
 
 **Guarantees.**
@@ -1087,7 +1087,7 @@ unary gRPC call using the w17 JSON dialect.
 | E27.8 | Every `CallUnary` error MUST be a gRPC status carrying the code, the sentence a REST client reads for the same failure, and its field details; a non-status error MUST read as `INTERNAL` | `TestCallUnary_BackendErrorIsSanitised`, `TestCallUnary_PermissionDeniedIsAStatus`, `TestCallUnary_NonStatusErrorIsInternal` |
 | E27.9 | Tool arguments MUST keep 64-bit integers exact over HTTP and stdio: the raw arguments are captured before the MCP library decodes them and handed to `CallUnary`; a refused call leaves no captured arguments behind | `TestServeStreamableHTTP_ToolArgumentsKeepSixtyFourBitNumbers`, `TestHandleMessage_ScopedContextKeepsSixtyFourBitNumbers`, `TestHandleMessage_RefusedCallLeavesNoCapture` |
 | E27.10 | A backend error MUST be reported by code as E3.7 (the same `IsServerFault` set): refusals to the non-exception channel, faults to the exception channel | `TestCallUnary_BackendErrorsAreReportedByCode` |
-| E27.11 | Each tool call MUST run with its own reporting scope (`observx.WithRequestScope`) | `TestAddTool_EachCallRunsInItsOwnReportingScope`, `TestRequestScope_KeepsBreadcrumbsPerRequest` |
+| E27.11 | Each tool call MUST run with its own reporting scope (`obscore.WithRequestScope`) | `TestAddTool_EachCallRunsInItsOwnReportingScope`, `TestRequestScope_KeepsBreadcrumbsPerRequest` |
 | E27.12 | With `SetRequestEvents`, every call of a recorded tool MUST be recorded — a refused one too — with its request once decoded, the caller after auth and its gRPC code; an unknown tool records nothing. | `TestCallUnary_RecordsTheCall` |
 | E27.13 | A streamable HTTP session that no request touched for the idle TTL, and that has no open notification stream, MUST be ended with all of its transport state (as a client's DELETE ends it); a session in use MUST be kept, and one whose stream ended goes idle from then | `TestServeStreamableHTTP_IdleSessionIsEnded`, `TestServeStreamableHTTP_OpenStreamKeepsItsSession` |
 | E27.14 | The live sessions MUST stay within the per-address and the per-process cap: a request that would open one more is refused (429 per address, 503 in total, both with `Retry-After`) before the MCP library keeps anything; requests on a live session pass at the cap; an ended session frees its slot. On a protected resource (E28) the token check runs first, so a caller without a token takes no slot | `TestServeStreamableHTTP_SessionsAreCapped`, `TestSessionLimits_EnvAndDefaults` |
@@ -1198,7 +1198,7 @@ accepts for this resource.
 
 **Code.** `go/lib/grpcclient/grpcclient.go` — `Dial`, `TLSDialOption`, `ClientTLSConfig`, `InternalTLSEnabled`, `DefaultServiceConfig`.
 
-**Purpose.** One dial path for gateway → backend: the stack-wide TLS posture, OTel client spans,
+**Purpose.** One dial path for gateway → backend: the stack-wide TLS posture,
 retry of `UNAVAILABLE`, keepalive. Full TLS detail is in [server.md](server.md).
 
 **Configuration.**
@@ -1301,7 +1301,7 @@ statuses carrying a user-facing `w17.ErrorDetail` and an operator-facing message
 `MultiFKPresent`, `SoleNotNullByColumn`. A `Dialect` constant per service.
 
 **Shares.** E3 (gateway demotion), `go/lib/i18n` (messages translated with the request context),
-`observx` (`ReportError` for faults and codegen gaps, `ReportEvent` for mapped constraint hits).
+`obscore` (`ReportError` for faults and codegen gaps, `ReportEvent` for mapped constraint hits).
 
 **Guarantees.**
 
@@ -1965,7 +1965,7 @@ request to a third-party API built from the client proto's options, sent with on
 | Proxy | the DSN's, else none | The environment's `HTTP_PROXY` is not read |
 | `oauth2_cc` token | renewed 1 min before expiry (at most half its lifetime); `expires_in` absent → 10 min | Up to 4096 credentials cached per client (expired, then least recently used, evicted) |
 
-**Shares.** E34 (the codec); `observx` (one client span per call, a span event per retry); the
+**Shares.** E34 (the codec); `sysevents` (one `KIND_CLIENT` event per call, its attempts counted); the
 in-process connection it is registered on (no gRPC retry policy there).
 
 **Guarantees.**
