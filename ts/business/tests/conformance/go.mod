@@ -3,7 +3,7 @@ module github.com/wandering-compiler/sdk/ts/business/tests/conformance
 go 1.27.0
 
 require (
-	github.com/nats-io/nats-server/v2 v2.14.2
+	github.com/nats-io/nats-server/v2 v2.14.3
 	github.com/wandering-compiler/sdk/go v0.0.0
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20260928230214-8a89bd6388cc
 	google.golang.org/grpc v1.83.2
