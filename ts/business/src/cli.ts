@@ -90,7 +90,7 @@ export async function runHealth(manifest: string | undefined, timeoutMs: number,
   return 0;
 }
 
-const USAGE = `usage: w17-business [serve|health|extract] [options]
+const USAGE = `usage: w17-business [serve|health|extract|extract-web] [options]
 
   serve     boot and serve the tier (default)
             --manifest PATH       w17-business.json (default $W17_BUSINESS_MANIFEST, else ./w17-business.json)
@@ -103,6 +103,11 @@ const USAGE = `usage: w17-business [serve|health|extract] [options]
             sentences the handlers raise; warnings on stderr
             --root DIR            locations are relative to it (required)
             PATH...               files or directories to read (default DIR)
+  extract-web  the same catalog, of the sentences a web app translates
+            through its generated client (t, useT, translator, msg)
+            --root DIR            locations are relative to it (required)
+            --clients A,B         the generated clients' directories (required)
+            APP...                the app directories to read (default DIR)
 `;
 
 interface Args {
@@ -130,7 +135,7 @@ function parseArgs(argv: readonly string[]): Args {
       }
     } else if (!cmd) {
       cmd = a;
-    } else if (cmd === "extract") {
+    } else if (cmd === "extract" || cmd === "extract-web") {
       rest.push(a);
     } else {
       throw new RangeError(`unexpected argument ${JSON.stringify(a)}`);
@@ -143,6 +148,7 @@ const ALLOWED: Record<string, readonly string[]> = {
   serve: ["manifest", "project-root"],
   health: ["manifest", "timeout"],
   extract: ["root"],
+  "extract-web": ["root", "clients"],
 };
 
 export async function main(argv: readonly string[]): Promise<number> {
@@ -180,6 +186,21 @@ export async function main(argv: readonly string[]): Promise<number> {
       return runExtract(root, args.rest, (s) => process.stdout.write(s), (s) => process.stderr.write(s));
     } catch (e) {
       console.error(`w17-business extract: ${(e as Error).message}`);
+      return 1;
+    }
+  }
+  if (args.cmd === "extract-web") {
+    const root = args.flags.get("root");
+    const clients = (args.flags.get("clients") ?? "").split(",").filter((c) => c !== "");
+    if (!root || clients.length === 0) {
+      console.error(`w17-business extract-web: --root and --clients are required\n${USAGE}`);
+      return 2;
+    }
+    const { runExtractWeb } = await import("./extract-web.js");
+    try {
+      return runExtractWeb(root, clients, args.rest, (s) => process.stdout.write(s), (s) => process.stderr.write(s));
+    } catch (e) {
+      console.error(`w17-business extract-web: ${(e as Error).message}`);
       return 1;
     }
   }

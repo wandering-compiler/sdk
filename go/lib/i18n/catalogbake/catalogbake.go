@@ -80,6 +80,11 @@ func FrontendTable(cats []Catalog) map[string]map[string]string {
 			out[lang] = map[string]string{}
 		}
 		for _, e := range i18n.EntriesFromPO(c.Body) {
+			// Not translated here is no answer: it does not take away the
+			// translation another catalog gave the same sentence.
+			if e.Msgstr == "" && out[lang][e.Msgid] != "" {
+				continue
+			}
 			out[lang][e.Msgid] = e.Msgstr
 		}
 	}

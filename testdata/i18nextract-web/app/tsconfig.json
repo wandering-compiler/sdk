@@ -1,0 +1,4 @@
+{
+  // the client under an alias of the app's own
+  "compilerOptions": { "paths": { "#api": ["./api/index.ts"], "@/*": ["./src/*"] } }
+}
