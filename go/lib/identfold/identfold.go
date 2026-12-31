@@ -5,7 +5,7 @@
 // compares the value through [Canonical] and refuses what [Valid] refuses.
 //
 // The canonical form is Unicode's NFKC_Casefold, which identifier systems
-// (IDNA, PRECIS, UTS #39) build on:
+// (IDNA, PRECIS, UTS 39) build on:
 //
 //  1. NFKC, so compatibility forms (fullwidth `Ａ`, ligature `ﬁ`, superscript
 //     `²`) become their plain letters;
@@ -22,7 +22,7 @@
 // What folding cannot catch is a look-alike from another writing system: a
 // Cyrillic `а` in a Latin name folds to itself. [Valid] refuses an identifier
 // whose letters mix scripts, except the mixes a language writes with
-// (Japanese, Chinese, Korean — UTS #39's "highly restrictive" level). An
+// (Japanese, Chinese, Korean — UTS 39's "highly restrictive" level). An
 // identifier written wholly in one script is accepted whatever the script.
 package identfold
 
@@ -169,7 +169,7 @@ func Valid(s string) bool {
 	return c != "" && singleScript(c)
 }
 
-// The script sets a language writes with (UTS #39, "highly restrictive").
+// The script sets a language writes with (UTS 39, "highly restrictive").
 var (
 	setJapanese = []*unicode.RangeTable{unicode.Latin, unicode.Han, unicode.Hiragana, unicode.Katakana}
 	setChinese  = []*unicode.RangeTable{unicode.Latin, unicode.Han, unicode.Bopomofo}
