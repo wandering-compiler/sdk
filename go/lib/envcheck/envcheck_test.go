@@ -106,3 +106,23 @@ func TestValue_DeviceKeyPEM(t *testing.T) {
 		t.Errorf("a broken PEM: %q, want the key's own problem", p)
 	}
 }
+
+// The environment's one gateway key and its previous keys are held to what the
+// gateways that derive from them read.
+func TestValue_GatewayKey(t *testing.T) {
+	good := base64.StdEncoding.EncodeToString(make([]byte, 32))
+	for _, c := range []struct {
+		key, value string
+		ok         bool
+	}{
+		{"W17_GATEWAY_KEY", good, true},
+		{"W17_GATEWAY_KEY", "c2hvcnQ=", false},
+		{"W17_GATEWAY_KEY", good + "," + good, false},
+		{"W17_GATEWAY_PREVIOUS_KEYS", good + "," + good, true},
+		{"W17_GATEWAY_PREVIOUS_KEYS", good + ",c2hvcnQ=", false},
+	} {
+		if p := Value(c.key, c.value); (p == "") != c.ok {
+			t.Errorf("%s=%q: %q, want ok=%v", c.key, c.value, p, c.ok)
+		}
+	}
+}

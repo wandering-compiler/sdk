@@ -44,6 +44,15 @@ func natsTokenProblem(v string) string {
 	return "is not at least 32 letters, digits or -._~ — it travels as a URL's user part (`openssl rand -hex 32`)"
 }
 
+// gatewayKeyVar is the environment's one gateway key, from which each gateway
+// and admin derives its nonce key and its web-session key;
+// gatewayPreviousKeysVar holds the ones a rotation still accepts. Both are read
+// as the keys derived from them are.
+const (
+	gatewayKeyVar          = "W17_GATEWAY_KEY"
+	gatewayPreviousKeysVar = "W17_GATEWAY_PREVIOUS_KEYS"
+)
+
 // nonceKeyProblem: a DPoP nonce key the binary refuses at boot — which a
 // blue/green deploy finds only after the images moved.
 func nonceKeyProblem(v string) string {
@@ -346,10 +355,10 @@ func Value(k, v string) string {
 	}
 	// The web-session key a v0.3 gateway seals its cookie with is
 	// read as the nonce key is (gateway dpopedge web_session.go).
-	if p == "" && (strings.HasSuffix(k, "_DPOP_NONCE_KEY") || strings.HasSuffix(k, "_WEB_SESSION_KEY")) {
+	if p == "" && (k == gatewayKeyVar || strings.HasSuffix(k, "_DPOP_NONCE_KEY") || strings.HasSuffix(k, "_WEB_SESSION_KEY")) {
 		p = nonceKeyProblem(v)
 	}
-	if p == "" && strings.HasSuffix(k, "_WEB_SESSION_PREVIOUS_KEYS") {
+	if p == "" && (k == gatewayPreviousKeysVar || strings.HasSuffix(k, "_WEB_SESSION_PREVIOUS_KEYS")) {
 		p = previousKeysProblem(v)
 	}
 	if p == "" {
