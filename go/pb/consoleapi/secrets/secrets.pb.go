@@ -1681,6 +1681,173 @@ func (x *CopySecretsResp) GetCount() int32 {
 	return 0
 }
 
+// ListProjectEnvironments — a project's environments, each with its stored mode
+// (w17lock.console.rpc.ProjectDirectory on the console's gRPC surface).
+type ListProjectEnvironmentsReq struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ProjectId     string                 `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListProjectEnvironmentsReq) Reset() {
+	*x = ListProjectEnvironmentsReq{}
+	mi := &file_domains_console_secrets_secrets_proto_msgTypes[27]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListProjectEnvironmentsReq) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListProjectEnvironmentsReq) ProtoMessage() {}
+
+func (x *ListProjectEnvironmentsReq) ProtoReflect() protoreflect.Message {
+	mi := &file_domains_console_secrets_secrets_proto_msgTypes[27]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListProjectEnvironmentsReq.ProtoReflect.Descriptor instead.
+func (*ListProjectEnvironmentsReq) Descriptor() ([]byte, []int) {
+	return file_domains_console_secrets_secrets_proto_rawDescGZIP(), []int{27}
+}
+
+func (x *ListProjectEnvironmentsReq) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+type ListProjectEnvironmentsResp struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Environments  []string               `protobuf:"bytes,1,rep,name=environments,proto3" json:"environments,omitempty"`
+	Rows          []*ProjectEnvironment  `protobuf:"bytes,2,rep,name=rows,proto3" json:"rows,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListProjectEnvironmentsResp) Reset() {
+	*x = ListProjectEnvironmentsResp{}
+	mi := &file_domains_console_secrets_secrets_proto_msgTypes[28]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListProjectEnvironmentsResp) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListProjectEnvironmentsResp) ProtoMessage() {}
+
+func (x *ListProjectEnvironmentsResp) ProtoReflect() protoreflect.Message {
+	mi := &file_domains_console_secrets_secrets_proto_msgTypes[28]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListProjectEnvironmentsResp.ProtoReflect.Descriptor instead.
+func (*ListProjectEnvironmentsResp) Descriptor() ([]byte, []int) {
+	return file_domains_console_secrets_secrets_proto_rawDescGZIP(), []int{28}
+}
+
+func (x *ListProjectEnvironmentsResp) GetEnvironments() []string {
+	if x != nil {
+		return x.Environments
+	}
+	return nil
+}
+
+func (x *ListProjectEnvironmentsResp) GetRows() []*ProjectEnvironment {
+	if x != nil {
+		return x.Rows
+	}
+	return nil
+}
+
+type ProjectEnvironment struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// mode: "prod" (strict production), "flexible" or "dev".
+	Mode          string                 `protobuf:"bytes,2,opt,name=mode,proto3" json:"mode,omitempty"`
+	Deployed      bool                   `protobuf:"varint,3,opt,name=deployed,proto3" json:"deployed,omitempty"`
+	DeployedAt    *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=deployed_at,json=deployedAt,proto3" json:"deployed_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ProjectEnvironment) Reset() {
+	*x = ProjectEnvironment{}
+	mi := &file_domains_console_secrets_secrets_proto_msgTypes[29]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ProjectEnvironment) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ProjectEnvironment) ProtoMessage() {}
+
+func (x *ProjectEnvironment) ProtoReflect() protoreflect.Message {
+	mi := &file_domains_console_secrets_secrets_proto_msgTypes[29]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ProjectEnvironment.ProtoReflect.Descriptor instead.
+func (*ProjectEnvironment) Descriptor() ([]byte, []int) {
+	return file_domains_console_secrets_secrets_proto_rawDescGZIP(), []int{29}
+}
+
+func (x *ProjectEnvironment) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *ProjectEnvironment) GetMode() string {
+	if x != nil {
+		return x.Mode
+	}
+	return ""
+}
+
+func (x *ProjectEnvironment) GetDeployed() bool {
+	if x != nil {
+		return x.Deployed
+	}
+	return false
+}
+
+func (x *ProjectEnvironment) GetDeployedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.DeployedAt
+	}
+	return nil
+}
+
 var File_domains_console_secrets_secrets_proto protoreflect.FileDescriptor
 
 const file_domains_console_secrets_secrets_proto_rawDesc = "" +
@@ -1810,7 +1977,19 @@ const file_domains_console_secrets_secrets_proto_rawDesc = "" +
 	"\x06to_key\x18\x04 \x01(\tR\x05toKey\x12\x12\n" +
 	"\x04move\x18\x05 \x01(\bR\x04move\"'\n" +
 	"\x0fCopySecretsResp\x12\x14\n" +
-	"\x05count\x18\x01 \x01(\x05R\x05countBFZDgithub.com/wandering-compiler/sdk/go/pb/consoleapi/secrets;secretspbb\x06proto3"
+	"\x05count\x18\x01 \x01(\x05R\x05count\";\n" +
+	"\x1aListProjectEnvironmentsReq\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x01 \x01(\tR\tprojectId\"z\n" +
+	"\x1bListProjectEnvironmentsResp\x12\"\n" +
+	"\fenvironments\x18\x01 \x03(\tR\fenvironments\x127\n" +
+	"\x04rows\x18\x02 \x03(\v2#.console.secrets.ProjectEnvironmentR\x04rows\"\x95\x01\n" +
+	"\x12ProjectEnvironment\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
+	"\x04mode\x18\x02 \x01(\tR\x04mode\x12\x1a\n" +
+	"\bdeployed\x18\x03 \x01(\bR\bdeployed\x12;\n" +
+	"\vdeployed_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"deployedAtBFZDgithub.com/wandering-compiler/sdk/go/pb/consoleapi/secrets;secretspbb\x06proto3"
 
 var (
 	file_domains_console_secrets_secrets_proto_rawDescOnce sync.Once
@@ -1824,7 +2003,7 @@ func file_domains_console_secrets_secrets_proto_rawDescGZIP() []byte {
 	return file_domains_console_secrets_secrets_proto_rawDescData
 }
 
-var file_domains_console_secrets_secrets_proto_msgTypes = make([]protoimpl.MessageInfo, 27)
+var file_domains_console_secrets_secrets_proto_msgTypes = make([]protoimpl.MessageInfo, 30)
 var file_domains_console_secrets_secrets_proto_goTypes = []any{
 	(*UnsetSecretReq)(nil),               // 0: console.secrets.UnsetSecretReq
 	(*UnsetSecretResp)(nil),              // 1: console.secrets.UnsetSecretResp
@@ -1853,26 +2032,31 @@ var file_domains_console_secrets_secrets_proto_goTypes = []any{
 	(*CopySecretsReq)(nil),               // 24: console.secrets.CopySecretsReq
 	(*SecretCopy)(nil),                   // 25: console.secrets.SecretCopy
 	(*CopySecretsResp)(nil),              // 26: console.secrets.CopySecretsResp
-	(*timestamppb.Timestamp)(nil),        // 27: google.protobuf.Timestamp
+	(*ListProjectEnvironmentsReq)(nil),   // 27: console.secrets.ListProjectEnvironmentsReq
+	(*ListProjectEnvironmentsResp)(nil),  // 28: console.secrets.ListProjectEnvironmentsResp
+	(*ProjectEnvironment)(nil),           // 29: console.secrets.ProjectEnvironment
+	(*timestamppb.Timestamp)(nil),        // 30: google.protobuf.Timestamp
 }
 var file_domains_console_secrets_secrets_proto_depIdxs = []int32{
 	3,  // 0: console.secrets.SetPlainValuesReq.values:type_name -> console.secrets.PlainValue
 	7,  // 1: console.secrets.ListSecretKeysResp.keys:type_name -> console.secrets.SecretKey
-	27, // 2: console.secrets.SecretKey.updated_at:type_name -> google.protobuf.Timestamp
+	30, // 2: console.secrets.SecretKey.updated_at:type_name -> google.protobuf.Timestamp
 	10, // 3: console.secrets.FetchEnvironmentSecretsResp.services:type_name -> console.secrets.ServiceSecrets
 	11, // 4: console.secrets.FetchEnvironmentSecretsResp.globals:type_name -> console.secrets.SecretValue
 	11, // 5: console.secrets.ServiceSecrets.values:type_name -> console.secrets.SecretValue
-	27, // 6: console.secrets.OpenSecretWriteGrantResp.expires_at:type_name -> google.protobuf.Timestamp
+	30, // 6: console.secrets.OpenSecretWriteGrantResp.expires_at:type_name -> google.protobuf.Timestamp
 	15, // 7: console.secrets.SetSealedSecretsReq.values:type_name -> console.secrets.SealedSecret
 	15, // 8: console.secrets.ReadSealedSecretsResp.values:type_name -> console.secrets.SealedSecret
 	21, // 9: console.secrets.ListSecretFetchGrantsResp.grants:type_name -> console.secrets.SecretFetchGrantRow
-	27, // 10: console.secrets.SecretFetchGrantRow.granted_at:type_name -> google.protobuf.Timestamp
+	30, // 10: console.secrets.SecretFetchGrantRow.granted_at:type_name -> google.protobuf.Timestamp
 	25, // 11: console.secrets.CopySecretsReq.copies:type_name -> console.secrets.SecretCopy
-	12, // [12:12] is the sub-list for method output_type
-	12, // [12:12] is the sub-list for method input_type
-	12, // [12:12] is the sub-list for extension type_name
-	12, // [12:12] is the sub-list for extension extendee
-	0,  // [0:12] is the sub-list for field type_name
+	29, // 12: console.secrets.ListProjectEnvironmentsResp.rows:type_name -> console.secrets.ProjectEnvironment
+	30, // 13: console.secrets.ProjectEnvironment.deployed_at:type_name -> google.protobuf.Timestamp
+	14, // [14:14] is the sub-list for method output_type
+	14, // [14:14] is the sub-list for method input_type
+	14, // [14:14] is the sub-list for extension type_name
+	14, // [14:14] is the sub-list for extension extendee
+	0,  // [0:14] is the sub-list for field type_name
 }
 
 func init() { file_domains_console_secrets_secrets_proto_init() }
@@ -1886,7 +2070,7 @@ func file_domains_console_secrets_secrets_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_domains_console_secrets_secrets_proto_rawDesc), len(file_domains_console_secrets_secrets_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   27,
+			NumMessages:   30,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

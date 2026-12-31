@@ -11,8 +11,8 @@
 // numbers). A deploy sends the compiled schema it is about to put live (Check)
 // and, once live, records it (Record). Until the project's first release into a
 // prod environment nothing is checked; after it, a change BREAKING against what
-// the environment runs is refused (a dev environment may take one on purpose,
-// allow_breaking).
+// the environment runs is refused in strict production, needs a reason in
+// flexible production, and passes in a dev environment.
 //
 // The service is w17lock.console.rpc.ReleaseGate (methods Check, Record) on the
 // console's gRPC surface.
@@ -42,7 +42,7 @@ const (
 	ReleaseCheckResp_FREE ReleaseCheckResp_Verdict = 1
 	// COMPATIBLE: nothing breaking against the baseline.
 	ReleaseCheckResp_COMPATIBLE ReleaseCheckResp_Verdict = 2
-	// ALLOWED_BREAKING: breaking, taken on purpose (allow_breaking, dev).
+	// ALLOWED_BREAKING: breaking, and the environment's mode takes it.
 	ReleaseCheckResp_ALLOWED_BREAKING ReleaseCheckResp_Verdict = 3
 )
 
@@ -94,9 +94,14 @@ type ReleaseCheckReq struct {
 	ProjectId   string                 `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
 	Environment string                 `protobuf:"bytes,2,opt,name=environment,proto3" json:"environment,omitempty"`
 	// ir_schema: proto.Marshal of the compiled schema being deployed.
-	IrSchema      []byte `protobuf:"bytes,3,opt,name=ir_schema,json=irSchema,proto3" json:"ir_schema,omitempty"`
-	Commit        string `protobuf:"bytes,4,opt,name=commit,proto3" json:"commit,omitempty"`
-	AllowBreaking bool   `protobuf:"varint,5,opt,name=allow_breaking,json=allowBreaking,proto3" json:"allow_breaking,omitempty"`
+	IrSchema []byte `protobuf:"bytes,3,opt,name=ir_schema,json=irSchema,proto3" json:"ir_schema,omitempty"`
+	Commit   string `protobuf:"bytes,4,opt,name=commit,proto3" json:"commit,omitempty"`
+	// allow_breaking: what a client before `reason` sends; a dev environment
+	// needs neither.
+	AllowBreaking bool `protobuf:"varint,5,opt,name=allow_breaking,json=allowBreaking,proto3" json:"allow_breaking,omitempty"`
+	// reason: why a breaking change goes live in a flexible production
+	// environment. Required there, and recorded.
+	Reason        string `protobuf:"bytes,6,opt,name=reason,proto3" json:"reason,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -166,6 +171,13 @@ func (x *ReleaseCheckReq) GetAllowBreaking() bool {
 	return false
 }
 
+func (x *ReleaseCheckReq) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
 type ReleaseCheckResp struct {
 	state               protoimpl.MessageState   `protogen:"open.v1"`
 	Verdict             ReleaseCheckResp_Verdict `protobuf:"varint,1,opt,name=verdict,proto3,enum=console.deploy.ReleaseCheckResp_Verdict" json:"verdict,omitempty"`
@@ -173,8 +185,10 @@ type ReleaseCheckResp struct {
 	BaselineCommit      string                   `protobuf:"bytes,3,opt,name=baseline_commit,json=baselineCommit,proto3" json:"baseline_commit,omitempty"`
 	Prod                bool                     `protobuf:"varint,4,opt,name=prod,proto3" json:"prod,omitempty"`
 	Findings            []string                 `protobuf:"bytes,5,rep,name=findings,proto3" json:"findings,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	// mode: the environment's — "prod", "flexible" or "dev".
+	Mode          string `protobuf:"bytes,6,opt,name=mode,proto3" json:"mode,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ReleaseCheckResp) Reset() {
@@ -240,6 +254,13 @@ func (x *ReleaseCheckResp) GetFindings() []string {
 		return x.Findings
 	}
 	return nil
+}
+
+func (x *ReleaseCheckResp) GetMode() string {
+	if x != nil {
+		return x.Mode
+	}
+	return ""
 }
 
 type ReleaseRecordReq struct {
@@ -359,20 +380,22 @@ var File_domains_console_deploy_release_gate_proto protoreflect.FileDescriptor
 
 const file_domains_console_deploy_release_gate_proto_rawDesc = "" +
 	"\n" +
-	")domains/console/deploy/release_gate.proto\x12\x0econsole.deploy\"\xae\x01\n" +
+	")domains/console/deploy/release_gate.proto\x12\x0econsole.deploy\"\xc6\x01\n" +
 	"\x0fReleaseCheckReq\x12\x1d\n" +
 	"\n" +
 	"project_id\x18\x01 \x01(\tR\tprojectId\x12 \n" +
 	"\venvironment\x18\x02 \x01(\tR\venvironment\x12\x1b\n" +
 	"\tir_schema\x18\x03 \x01(\fR\birSchema\x12\x16\n" +
 	"\x06commit\x18\x04 \x01(\tR\x06commit\x12%\n" +
-	"\x0eallow_breaking\x18\x05 \x01(\bR\rallowBreaking\"\xb6\x02\n" +
+	"\x0eallow_breaking\x18\x05 \x01(\bR\rallowBreaking\x12\x16\n" +
+	"\x06reason\x18\x06 \x01(\tR\x06reason\"\xca\x02\n" +
 	"\x10ReleaseCheckResp\x12B\n" +
 	"\averdict\x18\x01 \x01(\x0e2(.console.deploy.ReleaseCheckResp.VerdictR\averdict\x121\n" +
 	"\x14baseline_environment\x18\x02 \x01(\tR\x13baselineEnvironment\x12'\n" +
 	"\x0fbaseline_commit\x18\x03 \x01(\tR\x0ebaselineCommit\x12\x12\n" +
 	"\x04prod\x18\x04 \x01(\bR\x04prod\x12\x1a\n" +
-	"\bfindings\x18\x05 \x03(\tR\bfindings\"R\n" +
+	"\bfindings\x18\x05 \x03(\tR\bfindings\x12\x12\n" +
+	"\x04mode\x18\x06 \x01(\tR\x04mode\"R\n" +
 	"\aVerdict\x12\x17\n" +
 	"\x13VERDICT_UNSPECIFIED\x10\x00\x12\b\n" +
 	"\x04FREE\x10\x01\x12\x0e\n" +
