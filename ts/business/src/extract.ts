@@ -117,7 +117,7 @@ export function evalString(e: ts.Expression, lookupConst: (name: string) => stri
 }
 
 /** A file's top-level `const NAME = <expr>` declarations. */
-export function topLevelConsts(sf: ts.SourceFile, into: Map<string, ts.Expression>): void {
+function topLevelConsts(sf: ts.SourceFile, into: Map<string, ts.Expression>): void {
   for (const st of sf.statements) {
     if (!ts.isVariableStatement(st)) continue;
     if (!(st.declarationList.flags & ts.NodeFlags.Const)) continue;
@@ -286,7 +286,7 @@ export function checkParams(msgid: string, passed: readonly string[]): string[] 
 }
 
 /** A directory's constants, evaluated on demand (a const may name another). */
-export function constResolver(decls: ReadonlyMap<string, ts.Expression>): (name: string) => string | undefined {
+function constResolver(decls: ReadonlyMap<string, ts.Expression>): (name: string) => string | undefined {
   const done = new Map<string, string | undefined>();
   const active = new Set<string>();
   const r = (name: string): string | undefined => {

@@ -24,7 +24,7 @@ function read(files: Record<string, string>) {
     writeFileSync(join(root, p), body);
   }
   const res = harvestWeb(root, ["api"], ["."], collectWeb(root, ["api"], ["."]));
-  return { msgids: res.messages.map((m) => m.msgid), warnings: res.warnings, messages: res.messages };
+  return { msgids: res.messages.map((m) => m.msgid), warnings: res.warnings, broken: res.broken, messages: res.messages };
 }
 
 describe("web extractor", () => {
@@ -110,10 +110,73 @@ const e = useLocal(); e("Local");`,
     expect(got.msgids).toEqual(["Save it"]);
   });
 
+  it("reads a constant of its own file only", () => {
+    const got = read({
+      "p/customers.tsx": `import { t } from "../api";\nconst TITLE = "Customers page"; const label = "btn"; t("cs", TITLE);`,
+      "p/orders.tsx": `import { t } from "../api";
+const TITLE = "Orders page"; const own = "Outer"; t("cs", TITLE);
+export const B = ({ label, own }: { label: string; own: string }) => t("cs", label) + t("cs", own);
+export function C() { const own = "Inner"; return t("cs", own); }`,
+    });
+    expect(got.msgids).toEqual(["Customers page", "Inner", "Orders page"]);
+  });
+
+  it("reads every branch of a conditional and every entry of a table", () => {
+    const got = read({
+      "a.ts": `import { t, msg } from "./api";
+const STATUS = { open: "Open", closed: "Closed" } as const;
+export const a = (on: boolean, s: "open") => t("cs", on ? "On" : "Off") + t("cs", STATUS[s]) + t("cs", STATUS.open);
+export const b = (s: string) => t("cs", s || "Unnamed") + msg(s ? "Marked" : s);`,
+    });
+    expect(got.msgids).toEqual(["Closed", "Marked", "Off", "On", "Open", "Unnamed"]);
+    expect(got.warnings.map((w) => w.split(": ")[0])).toEqual(["a.ts:4"]);
+  });
+
+  it("follows a translator through the shapes frameworks give it", () => {
+    const got = read({
+      "server.ts": `import { translator, type TranslateFn } from "./api";
+export async function getT() { return translator("cs"); }
+export const typed = async (): Promise<TranslateFn> => make();
+export default function useDefault() { return { t: translator("cs"), lang: "cs" }; }`,
+      "page.tsx": `import React, { useMemo, memo, type FC } from "react";
+import useCopy, { getT, typed } from "./server";
+import { translator, useT, type TranslateFn } from "./api";
+interface P { t: TranslateFn; n: number }
+export default async function Page() { const t = await getT(); const u = await typed(); return <b title={u("Typed promise")}>{t("Awaited")}</b>; }
+export const A = (props: P) => <b>{props.t("Props object")}</b>;
+export const B: FC<P> = ({ t }) => <b>{t("FC")}</b>;
+export const C = memo<P>(function C(p) { return <b>{p.t("Memo")}</b>; });
+export function D() { const t = useMemo(() => translator("cs"), []); const { t: u } = useCopy(); return t("useMemo") + u("Destructured"); }
+export const E = ({ t }: { t: ReturnType<typeof useT> }) => t("ReturnType");
+export const F = ({ t }: { t: (s: string) => string }) => t("Not one");`,
+      "A.vue": `<script setup lang="ts">
+import { computed } from "vue";
+import { translator, type TranslateFn } from "./api";
+const props = defineProps<{ t: TranslateFn }>();
+const tr = computed(() => translator("cs"));
+tr.value("Computed");
+</script>
+<template><b>{{ props.t("Vue prop") }} {{ tr("Unwrapped") }}</b></template>`,
+      "B.svelte": `<script>
+  import { translator } from "./api";
+  export let lang;
+  $: t = translator(lang);
+</script>
+<b>{t("Reactive")}</b>`,
+      "C.svelte": `<script>
+  import { translator } from "./api";
+  const t = $derived.by(() => translator("cs"));
+</script>
+<b>{t("Derived by")}</b>`,
+    });
+    expect(got.msgids).toEqual(
+      ["Typed promise", "Awaited", "Props object", "FC", "Memo", "useMemo", "Destructured", "ReturnType", "Computed", "Vue prop", "Unwrapped", "Reactive", "Derived by"].sort(),
+    );
+  });
+
   it("says which file it could not read", () => {
-    const got = read({ "a.ts": `import { t } from "./api";\nt("cs", "Lost"` });
-    expect(got.msgids).toEqual([]);
-    expect(got.warnings).toEqual(["a.ts:1: the file does not parse, so its sentences were not read"]);
+    const got = read({ "a.ts": `import { t } from "./api";\nt("cs", "Lost"`, "other.js": `type X = <<<` });
+    expect(got.broken).toEqual(["a.ts"]);
   });
 
   it("reads a Vue component written with an options object", () => {

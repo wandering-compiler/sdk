@@ -12,6 +12,9 @@
  *   the sentences the handlers under PATHs (default DIR) raise, to stdout;
  *   each non-constant sentence is a `path:line: …` warning on stderr (still
  *   exit 0). Runs on the developer's machine; see extract.ts.
+ * - `extract-web --root DIR --clients A,B [APP...]` writes the same catalog of
+ *   the sentences a front-end app translates with its generated client; see
+ *   extract-web.ts.
  */
 
 import { ManifestError, applyEnvLegacy, load } from "./manifest.js";
