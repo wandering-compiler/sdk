@@ -25,7 +25,6 @@ import (
 	_ "github.com/wandering-compiler/sdk/go/pb/common/files"
 	_ "github.com/wandering-compiler/sdk/go/pb/common/stores"
 	_ "github.com/wandering-compiler/sdk/go/pb/consoleapi/auth"
-	_ "github.com/wandering-compiler/sdk/go/pb/consoleapi/checkpoints"
 	_ "github.com/wandering-compiler/sdk/go/pb/consoleapi/deploy"
 	_ "github.com/wandering-compiler/sdk/go/pb/consoleapi/initiatives"
 	_ "github.com/wandering-compiler/sdk/go/pb/consoleapi/review"
