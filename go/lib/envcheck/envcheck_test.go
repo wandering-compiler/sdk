@@ -1,6 +1,7 @@
 package envcheck
 
 import (
+	"encoding/base64"
 	"strings"
 	"testing"
 )
