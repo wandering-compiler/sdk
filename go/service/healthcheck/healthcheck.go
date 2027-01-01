@@ -46,6 +46,7 @@ import (
 	"github.com/wandering-compiler/sdk/go/lib/grpcclient"
 	"github.com/wandering-compiler/sdk/go/lib/grpcserver"
 	"github.com/wandering-compiler/sdk/go/lib/privatesurface"
+	"github.com/wandering-compiler/sdk/go/service/configcheck"
 	"github.com/wandering-compiler/sdk/go/tooling/migrate/binroots"
 )
 
@@ -142,13 +143,17 @@ type Options struct {
 
 // Dispatch is the one branch a generated main needs. argv is os.Args[1:]; it
 // reports whether the first word was `health` and, if so, what probing did.
-// Any other word is left to the next dispatcher (migratecli) or the server.
+// It answers `check-config` (service/configcheck) the same way: this is the
+// dispatcher every generated main calls, whatever it owns. Any other word is left to the next dispatcher (migratecli) or the server.
 func Dispatch(ctx context.Context, argv []string, opts Options) (bool, error) {
 	if len(argv) == 0 {
 		return false, nil
 	}
 	if argv[0] == Command {
 		return true, Run(ctx, argv[1:], opts)
+	}
+	if argv[0] == configcheck.Command {
+		return true, configcheck.Run(ctx, argv[1:], configcheck.Options{Out: opts.Out, Getenv: opts.Getenv})
 	}
 	if !opts.Final {
 		return false, nil
@@ -170,11 +175,12 @@ func Dispatch(ctx context.Context, argv []string, opts Options) (bool, error) {
 	return false, nil
 }
 
-// finalUsage is the whole command table of a binary whose only command is
-// `health` — one that owns no database, so it has no `migrate`/`fixtures`.
+// finalUsage is the whole command table of a binary whose only commands are
+// `health` and `check-config` — one that owns no database, so it has no `migrate`/`fixtures`.
 const finalUsage = `usage: <binary> [command]
 
-  health     probe this binary's listeners (a container HEALTHCHECK)
+  health        probe this binary's listeners (a container HEALTHCHECK)
+  check-config  check this service's configuration and connect to the servers it names
 
 With NO command the binary starts its server, which is what a container image
 does by default. This binary owns no database: migrations are applied by the
