@@ -2942,11 +2942,23 @@ const (
 type EnvironmentMutationClient interface {
 	// Create — a new environment, or an archived one of the same name brought
 	// back (`infra env add` / `env add` after an `infra env remove`): its
-	// archive stamp cleared, the mode asked for, everything else — the deployed
+	// archive stamp cleared, everything else — the deployed
 	// snapshot, the values the secrets module holds under its name — as it was.
+	// It comes back in the stricter of the mode it had and the one asked for, so
+	// removing and adding it is no way to loosen it.
+	// A name the project already has, by a value, a person's act or a recorded
+	// release, but without a row, starts in strict production whatever is asked:
+	// giving it its first row is no way to loosen it either.
+	// (The secrets tables keep the project as a UUID, this one as text; the
+	// casts give each parameter the one type Postgres needs to see.)
 	// A LIVE environment of the name is left alone: the conflict action does not
 	// run, nothing is returned, and the call answers NotFound.
 	Create(ctx context.Context, in *review.CreateEnvReq, opts ...grpc.CallOption) (*review.CreateEnvResp, error)
+	// SetMode only tightens: DEV → PROD_FLEXIBLE → PROD. The statement holds it,
+	// so no client and no race gets past; a looser mode matches no row and the
+	// call answers NotFound. Loosening is EnvironmentModes.LoosenEnvironmentMode
+	// (secrets/business/secrets.proto): an org admin's, with the second factor
+	// and a reason.
 	SetMode(ctx context.Context, in *review.SetEnvModeReq, opts ...grpc.CallOption) (*review.SetEnvModeResp, error)
 	// SetDeployed advances the env baseline, compare-and-set on the baseline the
 	// caller read. COALESCE(CAST(… AS TEXT), '') for the same reason
@@ -2999,11 +3011,23 @@ func (c *environmentMutationClient) SetDeployed(ctx context.Context, in *review.
 type EnvironmentMutationServer interface {
 	// Create — a new environment, or an archived one of the same name brought
 	// back (`infra env add` / `env add` after an `infra env remove`): its
-	// archive stamp cleared, the mode asked for, everything else — the deployed
+	// archive stamp cleared, everything else — the deployed
 	// snapshot, the values the secrets module holds under its name — as it was.
+	// It comes back in the stricter of the mode it had and the one asked for, so
+	// removing and adding it is no way to loosen it.
+	// A name the project already has, by a value, a person's act or a recorded
+	// release, but without a row, starts in strict production whatever is asked:
+	// giving it its first row is no way to loosen it either.
+	// (The secrets tables keep the project as a UUID, this one as text; the
+	// casts give each parameter the one type Postgres needs to see.)
 	// A LIVE environment of the name is left alone: the conflict action does not
 	// run, nothing is returned, and the call answers NotFound.
 	Create(context.Context, *review.CreateEnvReq) (*review.CreateEnvResp, error)
+	// SetMode only tightens: DEV → PROD_FLEXIBLE → PROD. The statement holds it,
+	// so no client and no race gets past; a looser mode matches no row and the
+	// call answers NotFound. Loosening is EnvironmentModes.LoosenEnvironmentMode
+	// (secrets/business/secrets.proto): an org admin's, with the second factor
+	// and a reason.
 	SetMode(context.Context, *review.SetEnvModeReq) (*review.SetEnvModeResp, error)
 	// SetDeployed advances the env baseline, compare-and-set on the baseline the
 	// caller read. COALESCE(CAST(… AS TEXT), '') for the same reason
@@ -4026,6 +4050,116 @@ var EnvironmentSecrets_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "CopySecrets",
 			Handler:    _EnvironmentSecrets_CopySecrets_Handler,
+		},
+	},
+	Streams:  []grpc.StreamDesc{},
+	Metadata: "domains/console/w17.lock.rpc.proto",
+}
+
+const (
+	ProjectDirectory_ListProjectEnvironments_FullMethodName = "/w17lock.console.rpc.ProjectDirectory/ListProjectEnvironments"
+)
+
+// ProjectDirectoryClient is the client API for ProjectDirectory service.
+//
+// For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
+type ProjectDirectoryClient interface {
+	// ListProjectEnvironments — the ONE list of a project's environments (the
+	// caller's organization's): its console environments (w17ctl infra env add,
+	// env add), those holding a value and those a person acted on, less the
+	// removed (archived) ones.
+	ListProjectEnvironments(ctx context.Context, in *secrets.ListProjectEnvironmentsReq, opts ...grpc.CallOption) (*secrets.ListProjectEnvironmentsResp, error)
+}
+
+type projectDirectoryClient struct {
+	cc grpc.ClientConnInterface
+}
+
+func NewProjectDirectoryClient(cc grpc.ClientConnInterface) ProjectDirectoryClient {
+	return &projectDirectoryClient{cc}
+}
+
+func (c *projectDirectoryClient) ListProjectEnvironments(ctx context.Context, in *secrets.ListProjectEnvironmentsReq, opts ...grpc.CallOption) (*secrets.ListProjectEnvironmentsResp, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(secrets.ListProjectEnvironmentsResp)
+	err := c.cc.Invoke(ctx, ProjectDirectory_ListProjectEnvironments_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// ProjectDirectoryServer is the server API for ProjectDirectory service.
+// All implementations must embed UnimplementedProjectDirectoryServer
+// for forward compatibility.
+type ProjectDirectoryServer interface {
+	// ListProjectEnvironments — the ONE list of a project's environments (the
+	// caller's organization's): its console environments (w17ctl infra env add,
+	// env add), those holding a value and those a person acted on, less the
+	// removed (archived) ones.
+	ListProjectEnvironments(context.Context, *secrets.ListProjectEnvironmentsReq) (*secrets.ListProjectEnvironmentsResp, error)
+	mustEmbedUnimplementedProjectDirectoryServer()
+}
+
+// UnimplementedProjectDirectoryServer must be embedded to have
+// forward compatible implementations.
+//
+// NOTE: this should be embedded by value instead of pointer to avoid a nil
+// pointer dereference when methods are called.
+type UnimplementedProjectDirectoryServer struct{}
+
+func (UnimplementedProjectDirectoryServer) ListProjectEnvironments(context.Context, *secrets.ListProjectEnvironmentsReq) (*secrets.ListProjectEnvironmentsResp, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListProjectEnvironments not implemented")
+}
+func (UnimplementedProjectDirectoryServer) mustEmbedUnimplementedProjectDirectoryServer() {}
+func (UnimplementedProjectDirectoryServer) testEmbeddedByValue()                          {}
+
+// UnsafeProjectDirectoryServer may be embedded to opt out of forward compatibility for this service.
+// Use of this interface is not recommended, as added methods to ProjectDirectoryServer will
+// result in compilation errors.
+type UnsafeProjectDirectoryServer interface {
+	mustEmbedUnimplementedProjectDirectoryServer()
+}
+
+func RegisterProjectDirectoryServer(s grpc.ServiceRegistrar, srv ProjectDirectoryServer) {
+	// If the following call panics, it indicates UnimplementedProjectDirectoryServer was
+	// embedded by pointer and is nil.  This will cause panics if an
+	// unimplemented method is ever invoked, so we test this at initialization
+	// time to prevent it from happening at runtime later due to I/O.
+	if t, ok := srv.(interface{ testEmbeddedByValue() }); ok {
+		t.testEmbeddedByValue()
+	}
+	s.RegisterService(&ProjectDirectory_ServiceDesc, srv)
+}
+
+func _ProjectDirectory_ListProjectEnvironments_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(secrets.ListProjectEnvironmentsReq)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ProjectDirectoryServer).ListProjectEnvironments(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ProjectDirectory_ListProjectEnvironments_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ProjectDirectoryServer).ListProjectEnvironments(ctx, req.(*secrets.ListProjectEnvironmentsReq))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+// ProjectDirectory_ServiceDesc is the grpc.ServiceDesc for ProjectDirectory service.
+// It's only intended for direct use with grpc.RegisterService,
+// and not to be introspected or modified (even as a copy)
+var ProjectDirectory_ServiceDesc = grpc.ServiceDesc{
+	ServiceName: "w17lock.console.rpc.ProjectDirectory",
+	HandlerType: (*ProjectDirectoryServer)(nil),
+	Methods: []grpc.MethodDesc{
+		{
+			MethodName: "ListProjectEnvironments",
+			Handler:    _ProjectDirectory_ListProjectEnvironments_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},
