@@ -260,7 +260,7 @@ type AclRole struct {
 	// client calls (signing their own consent), which the advisor's role must
 	// not carry just because it covers the rest of the client's.
 	//
-	//   key: "client"
+	//   key: "client", scope: ACL_ROLE_SCOPE_ORG
 	//   include:   [ "orders.*", "consent.ConsentMutation.Sign" ]
 	//   exclusive: [ "consent.ConsentMutation.Sign" ]
 	//
@@ -283,12 +283,15 @@ type AclRole struct {
 	// must hold themselves, as for any role. Without it, only a caller holding
 	// the exclusive permissions too may hand the role out.
 	//
-	//   key: "advisor", include: [ "orders.*" ], assigns: [ "client" ]
+	//   key: "advisor", scope: ACL_ROLE_SCOPE_ORG
+	//   include: [ "orders.*" ]
+	//   assigns: [ "client" ]
 	//
 	// Stated, never inferred: a caller who merely holds the ordinary part of
 	// the client's role could otherwise give the client's role to themselves.
 	// Whoever `assigns` a role can give it to an account of their own: it is
-	// a trust, as handing out any role is. A PRODUCT's role only.
+	// a trust, as handing out any role is. The assigned role is held in an
+	// organization (`scope: ORG`). A PRODUCT's role only.
 	Assigns       []string `protobuf:"bytes,14,rep,name=assigns,proto3" json:"assigns,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
