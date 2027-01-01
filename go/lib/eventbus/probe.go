@@ -2,7 +2,6 @@ package eventbus
 
 import (
 	"context"
-	"time"
 
 	natsgo "github.com/nats-io/nats.go"
 
@@ -17,12 +16,10 @@ func init() {
 	}
 }
 
-func probeNATS(ctx context.Context, r configtype.ProbeRequest) (configtype.ProbeResult, error) {
-	opts := []natsgo.Option{natsgo.Name("w17-check-config"), natsgo.NoReconnect()}
-	if d, ok := ctx.Deadline(); ok {
-		opts = append(opts, natsgo.Timeout(time.Until(d)))
-	}
-	nc, err := natsgo.Connect(r.DSN, opts...)
+func probeNATS(_ context.Context, r configtype.ProbeRequest) (configtype.ProbeResult, error) {
+	// The client's own time limit for each server, as the service has it: one
+	// that does not answer leaves time for the next of the list.
+	nc, err := natsgo.Connect(r.DSN, natsgo.Name("w17-check-config"), natsgo.NoReconnect())
 	if err != nil {
 		if brokerUnreachable(err) {
 			err = configtype.Transient(err)

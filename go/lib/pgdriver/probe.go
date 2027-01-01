@@ -9,10 +9,13 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/wandering-compiler/sdk/go/lib/configtype"
+	"github.com/wandering-compiler/sdk/go/lib/dbsession"
 )
 
 // A SQL DSN is probed by connecting with it and reading the server's
-// connection limit: one connection, no table touched.
+// connection limit: one connection, no table touched. It is opened with the
+// session parameters a service opens it with: sslmode=require when nothing
+// names one, search_path, standard_conforming_strings.
 func init() {
 	for _, scheme := range []string{"postgres", "postgresql", configtype.SchemeKeywords} {
 		configtype.RegisterProbe(configtype.KindSQL, scheme, probe)
@@ -28,7 +31,7 @@ const limitSQL = `SELECT current_setting('max_connections')::int
   (SELECT count(*) FROM pg_catalog.pg_stat_activity WHERE backend_type = 'client backend')::int`
 
 func probe(ctx context.Context, r configtype.ProbeRequest) (configtype.ProbeResult, error) {
-	db, err := sql.Open(DriverName, r.DSN)
+	db, err := sql.Open(DriverName, dbsession.ApplyPGDSNParams(r.DSN))
 	if err != nil {
 		return configtype.ProbeResult{}, err
 	}
@@ -43,7 +46,7 @@ func probe(ctx context.Context, r configtype.ProbeRequest) (configtype.ProbeResu
 			}
 			return configtype.ProbeResult{}, refusal{fmt.Sprintf("the server refused the connection: %s (SQLSTATE %s)", pg.Message, pg.Code)}
 		}
-		return configtype.ProbeResult{}, err
+		return configtype.ProbeResult{}, dbsession.PGConnectError(r.DSN, err)
 	}
 	var limit, used int
 	if err := db.QueryRowContext(ctx, limitSQL).Scan(&limit, &used); err != nil {

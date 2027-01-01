@@ -37,14 +37,20 @@ import (
 // Command is the argv[1] word the binary answers to.
 const Command = binroots.CheckConfig
 
-// Header is the report's first line. A deploy tells by it a binary that
-// answers the command from one built before it existed.
+// Header is the report's first line, printed before anything is read or
+// asked. A deploy tells by it a binary that answers the command from one built
+// before it existed, also when the check then fails or hangs.
 const Header = "check-config: v1"
 
 const (
-	attempts       = 3
-	defaultTimeout = 5 * time.Second
-	defaultPause   = 2 * time.Second
+	// defaultTimeout is how long a server may take to answer, all attempts
+	// together: a restart or a failover is not a wrong value, and the service
+	// waits as long at its start.
+	defaultTimeout = 30 * time.Second
+	// perServer bounds one attempt, for each server the DSN names: a driver
+	// tries them in turn.
+	perServer    = 10 * time.Second
+	defaultPause = 2 * time.Second
 )
 
 const usage = `usage: <binary> check-config --spec FILE [--skip-hosts HOST,…] [--pool VAR=N]…
@@ -58,8 +64,8 @@ Exit 0 when nothing is wrong, 1 naming every variable that is.
   --skip-hosts LIST    hosts not asked: the ones the deploy itself is about to start
   --pool VAR=N         the service opens up to N connections with VAR, all its
                        processes together; printed beside the server's limit
-  --timeout DURATION   bound on one attempt (default 5s; a server that does not
-                       answer is asked 3 times)
+  --timeout DURATION   how long a server that does not answer is asked again
+                       (default 30s)
 `
 
 type pools map[string]int
@@ -111,6 +117,7 @@ func Run(ctx context.Context, args []string, o Options) error {
 	if fs.NArg() > 0 || *spec == "" || *timeout <= 0 {
 		return fmt.Errorf("check-config: --spec names the file to check by, --timeout is positive, and nothing follows the flags\n\n%s", usage)
 	}
+	fmt.Fprintln(o.Out, Header)
 	body, err := os.ReadFile(*spec)
 	if err != nil {
 		return fmt.Errorf("check-config: %w", err)
@@ -140,7 +147,6 @@ func Run(ctx context.Context, args []string, o Options) error {
 	}
 	wg.Wait()
 
-	fmt.Fprintln(o.Out, Header)
 	var wrong []string
 	for i, v := range vars {
 		for _, l := range lines[i] {
@@ -180,21 +186,7 @@ func (c check) run(ctx context.Context) (lines []string, bad bool) {
 	if len(servers) > 0 && !slices.ContainsFunc(servers, func(s string) bool { return !slices.Contains(c.skip, hostOf(s)) }) {
 		return []string{"skip " + label + ": the deploy starts it"}, false
 	}
-	var res configtype.ProbeResult
-	var asked bool
-	var err error
-	for n := 1; ; n++ {
-		actx, cancel := context.WithTimeout(ctx, c.timeout)
-		res, asked, err = configtype.RunProbe(actx, c.spec, configtype.ProbeRequest{DSN: c.value, Writer: c.writer})
-		cancel()
-		if err == nil || !configtype.IsTransient(err) || n == attempts || ctx.Err() != nil {
-			break
-		}
-		select {
-		case <-time.After(c.pause):
-		case <-ctx.Done():
-		}
-	}
+	res, asked, err := c.ask(ctx, perServer*time.Duration(max(len(servers), 1)))
 	switch {
 	case !asked:
 		return nil, false
@@ -209,6 +201,29 @@ func (c check) run(ctx context.Context) (lines []string, bad bool) {
 		lines = append(lines, fmt.Sprintf("pool %s %s need=%d limit=%d", c.name, strings.Join(servers, ","), c.pool, res.MaxConns))
 	}
 	return lines, false
+}
+
+// ask probes until the server gives an answer or the check's time is up. An
+// attempt the end cuts short does not replace what an earlier one learned.
+func (c check) ask(ctx context.Context, attempt time.Duration) (res configtype.ProbeResult, asked bool, err error) {
+	ctx, cancel := context.WithTimeout(ctx, c.timeout)
+	defer cancel()
+	for {
+		actx, done := context.WithTimeout(ctx, attempt)
+		r, ok, e := configtype.RunProbe(actx, c.spec, configtype.ProbeRequest{DSN: c.value, Writer: c.writer})
+		done()
+		if err == nil || ctx.Err() == nil || e == nil {
+			res, asked, err = r, ok, e
+		}
+		if err == nil || !configtype.IsTransient(err) {
+			return res, asked, err
+		}
+		select {
+		case <-time.After(c.pause):
+		case <-ctx.Done():
+			return res, asked, err
+		}
+	}
 }
 
 func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }

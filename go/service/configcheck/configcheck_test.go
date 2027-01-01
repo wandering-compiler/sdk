@@ -3,6 +3,7 @@ package configcheck
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -90,6 +91,31 @@ func TestRun_AsksAgainOnlyWhenAnotherAnswerIsPossible(t *testing.T) {
 	asked.Store(0)
 	if _, err := report(t, spec, map[string]string{"C": "rediss://refuses"}); err == nil || asked.Load() != 1 {
 		t.Fatalf("a refusal was asked %d times (%v)", asked.Load(), err)
+	}
+}
+
+// The end of the time cuts an attempt short; what an earlier one learned is
+// the reason reported.
+func TestRun_KeepsTheReasonWhenTimeEnds(t *testing.T) {
+	var asked atomic.Int32
+	configtype.RegisterProbe(configtype.KindKV, "rediss", func(ctx context.Context, _ configtype.ProbeRequest) (configtype.ProbeResult, error) {
+		if asked.Add(1) == 1 {
+			return configtype.ProbeResult{}, configtype.Transient(errors.New("connection refused"))
+		}
+		<-ctx.Done()
+		return configtype.ProbeResult{}, ctx.Err()
+	})
+	out, err := report(t, "# type C dsn schemes=redis,rediss\nC=\n", map[string]string{"C": "rediss://down"}, "--timeout", "50ms")
+	if err == nil || !strings.Contains(out, "FAIL C down") || !strings.Contains(out, "connection refused") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
+func TestRun_HeaderComesBeforeAnythingCanFail(t *testing.T) {
+	var out strings.Builder
+	err := Run(context.Background(), []string{"--spec", "/no/such/file"}, Options{Out: &out})
+	if err == nil || !strings.HasPrefix(out.String(), Header+"\n") {
+		t.Fatalf("%v: %q", err, out.String())
 	}
 }
 

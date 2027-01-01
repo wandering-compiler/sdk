@@ -865,12 +865,12 @@ are the process environment's; which variables to look at is the service's rende
 | Setting | Default | Invalid or edge values |
 |---|---|---|
 | `argv[0] == "check-config"` | — | runs the check; answered by `healthcheck.Dispatch` |
-| `--spec FILE` | — | missing, unreadable or a marker that does not read → error before the header |
+| `--spec FILE` | — | missing, unreadable or a marker that does not read → error |
 | `--skip-hosts LIST` | none | a DSN all of whose hosts are listed is not asked |
 | `--pool VAR=N` | none | prints `pool VAR <server> need=N limit=<max_connections less the reserved>`; not a verdict |
-| `--timeout` | 5s per attempt | `<= 0` → error |
+| `--timeout` | 30s for all attempts at one server | `<= 0` → error; one attempt ends after 10s for each server the DSN names |
 
-Probes: PostgreSQL (login, `max_connections`), Redis (`PING`), NATS (connect), `s3://`
+Probes: PostgreSQL (login with the session parameters of `dbsession.ApplyPGDSNParams`, `max_connections`), Redis (`PING`), NATS (connect), `s3://`
 (`HeadBucket`; on a 403 a one-key list, to name the reason), `azblob://` (a read of a blob that is
 never written). Each is registered by the package that opens such a DSN, so a binary asks for what
 it links. Other kinds (mail, HTTP clients, Service Bus, Sentry, load, local paths) are held to
@@ -884,12 +884,13 @@ their type only.
 |---|---|---|
 | S25.1 | Every wrong variable MUST be named, not only the first; exit is OK only when none is wrong. | `TestRun_NamesEveryProblem` |
 | S25.2 | No credential of a value MUST reach the output, whatever a driver quotes. | `TestRunProbe_TheErrorCarriesNoCredential`, `TestRun_NamesEveryProblem`, `TestRun_S3` |
-| S25.3 | A server that does not answer MUST be asked three times; a refusal (a wrong password, no such database) once. | `TestRun_AsksAgainOnlyWhenAnotherAnswerIsPossible`, `TestProbe_Live` |
+| S25.3 | A server that does not answer MUST be asked again until `--timeout`, and the last complete answer reported; a refusal (a wrong password, no such database) MUST end it at once. | `TestRun_KeepsTheReasonWhenTimeEnds`, `TestRun_AsksAgainOnlyWhenAnotherAnswerIsPossible`, `TestProbe_Live` |
 | S25.4 | A probe MUST end with its context even when the driver does not. | `TestRunProbe_EndsWithItsContext` |
 | S25.5 | The check MUST NOT write: nothing is created, a missing bucket is a warning. | `TestRun_S3` |
 | S25.6 | A key that may not list a bucket MUST fail for a service that writes the store (it asks for the bucket at boot) and only warn for one that reads it. | `TestRun_S3` |
 | S25.7 | A DSN is skipped only when EVERY host of it is listed. | `TestRun_AHostTheDeployStartsIsNotAsked` |
-| S25.8 | The report MUST start with `check-config: v1`, so a caller can tell a verdict from a binary that does not know the command. | every test of `configcheck_test.go` |
+| S25.8 | The report MUST start with `check-config: v1`, printed before the spec is read or a server asked, so a caller can tell a binary that does not know the command from a check that failed or hung. | `TestRun_HeaderComesBeforeAnythingCanFail` |
+| S25.9 | PostgreSQL MUST be asked as the service connects: a server without TLS is refused unless the DSN or `PGSSLMODE` names an `sslmode`. | `TestProbe_NoTLSIsRefusedByDefault` |
 
 **Deliberate limits.**
 - An unset variable is not reported: whether it is required is the deploy's check.
