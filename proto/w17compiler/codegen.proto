@@ -2750,6 +2750,14 @@ message CompileIRRequest {
   // `(w17.project)` and `upload.alias`). Empty (a client older than this
   // field) builds under the 0.2 rules, which refuse the 0.3 vocabulary.
   bytes lock = 10;
+
+  // Infra is the project's w17/infra.yaml as it is on disk. The server reads
+  // from it which REST surfaces only the project's own frontends call, and
+  // records them in the schema: a release comparison lets such a surface
+  // change with its frontend. Read with include_descriptors; empty (no such
+  // file, a client older than this field) records none, and every surface is
+  // protected.
+  bytes infra = 11;
 }
 
 // CompileIRResponse wraps the built Schema. Build errors surface via
