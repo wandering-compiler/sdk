@@ -255,8 +255,43 @@ type AclRole struct {
 	// on a public sign-up surface that is whoever gets there first.
 	// Either is legitimate, and neither should be inherited by accident.
 	AllPermissionsAtSignup bool `protobuf:"varint,12,opt,name=all_permissions_at_signup,json=allPermissionsAtSignup,proto3" json:"all_permissions_at_signup,omitempty"`
-	unknownFields          protoimpl.UnknownFields
-	sizeCache              protoimpl.SizeCache
+	// exclusive — globs over what this role grants: permissions that belong
+	// to the roles naming them here, and to no other. For a method only the
+	// client calls (signing their own consent), which the advisor's role must
+	// not carry just because it covers the rest of the client's.
+	//
+	//   key: "client"
+	//   include:   [ "orders.*", "consent.ConsentMutation.Sign" ]
+	//   exclusive: [ "consent.ConsentMutation.Sign" ]
+	//
+	// A wildcard in another role's `include` leaves these permissions out, and
+	// another role listing one by name is refused, unless it names it in its
+	// own `exclusive` too. An `all_permissions` role holds them: it holds
+	// everything. A role the identity composes at run time cannot carry one.
+	//
+	// A PRODUCT's role only (a domain naming an identity,
+	// (w17.domain).identity); refused on any other.
+	//
+	// ⚠️ It says WHO may call the method, not FOR WHOM. A method that takes the
+	// person's id from the request lets one client act for another whatever
+	// the roles say: bind the row to the caller — `(w17.db.scope)` over
+	// user_id, or the caller's id from the principal, never the request.
+	Exclusive []string `protobuf:"bytes,13,rep,name=exclusive,proto3" json:"exclusive,omitempty"`
+	// assigns — keys of this product's roles with `exclusive` permissions that
+	// a holder of this role may give, take and invite with, WITHOUT holding
+	// those exclusive permissions. Every other permission of the role they
+	// must hold themselves, as for any role. Without it, only a caller holding
+	// the exclusive permissions too may hand the role out.
+	//
+	//   key: "advisor", include: [ "orders.*" ], assigns: [ "client" ]
+	//
+	// Stated, never inferred: a caller who merely holds the ordinary part of
+	// the client's role could otherwise give the client's role to themselves.
+	// Whoever `assigns` a role can give it to an account of their own: it is
+	// a trust, as handing out any role is. A PRODUCT's role only.
+	Assigns       []string `protobuf:"bytes,14,rep,name=assigns,proto3" json:"assigns,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *AclRole) Reset() {
@@ -371,6 +406,20 @@ func (x *AclRole) GetAllPermissionsAtSignup() bool {
 		return x.AllPermissionsAtSignup
 	}
 	return false
+}
+
+func (x *AclRole) GetExclusive() []string {
+	if x != nil {
+		return x.Exclusive
+	}
+	return nil
+}
+
+func (x *AclRole) GetAssigns() []string {
+	if x != nil {
+		return x.Assigns
+	}
+	return nil
 }
 
 var file_w17_acl_proto_extTypes = []protoimpl.ExtensionInfo{
@@ -564,7 +613,7 @@ var File_w17_acl_proto protoreflect.FileDescriptor
 
 const file_w17_acl_proto_rawDesc = "" +
 	"\n" +
-	"\rw17/acl.proto\x12\x03w17\x1a google/protobuf/descriptor.proto\"\x86\x03\n" +
+	"\rw17/acl.proto\x12\x03w17\x1a google/protobuf/descriptor.proto\"\xbe\x03\n" +
 	"\aAclRole\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x10\n" +
 	"\x03key\x18\x02 \x01(\tR\x03key\x12'\n" +
@@ -581,7 +630,9 @@ const file_w17_acl_proto_rawDesc = "" +
 	" \x01(\tR\n" +
 	"activation\x12%\n" +
 	"\x0eno_permissions\x18\v \x01(\bR\rnoPermissions\x129\n" +
-	"\x19all_permissions_at_signup\x18\f \x01(\bR\x16allPermissionsAtSignup*`\n" +
+	"\x19all_permissions_at_signup\x18\f \x01(\bR\x16allPermissionsAtSignup\x12\x1c\n" +
+	"\texclusive\x18\r \x03(\tR\texclusive\x12\x18\n" +
+	"\aassigns\x18\x0e \x03(\tR\aassigns*`\n" +
 	"\fAclRoleScope\x12\x1e\n" +
 	"\x1aACL_ROLE_SCOPE_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14ACL_ROLE_SCOPE_REALM\x10\x01\x12\x16\n" +
