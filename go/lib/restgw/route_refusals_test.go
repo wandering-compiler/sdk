@@ -33,6 +33,10 @@ func TestRouteRefusals_AnswerTheEnvelope(t *testing.T) {
 		if w.Code != tc.status || !strings.HasPrefix(w.Header().Get("Content-Type"), "application/json") {
 			t.Fatalf("%s %s: %d %q", tc.method, tc.path, w.Code, w.Header().Get("Content-Type"))
 		}
+		// Only the router's own 404 is marked: a handler's says a record is missing.
+		if marked := w.Header().Get(NoRouteHeader) != ""; marked != (tc.status == http.StatusNotFound) {
+			t.Fatalf("%s %s: %s marked = %v", tc.method, tc.path, NoRouteHeader, marked)
+		}
 		var env struct {
 			Error struct {
 				Code, Message string

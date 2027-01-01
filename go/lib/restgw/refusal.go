@@ -297,12 +297,18 @@ func WriteUnauthorizedCtx(ctx context.Context, w http.ResponseWriter, scheme str
 	WriteRefusal(ctx, w, codes.Unauthenticated, operator)
 }
 
+// NoRouteHeader marks the 404 of a path no route serves, which a handler's own
+// 404 (a record that does not exist) otherwise looks the same as. The generated
+// web client reads it: a page whose route is gone is an old page.
+const NoRouteHeader = "W17-No-Route"
+
 // NotFound answers a path no route serves with the error envelope every
 // other refusal uses: 404, NOT_FOUND and the code's sentence in the
 // caller's language. A router's own default is a plain-text body that a
 // client parsing every error as the envelope cannot read.
 func NotFound() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set(NoRouteHeader, "1")
 		writeRefusalStatus(r.Context(), w, http.StatusNotFound, codes.NotFound, "")
 	}
 }
