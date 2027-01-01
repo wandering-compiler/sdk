@@ -129,7 +129,8 @@ func Dispatch(ctx context.Context, argv []string, opts Options) (bool, error) {
 				"  migrate    apply / fetch / roll back / report this bundle's migrations\n"+
 				"  fixtures   apply the rendered seed data\n"+
 				"  gc         delete uploaded files no row references, after their retention\n"+
-				"  health     probe this binary's listeners (a container HEALTHCHECK)\n\n"+
+				"  health     probe this binary's listeners (a container HEALTHCHECK)\n"+
+				"  check-config  check this service's configuration and connect to the servers it names\n\n"+
 				"Run a command with --help for its flags. With no command the bundle\n"+
 				"starts its server, which is what a container image does by default.\n")
 		return true, nil
@@ -154,7 +155,8 @@ func Dispatch(ctx context.Context, argv []string, opts Options) (bool, error) {
 				"  migrate    apply / fetch / roll back / report this bundle's migrations\n"+
 				"  fixtures   apply the rendered seed data\n"+
 				"  gc         delete uploaded files no row references, after their retention\n"+
-				"  health     probe this binary's listeners (a container HEALTHCHECK)\n\n"+
+				"  health     probe this binary's listeners (a container HEALTHCHECK)\n"+
+				"  check-config  check this service's configuration and connect to the servers it names\n\n"+
 				"With NO command the bundle starts its server, which is what a container\n"+
 				"image does by default. There is no `schema` command: a generated binary\n"+
 				"carries its migrations, so there is no schema for it to read.",

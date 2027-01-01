@@ -102,6 +102,7 @@ sdk/go/
 │   │                served over gRPC to a Python / TypeScript business tier.
 │   │                Main is the split bundle's whole main; Load + Register
 │   │                fold it into a composed binary.
+│   ├── configcheck/ the `check-config` subcommand: connects to what the DSNs name.
 │   ├── healthcheck/ the `health` subcommand a generated server binary mounts.
 │   ├── inprocgrpc/  in-process ClientConn so one `-server` folds its tiers
 │   │                (gateway → business → storage) without a network hop.

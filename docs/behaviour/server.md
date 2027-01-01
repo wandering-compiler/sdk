@@ -66,6 +66,7 @@ gRPC server options built by `runtime.GRPCComponent`, in order:
 | S22 | Redacted records | `go/lib/redact/redact.go` — `Register`, `Set.Append` |
 | S23 | Private surfaces | `go/lib/privatesurface/privatesurface.go` — `ServerTLS`, `ClientTLS`, `SelfTLS`, `ProxyID`, `Caller`, `Admit`, `Forwarded`, `ToBackend`, `Dial` |
 | S24 | Business companion process | `go/service/companion/main.go` — `Main`, `Component`, `ListenAddr`, `ServiceName` |
+| S25 | `check-config` subcommand | `go/service/configcheck/configcheck.go` — `Run`; `go/lib/configtype/probe.go` — `RegisterProbe`, `RunProbe`, `Spec.Servers` |
 
 ## S1. Component supervisor
 
@@ -514,7 +515,7 @@ leaf lacks it, the check fails before dialing with an error that names the cause
 | S16.9 | `PublicGRPC` MUST be plaintext even with the switch on. | `TestRun_GRPCUnderInternalTLS` |
 | S16.10 | Under `terminated` the gRPC check MUST dial plaintext, as the listener does. | `TestRun_GRPCUnderTerminatedIsPlaintext` |
 | S16.11 | Under mutual TLS the check MUST present this node's leaf as its client certificate. | `TestRun_GRPCUnderMutualTLS` |
-| S16.12 | `Dispatch` with `Final=false` MUST pass every non-`health` word through; with `Final=true` it owns the command table. | `TestDispatch_OtherWordsFallThrough`, `TestDispatch_FinalOwnsTheCommandTable` |
+| S16.12 | `Dispatch` with `Final=false` MUST pass every word but `health` and `check-config` (S25) through; with `Final=true` it owns the command table. | `TestDispatch_OtherWordsFallThrough`, `TestDispatch_FinalOwnsTheCommandTable` |
 | S16.13 | Redirects MUST NOT be followed, and the body read MUST be capped at 4 KiB. | `TestRun_HTTPRedirectIsNotFollowed`, `TestRun_HTTPBodyReadIsCapped` |
 | S16.14 | MUST NOT consult a database. | holds by construction; no test |
 | S16.15 | An unrecognised `W17_INTERNAL_TLS` value MUST fail the check with an error naming it, as the listener refuses it. | `TestRun_GRPCUnrecognisedTLSSwitchFails` |
@@ -850,3 +851,46 @@ the `health` subcommand (S16), the supervisor (S1) and the gRPC component (S5).
 | S24.1 | `<binary> health` MUST probe the companion's gRPC listener (S16, `Final: true`) without reading secrets or starting a server; otherwise the companion MUST serve under `bootstrap.Run` with `runtime.GRPCComponent` (internal TLS, health, recovery) until SIGINT/SIGTERM, closing what `Register` opened in its shutdown hook. | `TestMainServesAndProbes` |
 | S24.2 | A missing manifest variable, or a manifest whose business tier needs no companion, MUST be an error before anything is served. | `TestMainRefusals` |
 
+## S25. `check-config` subcommand
+
+**Code.** `go/service/configcheck/configcheck.go` — `Run`; `go/lib/configtype/probe.go` — `RegisterProbe`, `RunProbe`, `Spec.Servers`
+
+**Purpose.** Before a deploy changes anything: holds each DSN of the service to its type and asks
+the server it names whether it takes the connection, opened as the service opens it. The values
+are the process environment's; which variables to look at is the service's rendered env file's
+`# type` markers.
+
+**Configuration.**
+
+| Setting | Default | Invalid or edge values |
+|---|---|---|
+| `argv[0] == "check-config"` | — | runs the check; answered by `healthcheck.Dispatch` |
+| `--spec FILE` | — | missing, unreadable or a marker that does not read → error before the header |
+| `--skip-hosts LIST` | none | a DSN all of whose hosts are listed is not asked |
+| `--pool VAR=N` | none | prints `pool VAR <server> need=N limit=<max_connections less the reserved>`; not a verdict |
+| `--timeout` | 5s per attempt | `<= 0` → error |
+
+Probes: PostgreSQL (login, `max_connections`), Redis (`PING`), NATS (connect), `s3://`
+(`HeadBucket`; on a 403 a one-key list, to name the reason), `azblob://` (a read of a blob that is
+never written). Each is registered by the package that opens such a DSN, so a binary asks for what
+it links. Other kinds (mail, HTTP clients, Service Bus, Sentry, load, local paths) are held to
+their type only.
+
+**Shares.** `configtype`'s markers and kinds; the drivers the service itself opens.
+
+**Guarantees.**
+
+| ID | Guarantee | Test |
+|---|---|---|
+| S25.1 | Every wrong variable MUST be named, not only the first; exit is OK only when none is wrong. | `TestRun_NamesEveryProblem` |
+| S25.2 | No credential of a value MUST reach the output, whatever a driver quotes. | `TestRunProbe_TheErrorCarriesNoCredential`, `TestRun_NamesEveryProblem`, `TestRun_S3` |
+| S25.3 | A server that does not answer MUST be asked three times; a refusal (a wrong password, no such database) once. | `TestRun_AsksAgainOnlyWhenAnotherAnswerIsPossible`, `TestProbe_Live` |
+| S25.4 | A probe MUST end with its context even when the driver does not. | `TestRunProbe_EndsWithItsContext` |
+| S25.5 | The check MUST NOT write: nothing is created, a missing bucket is a warning. | `TestRun_S3` |
+| S25.6 | A key that may not list a bucket MUST fail for a service that writes the store (it asks for the bucket at boot) and only warn for one that reads it. | `TestRun_S3` |
+| S25.7 | A DSN is skipped only when EVERY host of it is listed. | `TestRun_AHostTheDeployStartsIsNotAsked` |
+| S25.8 | The report MUST start with `check-config: v1`, so a caller can tell a verdict from a binary that does not know the command. | every test of `configcheck_test.go` |
+
+**Deliberate limits.**
+- An unset variable is not reported: whether it is required is the deploy's check.
+- A reader whose key may not list its bucket is not proven to read the objects.
