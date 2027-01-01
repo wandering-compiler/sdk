@@ -2,6 +2,7 @@ package redisclient
 
 import (
 	"context"
+	"strings"
 
 	"github.com/wandering-compiler/sdk/go/lib/configtype"
 )
@@ -17,6 +18,12 @@ func init() {
 			}
 			defer func() { _ = c.Close() }()
 			if err := c.Ping(ctx); err != nil {
+				for _, auth := range []string{"WRONGPASS", "NOAUTH", "NOPERM"} {
+					if strings.HasPrefix(err.Error(), auth) {
+						err = configtype.Refused(err)
+						break
+					}
+				}
 				return configtype.ProbeResult{}, err
 			}
 			return configtype.ProbeResult{Note: "answers PING"}, nil

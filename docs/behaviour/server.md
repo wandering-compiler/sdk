@@ -891,6 +891,7 @@ their type only.
 | S25.7 | A DSN is skipped only when EVERY host of it is listed. | `TestRun_AHostTheDeployStartsIsNotAsked` |
 | S25.8 | The report MUST start with `check-config: v1`, printed before the spec is read or a server asked, so a caller can tell a binary that does not know the command from a check that failed or hung. | `TestRun_HeaderComesBeforeAnythingCanFail` |
 | S25.9 | PostgreSQL MUST be asked as the service connects: a server without TLS is refused unless the DSN or `PGSSLMODE` names an `sslmode`. | `TestProbe_NoTLSIsRefusedByDefault` |
+| S25.10 | An answer of the server to the value itself (a wrong password, a revoked key in the DSN) and a value of the wrong shape MUST be followed by `refused VAR`, so a caller can tell it from a server not reached. | `TestRun_S3`, `TestRun_NamesEveryProblem` |
 
 **Deliberate limits.**
 - An unset variable is not reported: whether it is required is the deploy's check.

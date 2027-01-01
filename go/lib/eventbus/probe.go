@@ -2,6 +2,7 @@ package eventbus
 
 import (
 	"context"
+	"errors"
 
 	natsgo "github.com/nats-io/nats.go"
 
@@ -23,6 +24,8 @@ func probeNATS(_ context.Context, r configtype.ProbeRequest) (configtype.ProbeRe
 	if err != nil {
 		if brokerUnreachable(err) {
 			err = configtype.Transient(err)
+		} else if errors.Is(err, natsgo.ErrAuthorization) || errors.Is(err, natsgo.ErrAuthExpired) || errors.Is(err, natsgo.ErrAuthRevoked) {
+			err = configtype.Refused(err)
 		}
 		return configtype.ProbeResult{}, err
 	}

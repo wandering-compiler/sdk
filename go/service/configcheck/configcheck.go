@@ -176,7 +176,7 @@ func (c check) run(ctx context.Context) (lines []string, bad bool) {
 		return nil, false // whether it is required is the fetch's to say
 	}
 	if err := c.spec.Check(c.value); err != nil {
-		return []string{fmt.Sprintf("FAIL %s: %v", c.name, err)}, true
+		return []string{fmt.Sprintf("FAIL %s: %v", c.name, err), "refused " + c.name}, true
 	}
 	servers := c.spec.Servers(c.value)
 	label := c.name
@@ -191,7 +191,11 @@ func (c check) run(ctx context.Context) (lines []string, bad bool) {
 	case !asked:
 		return nil, false
 	case err != nil:
-		return []string{fmt.Sprintf("FAIL %s: %s", label, oneLine(err.Error()))}, true
+		lines = append(lines, fmt.Sprintf("FAIL %s: %s", label, oneLine(err.Error())))
+		if configtype.IsRefused(err) {
+			lines = append(lines, "refused "+c.name)
+		}
+		return lines, true
 	case res.Warning != "":
 		lines = append(lines, "warn "+label+": "+res.Warning)
 	default:

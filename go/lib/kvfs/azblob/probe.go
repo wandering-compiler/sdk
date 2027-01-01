@@ -30,8 +30,15 @@ func probe(ctx context.Context, r configtype.ProbeRequest) (configtype.ProbeResu
 	}
 	clean := d.clean(err)
 	var resp *azcore.ResponseError
-	if errors.As(err, &resp) && (resp.StatusCode >= 500 || resp.StatusCode == 429) {
-		return configtype.ProbeResult{}, configtype.Transient(clean)
+	if errors.As(err, &resp) {
+		if resp.StatusCode >= 500 || resp.StatusCode == 429 {
+			return configtype.ProbeResult{}, configtype.Transient(clean)
+		}
+		// About the value only when the DSN carries the credential: a managed
+		// identity's may be another's.
+		if cfg, perr := ParseDSN(r.DSN); perr == nil && (cfg.AccountKey != "" || cfg.SAS != "") {
+			clean = configtype.Refused(clean)
+		}
 	}
 	return configtype.ProbeResult{}, clean
 }

@@ -54,6 +54,9 @@ UNSET=
 	if strings.Contains(out+err.Error(), "hunter22") {
 		t.Errorf("the report holds a password:\n%s", out)
 	}
+	if !strings.Contains(out, "\nrefused A_PORT\n") || strings.Contains(out, "refused APP_POSTGRES_DSN") || strings.Contains(out, "refused W17_BUS") {
+		t.Errorf("only the wrong shape is about the value, the servers were not reached:\n%s", out)
+	}
 	if strings.Contains(out, "UNSET") {
 		t.Errorf("an unset value is reported:\n%s", out)
 	}
@@ -152,7 +155,7 @@ func TestRun_S3(t *testing.T) {
 		out, err := report(t, "# store files OBJECT "+tc.access+"\n# type S dsn schemes=file,s3,azblob\nS=\n",
 			map[string]string{"S": "s3://AKID:hunter22@bucket?endpoint=" + srv.URL})
 		srv.Close()
-		if (err != nil) != tc.fails || !strings.Contains(out, "\n"+tc.want) || strings.Contains(out, "hunter22") {
+		if (err != nil) != tc.fails || strings.Contains(out, "\nrefused S\n") != tc.fails || !strings.Contains(out, "\n"+tc.want) || strings.Contains(out, "hunter22") {
 			t.Errorf("%s: err=%v\n%s", tc.name, err, out)
 		}
 	}

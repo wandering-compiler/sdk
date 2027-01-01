@@ -20,7 +20,19 @@ func init() {
 	configtype.RegisterProbe(configtype.KindObjectStore, "s3", probe)
 }
 
+// probe marks the store's answer as about the value only when the DSN carries
+// the key: one from the environment or the machine's role may be another's.
 func probe(ctx context.Context, r configtype.ProbeRequest) (configtype.ProbeResult, error) {
+	res, err := ask(ctx, r)
+	if configtype.IsRefused(err) {
+		if cfg, perr := ParseDSN(r.DSN); perr != nil || cfg.AccessKeyID == "" {
+			err = errors.New(err.Error())
+		}
+	}
+	return res, err
+}
+
+func ask(ctx context.Context, r configtype.ProbeRequest) (configtype.ProbeResult, error) {
 	d, err := New(ctx, r.DSN)
 	if err != nil {
 		return configtype.ProbeResult{}, err
@@ -41,7 +53,7 @@ func probe(ctx context.Context, r configtype.ProbeRequest) (configtype.ProbeResu
 	var api smithy.APIError
 	if err == nil || (errors.As(err, &api) && api.ErrorCode() == "AccessDenied") {
 		if r.Writer {
-			return configtype.ProbeResult{}, fmt.Errorf("the key may not HEAD bucket %s, which the service does when it starts (s3:ListBucket)", d.bucket)
+			return configtype.ProbeResult{}, configtype.Refused(fmt.Errorf("the key may not HEAD bucket %s, which the service does when it starts (s3:ListBucket)", d.bucket))
 		}
 		return configtype.ProbeResult{Warning: "the key is accepted but may not list bucket " + d.bucket + ": whether it reads the objects is not known"}, nil
 	}
@@ -66,7 +78,7 @@ func (d *Driver) probeError(err error) error {
 	if code >= 500 || code == http.StatusTooManyRequests {
 		return configtype.Transient(out)
 	}
-	return out
+	return configtype.Refused(out)
 }
 
 func status(err error) int {

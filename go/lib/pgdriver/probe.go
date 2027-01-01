@@ -44,7 +44,9 @@ func probe(ctx context.Context, r configtype.ProbeRequest) (configtype.ProbeResu
 			case "57P03", "53300": // starting up; too many connections
 				return configtype.ProbeResult{}, configtype.Transient(err)
 			}
-			return configtype.ProbeResult{}, refusal{fmt.Sprintf("the server refused the connection: %s (SQLSTATE %s)", pg.Message, pg.Code)}
+			// Without the network error pgx wraps it in: another attempt gets
+			// the same answer.
+			return configtype.ProbeResult{}, configtype.Refused(fmt.Errorf("the server refused the connection: %s (SQLSTATE %s)", pg.Message, pg.Code))
 		}
 		return configtype.ProbeResult{}, dbsession.PGConnectError(r.DSN, err)
 	}
@@ -56,9 +58,3 @@ func probe(ctx context.Context, r configtype.ProbeRequest) (configtype.ProbeResu
 	}
 	return configtype.ProbeResult{Note: fmt.Sprintf("connected, %d of %d connections open", used, limit), MaxConns: limit}, nil
 }
-
-// refusal is a server's answer, without the network error pgx wraps it in:
-// another attempt gets the same one.
-type refusal struct{ msg string }
-
-func (r refusal) Error() string { return r.msg }

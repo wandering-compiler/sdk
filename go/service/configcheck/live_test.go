@@ -33,7 +33,7 @@ func TestRun_Live(t *testing.T) {
 		wrong := strings.Replace(dsn, secret, "wrong-"+secret, 1)
 		out, err := report(t, spec, map[string]string{"V": wrong})
 		t.Log(out)
-		if err == nil || strings.Contains(out, secret) {
+		if err == nil || strings.Contains(out, secret) || !strings.Contains(out, "\nrefused V\n") {
 			t.Errorf("%s with a wrong credential: %v\n%s", env, err, out)
 		}
 	}

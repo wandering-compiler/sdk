@@ -83,10 +83,27 @@ func IsTransient(err error) bool {
 	return errors.As(err, &t) || errors.As(err, &ne) || errors.Is(err, context.DeadlineExceeded)
 }
 
+// refused marks an error as the server's answer to the value itself.
+type refused struct{ err error }
+
+func (r refused) Error() string { return r.err.Error() }
+func (r refused) Unwrap() error { return r.err }
+
+// Refused marks err as the server's answer to what the DSN says (a wrong
+// password, a revoked key, no such database): the connection was made, so
+// nothing outside the value — a CA file, a route — would change it.
+func Refused(err error) error { return refused{err} }
+
+// IsRefused reports an error marked by [Refused].
+func IsRefused(err error) bool {
+	var r refused
+	return errors.As(err, &r)
+}
+
 // RunProbe probes r.DSN as a value of type s. ok is false when there is
 // nothing to ask: no DSN, a store on this host, or a kind this binary has no
 // probe of. The error carries no credential of the value, and answers
-// IsTransient. It returns when ctx ends, whatever the probe does.
+// IsTransient and IsRefused. It returns when ctx ends, whatever the probe does.
 func RunProbe(ctx context.Context, s Spec, r ProbeRequest) (res ProbeResult, ok bool, err error) {
 	if s.Type != DSN || s.List || r.DSN == "" {
 		return ProbeResult{}, false, nil
@@ -120,6 +137,9 @@ func RunProbe(ctx context.Context, s Spec, r ProbeRequest) (res ProbeResult, ok 
 		clean := errors.New(scrubDSN(a.err.Error(), given))
 		if IsTransient(a.err) {
 			clean = Transient(clean)
+		}
+		if IsRefused(a.err) {
+			clean = Refused(clean)
 		}
 		return ProbeResult{}, true, clean
 	}
