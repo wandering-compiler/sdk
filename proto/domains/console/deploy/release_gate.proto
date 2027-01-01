@@ -7,8 +7,8 @@ syntax = "proto3";
 // numbers). A deploy sends the compiled schema it is about to put live (Check)
 // and, once live, records it (Record). Until the project's first release into a
 // prod environment nothing is checked; after it, a change BREAKING against what
-// the environment runs is refused (a dev environment may take one on purpose,
-// allow_breaking).
+// the environment runs is refused in strict production, needs a reason in
+// flexible production, and passes in a dev environment.
 //
 // The service is w17lock.console.rpc.ReleaseGate (methods Check, Record) on the
 // console's gRPC surface.
@@ -22,7 +22,12 @@ message ReleaseCheckReq {
   // ir_schema: proto.Marshal of the compiled schema being deployed.
   bytes  ir_schema      = 3;
   string commit         = 4;
+  // allow_breaking: what a client before `reason` sends; a dev environment
+  // needs neither.
   bool   allow_breaking = 5;
+  // reason: why a breaking change goes live in a flexible production
+  // environment. Required there, and recorded.
+  string reason         = 6;
 }
 
 message ReleaseCheckResp {
@@ -32,7 +37,7 @@ message ReleaseCheckResp {
     FREE = 1;
     // COMPATIBLE: nothing breaking against the baseline.
     COMPATIBLE = 2;
-    // ALLOWED_BREAKING: breaking, taken on purpose (allow_breaking, dev).
+    // ALLOWED_BREAKING: breaking, and the environment's mode takes it.
     ALLOWED_BREAKING = 3;
   }
   Verdict verdict                 = 1;
@@ -40,6 +45,8 @@ message ReleaseCheckResp {
   string  baseline_commit         = 3;
   bool    prod                    = 4;
   repeated string findings        = 5;
+  // mode: the environment's — "prod", "flexible" or "dev".
+  string  mode                    = 6;
 }
 
 message ReleaseRecordReq {

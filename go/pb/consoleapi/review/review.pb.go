@@ -137,12 +137,16 @@ func (Approval_Decision) EnumDescriptor() ([]byte, []int) {
 	return file_domains_console_review_review_proto_rawDescGZIP(), []int{1, 0}
 }
 
+// Mode — what a schema change that breaks the running release meets
+// there: PROD (strict production) refuses it, PROD_FLEXIBLE takes it with a
+// reason, which is recorded, DEV (rapid development) takes it with a warning.
 type Environment_Mode int32
 
 const (
 	Environment_MODE_UNSPECIFIED Environment_Mode = 0
 	Environment_DEV              Environment_Mode = 1
 	Environment_PROD             Environment_Mode = 2
+	Environment_PROD_FLEXIBLE    Environment_Mode = 3
 )
 
 // Enum value maps for Environment_Mode.
@@ -151,11 +155,13 @@ var (
 		0: "MODE_UNSPECIFIED",
 		1: "DEV",
 		2: "PROD",
+		3: "PROD_FLEXIBLE",
 	}
 	Environment_Mode_value = map[string]int32{
 		"MODE_UNSPECIFIED": 0,
 		"DEV":              1,
 		"PROD":             2,
+		"PROD_FLEXIBLE":    3,
 	}
 )
 
@@ -1265,6 +1271,8 @@ func (x *CreateEnvResp) GetId() string {
 	return ""
 }
 
+// SetMode only tightens (DEV → PROD_FLEXIBLE → PROD). Loosening is done on the
+// project's page; asked here it answers NotFound.
 type SetEnvModeReq struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
@@ -1319,6 +1327,7 @@ func (x *SetEnvModeReq) GetMode() Environment_Mode {
 
 type SetEnvModeResp struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1351,6 +1360,13 @@ func (x *SetEnvModeResp) ProtoReflect() protoreflect.Message {
 // Deprecated: Use SetEnvModeResp.ProtoReflect.Descriptor instead.
 func (*SetEnvModeResp) Descriptor() ([]byte, []int) {
 	return file_domains_console_review_review_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *SetEnvModeResp) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
 }
 
 // expected_deployed_snapshot_id — compare-and-set on the baseline the prod
@@ -1499,7 +1515,7 @@ const file_domains_console_review_review_proto_rawDesc = "" +
 	"\bDecision\x12\x18\n" +
 	"\x14DECISION_UNSPECIFIED\x10\x00\x12\v\n" +
 	"\aAPPROVE\x10\x01\x12\x13\n" +
-	"\x0fREQUEST_CHANGES\x10\x02\"\xa6\x02\n" +
+	"\x0fREQUEST_CHANGES\x10\x02\"\xb9\x02\n" +
 	"\vEnvironment\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1d\n" +
 	"\n" +
@@ -1508,11 +1524,12 @@ const file_domains_console_review_review_proto_rawDesc = "" +
 	"\x04mode\x18\x04 \x01(\x0e2 .console.review.Environment.ModeR\x04mode\x120\n" +
 	"\x14deployed_snapshot_id\x18\x05 \x01(\tR\x12deployedSnapshotId\x12;\n" +
 	"\vdeployed_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
-	"deployedAt\"/\n" +
+	"deployedAt\"B\n" +
 	"\x04Mode\x12\x14\n" +
 	"\x10MODE_UNSPECIFIED\x10\x00\x12\a\n" +
 	"\x03DEV\x10\x01\x12\b\n" +
-	"\x04PROD\x10\x02\"\x1e\n" +
+	"\x04PROD\x10\x02\x12\x11\n" +
+	"\rPROD_FLEXIBLE\x10\x03\"\x1e\n" +
 	"\fGetReviewReq\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"5\n" +
 	"\x0eListReviewsReq\x12#\n" +
@@ -1565,8 +1582,9 @@ const file_domains_console_review_review_proto_rawDesc = "" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"U\n" +
 	"\rSetEnvModeReq\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x124\n" +
-	"\x04mode\x18\x02 \x01(\x0e2 .console.review.Environment.ModeR\x04mode\"\x10\n" +
-	"\x0eSetEnvModeResp\"\x98\x01\n" +
+	"\x04mode\x18\x02 \x01(\x0e2 .console.review.Environment.ModeR\x04mode\" \n" +
+	"\x0eSetEnvModeResp\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\"\x98\x01\n" +
 	"\x11SetEnvDeployedReq\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x120\n" +
 	"\x14deployed_snapshot_id\x18\x02 \x01(\tR\x12deployedSnapshotId\x12A\n" +

@@ -2814,7 +2814,8 @@ message ClassifyIRResponse {
 // EnvironmentCompat is head compared with what one environment runs.
 message EnvironmentCompat {
   string environment = 1;
-  // mode is the environment's: "prod" blocks a breaking change, "dev" warns.
+  // mode is the environment's: "prod" blocks a breaking change, "flexible"
+  // takes it at the deploy with a reason, "dev" warns.
   string mode = 2;
   // baseline_environment is the environment whose release was compared: this
   // one, or — it runs nothing yet — the newest prod release's.

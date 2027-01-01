@@ -57,10 +57,14 @@ message Environment {
   string deployed_snapshot_id = 5;
   google.protobuf.Timestamp deployed_at = 6;
 
+  // Mode — what a schema change that breaks the running release meets
+  // there: PROD (strict production) refuses it, PROD_FLEXIBLE takes it with a
+  // reason, which is recorded, DEV (rapid development) takes it with a warning.
   enum Mode {
     MODE_UNSPECIFIED = 0;
     DEV              = 1;
     PROD             = 2;
+    PROD_FLEXIBLE    = 3;
   }
 }
 
@@ -105,8 +109,10 @@ message CreateEnvReq {
   Environment.Mode mode = 3;
 }
 message CreateEnvResp { string id = 1; }
+// SetMode only tightens (DEV → PROD_FLEXIBLE → PROD). Loosening is done on the
+// project's page; asked here it answers NotFound.
 message SetEnvModeReq { string id = 1; Environment.Mode mode = 2; }
-message SetEnvModeResp {}
+message SetEnvModeResp { string id = 1; }
 // expected_deployed_snapshot_id — compare-and-set on the baseline the prod
 // compat gate diffs against. Empty string = "expected never
 // deployed".

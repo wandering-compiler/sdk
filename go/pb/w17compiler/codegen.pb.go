@@ -11408,7 +11408,8 @@ func (x *ClassifyIRResponse) GetLive() bool {
 type EnvironmentCompat struct {
 	state       protoimpl.MessageState `protogen:"open.v1"`
 	Environment string                 `protobuf:"bytes,1,opt,name=environment,proto3" json:"environment,omitempty"`
-	// mode is the environment's: "prod" blocks a breaking change, "dev" warns.
+	// mode is the environment's: "prod" blocks a breaking change, "flexible"
+	// takes it at the deploy with a reason, "dev" warns.
 	Mode string `protobuf:"bytes,2,opt,name=mode,proto3" json:"mode,omitempty"`
 	// baseline_environment is the environment whose release was compared: this
 	// one, or — it runs nothing yet — the newest prod release's.
