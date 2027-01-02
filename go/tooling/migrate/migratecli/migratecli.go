@@ -215,7 +215,7 @@ func Fixtures(ctx context.Context, args []string, opts Options) error {
 		out = os.Stdout
 	}
 	if len(args) == 0 {
-		return fmt.Errorf("fixtures: a subcommand is required (apply)\n\n%s", fixturesUsage)
+		return fmt.Errorf("fixtures: a subcommand is required (apply or adopt)\n\n%s", fixturesUsage)
 	}
 	switch args[0] {
 	case "-h", "--help", "help":
@@ -225,7 +225,12 @@ func Fixtures(ctx context.Context, args []string, opts Options) error {
 	return runFixtures(ctx, args, opts, out)
 }
 
-const fixturesUsage = `usage: <binary> fixtures apply [flags]
+const fixturesUsage = `usage: <binary> fixtures <command> [flags]
+
+  apply    seed the rendered fixtures into a database this bundle owns
+  adopt    record that a database copied from another environment is this one's
+
+fixtures apply
 
 Apply the project's rendered fixtures to a database this bundle owns. The
 whole group runs as ONE transaction: fixtures reference each other across
@@ -250,9 +255,12 @@ files, so a half-applied group is a state no fixture describes.
                      against (refused by default: a stale render seeds
                      yesterday's rows, or today's in the wrong order)
 
-Groups are a CONVENTION, not a safety gate: what "dev" and "prod" mean is the
-project's to decide by naming its groups, and what a given environment applies
-is the deploy's call. Nothing here refuses to seed a production database.
+A deployed environment (W17_ENV names it) takes the default group and its own,
+env/<environment>. Its first seed records the name on the database (in the
+comment of w17_migrations), and from then on the database refuses env/<other>
+and dev, whoever runs the command. What any other group means is the project's
+to decide. A database nobody recorded, seeded without W17_ENV, takes every
+group: that is a local stack.
 
 A binary seeds ITS OWN store and nothing else. The image carries every
 domain's rendered fixtures, so two rules keep another domain's rows out: the
@@ -262,6 +270,12 @@ binary's own domains are unknown and no --domain was given, skipped with a
 note). Each domain's fixtures are seeded by that domain's binary.
 
 The DSN comes from W17_TARGET_<CONNECTION>, never a flag.
+
+fixtures adopt --from ENV [--connection CONN] [--lock PATH] [--timeout DUR]
+
+For a database restored from ENV's backup into this environment: it still says
+it is ENV's, and refuses this environment's own group. adopt records it as
+W17_ENV's. It changes no row: the ones ENV had are still there.
 `
 
 const usage = `usage: <binary> migrate <command> [flags]
@@ -340,6 +354,7 @@ type applyFlags struct {
 	group      string
 	connection string
 	to         string
+	from       string
 	toSet      bool
 	fetch      bool
 	dryRun     bool
@@ -372,6 +387,7 @@ func parseFlags(name string, args []string, out io.Writer) (applyFlags, error) {
 	fs.StringVar(&f.migrations, "migrations", "w17/migrations", "directory of fetched artefacts")
 	fs.StringVar(&f.console, "console", "", "console endpoint; overrides W17_CONSOLE_ADDR")
 	fs.StringVar(&f.to, "to", "", "rollback only: highest migration id to KEEP applied")
+	fs.StringVar(&f.from, "from", "", "fixtures adopt only: the environment the database is recorded as today")
 	fs.StringVar(&f.fixtures, "fixtures", "w17/fixtures", "fixtures only: directory of rendered seeds a render step produced")
 	fs.StringVar(&f.domain, "domain", "", "fixtures only: seed just this domain (empty = the domain(s) this binary serves); another domain is refused")
 	fs.StringVar(&f.group, "group", "", "fixtures only: fixture group to seed; empty = the default group")
@@ -446,18 +462,18 @@ func parseFlags(name string, args []string, out io.Writer) (applyFlags, error) {
 }
 
 // verbOrder lists the verbs parseFlags serves, for messages.
-var verbOrder = []string{"apply", "status", "rollback", "fetch", "fixtures apply"}
+var verbOrder = []string{"apply", "status", "rollback", "fetch", "fixtures apply", "fixtures adopt"}
 
 // flagVerbs names, per flag, the verbs that read it. A flag missing a verb
 // here is refused on that verb rather than silently ignored.
 var flagVerbs = map[string]map[string]bool{
-	"lock":         {"apply": true, "status": true, "rollback": true, "fetch": true, "fixtures apply": true},
+	"lock":         {"apply": true, "status": true, "rollback": true, "fetch": true, "fixtures apply": true, "fixtures adopt": true},
 	"migrations":   {"apply": true, "status": true, "rollback": true, "fetch": true},
 	"console":      {"apply": true, "status": true, "rollback": true, "fetch": true, "fixtures apply": true},
 	"fetch":        {"apply": true, "status": true, "rollback": true, "fixtures apply": true},
 	"parallel":     {"apply": true, "rollback": true},
 	"lock-wait":    {"apply": true, "rollback": true},
-	"timeout":      {"apply": true, "rollback": true, "fixtures apply": true},
+	"timeout":      {"apply": true, "rollback": true, "fixtures apply": true, "fixtures adopt": true},
 	"dry-run":      {"apply": true, "rollback": true, "fixtures apply": true},
 	"log-format":   {"apply": true, "rollback": true},
 	"fake":         {"apply": true},
@@ -467,7 +483,8 @@ var flagVerbs = map[string]map[string]bool{
 	"fixtures":     {"fixtures apply": true},
 	"domain":       {"fixtures apply": true},
 	"group":        {"fixtures apply": true},
-	"connection":   {"fixtures apply": true},
+	"connection":   {"fixtures apply": true, "fixtures adopt": true},
+	"from":         {"fixtures adopt": true},
 	"allow-stale":  {"fixtures apply": true},
 	"allow-no-dsn": {"fixtures apply": true},
 }

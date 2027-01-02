@@ -269,7 +269,7 @@ prints that half. `W17_DPOP_KEY` and `W17_CONSOLE_DPOP_ORIGIN` mean what they me
 
 ## T6. `fixtures apply`
 
-**Code.** `go/tooling/migrate/migratecli/fixtures.go` — `Fixtures`, `seedScope`, `routeSeeds`, `refuseStaleRender`; `go/tooling/migrate/fixtureseed.go` — `WriteFixtureSeed`, `FixtureSeed.Connection`; `go/tooling/migrate/internal/postgres/postgres.go` — `ExecSeed`
+**Code.** `go/tooling/migrate/environment.go` — `CheckFixtureGroup`, `DeployedEnvironment`; `go/tooling/migrate/migratecli/environment.go` — `recordEnvironment`, `runAdopt`; `go/tooling/migrate/migratecli/fixtures.go` — `Fixtures`, `seedScope`, `routeSeeds`, `refuseStaleRender`; `go/tooling/migrate/fixtureseed.go` — `WriteFixtureSeed`, `FixtureSeed.Connection`; `go/tooling/migrate/internal/postgres/postgres.go` — `ExecSeed`
 
 **Purpose.** Seed console-rendered fixture statements of the binary's own domain(s) into one owned relational connection.
 
@@ -292,6 +292,16 @@ own rows out of it. Two rules do that, in this order:
    two seedable owned connections ask for `--domain`. A seed
    with no recorded connection (an older render) falls back to `--connection` or the
    single-candidate inference.
+
+**Environment.** A deployed container names its environment in `W17_ENV` (`dev` and `local` are the
+local stack, as is an unset one). The first seed there records the name on each Postgres store of
+the bundle, as a line of the comment of `w17_migrations`: outside the schema fingerprint, so a
+release that does not know it sees no drift, and carried by a dump. Group `env/<name>` belongs to
+environment `<name>` and group `dev` to the local stack; what the database records and what
+`W17_ENV` says must each agree with the group, or the seed is refused. The default group, and any
+other, goes everywhere. Migrations are the same for every environment and are not checked.
+`fixtures adopt --from <old>` records a database copied from another environment as the running
+one's; it changes no row.
 
 `migrate apply` (with or without `--fetch`) needs no such rule: it is scoped to the binary's own
 connections (`Options.Connections`), and a migration belongs to exactly one connection.
@@ -326,9 +336,14 @@ connections (`Options.Connections`), and a migration belongs to exactly one conn
 | T6.10 | A seed whose render names a connection the binary does not serve MUST NOT reach its store: refused when the scope was chosen, skipped with a note when every domain is in scope. A rendered connection the binary serves with a store that cannot seed MUST NOT be the target (ignored with a note); an explicit `--connection` MUST win over the rendered name with a note; seeds on two seedable owned connections MUST be refused. | `TestFixturesApply_AnOwnDomainSeedOnAForeignStoreIsRefused`, `TestFixturesApply_UnknownIdentitySkipsOtherStoresByTheRenderedConnection`, `TestFixturesApply_AnUnseedableRenderedStoreDoesNotWin`, `TestFixturesApply_AnUnseedableRenderedStoreWithoutADSNDoesNotWin`, `TestFixturesApply_ConnectionFlagOverridesTheRenderedStoreWithANote`, `TestFixturesApply_SeedsOnTwoOwnedStoresAskForADomain` |
 | T6.11 | A rendered seed MUST carry its connection through write and load; one with none MUST write the same bytes as before the field. | `TestFixtureSeed_ConnectionRoundTrips` |
 | T6.12 | A seed MUST run under a deadline (`--timeout`, else `W17_SEED_TIMEOUT`, else 10m; `0` = none; an unparsable variable refused before seeding), and a Postgres seed MUST NOT wait longer than its lock timeout for a row another session holds locked; once the holder ends, the same seed MUST apply. | `TestFixturesApply_RunDeadlineIsTheOperators`, `TestFixturesApply_HasADefaultDeadline`, `TestFixturesApply_TimeoutZeroIsNoDeadline`, `TestFixturesApply_DeadlineFromTheEnvironment`, `TestFixturesApply_TimeoutFlagBeatsTheEnvironment`, `TestFixturesApply_EnvironmentZeroIsNoDeadline`, `TestFixturesApply_UnparsableEnvironmentTimeoutIsRefused`, `TestPG_ExecSeed_DoesNotWaitForeverBehindARowLock_Live` |
+| T6.13 | A seed of `env/<name>` MUST be refused when the database is recorded as another environment's or `W17_ENV` names another, and a seed of `dev` when either names a deployed one, before any row is written. With neither known every group MUST seed. | `TestFixturesApply_TheDatabaseTakesItsOwnEnvironmentsGroupOnly` |
+| T6.14 | The first seed under a deployed `W17_ENV` MUST record it on every Postgres store of the bundle that carries no name, also when no fixture matched; a name already there MUST NOT be overwritten; a dry run and a local stack MUST record nothing; a store that cannot hold the record MUST still be seeded, with a note. | `TestFixturesApply_TheFirstSeedRecordsTheEnvironment`, `TestFixturesApply_AStoreThatCannotBeRecordedIsSeeded` |
+| T6.15 | The record MUST NOT move the schema fingerprint or lose what else the comment holds. | `TestPG_Environment_RecordedOnTheLedger_Live` |
+| T6.16 | `fixtures adopt` MUST change the record only from the environment `--from` names to the one `W17_ENV` names. | `TestFixturesAdopt` |
 
 **Deliberate limits.**
-- Groups are a naming convention, not a safety gate; nothing refuses seeding a production store.
+- A group other than `env/<name>` and `dev` is a naming convention: nothing refuses it in production.
+- A database no deploy recorded, seeded without `W17_ENV`, takes every group.
 - "Nothing to seed" is a success (exit 0).
 - Seeding does not check that the schema is at the pinned head; the stale-render check compares
   fixtures with their render, not with the database.
