@@ -1848,6 +1848,249 @@ func (x *ProjectEnvironment) GetDeployedAt() *timestamppb.Timestamp {
 	return nil
 }
 
+// ExchangeDeployTokenReq: a deploy's token for its environment's deploy
+// secret, right before one command (console DeployTokenExchange, reached with
+// no token). id_token is the CI's signed OIDC ID token (GitHub Actions,
+// audience "w17"), empty for an insecure secret; operation names the command
+// (fetch, check, gate, record, migrate-check); commit is the one deployed.
+type ExchangeDeployTokenReq struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Secret        string                 `protobuf:"bytes,1,opt,name=secret,proto3" json:"secret,omitempty"`
+	IdToken       string                 `protobuf:"bytes,2,opt,name=id_token,json=idToken,proto3" json:"id_token,omitempty"`
+	Operation     string                 `protobuf:"bytes,3,opt,name=operation,proto3" json:"operation,omitempty"`
+	Commit        string                 `protobuf:"bytes,4,opt,name=commit,proto3" json:"commit,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ExchangeDeployTokenReq) Reset() {
+	*x = ExchangeDeployTokenReq{}
+	mi := &file_domains_console_secrets_secrets_proto_msgTypes[30]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ExchangeDeployTokenReq) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ExchangeDeployTokenReq) ProtoMessage() {}
+
+func (x *ExchangeDeployTokenReq) ProtoReflect() protoreflect.Message {
+	mi := &file_domains_console_secrets_secrets_proto_msgTypes[30]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ExchangeDeployTokenReq.ProtoReflect.Descriptor instead.
+func (*ExchangeDeployTokenReq) Descriptor() ([]byte, []int) {
+	return file_domains_console_secrets_secrets_proto_rawDescGZIP(), []int{30}
+}
+
+func (x *ExchangeDeployTokenReq) GetSecret() string {
+	if x != nil {
+		return x.Secret
+	}
+	return ""
+}
+
+func (x *ExchangeDeployTokenReq) GetIdToken() string {
+	if x != nil {
+		return x.IdToken
+	}
+	return ""
+}
+
+func (x *ExchangeDeployTokenReq) GetOperation() string {
+	if x != nil {
+		return x.Operation
+	}
+	return ""
+}
+
+func (x *ExchangeDeployTokenReq) GetCommit() string {
+	if x != nil {
+		return x.Commit
+	}
+	return ""
+}
+
+// ExchangeDeployTokenResp: a bearer token of the environment's deploy bot for
+// that one command and commit, minutes long; the client revokes it when the
+// command ends. The organization, project and environment it acts in come
+// with it.
+type ExchangeDeployTokenResp struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Token         string                 `protobuf:"bytes,1,opt,name=token,proto3" json:"token,omitempty"`
+	TokenId       string                 `protobuf:"bytes,2,opt,name=token_id,json=tokenId,proto3" json:"token_id,omitempty"`
+	ExpiresAt     *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
+	OrgId         string                 `protobuf:"bytes,4,opt,name=org_id,json=orgId,proto3" json:"org_id,omitempty"`
+	ProjectId     string                 `protobuf:"bytes,5,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	Environment   string                 `protobuf:"bytes,6,opt,name=environment,proto3" json:"environment,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ExchangeDeployTokenResp) Reset() {
+	*x = ExchangeDeployTokenResp{}
+	mi := &file_domains_console_secrets_secrets_proto_msgTypes[31]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ExchangeDeployTokenResp) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ExchangeDeployTokenResp) ProtoMessage() {}
+
+func (x *ExchangeDeployTokenResp) ProtoReflect() protoreflect.Message {
+	mi := &file_domains_console_secrets_secrets_proto_msgTypes[31]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ExchangeDeployTokenResp.ProtoReflect.Descriptor instead.
+func (*ExchangeDeployTokenResp) Descriptor() ([]byte, []int) {
+	return file_domains_console_secrets_secrets_proto_rawDescGZIP(), []int{31}
+}
+
+func (x *ExchangeDeployTokenResp) GetToken() string {
+	if x != nil {
+		return x.Token
+	}
+	return ""
+}
+
+func (x *ExchangeDeployTokenResp) GetTokenId() string {
+	if x != nil {
+		return x.TokenId
+	}
+	return ""
+}
+
+func (x *ExchangeDeployTokenResp) GetExpiresAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ExpiresAt
+	}
+	return nil
+}
+
+func (x *ExchangeDeployTokenResp) GetOrgId() string {
+	if x != nil {
+		return x.OrgId
+	}
+	return ""
+}
+
+func (x *ExchangeDeployTokenResp) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+func (x *ExchangeDeployTokenResp) GetEnvironment() string {
+	if x != nil {
+		return x.Environment
+	}
+	return ""
+}
+
+// EndDeployTokenReq: the exchanged token, revoked when its command ends
+// (console DeployTokenExchange.EndDeployToken, reached with no token).
+type EndDeployTokenReq struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Token         string                 `protobuf:"bytes,1,opt,name=token,proto3" json:"token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EndDeployTokenReq) Reset() {
+	*x = EndDeployTokenReq{}
+	mi := &file_domains_console_secrets_secrets_proto_msgTypes[32]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EndDeployTokenReq) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EndDeployTokenReq) ProtoMessage() {}
+
+func (x *EndDeployTokenReq) ProtoReflect() protoreflect.Message {
+	mi := &file_domains_console_secrets_secrets_proto_msgTypes[32]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EndDeployTokenReq.ProtoReflect.Descriptor instead.
+func (*EndDeployTokenReq) Descriptor() ([]byte, []int) {
+	return file_domains_console_secrets_secrets_proto_rawDescGZIP(), []int{32}
+}
+
+func (x *EndDeployTokenReq) GetToken() string {
+	if x != nil {
+		return x.Token
+	}
+	return ""
+}
+
+type EndDeployTokenResp struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EndDeployTokenResp) Reset() {
+	*x = EndDeployTokenResp{}
+	mi := &file_domains_console_secrets_secrets_proto_msgTypes[33]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EndDeployTokenResp) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EndDeployTokenResp) ProtoMessage() {}
+
+func (x *EndDeployTokenResp) ProtoReflect() protoreflect.Message {
+	mi := &file_domains_console_secrets_secrets_proto_msgTypes[33]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EndDeployTokenResp.ProtoReflect.Descriptor instead.
+func (*EndDeployTokenResp) Descriptor() ([]byte, []int) {
+	return file_domains_console_secrets_secrets_proto_rawDescGZIP(), []int{33}
+}
+
 var File_domains_console_secrets_secrets_proto protoreflect.FileDescriptor
 
 const file_domains_console_secrets_secrets_proto_rawDesc = "" +
@@ -1989,7 +2232,24 @@ const file_domains_console_secrets_secrets_proto_rawDesc = "" +
 	"\x04mode\x18\x02 \x01(\tR\x04mode\x12\x1a\n" +
 	"\bdeployed\x18\x03 \x01(\bR\bdeployed\x12;\n" +
 	"\vdeployed_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
-	"deployedAtBFZDgithub.com/wandering-compiler/sdk/go/pb/consoleapi/secrets;secretspbb\x06proto3"
+	"deployedAt\"\x81\x01\n" +
+	"\x16ExchangeDeployTokenReq\x12\x16\n" +
+	"\x06secret\x18\x01 \x01(\tR\x06secret\x12\x19\n" +
+	"\bid_token\x18\x02 \x01(\tR\aidToken\x12\x1c\n" +
+	"\toperation\x18\x03 \x01(\tR\toperation\x12\x16\n" +
+	"\x06commit\x18\x04 \x01(\tR\x06commit\"\xdd\x01\n" +
+	"\x17ExchangeDeployTokenResp\x12\x14\n" +
+	"\x05token\x18\x01 \x01(\tR\x05token\x12\x19\n" +
+	"\btoken_id\x18\x02 \x01(\tR\atokenId\x129\n" +
+	"\n" +
+	"expires_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\x12\x15\n" +
+	"\x06org_id\x18\x04 \x01(\tR\x05orgId\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x05 \x01(\tR\tprojectId\x12 \n" +
+	"\venvironment\x18\x06 \x01(\tR\venvironment\")\n" +
+	"\x11EndDeployTokenReq\x12\x14\n" +
+	"\x05token\x18\x01 \x01(\tR\x05token\"\x14\n" +
+	"\x12EndDeployTokenRespBFZDgithub.com/wandering-compiler/sdk/go/pb/consoleapi/secrets;secretspbb\x06proto3"
 
 var (
 	file_domains_console_secrets_secrets_proto_rawDescOnce sync.Once
@@ -2003,7 +2263,7 @@ func file_domains_console_secrets_secrets_proto_rawDescGZIP() []byte {
 	return file_domains_console_secrets_secrets_proto_rawDescData
 }
 
-var file_domains_console_secrets_secrets_proto_msgTypes = make([]protoimpl.MessageInfo, 30)
+var file_domains_console_secrets_secrets_proto_msgTypes = make([]protoimpl.MessageInfo, 34)
 var file_domains_console_secrets_secrets_proto_goTypes = []any{
 	(*UnsetSecretReq)(nil),               // 0: console.secrets.UnsetSecretReq
 	(*UnsetSecretResp)(nil),              // 1: console.secrets.UnsetSecretResp
@@ -2035,28 +2295,33 @@ var file_domains_console_secrets_secrets_proto_goTypes = []any{
 	(*ListProjectEnvironmentsReq)(nil),   // 27: console.secrets.ListProjectEnvironmentsReq
 	(*ListProjectEnvironmentsResp)(nil),  // 28: console.secrets.ListProjectEnvironmentsResp
 	(*ProjectEnvironment)(nil),           // 29: console.secrets.ProjectEnvironment
-	(*timestamppb.Timestamp)(nil),        // 30: google.protobuf.Timestamp
+	(*ExchangeDeployTokenReq)(nil),       // 30: console.secrets.ExchangeDeployTokenReq
+	(*ExchangeDeployTokenResp)(nil),      // 31: console.secrets.ExchangeDeployTokenResp
+	(*EndDeployTokenReq)(nil),            // 32: console.secrets.EndDeployTokenReq
+	(*EndDeployTokenResp)(nil),           // 33: console.secrets.EndDeployTokenResp
+	(*timestamppb.Timestamp)(nil),        // 34: google.protobuf.Timestamp
 }
 var file_domains_console_secrets_secrets_proto_depIdxs = []int32{
 	3,  // 0: console.secrets.SetPlainValuesReq.values:type_name -> console.secrets.PlainValue
 	7,  // 1: console.secrets.ListSecretKeysResp.keys:type_name -> console.secrets.SecretKey
-	30, // 2: console.secrets.SecretKey.updated_at:type_name -> google.protobuf.Timestamp
+	34, // 2: console.secrets.SecretKey.updated_at:type_name -> google.protobuf.Timestamp
 	10, // 3: console.secrets.FetchEnvironmentSecretsResp.services:type_name -> console.secrets.ServiceSecrets
 	11, // 4: console.secrets.FetchEnvironmentSecretsResp.globals:type_name -> console.secrets.SecretValue
 	11, // 5: console.secrets.ServiceSecrets.values:type_name -> console.secrets.SecretValue
-	30, // 6: console.secrets.OpenSecretWriteGrantResp.expires_at:type_name -> google.protobuf.Timestamp
+	34, // 6: console.secrets.OpenSecretWriteGrantResp.expires_at:type_name -> google.protobuf.Timestamp
 	15, // 7: console.secrets.SetSealedSecretsReq.values:type_name -> console.secrets.SealedSecret
 	15, // 8: console.secrets.ReadSealedSecretsResp.values:type_name -> console.secrets.SealedSecret
 	21, // 9: console.secrets.ListSecretFetchGrantsResp.grants:type_name -> console.secrets.SecretFetchGrantRow
-	30, // 10: console.secrets.SecretFetchGrantRow.granted_at:type_name -> google.protobuf.Timestamp
+	34, // 10: console.secrets.SecretFetchGrantRow.granted_at:type_name -> google.protobuf.Timestamp
 	25, // 11: console.secrets.CopySecretsReq.copies:type_name -> console.secrets.SecretCopy
 	29, // 12: console.secrets.ListProjectEnvironmentsResp.rows:type_name -> console.secrets.ProjectEnvironment
-	30, // 13: console.secrets.ProjectEnvironment.deployed_at:type_name -> google.protobuf.Timestamp
-	14, // [14:14] is the sub-list for method output_type
-	14, // [14:14] is the sub-list for method input_type
-	14, // [14:14] is the sub-list for extension type_name
-	14, // [14:14] is the sub-list for extension extendee
-	0,  // [0:14] is the sub-list for field type_name
+	34, // 13: console.secrets.ProjectEnvironment.deployed_at:type_name -> google.protobuf.Timestamp
+	34, // 14: console.secrets.ExchangeDeployTokenResp.expires_at:type_name -> google.protobuf.Timestamp
+	15, // [15:15] is the sub-list for method output_type
+	15, // [15:15] is the sub-list for method input_type
+	15, // [15:15] is the sub-list for extension type_name
+	15, // [15:15] is the sub-list for extension extendee
+	0,  // [0:15] is the sub-list for field type_name
 }
 
 func init() { file_domains_console_secrets_secrets_proto_init() }
@@ -2070,7 +2335,7 @@ func file_domains_console_secrets_secrets_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_domains_console_secrets_secrets_proto_rawDesc), len(file_domains_console_secrets_secrets_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   30,
+			NumMessages:   34,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

@@ -4057,6 +4057,168 @@ var EnvironmentSecrets_ServiceDesc = grpc.ServiceDesc{
 }
 
 const (
+	DeployTokenExchange_ExchangeDeployToken_FullMethodName = "/w17lock.console.rpc.DeployTokenExchange/ExchangeDeployToken"
+	DeployTokenExchange_EndDeployToken_FullMethodName      = "/w17lock.console.rpc.DeployTokenExchange/EndDeployToken"
+)
+
+// DeployTokenExchangeClient is the client API for DeployTokenExchange service.
+//
+// For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
+type DeployTokenExchangeClient interface {
+	// ExchangeDeployToken — a bearer token of the environment's deploy bot, for
+	// one command (operation) and one commit: only that command's calls,
+	// minutes long, revoked by w17ctl when the command ends. Refused, the same
+	// answer for every reason (the reason is in the audit, DeployExchange), when
+	// the secret is unknown or withdrawn, the signature, repository or branch
+	// does not hold, the ID token was exchanged already, or the bot may no
+	// longer fetch the environment.
+	ExchangeDeployToken(ctx context.Context, in *secrets.ExchangeDeployTokenReq, opts ...grpc.CallOption) (*secrets.ExchangeDeployTokenResp, error)
+	// EndDeployToken — w17ctl revokes the exchanged token when its command
+	// ends, so it is used once. Takes the token itself (whoever holds it may do
+	// what it allows anyway, and revoking it takes that away); a machine
+	// account's bearer token only. An unknown or spent token is no error.
+	EndDeployToken(ctx context.Context, in *secrets.EndDeployTokenReq, opts ...grpc.CallOption) (*secrets.EndDeployTokenResp, error)
+}
+
+type deployTokenExchangeClient struct {
+	cc grpc.ClientConnInterface
+}
+
+func NewDeployTokenExchangeClient(cc grpc.ClientConnInterface) DeployTokenExchangeClient {
+	return &deployTokenExchangeClient{cc}
+}
+
+func (c *deployTokenExchangeClient) ExchangeDeployToken(ctx context.Context, in *secrets.ExchangeDeployTokenReq, opts ...grpc.CallOption) (*secrets.ExchangeDeployTokenResp, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(secrets.ExchangeDeployTokenResp)
+	err := c.cc.Invoke(ctx, DeployTokenExchange_ExchangeDeployToken_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *deployTokenExchangeClient) EndDeployToken(ctx context.Context, in *secrets.EndDeployTokenReq, opts ...grpc.CallOption) (*secrets.EndDeployTokenResp, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(secrets.EndDeployTokenResp)
+	err := c.cc.Invoke(ctx, DeployTokenExchange_EndDeployToken_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// DeployTokenExchangeServer is the server API for DeployTokenExchange service.
+// All implementations must embed UnimplementedDeployTokenExchangeServer
+// for forward compatibility.
+type DeployTokenExchangeServer interface {
+	// ExchangeDeployToken — a bearer token of the environment's deploy bot, for
+	// one command (operation) and one commit: only that command's calls,
+	// minutes long, revoked by w17ctl when the command ends. Refused, the same
+	// answer for every reason (the reason is in the audit, DeployExchange), when
+	// the secret is unknown or withdrawn, the signature, repository or branch
+	// does not hold, the ID token was exchanged already, or the bot may no
+	// longer fetch the environment.
+	ExchangeDeployToken(context.Context, *secrets.ExchangeDeployTokenReq) (*secrets.ExchangeDeployTokenResp, error)
+	// EndDeployToken — w17ctl revokes the exchanged token when its command
+	// ends, so it is used once. Takes the token itself (whoever holds it may do
+	// what it allows anyway, and revoking it takes that away); a machine
+	// account's bearer token only. An unknown or spent token is no error.
+	EndDeployToken(context.Context, *secrets.EndDeployTokenReq) (*secrets.EndDeployTokenResp, error)
+	mustEmbedUnimplementedDeployTokenExchangeServer()
+}
+
+// UnimplementedDeployTokenExchangeServer must be embedded to have
+// forward compatible implementations.
+//
+// NOTE: this should be embedded by value instead of pointer to avoid a nil
+// pointer dereference when methods are called.
+type UnimplementedDeployTokenExchangeServer struct{}
+
+func (UnimplementedDeployTokenExchangeServer) ExchangeDeployToken(context.Context, *secrets.ExchangeDeployTokenReq) (*secrets.ExchangeDeployTokenResp, error) {
+	return nil, status.Error(codes.Unimplemented, "method ExchangeDeployToken not implemented")
+}
+func (UnimplementedDeployTokenExchangeServer) EndDeployToken(context.Context, *secrets.EndDeployTokenReq) (*secrets.EndDeployTokenResp, error) {
+	return nil, status.Error(codes.Unimplemented, "method EndDeployToken not implemented")
+}
+func (UnimplementedDeployTokenExchangeServer) mustEmbedUnimplementedDeployTokenExchangeServer() {}
+func (UnimplementedDeployTokenExchangeServer) testEmbeddedByValue()                             {}
+
+// UnsafeDeployTokenExchangeServer may be embedded to opt out of forward compatibility for this service.
+// Use of this interface is not recommended, as added methods to DeployTokenExchangeServer will
+// result in compilation errors.
+type UnsafeDeployTokenExchangeServer interface {
+	mustEmbedUnimplementedDeployTokenExchangeServer()
+}
+
+func RegisterDeployTokenExchangeServer(s grpc.ServiceRegistrar, srv DeployTokenExchangeServer) {
+	// If the following call panics, it indicates UnimplementedDeployTokenExchangeServer was
+	// embedded by pointer and is nil.  This will cause panics if an
+	// unimplemented method is ever invoked, so we test this at initialization
+	// time to prevent it from happening at runtime later due to I/O.
+	if t, ok := srv.(interface{ testEmbeddedByValue() }); ok {
+		t.testEmbeddedByValue()
+	}
+	s.RegisterService(&DeployTokenExchange_ServiceDesc, srv)
+}
+
+func _DeployTokenExchange_ExchangeDeployToken_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(secrets.ExchangeDeployTokenReq)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DeployTokenExchangeServer).ExchangeDeployToken(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DeployTokenExchange_ExchangeDeployToken_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DeployTokenExchangeServer).ExchangeDeployToken(ctx, req.(*secrets.ExchangeDeployTokenReq))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DeployTokenExchange_EndDeployToken_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(secrets.EndDeployTokenReq)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DeployTokenExchangeServer).EndDeployToken(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DeployTokenExchange_EndDeployToken_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DeployTokenExchangeServer).EndDeployToken(ctx, req.(*secrets.EndDeployTokenReq))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+// DeployTokenExchange_ServiceDesc is the grpc.ServiceDesc for DeployTokenExchange service.
+// It's only intended for direct use with grpc.RegisterService,
+// and not to be introspected or modified (even as a copy)
+var DeployTokenExchange_ServiceDesc = grpc.ServiceDesc{
+	ServiceName: "w17lock.console.rpc.DeployTokenExchange",
+	HandlerType: (*DeployTokenExchangeServer)(nil),
+	Methods: []grpc.MethodDesc{
+		{
+			MethodName: "ExchangeDeployToken",
+			Handler:    _DeployTokenExchange_ExchangeDeployToken_Handler,
+		},
+		{
+			MethodName: "EndDeployToken",
+			Handler:    _DeployTokenExchange_EndDeployToken_Handler,
+		},
+	},
+	Streams:  []grpc.StreamDesc{},
+	Metadata: "domains/console/w17.lock.rpc.proto",
+}
+
+const (
 	ProjectDirectory_ListProjectEnvironments_FullMethodName = "/w17lock.console.rpc.ProjectDirectory/ListProjectEnvironments"
 )
 
