@@ -36,8 +36,11 @@ var newApplierFor = func(specs []factory.TargetSpec) migrate.ApplierFor {
 	return factory.FromTargets(specs)
 }
 
-// runFixtures implements `<binary> fixtures apply`.
+// runFixtures implements `<binary> fixtures apply` and `<binary> fixtures adopt`.
 func runFixtures(ctx context.Context, args []string, opts Options, out io.Writer) error {
+	if len(args) > 0 && args[0] == "adopt" {
+		return runAdopt(ctx, args[1:], opts, out)
+	}
 	if len(args) == 0 || args[0] != "apply" {
 		// The FIXTURES usage: the migrate one lists verbs this command
 		// does not have, and sends the reader to the wrong page.
@@ -45,7 +48,7 @@ func runFixtures(ctx context.Context, args []string, opts Options, out io.Writer
 		if len(args) > 0 {
 			got = fmt.Sprintf(" (got %q)", args[0])
 		}
-		return fmt.Errorf("fixtures: the only subcommand is `apply`%s\n\n%s", got, fixturesUsage)
+		return fmt.Errorf("fixtures: the subcommands are `apply` and `adopt`%s\n\n%s", got, fixturesUsage)
 	}
 	f, err := parseFlags("fixtures apply", args[1:], out)
 	if err != nil {
@@ -73,6 +76,12 @@ func runFixtures(ctx context.Context, args []string, opts Options, out io.Writer
 		return err
 	}
 	specs, withoutDSN := seedSpecs(targets, opts.getenv())
+	// Before anything is read: a group this environment may not have is
+	// refused whether or not the image carries rows of it.
+	running := migrate.DeployedEnvironment(opts.getenv())
+	if err := migrate.CheckFixtureGroup(f.group, "", running); err != nil {
+		return err
+	}
 
 	scope, err := seedScope(f.domain, opts.Domains)
 	if err != nil {
@@ -102,6 +111,9 @@ func runFixtures(ctx context.Context, args []string, opts Options, out io.Writer
 			where = "the console (--fetch)"
 		}
 		domain := scope.label()
+		if !f.dryRun {
+			recordEnvironment(ctx, specs, running, out)
+		}
 		fmt.Fprintf(out, "fixtures: nothing to seed in group %s\n  looked in: %s\n  domain:    %s\n"+
 			"  note: this is a SUCCESS — no fixture matched. If you expected rows, check that a render step wrote them there.\n",
 			groupLabel(f.group), where, domain)
@@ -150,11 +162,15 @@ func runFixtures(ctx context.Context, args []string, opts Options, out io.Writer
 		return nil
 	}
 
+	recordEnvironment(ctx, specs, running, out)
 	conn, seeder, closeSeeder, err := openSeedTarget(specs, withoutDSN, want, wantFromRender)
 	if err != nil {
 		return err
 	}
 	defer closeSeeder()
+	if err := checkTargetEnvironment(ctx, seeder, conn, f.group, running, out); err != nil {
+		return err
+	}
 
 	if err := seeder.ExecSeed(ctx, stmts); err != nil {
 		return fmt.Errorf("fixtures: seed %s: %w", conn, err)
